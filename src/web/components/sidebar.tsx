@@ -12,6 +12,7 @@ import { accountTrouble, CATCHING_UP } from "@/lib/format";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { CATEGORY, Dot } from "./bits";
+import { CalendarList } from "./calendar";
 import { IconButton } from "./ui/icon-button";
 import { UpdateNotice } from "./update";
 import { Tooltip } from "./ui/tooltip";
@@ -61,6 +62,7 @@ export function Sidebar() {
   const counts = data?.counts;
   const scoped = scopedCounts(counts, account);
   const ThemeIcon = THEME[pref].icon;
+  const calendar = view === "calendar";
   // one entry per label name: a label that several accounts have is one view across them
   const labels = useMemo(
     () => [...new Set((data?.labels ?? []).filter((l) => !account || l.account_id === account).map((l) => l.name))],
@@ -96,7 +98,21 @@ export function Sidebar() {
           ))}
         </div>
 
-        <div>
+        <div className="space-y-px">
+          <Item active={calendar} onClick={() => setView("calendar")}>
+            Calendar
+          </Item>
+        </div>
+
+        {calendar && (
+          <div>
+            <div className="mb-1 px-2 text-[11px] font-medium text-muted-foreground">Calendars</div>
+            <CalendarList />
+          </div>
+        )}
+
+        {/* mail's own sections step aside for the calendars */}
+        <div hidden={calendar}>
           <div className="mb-1 px-2 text-[11px] font-medium text-muted-foreground">Smart views</div>
           <div className="space-y-px">
             {Object.entries(CATEGORY).map(([key, c]) => (
@@ -108,7 +124,7 @@ export function Sidebar() {
         </div>
 
         {!!labels.length && (
-          <div>
+          <div hidden={calendar}>
             <div className="mb-1 px-2 text-[11px] font-medium text-muted-foreground">Labels</div>
             <div className="space-y-px">
               {labels.map((name) => (
@@ -120,7 +136,7 @@ export function Sidebar() {
           </div>
         )}
 
-        <div>
+        <div hidden={calendar}>
           <div className="mb-1 flex items-center justify-between px-2 text-[11px] font-medium text-muted-foreground">
             Accounts
             <Tooltip label="Add a Gmail account">

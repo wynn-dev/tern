@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import { toast } from "@/lib/toast";
 import { Avatar, CategoryChip, categoryMeta } from "./bits";
 import { EmailFrame } from "./email-frame";
+import { InviteCards } from "./invite-card";
 import { useInboxZero, ZeroPane } from "./inbox-zero";
 import { LoadError } from "./load-error";
 import { Button } from "./ui/button";
@@ -155,6 +156,10 @@ function ThreadView({ thread, messages }: { thread: Thread; messages: Message[] 
           </div>
 
           <AiCard thread={thread} aiOn={!!ai?.enabled} summary={summary.data} loading={summary.isPending} error={summary.error?.message} onSummarize={() => summary.mutate()} />
+
+          <div className="mt-3 empty:hidden">
+            <InviteCards thread={thread} />
+          </div>
 
           <div className="mt-5 space-y-2.5">
             {messages.map((m, i) => (

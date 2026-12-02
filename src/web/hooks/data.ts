@@ -25,6 +25,8 @@ export function useThreads() {
     getNextPageParam: (last) => last.next ?? undefined,
     placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[1] === view && prevQuery?.queryKey[2] === account ? prev : undefined),
     staleTime: 5_000,
+    // the calendar has no thread list
+    enabled: view !== "calendar",
   });
 }
 
@@ -369,6 +371,7 @@ export function useLiveUpdates() {
     let retry: ReturnType<typeof setTimeout> | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const pendingThreads = new Set<string>();
+    let calendar = false, mail = false;
     const flush = () => {
       // a list fetched now could still show actions on their way as not done: wait for their answers
       if (inFlight) {
@@ -376,10 +379,15 @@ export function useLiveUpdates() {
         return;
       }
       timer = undefined;
-      void qc.invalidateQueries({ queryKey: ["threads"] });
+      // a calendar sync changes no mail: the accounts (its state) and the calendar, not the lists
+      if (mail) void qc.invalidateQueries({ queryKey: ["threads"] });
       void qc.invalidateQueries({ queryKey: ["accounts"] });
       for (const k of pendingThreads) void qc.invalidateQueries({ queryKey: ["thread", k] });
       pendingThreads.clear();
+      if (calendar) void qc.invalidateQueries({ queryKey: ["calendar"] });
+      // new mail can be an invite, or an update to one
+      else if (mail) void qc.invalidateQueries({ queryKey: ["calendar", "invites"] });
+      calendar = mail = false;
     };
     const es = new EventSource("/api/events");
     es.onerror = () => {
@@ -399,6 +407,8 @@ export function useLiveUpdates() {
     es.onmessage = (ev) => {
       const e = JSON.parse(ev.data) as { type: string; keys?: [string, string][] };
       for (const [a, t] of e.keys ?? []) pendingThreads.add(`${a}:${t}`);
+      if (e.type === "calendar") calendar = true;
+      else mail = true;
       timer ??= setTimeout(flush, 250);
     };
     return () => {

@@ -5,6 +5,7 @@ import { Dialog as D } from "radix-ui";
 import { useState } from "react";
 import { useAccounts } from "@/hooks/data";
 import { type ThemePref, useTheme } from "@/hooks/theme";
+import { useCal } from "@/lib/calendar";
 import { useStore } from "@/lib/store";
 import { CATEGORY } from "./bits";
 import { checkForMail } from "./settings";
@@ -17,6 +18,7 @@ const VIEWS = [
   { view: "all", label: "All mail" },
   { view: "spam", label: "Spam" },
   { view: "trash", label: "Trash" },
+  { view: "calendar", label: "Calendar" },
 ];
 
 const THEMES: { pref: ThemePref; label: string; keywords: string[] }[] = [
@@ -75,6 +77,9 @@ export function CommandPalette() {
               <Group searching={!!search} heading="Actions">
                 <Command.Item onSelect={run(() => openCompose())}>
                   New message <Kbd k="C" />
+                </Command.Item>
+                <Command.Item value="new event" keywords={["calendar", "add event", "meeting"]} onSelect={run(() => (setView("calendar"), useCal.getState().openDraft()))}>
+                  New event
                 </Command.Item>
                 <Command.Item onSelect={run(() => checkForMail(data?.accounts ?? [], qc))}>
                   Check for new mail
