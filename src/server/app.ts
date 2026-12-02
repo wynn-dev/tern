@@ -374,14 +374,14 @@ export function createApp(opts: AppOptions) {
     return c.json({ ok: true });
   });
 
-  app.get("/api/events", (c) => {
+  app.get("/api/calendar/events", (c) => {
     const from = Number(c.req.query("from")), to = Number(c.req.query("to"));
     if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) throw fail(400, "from and to must be times in ms, from before to");
     if (to - from > 400 * 86400_000) throw fail(400, "Ask for at most 400 days of events at once");
     return c.json({ events: eventsBetween(from, to, { account: c.req.query("account") || undefined }) });
   });
 
-  app.post("/api/events", async (c) => {
+  app.post("/api/calendar/events", async (c) => {
     const e = await body<Parameters<typeof createEvent>[0]>(c);
     needAccount(e.accountId);
     if (typeof e.calendarId !== "string") throw fail(400, "Pick a calendar");
@@ -389,7 +389,7 @@ export function createApp(opts: AppOptions) {
     return c.json({ event: await createEvent({ ...e, summary: typeof e.summary === "string" ? e.summary : "", start: Number(e.start), end: Number(e.end) } as Parameters<typeof createEvent>[0], opts.demo) });
   });
 
-  app.post("/api/events/:account/:calendar/:id/respond", async (c) => {
+  app.post("/api/calendar/events/:account/:calendar/:id/respond", async (c) => {
     const { account, calendar, id } = c.req.param();
     if (!getEvent(account, calendar, id)) throw fail(404, "No such event");
     const r = response((await body<{ response: string }>(c)).response);

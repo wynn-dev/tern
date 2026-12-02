@@ -83,6 +83,8 @@ export function migrateCalendar(db: Database) {
       position INTEGER NOT NULL DEFAULT 0,
       shown INTEGER NOT NULL DEFAULT 1,
       sync_token TEXT,
+      -- how far ahead the events are fetched: a repeating event's instances reach this far
+      window_to INTEGER,
       synced_at INTEGER,
       error TEXT,
       PRIMARY KEY (account_id, id)
@@ -149,13 +151,13 @@ export function setCalendarAccount(accountId: string, patch: Partial<Omit<Calend
 
 // ---------- calendars ----------
 
-type CalendarRow = Calendar & { position: number; sync_token: string | null };
+type CalendarRow = Calendar & { position: number; sync_token: string | null; window_to: number | null };
 
 export function listCalendars(accountId?: string): Calendar[] {
   const rows = (accountId
     ? q("SELECT * FROM calendars WHERE account_id = ? ORDER BY position").all(accountId)
     : q("SELECT c.* FROM calendars c JOIN accounts a ON a.id = c.account_id ORDER BY a.created_at, c.position").all()) as CalendarRow[];
-  return rows.map(({ position: _, sync_token: __, ...c }) => c);
+  return rows.map(({ position: _, sync_token: __, window_to: ___, ...c }) => c);
 }
 
 export const getCalendar = (accountId: string, id: string) =>
@@ -186,7 +188,7 @@ export function setCalendarShown(accountId: string, id: string, shown: boolean) 
   return q("UPDATE calendars SET shown = ? WHERE account_id = ? AND id = ?").run(shown ? 1 : 0, accountId, id).changes > 0;
 }
 
-export function setCalendarSync(accountId: string, id: string, patch: { sync_token?: string | null; synced_at?: number; error?: string | null }) {
+export function setCalendarSync(accountId: string, id: string, patch: { sync_token?: string | null; window_to?: number; synced_at?: number; error?: string | null }) {
   const keys = Object.keys(patch) as (keyof typeof patch)[];
   if (!keys.length) return;
   q(`UPDATE calendars SET ${keys.map((k) => `${k} = ?`).join(", ")} WHERE account_id = ? AND id = ?`).run(...keys.map((k) => patch[k] ?? null), accountId, id);

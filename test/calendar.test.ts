@@ -128,7 +128,7 @@ test("an expired sync token (410 Gone) falls back to a full fetch of that calend
   expect(evs.filter((e) => e.calendar_id === IMPORTED).map((e) => e.summary)).toEqual(["Campus board"]);
   // asked with the old token, was refused, then fetched whole
   expect(g.calls.some((c) => c.path === "users/me/calendarList" && !c.query.syncToken)).toBe(true);
-  expect(g.calls.filter((c) => c.path === `calendars/${IMPORTED}/events`).map((c) => (c.query.syncToken ? "token" : "full"))).toEqual(["token", "full"]);
+  expect(g.calls.filter((c) => c.path === `calendars/${IMPORTED}/events`).map((c) => (c.query.syncToken ? "token" : c.query.singleEvents === "false" ? "far" : "full"))).toEqual(["token", "full", "far"]);
   // and the next one is incremental again
   g.calls = [];
   await syncCalendar(id);
@@ -149,13 +149,13 @@ test("turning a calendar off hides its events and keeps them; turning it on brin
   await syncCalendar(id);
   const off = await call("PATCH", `/api/calendars/${id}/${encodeURIComponent(IMPORTED)}`, { shown: false });
   expect(off.status).toBe(200);
-  const { json } = await call("GET", `/api/events?from=${base}&to=${base + 4 * 24 * H}&account=${id}`);
+  const { json } = await call("GET", `/api/calendar/events?from=${base}&to=${base + 4 * 24 * H}&account=${id}`);
   expect(json.events.some((e: any) => e.calendar_id === IMPORTED)).toBe(false);
   // a sync leaves the choice alone
   await syncCalendar(id, { force: true });
   expect(cdb.listCalendars(id).find((c) => c.id === IMPORTED)!.shown).toBe(0);
   await call("PATCH", `/api/calendars/${id}/${encodeURIComponent(IMPORTED)}`, { shown: true });
-  const back = await call("GET", `/api/events?from=${base}&to=${base + 4 * 24 * H}&account=${id}`);
+  const back = await call("GET", `/api/calendar/events?from=${base}&to=${base + 4 * 24 * H}&account=${id}`);
   expect(back.json.events.some((e: any) => e.calendar_id === IMPORTED)).toBe(true);
 });
 
@@ -163,7 +163,7 @@ test("events from every account land in one week", async () => {
   const a = richAccount();
   const b = connect({ setup: (g) => g.put(g.email, { id: "lunch", summary: "Lunch with Ana", start: at(base + 12 * H), end: at(base + 13 * H) }) });
   await Promise.all([syncCalendar(a.id), syncCalendar(b.id)]);
-  const { json } = await call("GET", `/api/events?from=${base}&to=${base + 7 * 24 * H}`);
+  const { json } = await call("GET", `/api/calendar/events?from=${base}&to=${base + 7 * 24 * H}`);
   const titles = json.events.filter((e: any) => e.account_id === a.id || e.account_id === b.id).map((e: any) => e.summary);
   expect(titles).toEqual(["Standup", "", "Lunch with Ana", "Bouldering", "Sinterklaas"]);
 });
@@ -211,7 +211,7 @@ test("when Google Calendar rate-limits, sync says so plainly, waits it out and f
 test("creating an event: on your own calendar it goes to Google and shows at once; a read-only one says it's view-only", async () => {
   const { id, g } = richAccount();
   await syncCalendar(id);
-  const made = await call("POST", "/api/events", {
+  const made = await call("POST", "/api/calendar/events", {
     accountId: id, calendarId: g.email, summary: "  Coffee with Priya ", start: base + 15 * H, end: base + 15.5 * H, timeZone: "Europe/Amsterdam",
   });
   expect(made.status).toBe(200);
@@ -223,17 +223,17 @@ test("creating an event: on your own calendar it goes to Google and shows at onc
   });
   expect(cdb.eventsBetween(base, base + 24 * H, { account: id }).map((e) => e.summary)).toContain("Coffee with Priya");
 
-  const allDay = await call("POST", "/api/events", { accountId: id, calendarId: g.email, summary: "Offsite", allDay: true, startDate: "2027-01-11", endDate: "2027-01-12" });
+  const allDay = await call("POST", "/api/calendar/events", { accountId: id, calendarId: g.email, summary: "Offsite", allDay: true, startDate: "2027-01-11", endDate: "2027-01-12" });
   expect(allDay.status).toBe(200);
   expect(g.calls.filter((c) => c.method === "POST").at(-1)!.body).toMatchObject({ start: { date: "2027-01-11" }, end: { date: "2027-01-13" } });
 
   g.calls = [];
-  const ro = await call("POST", "/api/events", { accountId: id, calendarId: IMPORTED, summary: "Nope", start: base, end: base + H });
+  const ro = await call("POST", "/api/calendar/events", { accountId: id, calendarId: IMPORTED, summary: "Nope", start: base, end: base + H });
   expect(ro.status).toBe(400);
   expect(ro.json.error).toMatch(/iCloud – Climbing is view-only/);
   expect(g.calls).toEqual([]);
-  expect((await call("POST", "/api/events", { accountId: id, calendarId: g.email, summary: "Backwards", start: base + H, end: base })).json.error).toMatch(/end after/);
-  expect((await call("POST", "/api/events", { accountId: id, calendarId: g.email, summary: "", start: base, end: base + H })).json.error).toMatch(/title/);
+  expect((await call("POST", "/api/calendar/events", { accountId: id, calendarId: g.email, summary: "Backwards", start: base + H, end: base })).json.error).toMatch(/end after/);
+  expect((await call("POST", "/api/calendar/events", { accountId: id, calendarId: g.email, summary: "", start: base, end: base + H })).json.error).toMatch(/title/);
 });
 
 /** A Google Calendar invite as Gmail's API returns it: the event inline as text/calendar, and again as invite.ics. */
@@ -333,6 +333,8 @@ test("answering an invite that arrived before the calendar synced finds it on Go
   expect(no.status).toBe(200);
   expect(g.calls.some((c) => c.query.iCalUID === "late-uid@google.com")).toBe(true);
   expect(g.event(email, "late")!.attendees!.find((a) => a.self)!.responseStatus).toBe("declined");
+  // the answer shows at once, without waiting for the next sync
+  expect((await call("GET", `/api/invites/${id}/t-late`)).json.invites[0]).toMatchObject({ event: { id: "late" }, response: "declined" });
 });
 
 test("an invite in mail synced before Tern kept them is read from its .ics attachment, once", async () => {
@@ -372,10 +374,78 @@ test("a thread without an invite has none, and costs Gmail nothing", async () =>
 
 test("bad calendar input is a 400, unknown ones a 404", async () => {
   const { id } = connect();
-  expect((await call("GET", "/api/events?from=10&to=5")).status).toBe(400);
-  expect((await call("GET", "/api/events?from=x&to=5")).status).toBe(400);
+  expect((await call("GET", "/api/calendar/events?from=10&to=5")).status).toBe(400);
+  expect((await call("GET", "/api/calendar/events?from=x&to=5")).status).toBe(400);
   expect((await call("PATCH", `/api/calendars/${id}/nope`, { shown: false })).status).toBe(404);
-  expect((await call("POST", "/api/events", { accountId: id, calendarId: "nope", summary: "x", start: 1, end: 2 })).status).toBe(404);
-  expect((await call("POST", `/api/events/${id}/nope/nope/respond`, { response: "accepted" })).status).toBe(404);
+  expect((await call("POST", "/api/calendar/events", { accountId: id, calendarId: "nope", summary: "x", start: 1, end: 2 })).status).toBe(404);
+  expect((await call("POST", `/api/calendar/events/${id}/nope/nope/respond`, { response: "accepted" })).status).toBe(404);
   expect((await call("GET", `/api/invites/${id}/nope`)).status).toBe(404);
+});
+
+// ---------- what the review found ----------
+
+test("an account that connected without the calendar syncs it once it is allowed later", async () => {
+  const { id, g } = connect({ scopes: "https://www.googleapis.com/auth/gmail.modify" });
+  await syncCalendar(id, { force: true }); // what completeOAuth does on the first connect
+  db.updateAccount(id, { scopes: GRANTED }); // the in-app re-consent
+  g.put(g.email, { id: "standup", summary: "Standup", start: at(base + 9 * H), end: at(base + 10 * H) });
+  await syncCalendar(id, { force: true });
+  expect(g.calls.length).toBeGreaterThan(0);
+  expect(cdb.listCalendars(id).map((c) => c.id)).toEqual([g.email]);
+});
+
+test("removing an account while its calendar syncs doesn't reject (an unhandled rejection exits the server)", async () => {
+  const { id, g } = connect();
+  g.put(g.email, { id: "e1", summary: "x", start: at(base), end: at(base + H) });
+  const handle = g.handle.bind(g);
+  g.handle = async (url, init) => {
+    if (url.pathname.endsWith("/events")) db.deleteAccount(id);
+    return handle(url, init);
+  };
+  await expect(syncCalendar(id)).resolves.toBeUndefined();
+});
+
+test("a one-off event 13 months out that exists before the first sync is there from the start", async () => {
+  const { id, g } = connect();
+  const far = base + 400 * 24 * H;
+  g.put(g.email, { id: "far", summary: "Wedding", start: at(far), end: at(far + H) });
+  // a repeating event's series isn't taken for a one-off: its instances come as the window reaches them
+  g.put(g.email, { id: "weekly", summary: "Weekly", start: at(base), end: at(base + H), series: true });
+  await syncCalendar(id);
+  g.put(g.email, { id: "other", summary: "Other", start: at(base + 2 * H), end: at(base + 3 * H) });
+  await syncCalendar(id, { force: true });
+  expect(cdb.eventsBetween(far - H, far + 2 * H, { account: id }).map((e) => e.summary)).toEqual(["Wedding"]);
+  expect(cdb.getEvent(id, g.email, "weekly")).toBeNull();
+});
+
+test("the window moves on: instances of a repeating event come as it nears them, the sync token kept", async () => {
+  const { id, g } = connect();
+  const later = Date.now() + 340 * 24 * H;
+  // an instance of a series made long before: no change for the sync token to bring
+  g.put(g.email, { id: "weekly_340", recurringEventId: "weekly", summary: "Weekly", start: at(later), end: at(later + H) });
+  await syncCalendar(id);
+  const token = cdb.getCalendar(id, g.email)!.sync_token;
+  // as if the first sync were 40 days ago: its window ends 325 days from now, short of the instance
+  const windowTo = Date.now() + 325 * 24 * H;
+  cdb.setCalendarSync(id, g.email, { window_to: windowTo });
+  cdb.applyEvents(id, g.email, [], ["weekly_340"]);
+  const since = g.calls.length;
+  await syncCalendar(id);
+  const extend = g.calls.slice(since).find((c) => c.query.timeMin && !c.query.syncToken)!;
+  expect(Date.parse(extend.query.timeMin)).toBe(windowTo);
+  expect(cdb.getEvent(id, g.email, "weekly_340")?.summary).toBe("Weekly");
+  expect(cdb.getCalendar(id, g.email)!.sync_token).not.toBeNull();
+  expect(cdb.getCalendar(id, g.email)!.window_to).toBeGreaterThan(Date.now() + 364 * 24 * H);
+  expect(token).not.toBeNull();
+  // and not again until it nears the end once more
+  const again = g.calls.length;
+  await syncCalendar(id, { force: true });
+  expect(g.calls.slice(again).filter((c) => c.query.timeMin)).toEqual([]);
+});
+
+test("the calendar's routes leave /api/events to the live updates", async () => {
+  const res = await app.request("/api/events", { headers: { accept: "text/event-stream" } });
+  expect(res.status).toBe(200);
+  expect(res.headers.get("content-type")).toContain("text/event-stream");
+  await res.body?.cancel();
 });

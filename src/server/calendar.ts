@@ -25,7 +25,7 @@ type GAttendee = { email?: string; displayName?: string; responseStatus?: Respon
 export type GEvent = {
   id: string; status?: string; iCalUID?: string; recurringEventId?: string; summary?: string; description?: string; location?: string;
   start?: GDate; end?: GDate; transparency?: string; organizer?: { email?: string; displayName?: string; self?: boolean };
-  attendees?: GAttendee[]; htmlLink?: string; hangoutLink?: string; colorId?: string; updated?: string;
+  attendees?: GAttendee[]; recurrence?: string[]; htmlLink?: string; hangoutLink?: string; colorId?: string; updated?: string;
   conferenceData?: { entryPoints?: { entryPointType?: string; uri?: string }[] };
 };
 export type GCalendar = {
@@ -39,7 +39,7 @@ const call = <T>(a: string, path: string, init?: Parameters<typeof googleApi>[4]
 export const gcal = {
   calendarList: (a: string, q: { syncToken?: string; pageToken?: string }) =>
     call<Page<GCalendar>>(a, "users/me/calendarList", { query: { maxResults: "250", showHidden: "true", ...q } }),
-  events: (a: string, cal: string, q: { syncToken?: string; pageToken?: string; timeMin?: string; timeMax?: string; iCalUID?: string }) =>
+  events: (a: string, cal: string, q: { syncToken?: string; pageToken?: string; timeMin?: string; timeMax?: string; iCalUID?: string; singleEvents?: "false" }) =>
     call<Page<GEvent>>(a, `calendars/${enc(cal)}/events`, {
       // instances of a repeating event, each with its own times; an incremental page includes the deleted ones
       query: { maxResults: "2500", singleEvents: q.iCalUID ? undefined : "true", ...q },
@@ -111,9 +111,15 @@ export class CalendarError extends Error {
 
 // ---------- sync ----------
 
-/** The window a calendar's first sync fetches; after that, sync tokens bring every change, wherever it falls. */
+/**
+ * The window a calendar's first sync fetches; after that, sync tokens bring every change, wherever it falls. A
+ * repeating event's instances only reach as far as the window, so it moves on: once it's less than
+ * FUTURE_DAYS - EXTEND_DAYS ahead, the instances up to FUTURE_DAYS out are fetched (the sync token stays).
+ */
 const PAST_DAYS = 60;
 const FUTURE_DAYS = 365;
+const EXTEND_DAYS = 30;
+const DAY_MS = 86400_000;
 /** A calendar Google gives no sync token for is fetched whole, at most this often. */
 const REFETCH_MS = 15 * 60_000;
 
@@ -159,13 +165,26 @@ async function syncList(accountId: string) {
   setCalendarAccount(accountId, { list_token: r.syncToken ?? null });
 }
 
+const iso = (ms: number) => new Date(ms).toISOString();
+const live = (accountId: string, calId: string, items: GEvent[]) => items.filter((g) => g.status !== "cancelled").flatMap((g) => fromGoogle(accountId, calId, g) ?? []);
+
 async function fullEvents(accountId: string, cal: Calendar) {
   const now = Date.now();
-  const r = await pages((pageToken) => gcal.events(accountId, cal.id, {
-    pageToken, timeMin: new Date(now - PAST_DAYS * 86400_000).toISOString(), timeMax: new Date(now + FUTURE_DAYS * 86400_000).toISOString(),
-  }));
-  replaceEvents(accountId, cal.id, r.items.filter((g) => g.status !== "cancelled").flatMap((g) => fromGoogle(accountId, cal.id, g) ?? []));
-  setCalendarSync(accountId, cal.id, { sync_token: r.syncToken ?? null, synced_at: Date.now(), error: null });
+  const horizon = now + FUTURE_DAYS * DAY_MS;
+  const r = await pages((pageToken) => gcal.events(accountId, cal.id, { pageToken, timeMin: iso(now - PAST_DAYS * DAY_MS), timeMax: iso(horizon) }));
+  // one-off events beyond the window (a wedding next year) come now; a repeating one's instances come as the window moves
+  const far = await pages((pageToken) => gcal.events(accountId, cal.id, { pageToken, timeMin: iso(horizon), singleEvents: "false" }));
+  replaceEvents(accountId, cal.id, [...live(accountId, cal.id, r.items), ...live(accountId, cal.id, far.items.filter((g) => !g.recurrence?.length))]);
+  setCalendarSync(accountId, cal.id, { sync_token: r.syncToken ?? null, window_to: horizon, synced_at: Date.now(), error: null });
+}
+
+/** Move the window on: the instances of repeating events between where it ended and FUTURE_DAYS from now. */
+async function extendWindow(accountId: string, cal: Calendar, from: number) {
+  const horizon = Date.now() + FUTURE_DAYS * DAY_MS;
+  const r = await pages((pageToken) => gcal.events(accountId, cal.id, { pageToken, timeMin: iso(from), timeMax: iso(horizon) }));
+  applyEvents(accountId, cal.id, live(accountId, cal.id, r.items), []);
+  setCalendarSync(accountId, cal.id, { window_to: horizon });
+  return r.items.length > 0;
 }
 
 async function syncEvents(accountId: string, cal: Calendar, force: boolean) {
@@ -188,10 +207,11 @@ async function syncEvents(accountId: string, cal: Calendar, force: boolean) {
     throw e;
   }
   const gone = r.items.filter((g) => g.status === "cancelled").map((g) => g.id);
-  const changed = r.items.filter((g) => g.status !== "cancelled").flatMap((g) => fromGoogle(accountId, cal.id, g) ?? []);
-  applyEvents(accountId, cal.id, changed, gone);
+  applyEvents(accountId, cal.id, live(accountId, cal.id, r.items), gone);
   setCalendarSync(accountId, cal.id, { sync_token: r.syncToken ?? token, synced_at: Date.now(), error: null });
-  return r.items.length > 0;
+  const windowTo = row.window_to ?? 0;
+  const extended = windowTo < Date.now() + (FUTURE_DAYS - EXTEND_DAYS) * DAY_MS && (await extendWindow(accountId, cal, windowTo || Date.now()));
+  return r.items.length > 0 || extended;
 }
 
 /**
@@ -201,9 +221,10 @@ async function syncEvents(accountId: string, cal: Calendar, force: boolean) {
 export function syncCalendar(accountId: string, opts: { force?: boolean } = {}): Promise<void> {
   const existing = running.get(accountId);
   if (existing) return existing;
+  // checked before it counts as running: one that ends here leaves nothing behind, so allowing the calendar later syncs
+  const acc = getAccount(accountId);
+  if (!acc?.token || !calendarGranted(acc.scopes)) return Promise.resolve();
   const p = (async () => {
-    const acc = getAccount(accountId);
-    if (!acc?.token || !calendarGranted(acc.scopes)) return;
     const first = !calendarAccount(accountId).synced_at;
     if (first) {
       setCalendarAccount(accountId, { status: "syncing", error: null });
@@ -232,6 +253,8 @@ export function syncCalendar(accountId: string, opts: { force?: boolean } = {}):
       setCalendarAccount(accountId, { status: "idle", error: null, synced_at: Date.now() });
       if (changed || first) emit(accountId);
     } catch (e) {
+      // the account was removed while it synced (its calendars went with it): nothing left to tell
+      if (!getAccount(accountId)) return;
       if (e instanceof GmailError && e.rateLimited) return limited();
       if (noScope(e)) {
         // ask again rather than fail: drop the calendar from what the account granted
@@ -246,7 +269,10 @@ export function syncCalendar(accountId: string, opts: { force?: boolean } = {}):
     } finally {
       running.delete(accountId);
     }
-  })();
+  })().catch((e) => {
+    // never a rejection: callers fire and forget, and an unhandled one would end the server
+    console.error(`[calendar] ${acc.email}: ${e instanceof Error ? e.message : e}`);
+  });
   running.set(accountId, p);
   return p;
 }
@@ -293,7 +319,11 @@ export async function respond(accountId: string, calendarId: string, eventId: st
   const next = attendees.map((a, j) => (j === i ? { ...a, responseStatus: response } : a));
   const saved = await gcal.patch(accountId, calendarId, series, { attendees: next });
   const mine = fromGoogle(accountId, calendarId, saved);
-  setSelfResponse(accountId, calendarId, series, response, mine?.attendees);
+  if (local || saved.recurrence?.length) setSelfResponse(accountId, calendarId, series, response, mine?.attendees);
+  // not synced yet (an invite that just came): keep it now, so the answer shows at once
+  else if (mine && saved.status !== "cancelled") applyEvents(accountId, calendarId, [mine], []);
+  // a repeating one's instances come with the next sync
+  if (!local && saved.recurrence?.length) void syncCalendar(accountId, { force: true });
   emit(accountId);
 }
 

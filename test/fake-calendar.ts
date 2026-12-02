@@ -95,7 +95,8 @@ export class FakeCalendar {
     return { items: slice, ...(more ? { nextPageToken: String(from + size) } : { nextSyncToken: this.token(kind) }) };
   }
 
-  private strip = ({ seq: _, series: __, ...e }: Stored): GEvent => e;
+  // a series lists with its rule, as Google's do
+  private strip = ({ seq: _, series, ...e }: Stored): GEvent => (series && !e.recurrence ? { ...e, recurrence: ["RRULE:FREQ=WEEKLY"] } : e);
 
   async handle(url: URL, init?: RequestInit): Promise<Response> {
     // "primary" names the user's own calendar, as in Google's API
@@ -138,7 +139,8 @@ export class FakeCalendar {
       let list = [...cal.events.values()];
       const uid = q.get("iCalUID");
       if (uid) return json({ items: list.filter((e) => e.iCalUID === uid && !e.recurringEventId).map(view) });
-      if (q.get("singleEvents") === "true") list = list.filter((e) => !e.series);
+      // instances, or else each series once (with its rule) and no instances
+      list = list.filter((e) => (q.get("singleEvents") === "true" ? !e.series : !e.recurringEventId));
       const token = q.get("syncToken");
       if (token) {
         if (q.has("timeMin") || q.has("timeMax")) return json({ error: { code: 400, message: "Bad Request" } }, 400);
