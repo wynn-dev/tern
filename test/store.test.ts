@@ -1,9 +1,15 @@
-import { beforeEach, expect, test } from "bun:test";
+import { afterAll, beforeEach, expect, test } from "bun:test";
 import { editCompose, liveDraft, useStore } from "../src/web/lib/store";
 
 let asked = 0;
 let answer = false;
+const realConfirm = globalThis.confirm;
 globalThis.confirm = () => (asked++, answer);
+// files share one process: leave no draft open and no stubbed confirm for the next one
+afterAll(() => {
+  s().closeCompose();
+  globalThis.confirm = realConfirm;
+});
 
 const s = () => useStore.getState();
 const type = (p: { text?: string; to?: string }) => editCompose({ ...liveDraft()!, ...p });
