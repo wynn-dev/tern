@@ -120,6 +120,9 @@ export const useStore = create<State>((set, get) => ({
   openCompose: (d) =>
     set((s) => {
       const opened = { id: crypto.randomUUID(), to: "", cc: "", subject: "", text: "", mode: "new" as const, ...d };
+      // From is pinned as it opens: the account you're looking at (the composer falls back to the first), so moving
+      // around the sidebar while you write never changes who it's from
+      if (!opened.accountId && s.account) opened.accountId = s.account;
       if (isDirty(s.compose)) {
         const cur = s.compose!;
         // r or a on the thread you're already answering brings that reply back,

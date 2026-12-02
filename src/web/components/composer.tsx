@@ -68,6 +68,10 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
       editCompose(next);
       return next;
     }), []);
+  // opened with no account (All accounts): it's from the first one, pinned like any other
+  useEffect(() => {
+    if (from && d.accountId !== from.id) up({ accountId: from.id });
+  }, [from?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const files = d.files ?? [];
   const pending = files.some((f) => f.kind === "upload" && !f.upload && !f.error);
   const taken = useMemo(
@@ -123,6 +127,8 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
   const patchFile = (key: string, p: Partial<DraftFile>) =>
     up((x) => ({ files: (x.files ?? []).map((f) => (f.key === key ? ({ ...f, ...p } as DraftFile) : f)) }));
   const removeFile = (key: string) => {
+    // a send waiting on files stops: removing one is a change of mind, not a go-ahead without it
+    setWaiting(false);
     pendingUploads.current.get(key)?.abort();
     up((x) => ({ files: (x.files ?? []).filter((f) => f.key !== key) }));
   };
