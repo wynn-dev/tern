@@ -210,15 +210,42 @@ test("a phone reads and sends mail, but pairing, unpairing and the server's sett
   expect((await call(LOCAL, "DELETE", `/api/devices/${deviceId}`)).status).toBe(200);
 });
 
-test("every API route and the live stream check the Host, and this machine's own names pass", async () => {
+test("access for being on this computer checks the Host, the live stream included, and this machine's own names pass", async () => {
   const evil = { host: "attacker.example:7420" };
   expect((await call(LOCAL, "GET", "/api/threads", { headers: evil })).status).toBe(403);
   expect((await call(LOCAL, "GET", "/api/events", { headers: evil })).status).toBe(403);
   expect((await call(LOCAL, "PUT", "/api/settings", { headers: evil, body: {} })).status).toBe(403);
   const { token } = await pairPhone();
-  expect((await call(PHONE, "GET", "/api/threads", { token, headers: evil })).status).toBe(403);
+  // a token is no rebinding page's to send, so it works by any name
+  expect((await call(PHONE, "GET", "/api/threads", { token, headers: evil })).status).toBe(200);
 
   const name = hostname().toLowerCase();
   expect((await call(LOCAL, "GET", "/api/threads", { headers: { host: `${name}:7420` } })).status).toBe(200);
   expect((await call(LOCAL, "GET", "/api/threads", { headers: { host: `${name.split(".")[0]}.local:7420` } })).status).toBe(200);
+});
+
+test("a password browser elsewhere signs in by any name, behind tailscale serve or as homeserver.lan", async () => {
+  const cfg = loadConfig();
+  saveConfig({ ...cfg, passwordHash: await Bun.password.hash("pw"), publicUrl: undefined });
+  try {
+    const cases = [
+      // tailscale serve in front of Tern on 127.0.0.1, with no publicUrl set
+      { env: LOCAL, serve: "127.0.0.1", headers: { host: "mymac.tail1234.ts.net", "x-forwarded-for": "100.64.0.7" } },
+      // Tern on 0.0.0.0, opened from another computer by its LAN name
+      { env: from("192.168.1.20"), serve: "0.0.0.0", headers: { host: "homeserver.lan:7420" } },
+    ];
+    for (const { env, serve, headers } of cases) {
+      setServeAddress({ hostname: serve, port: 7420 });
+      expect((await call(env, "GET", "/api/session", { headers })).status).toBe(200);
+      const login = await call(env, "POST", "/api/login", { body: { password: "pw" }, headers });
+      expect(login.status).toBe(200);
+      const cookie = login.headers.get("set-cookie")!.split(";")[0];
+      expect((await call(env, "GET", "/api/threads", { headers: { ...headers, cookie } })).status).toBe(200);
+      // without the cookie it's a sign-in, not a lucky Host
+      expect((await call(env, "GET", "/api/threads", { headers })).status).toBe(401);
+    }
+  } finally {
+    saveConfig(cfg);
+    setServeAddress({ hostname: "127.0.0.1", port: 7420 });
+  }
 });

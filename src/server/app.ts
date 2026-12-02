@@ -69,31 +69,41 @@ export function createApp(opts: AppOptions) {
   const devices = new WeakMap<Request, string>();
   /**
    * A device token (Authorization: Bearer, or ?token= on the event stream) decides by itself. Otherwise the
-   * password session when there is a password, and with none, only this machine gets in.
+   * password session when there is a password, and with none, only this machine gets in, and only by a name
+   * Tern goes by: a page elsewhere re-pointed at this machine (DNS rebinding) has neither a token nor the
+   * SameSite=Strict cookie, so this is the one way in it could borrow.
    */
-  const authed = (c: Context) => {
+  const access = async (c: Context): Promise<"ok" | "sign-in" | "wrong-host"> => {
     const bearer = c.req.header("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1] ?? (c.req.path === "/api/events" ? c.req.query("token") : undefined);
     if (bearer !== undefined) {
       const d = deviceFor(bearer);
       if (d) devices.set(c.req.raw, d.id);
-      return !!d;
+      return d ? "ok" : "sign-in";
     }
-    if (loadConfig().passwordHash) {
+    const cfg = loadConfig();
+    if (cfg.passwordHash) {
       const sid = verify(getCookie(c, "tern_session"));
-      return !!sid && db.hasSession(sid);
+      return sid && db.hasSession(sid) ? "ok" : "sign-in";
     }
-    return isLocal(c.req.raw, c.env);
+    if (!isLocal(c.req.raw, c.env)) return "sign-in";
+    return (await knownHost(c.req.raw, cfg)) ? "ok" : "wrong-host";
+  };
+  const hostCheck = async (c: Context, next: () => Promise<void>) => {
+    if (!(await knownHost(c.req.raw, loadConfig()))) throw fail(403, "Open Tern at its own address to pair a phone.");
+    return next();
   };
 
   app.use("/api/*", async (c, next) => {
     if (c.req.method !== "GET" && c.req.header("x-tern") !== "1") return c.json({ error: "Missing X-Tern header" }, 403);
-    if (!(await knownHost(c.req.raw, loadConfig()))) return c.json({ error: "Open Tern at its own address." }, 403);
-    if (c.req.path === "/api/login" || c.req.path === "/api/session" || c.req.path === "/api/pair") return next();
-    if (!authed(c)) return c.json({ error: "Sign in first" }, 401);
+    if (c.req.path === "/api/login" || c.req.path === "/api/session") return next();
+    if (c.req.path === "/api/pair") return hostCheck(c, next);
+    const a = await access(c);
+    if (a === "wrong-host") return c.json({ error: "Open Tern at its own address." }, 403);
+    if (a === "sign-in") return c.json({ error: "Sign in first" }, 401);
     return next();
   });
 
-  app.get("/api/session", (c) => c.json({ authed: authed(c), passwordRequired: !!loadConfig().passwordHash, demo: opts.demo }));
+  app.get("/api/session", async (c) => c.json({ authed: (await access(c)) === "ok", passwordRequired: !!loadConfig().passwordHash, demo: opts.demo }));
 
   app.post("/api/login", async (c) => {
     const { password } = await body<{ password: string }>(c);
@@ -136,7 +146,7 @@ export function createApp(opts: AppOptions) {
   app.get("/api/devices", (c) =>
     c.json({ devices: db.listDevices().map((d) => ({ id: d.id, name: d.name, createdAt: d.created_at, lastSeen: d.last_seen })) }),
   );
-  app.post("/api/devices/pair", async (c) => {
+  app.post("/api/devices/pair", hostCheck, async (c) => {
     const { code, expires } = newCode();
     const urls = await reachableUrls(loadConfig());
     return c.json({ code, expiresAt: expires, ttl: CODE_TTL, urls, link: pairingLink(urls, code) });
@@ -174,7 +184,7 @@ export function createApp(opts: AppOptions) {
 
   app.get("/oauth/callback", async (c) => {
     try {
-      if (!authed(c)) return c.redirect("/?error=" + encodeURIComponent("Sign in to Tern, then connect again."));
+      if ((await access(c)) !== "ok") return c.redirect("/?error=" + encodeURIComponent("Sign in to Tern, then connect again."));
       const acc = await completeOAuth(c.req.query("code") ?? null, c.req.query("state") ?? null);
       return c.redirect(`/?connected=${encodeURIComponent(acc.email)}`);
     } catch (e) {
