@@ -82,14 +82,15 @@ jobs:
       - name: Prebuild
         run: bunx expo prebuild --platform ios --clean --no-install && (cd ios && pod install)
 
+      # Archived unsigned: signing here would want an Apple Development certificate and a development profile, which a
+      # fresh runner hasn't got and a team with no registered devices can't make. The export below signs it for the
+      # App Store instead. The app has no entitlements of its own (Tern.entitlements is empty), so nothing is lost.
       - name: Archive
         run: |
           xcodebuild archive \
             -workspace ios/Tern.xcworkspace -scheme Tern -configuration Release \
             -destination generic/platform=iOS -archivePath "$RUNNER_TEMP/Tern.xcarchive" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
-            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             > "$RUNNER_TEMP/archive.log" 2>&1 \
             || { grep -E 'error:' "$RUNNER_TEMP/archive.log" | head -40; tail -60 "$RUNNER_TEMP/archive.log"; exit 1; }
           tail -3 "$RUNNER_TEMP/archive.log"
@@ -110,7 +111,9 @@ jobs:
             <key>testFlightInternalTestingOnly</key><false/>
           </dict></plist>
           EOF
-          # signs with the team's cloud-managed Apple Distribution certificate and uploads in the same step
+          # signs with the team's cloud-managed Apple Distribution certificate and an App Store profile, which Xcode
+          # makes through the API key (-allowProvisioningUpdates), and uploads in the same step. The key needs access
+          # to cloud-managed distribution certificates: Admin, or App Manager with that access granted.
           xcodebuild -exportArchive \
             -archivePath "$RUNNER_TEMP/Tern.xcarchive" -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
             -exportPath "$RUNNER_TEMP/export" -allowProvisioningUpdates \

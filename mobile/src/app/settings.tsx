@@ -28,7 +28,7 @@ function Row({ children, last, onPress }: { children: React.ReactNode; last?: bo
 /** This phone's connection and Tern's accounts; unpairing forgets the token on this iPhone (a
  * phone's token can't revoke devices; Tern's Settings on the computer can). */
 export default function Settings() {
-  const { right } = useSafeAreaInsets();
+  const { left, right } = useSafeAreaInsets();
   const pairing = useSession((s) => s.pairing);
   const forget = useSession((s) => s.forget);
   const accounts = useAccounts();
@@ -47,7 +47,7 @@ export default function Settings() {
     );
 
   return (
-    <ScrollView style={{ backgroundColor: C.groupedBg }} contentContainerStyle={[styles.page, { paddingRight: 16 + right }]} contentInsetAdjustmentBehavior="automatic">
+    <ScrollView style={{ backgroundColor: C.groupedBg }} contentContainerStyle={[styles.page, { paddingLeft: 16 + left, paddingRight: 16 + right }]} contentInsetAdjustmentBehavior="automatic">
       <Section title="Server" footer={pairing?.token ? "Paired with its own key, kept in this iPhone's Keychain." : "On this device, no pairing needed."}>
         <Row last>
           <SymbolView name="server.rack" size={20} tintColor={C.secondary} />

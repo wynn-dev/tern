@@ -1,4 +1,4 @@
-import { router, Stack, useLocalSearchParams, useNavigation } from "expo-router";
+import { router, Stack, useLocalSearchParams, useNavigation, useRoute } from "expo-router";
 import { useEffect, useRef } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -6,16 +6,18 @@ import { Reader } from "@/components/Reader";
 import { C } from "@/components/theme";
 import { UndoPill } from "@/components/UndoPill";
 import { onSizeClassChange } from "@/lib/layout";
+import { withoutRoute } from "@/lib/stack";
 import { useUi } from "@/lib/ui";
 import { useSizeClass } from "@/lib/useSizeClass";
 import { useThreadActions } from "@/lib/useThreadActions";
 
 /** A thread on its own screen, folded. Unfolding pops it, and the reader pane beside the list shows it. */
 export default function ThreadScreen() {
-  const { right } = useSafeAreaInsets();
+  const { left, right } = useSafeAreaInsets();
   const { account, thread } = useLocalSearchParams<{ account: string; thread: string }>();
   const { sizeClass } = useSizeClass();
   const navigation = useNavigation();
+  const route = useRoute();
   const selected = useUi((s) => s.selected);
   const sel = selected ?? { account, thread };
   const actions = useThreadActions(sel);
@@ -34,14 +36,16 @@ export default function ThreadScreen() {
     if (onSizeClassChange(sizeClass, { selected: true, threadPushed: true }) !== "pop") return;
     unfolding.current = true;
     navigation.setOptions({ animation: "none" });
-    if (router.canGoBack()) router.back();
-  }, [sizeClass, navigation]);
+    // only this screen leaves: a sheet open above it (a reply being written) stays where it is
+    const state = navigation.getState();
+    if (state) navigation.reset(withoutRoute(state, route.key) as Parameters<typeof navigation.reset>[0]);
+  }, [sizeClass, navigation, route.key]);
 
   // archiving or deleting from here goes back to the list, as in Mail
   const wasOpen = useRef(false);
   useEffect(() => {
     if (selected) wasOpen.current = true;
-    else if (wasOpen.current && router.canGoBack()) router.back();
+    else if (wasOpen.current && navigation.isFocused() && router.canGoBack()) router.back();
   }, [selected]);
 
   return (
@@ -69,7 +73,7 @@ export default function ThreadScreen() {
         </Stack.Toolbar.Menu>
         <Stack.Toolbar.Button icon="square.and.pencil" onPress={() => router.push({ pathname: "/compose", params: { mode: "new" } })} accessibilityLabel="New Message" />
       </Stack.Toolbar>
-      <View style={{ flex: 1, backgroundColor: C.bg, paddingRight: right }}>
+      <View style={{ flex: 1, backgroundColor: C.bg, paddingLeft: left, paddingRight: right }}>
         <Reader account={sel.account} thread={sel.thread} />
       </View>
       <UndoPill />

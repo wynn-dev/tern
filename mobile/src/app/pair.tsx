@@ -5,7 +5,7 @@ import * as Haptics from "expo-haptics";
 import { useLocalSearchParams } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { C } from "@/components/theme";
 import { ApiError, createApi, pair } from "@/lib/api";
@@ -17,7 +17,7 @@ import { useSession } from "@/lib/session";
  * The system Camera works too: the code is a tern:// link, which opens this screen with it.
  */
 export default function Pair() {
-  const { right } = useSafeAreaInsets();
+  const { left, right } = useSafeAreaInsets();
   const params = useLocalSearchParams<{ url?: string | string[]; code?: string }>();
   const ended = useSession((s) => s.ended);
   const save = useSession((s) => s.save);
@@ -28,6 +28,8 @@ export default function Pair() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(ended);
   const scanned = useRef<string | null>(null);
+  // after a code that didn't pair, the camera stops until a tap, so the error stays readable
+  const [paused, setPaused] = useState(false);
 
   const go = async (offer: PairingOffer) => {
     if (busy) return;
@@ -41,9 +43,15 @@ export default function Pair() {
     } catch (e) {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       setError(e instanceof Error ? e.message : String(e));
-      scanned.current = null;
+      setPaused(true);
       setBusy(false);
     }
+  };
+
+  const scanAgain = () => {
+    scanned.current = null;
+    setError(null);
+    setPaused(false);
   };
 
   // opened from a tern://pair link (the system Camera, or a tap)
@@ -51,7 +59,16 @@ export default function Pair() {
     const urls = ([] as string[]).concat(params.url ?? []);
     if (!urls.length || !params.code) return;
     const offer = parseOffer(`tern://pair?${urls.map((u) => `url=${encodeURIComponent(u)}`).join("&")}&code=${encodeURIComponent(params.code)}`);
-    if (offer) void go(offer);
+    if (!offer) return setError("That link isn't a Tern pairing link.");
+    // a link can come from anywhere (a web page, a message): say which server it pairs with before it does
+    Alert.alert(
+      "Pair with this Tern?",
+      `${offer.urls.join("\n")}\n\nPair only with a Tern you run: it gets the mail you read and write in this app.`,
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Pair", style: "default", isPreferred: true, onPress: () => void go(offer) },
+      ],
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params.url, params.code]);
 
@@ -82,7 +99,7 @@ export default function Pair() {
 
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: C.groupedBg }}>
-      <ScrollView contentContainerStyle={[styles.page, { paddingRight: 24 + right }]} keyboardShouldPersistTaps="handled" contentInsetAdjustmentBehavior="automatic">
+      <ScrollView contentContainerStyle={[styles.page, { paddingLeft: 24 + left, paddingRight: 24 + right }]} keyboardShouldPersistTaps="handled" contentInsetAdjustmentBehavior="automatic">
         <View style={styles.hero}>
           <View style={styles.mark}>
             <SymbolView name="envelope.fill" size={30} tintColor="white" />
@@ -98,15 +115,22 @@ export default function Pair() {
                 style={StyleSheet.absoluteFill}
                 facing="back"
                 barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
-                onBarcodeScanned={({ data }) => {
-                  if (busy || scanned.current === data) return;
-                  scanned.current = data;
-                  const offer = parseOffer(data);
-                  if (offer) {
-                    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-                    void go(offer);
-                  } else setError("That QR code isn't a Tern pairing code.");
-                }}
+                onBarcodeScanned={
+                  paused || busy
+                    ? undefined
+                    : ({ data }) => {
+                        if (scanned.current === data) return;
+                        scanned.current = data;
+                        const offer = parseOffer(data);
+                        if (offer) {
+                          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                          void go(offer);
+                        } else {
+                          setError("That QR code isn't a Tern pairing code.");
+                          setPaused(true);
+                        }
+                      }
+                }
               />
             ) : (
               <Pressable style={styles.allow} onPress={requestPermission} accessibilityRole="button">
@@ -114,6 +138,12 @@ export default function Pair() {
                 <Text style={styles.allowText}>{permission?.canAskAgain === false ? "Allow camera access in Settings to scan" : "Scan Pairing Code"}</Text>
               </Pressable>
             )}
+            {paused && !busy && permission?.granted ? (
+              <Pressable style={styles.busy} onPress={scanAgain} accessibilityRole="button" accessibilityLabel="Scan Again">
+                <SymbolView name="arrow.clockwise" size={22} tintColor="white" />
+                <Text style={styles.busyText}>Tap to Scan Again</Text>
+              </Pressable>
+            ) : null}
             {busy ? (
               <View style={styles.busy}>
                 <ActivityIndicator color="white" />
@@ -156,7 +186,7 @@ export default function Pair() {
             {busy ? <ActivityIndicator color="white" /> : <Text style={styles.primaryText}>Pair</Text>}
           </Pressable>
         ) : null}
-        <Pressable onPress={() => (setManual((v) => !v), setError(null))} style={styles.link} accessibilityRole="button">
+        <Pressable onPress={() => (setManual((v) => !v), scanAgain())} style={styles.link} accessibilityRole="button">
           <Text style={styles.linkText}>{manual ? "Scan a Code Instead" : "Enter Link or Address"}</Text>
         </Pressable>
         <Text style={styles.foot}>Your phone needs to reach the computer: the same Wi-Fi, or Tailscale on both. Tern keeps this phone's key in the Keychain.</Text>

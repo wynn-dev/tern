@@ -1,4 +1,4 @@
-import { router, Stack } from "expo-router";
+import { router, Stack, useNavigation } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import * as Haptics from "expo-haptics";
 import { useCallback, useEffect, useRef } from "react";
@@ -11,6 +11,7 @@ import { C } from "@/components/theme";
 import { useAccounts } from "@/lib/client";
 import { listColumnWidth, onSizeClassChange, sizeClass as sizeClassOf } from "@/lib/layout";
 import { MAILBOXES, mailboxTitle } from "@/lib/mailboxes";
+import { covered, withRouteAbove } from "@/lib/stack";
 import type { Thread } from "@/lib/types";
 import { useSizeClass } from "@/lib/useSizeClass";
 import { useThreadActions } from "@/lib/useThreadActions";
@@ -22,8 +23,9 @@ import { useUi } from "@/lib/ui";
  * scroll position, and the open thread moves between the pane and the pushed screen without a slide.
  */
 export default function Mail() {
-  const { right } = useSafeAreaInsets();
+  const { left, right } = useSafeAreaInsets();
   const { sizeClass, width } = useSizeClass();
+  const navigation = useNavigation();
   const regular = sizeClass === "regular";
   const ui = useUi();
   const accounts = useAccounts();
@@ -49,9 +51,15 @@ export default function Mail() {
     const s = useUi.getState();
     if (onSizeClassChange(sizeClass, { selected: !!s.selected, threadPushed: s.threadPushed }) === "push" && s.selected) {
       s.setThreadPushed(true);
-      router.push({ pathname: "/thread/[account]/[thread]", params: { account: s.selected.account, thread: s.selected.thread, instant: "1" } });
+      const params = { account: s.selected.account, thread: s.selected.thread, instant: "1" };
+      const state = navigation.getState();
+      if (state && covered(state, "index")) {
+        // a sheet is open (a reply being written): the thread goes under it, and the draft stays in front
+        const route = { key: `thread-${Date.now()}`, name: "thread/[account]/[thread]", params };
+        navigation.reset(withRouteAbove(state, "index", route) as Parameters<typeof navigation.reset>[0]);
+      } else router.push({ pathname: "/thread/[account]/[thread]", params });
     }
-  }, [sizeClass]);
+  }, [sizeClass, navigation]);
 
   const unreadFilter = ui.view === "inbox" && !ui.query;
   const title = mailboxTitle(ui.view);
@@ -131,7 +139,7 @@ export default function Mail() {
       </Stack.Toolbar>
 
       {/* the iPhone Duo keeps its bars in a rail along the right edge: keep the mail out from under it */}
-      <View style={[styles.root, regular && styles.split, { paddingRight: right }]} collapsable={false}>
+      <View style={[styles.root, regular && styles.split, { paddingLeft: left, paddingRight: right }]} collapsable={false}>
         <View style={regular ? { width: listColumnWidth(width) } : styles.fill} collapsable={false}>
           {account ? (
             <Text style={[styles.scope, regular && { paddingTop: 4 }]} numberOfLines={1}>

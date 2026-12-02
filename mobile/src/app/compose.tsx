@@ -1,4 +1,4 @@
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { router, Stack, useLocalSearchParams, useNavigation, usePreventRemove } from "expo-router";
 import * as Haptics from "expo-haptics";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ActionSheetIOS, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputInstance } from "react-native";
@@ -21,7 +21,7 @@ function Field({ label, children, onPress }: { label: string; children: React.Re
 
 /** New mail, reply, reply all and forward, from any account: a sheet like Mail's. */
 export default function Compose() {
-  const { right } = useSafeAreaInsets();
+  const { left, right } = useSafeAreaInsets();
   const p = useLocalSearchParams<{ mode?: Mode; account?: string; thread?: string }>();
   const mode: Mode = p.mode ?? "new";
   const accounts = useAccounts();
@@ -37,6 +37,9 @@ export default function Compose() {
   const [subject, setSubject] = useState("");
   const [body, setBody] = useState("");
   const [sending, setSending] = useState(false);
+  const navigation = useNavigation();
+  // set when the sheet may close (deleted or sent): what to do once the draft no longer holds it open
+  const [leaving, setLeaving] = useState<null | (() => void)>(null);
   const filled = useRef(false);
   const bodyRef = useRef<TextInputInstance>(null);
   const toRef = useRef<TextInputInstance>(null);
@@ -78,12 +81,15 @@ export default function Compose() {
     });
   };
 
-  const cancel = () => {
-    if (!dirty) return router.back();
+  // A draft with something in it holds the sheet open: Cancel and a swipe down both ask first, as in Mail
+  usePreventRemove(dirty && !leaving, ({ data }) => {
     ActionSheetIOS.showActionSheetWithOptions({ options: ["Delete Draft", "Keep Editing"], destructiveButtonIndex: 0, cancelButtonIndex: 1 }, (i) => {
-      if (i === 0) router.back();
+      if (i === 0) setLeaving(() => () => navigation.dispatch(data.action));
     });
-  };
+  });
+  useEffect(() => leaving?.(), [leaving]);
+
+  const cancel = () => router.back();
 
   const send = async () => {
     if (!account || !canSend) return;
@@ -103,7 +109,7 @@ export default function Compose() {
       useToast.getState().show("Sent");
       void queryClient.invalidateQueries({ queryKey: ["threads"] });
       if (p.account && p.thread) void queryClient.invalidateQueries({ queryKey: ["thread", p.account, p.thread] });
-      router.back();
+      setLeaving(() => () => router.back());
     } catch (e) {
       setSending(false);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
@@ -120,7 +126,7 @@ export default function Compose() {
       <Stack.Toolbar placement="right">
         <Stack.Toolbar.Button icon="arrow.up" variant="prominent" disabled={!canSend} onPress={send} accessibilityLabel="Send" />
       </Stack.Toolbar>
-      <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: C.bg, paddingRight: right }} keyboardVerticalOffset={56}>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: C.bg, paddingLeft: left, paddingRight: right }} keyboardVerticalOffset={56}>
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexGrow: 1 }}>
           {/* as in Mail, tapping a field's label puts the cursor in it, and return moves to the next field */}
           <Field label="To:" onPress={() => toRef.current?.focus()}>
