@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import { toast as sonner } from "sonner";
 import { reconcile, sendDraft, sendEvent, undoLastSend } from "../src/web/lib/outbox";
@@ -6,6 +6,8 @@ import { editCompose, liveDraft, useStore, type ComposeDraft } from "../src/web/
 
 globalThis.requestAnimationFrame ??= (fn) => setTimeout(fn, 0) as unknown as number; // sonner dismisses on a frame
 const realFetch = globalThis.fetch;
+// a draft another file left open would keep the composer, so Undo couldn't bring one back
+beforeEach(() => useStore.getState().closeCompose());
 afterEach(() => {
   globalThis.fetch = realFetch;
   useStore.getState().closeCompose();
