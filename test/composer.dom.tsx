@@ -237,3 +237,40 @@ test("Undo brings a new message back on the account it was sent from, whatever t
   expect(posted).toHaveLength(2);
   expect(posted[1].accountId).toBe("b");
 });
+
+test("a new message opened on account b still goes from b after the sidebar moves to All accounts", async () => {
+  (accounts.accounts[1] as Record<string, unknown>).signature = "Sam at B";
+  try {
+    useStore.setState({ account: "b" });
+    await act(async () => useStore.getState().openCompose({ to: "bo@x.io", subject: "Hi" }));
+    await render();
+    expect(fromButton().textContent).toContain("me2@x.io");
+    expect(document.querySelector("[contenteditable]")?.textContent).toContain("Sam at B");
+    // look at All accounts for a moment, as you would to find an address
+    await act(async () => useStore.setState({ account: null }));
+    await flush();
+    expect(fromButton().textContent).toContain("me2@x.io");
+    await act(async () => sendButton().click());
+    await flush();
+    expect(posted[0].accountId).toBe("b");
+  } finally {
+    delete (accounts.accounts[1] as Record<string, unknown>).signature;
+  }
+});
+
+test("removing the file a send is waiting on stops the send, rather than sending without it", async () => {
+  await act(async () => useStore.getState().openCompose({ to: "bo@x.io", subject: "Hi" }));
+  await render();
+  await attach();
+  await act(async () => sendButton().click());
+  expect(sendButton().textContent).toContain("Attaching");
+  const remove = document.querySelector('button[aria-label="Remove a.txt"]') as unknown as HTMLButtonElement;
+  await act(async () => remove.click());
+  await flush();
+  expect(posted).toHaveLength(0);
+  expect(useStore.getState().compose).not.toBeNull();
+  expect(sendButton().textContent).not.toContain("Attaching");
+  await act(async () => sendButton().click());
+  await flush();
+  expect(posted).toHaveLength(1);
+});
