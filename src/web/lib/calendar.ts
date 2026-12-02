@@ -102,6 +102,12 @@ export function daySpan(e: CalEvent): [number, number] {
   return [startOfDay(e.start), addDays(startOfDay(Math.max(e.start, e.end - 1)), 1)];
 }
 
+/**
+ * Whether you answer this copy: only your primary calendar's. A meeting you're on shows on a colleague's shared calendar
+ * too, where it's theirs (and usually read-only); your answer goes on your own copy.
+ */
+export const answerable = (e: Pick<CalEvent, "self_response">, cal?: Pick<Calendar, "kind">) => !!e.self_response && cal?.kind === "primary";
+
 export const eventKey = (e: Pick<CalEvent, "account_id" | "calendar_id" | "id">) => `${e.account_id}\u0001${e.calendar_id}\u0001${e.id}`;
 export const calendarKey = (c: { account_id: string; id: string }) => `${c.account_id}\u0001${c.id}`;
 

@@ -8,7 +8,7 @@ import { useAccounts } from "@/hooks/data";
 import { goingTo } from "@/hooks/keyboard";
 import type { Account } from "@/lib/api";
 import {
-  addDays, allowCalendar, atClock, calApi, calName, type CalEvent, type Calendar, calendarKey, calendarOf, clockHours, type CalMode, DAY, dayLabel, daySpan, eventKey,
+  addDays, allowCalendar, answerable, atClock, calApi, calName, type CalEvent, type Calendar, calendarKey, calendarOf, clockHours, type CalMode, DAY, dayLabel, daySpan, eventKey,
   fromIsoDay, hourLabel, isoDay, KIND_LABEL, range, RESPONSES, type Response, sameDay, startOfDay, shortTime, startOfWeek, time, useCal, useCalendars, useEvents,
   useRespond, useSetShown, viewOnlyReason, whenText,
 } from "@/lib/calendar";
@@ -51,7 +51,7 @@ export function CalendarView() {
 
   // opening the calendar looks for changes now, rather than at the next minute's sync
   useEffect(() => void calApi.sync().catch(() => {}), []);
-  useCalendarKeys(events);
+  useCalendarKeys(events, cals);
 
   return (
     <div className="flex min-w-0 flex-1">
@@ -599,9 +599,10 @@ function TodayPane({ events, cals }: { events: CalEvent[]; cals: Map<string, Cal
   // today's events, even with another week on screen
   const { data } = useEvents(startOfDay(now), addDays(startOfDay(now), 1));
   const rest = (data?.events ?? [])
-    .filter((e) => (e.all_day ? true : e.end > now) && e.self_response !== "declined")
+    // all-day events come a day either side, for other time zones: keep today's
+    .filter((e) => (e.all_day ? daySpan(e)[0] <= startOfDay(now) && daySpan(e)[1] > startOfDay(now) : e.end > now) && e.self_response !== "declined")
     .sort(byTime);
-  const unanswered = events.filter((e) => e.self_response === "needsAction" && (e.all_day || e.end > now));
+  const unanswered = events.filter((e) => e.self_response === "needsAction" && answerable(e, calOf(cals, e)) && (e.all_day || e.end > now));
   const select = useCal((s) => s.select);
   const setAnchor = useCal((s) => s.setAnchor);
   const go = (e: CalEvent) => {
@@ -707,7 +708,7 @@ function EventPane({ event: e, cal, onClose }: { event: CalEvent; cal?: Calendar
         )}
         {busy && <p className="mt-3 text-[12.5px] text-muted-foreground">{cal?.name ?? "They"} shared only when they're busy, not what.</p>}
 
-        {e.self_response && (
+        {e.self_response && answerable(e, cal) && (
           <div className="mt-4">
             <div className="mb-1.5 text-[11px] font-medium text-muted-foreground">Going?</div>
             <Rsvp value={e.self_response} pending={respond.isPending} onChange={(r) => respond.mutate({ event: e, response: r })} />
@@ -806,9 +807,11 @@ export function Rsvp({ value, onChange, pending, disabled }: { value: Response |
 
 // ---------- keys ----------
 
-function useCalendarKeys(events: CalEvent[]) {
+function useCalendarKeys(events: CalEvent[], cals: Map<string, Calendar>) {
   const latest = useRef(events);
   latest.current = events;
+  const calsRef = useRef(cals);
+  calsRef.current = cals;
   const respond = useRespond();
   const respondRef = useRef(respond);
   respondRef.current = respond;
@@ -833,7 +836,7 @@ function useCalendarKeys(events: CalEvent[]) {
       };
       const answer = (r: Response) => {
         const cur = events[i];
-        if (cur?.self_response && cur.self_response !== r) respondRef.current.mutate({ event: cur, response: r });
+        if (cur && answerable(cur, calOf(calsRef.current, cur)) && cur.self_response !== r) respondRef.current.mutate({ event: cur, response: r });
       };
       const handlers: Record<string, () => void> = {
         j: () => move(1),

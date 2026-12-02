@@ -72,6 +72,8 @@ const dayStart = (d: string) => Date.parse(`${d}T00:00:00Z`);
 /**
  * Who "you" are on a calendar's copy of an event. Google marks as `self` the owner of the calendar the copy is on, so on
  * someone else's shared calendar that's them: only on the account's primary calendar is `self` you; elsewhere it's your address.
+ * Your answer lives on your primary calendar's copy alone: a copy on any other calendar shows who's coming, you among them,
+ * but has nothing for you to answer (it's someone else's, and often one you can only read).
  */
 export type Me = { email: string; primary: boolean };
 export function whoAmI(accountId: string, calendarId: string): Me {
@@ -95,7 +97,7 @@ export function fromGoogle(accountId: string, calendarId: string, g: GEvent, me:
     start, end: Math.max(end, start), all_day: allDay ? 1 : 0, start_date: g.start.date ?? "", end_date: allDay ? (g.end?.date ?? g.start.date!) : "",
     status: g.status ?? "confirmed", busy: g.transparency === "transparent" ? 0 : 1,
     organizer: g.organizer?.email ? { name: g.organizer.displayName ?? "", email: g.organizer.email.toLowerCase() } : null,
-    self_response: attendees.find((a) => a.self)?.response ?? null, attendees,
+    self_response: me.primary ? (attendees.find((a) => a.self)?.response ?? null) : null, attendees,
     link: g.htmlLink ?? "", meet: g.hangoutLink ?? g.conferenceData?.entryPoints?.find((p) => p.entryPointType === "video")?.uri ?? "",
     color: g.colorId ? (EVENT_COLORS[g.colorId] ?? null) : null, updated: g.updated ? Date.parse(g.updated) : 0,
   };
@@ -317,6 +319,12 @@ export async function respond(accountId: string, calendarId: string, eventId: st
   const acc = getAccount(accountId);
   if (!acc) throw new CalendarError("No such account", 404);
   const local = getEvent(accountId, calendarId, eventId);
+  if (!whoAmI(accountId, calendarId).primary) {
+    // a copy on someone else's calendar: your answer goes on your own calendar's copy of the same meeting
+    const own = local?.ical_uid ? eventsByUid(accountId, local.ical_uid).find((c) => whoAmI(accountId, c.calendar_id).primary) : undefined;
+    if (!own) throw new CalendarError("This copy is on a calendar that isn't yours, and the meeting isn't on your own, so there's nothing for you to answer.");
+    return respond(accountId, own.calendar_id, own.id, response, demo);
+  }
   const series = local?.recurring_id ?? eventId;
   if (demo) {
     if (!local) throw new CalendarError("No such event", 404);
