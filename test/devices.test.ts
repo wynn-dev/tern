@@ -186,3 +186,11 @@ test("a page elsewhere re-pointed at this machine (DNS rebinding) can't show a c
     setServeAddress({ hostname: "127.0.0.1", port: 7420 });
   }
 });
+
+test("a rebinding name that merely starts with 127. isn't loopback", async () => {
+  const evil = { host: "127.rebind.attacker.example:7420" };
+  expect((await call(LOCAL, "POST", "/api/devices/pair", { headers: evil })).status).toBe(403);
+  const { code } = (await (await call(LOCAL, "POST", "/api/devices/pair", { headers: { host: "127.0.0.1:7420" } })).json()) as { code: string };
+  expect((await call(LOCAL, "POST", "/api/pair", { body: { code }, headers: evil })).status).toBe(403);
+  expect((await call(LOCAL, "POST", "/api/pair", { body: { code }, headers: { host: "[::1]:7420" } })).status).toBe(200);
+});

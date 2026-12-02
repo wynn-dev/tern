@@ -1,4 +1,5 @@
 import { createHash, randomInt, timingSafeEqual } from "node:crypto";
+import { isIP } from "node:net";
 import { networkInterfaces } from "node:os";
 import { type Config, publicUrl, serveAddress } from "./config";
 import { randomId } from "./crypto";
@@ -153,12 +154,13 @@ const hostOf = (u: string) => {
 export async function knownHost(req: Request, cfg: Config): Promise<boolean> {
   const h = hostOf(`http://${req.headers.get("host") ?? new URL(req.url).host}`);
   if (!h) return false;
-  if (h === "localhost" || LOOPBACK.test(h) || ownAddresses().has(h)) return true;
+  if (isLoopbackHost(h) || ownAddresses().has(h)) return true;
   const names = [cfg.host, serveAddress()?.hostname, ...(cfg.publicUrl ? [hostOf(cfg.publicUrl)] : []), ...(await reachableUrls(cfg)).map(hostOf)];
   return names.some((n) => n && bare(n) === h);
 }
 
-const isLoopbackHost = (h: string) => h === "localhost" || LOOPBACK.test(h);
+// an address, not a name: `127.rebind.attacker.example` is a DNS name like any other
+const isLoopbackHost = (h: string) => h === "localhost" || (isIP(h) !== 0 && LOOPBACK.test(h));
 // Tailscale hands out 100.64.0.0/10
 const isTailscale = (ip: string) => /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ip);
 
