@@ -103,18 +103,29 @@ export function resetPairing() {
 
 type BunServer = { requestIP?: (r: Request) => { address: string } | null };
 const LOOPBACK = /^(127\.|::1$|::ffff:127\.)/;
+const bare = (ip: string) => ip.replace(/^::ffff:(?=\d+\.)/, "").replace(/%.*$/, "").toLowerCase();
+
+let own: { ips: Set<string>; at: number } = { ips: new Set(), at: 0 };
+/** Every address of this machine's own interfaces (loopback, LAN, Tailscale…). */
+export function ownAddresses(): Set<string> {
+  if (Date.now() - own.at > 30_000) {
+    own = { ips: new Set(Object.values(networkInterfaces()).flatMap((l) => l ?? []).map((i) => bare(i.address))), at: Date.now() };
+  }
+  return own.ips;
+}
 
 /**
- * Is this request from this machine itself? Behind a local proxy (`tailscale serve`, nginx…)
- * everything arrives from 127.0.0.1, so a forwarded request counts as remote.
- * `env` is Bun's server; an in-process call with none (tests, app.request) counts as local.
+ * Is this request from this machine itself? It is when it comes from loopback or from one of this
+ * machine's own addresses (Tern bound to its Tailscale address, opened in this machine's browser).
+ * Behind a local proxy (`tailscale serve`, nginx…) everything arrives from 127.0.0.1, so a forwarded
+ * request counts as remote. `env` is Bun's server; an in-process call with none (tests, app.request) counts as local.
  */
 export function isLocal(req: Request, env: unknown): boolean {
   if (req.headers.has("x-forwarded-for") || req.headers.has("forwarded") || req.headers.has("x-real-ip")) return false;
   const server = env as BunServer | undefined;
   if (typeof server?.requestIP !== "function") return true;
   const ip = server.requestIP(req)?.address;
-  return !!ip && LOOPBACK.test(ip);
+  return !!ip && (LOOPBACK.test(ip) || ownAddresses().has(bare(ip)));
 }
 
 /** Who's asking, for rate limiting: the peer's address, or behind a local proxy the address it forwards for. */
@@ -123,6 +134,28 @@ export function clientAddress(req: Request, env: unknown): string {
   const ip = typeof server?.requestIP === "function" ? server.requestIP(req)?.address : undefined;
   if (ip && !LOOPBACK.test(ip)) return ip;
   return req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || req.headers.get("x-real-ip") || ip || "local";
+}
+
+const hostOf = (u: string) => {
+  try {
+    return bare(new URL(u).hostname.replace(/^\[|\]$/g, ""));
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Was this request addressed to Tern by one of its own names? Pairing hands out a lasting token, so a
+ * page elsewhere whose name was re-pointed at this machine (DNS rebinding) mustn't get one through the
+ * user's browser: its Host is its own name, not localhost, the configured host or public URL, or an
+ * address the QR advertises.
+ */
+export async function knownHost(req: Request, cfg: Config): Promise<boolean> {
+  const h = hostOf(`http://${req.headers.get("host") ?? new URL(req.url).host}`);
+  if (!h) return false;
+  if (h === "localhost" || LOOPBACK.test(h) || ownAddresses().has(h)) return true;
+  const names = [cfg.host, serveAddress()?.hostname, ...(cfg.publicUrl ? [hostOf(cfg.publicUrl)] : []), ...(await reachableUrls(cfg)).map(hostOf)];
+  return names.some((n) => n && bare(n) === h);
 }
 
 const isLoopbackHost = (h: string) => h === "localhost" || LOOPBACK.test(h);
@@ -153,7 +186,8 @@ async function tailscaleName(): Promise<string | null> {
  */
 export async function reachableUrls(cfg: Config): Promise<string[]> {
   const urls: string[] = [];
-  if (cfg.publicUrl && !isLoopbackHost(new URL(cfg.publicUrl).hostname)) urls.push(publicUrl(cfg));
+  const pub = cfg.publicUrl ? hostOf(cfg.publicUrl) : null;
+  if (pub && !isLoopbackHost(pub)) urls.push(publicUrl(cfg));
   const { hostname, port } = serveAddress() ?? { hostname: cfg.host, port: cfg.port };
   if (isLoopbackHost(hostname)) return urls;
   const any = hostname === "0.0.0.0" || hostname === "::";

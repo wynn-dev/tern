@@ -9,7 +9,7 @@ import { AiError, aiStatus, classifyPending, draftReply, summarizeThread } from 
 import { EFFORTS, type Effort, loadConfig, saveConfig, type Config } from "./config";
 import { randomId, seal, sign, verify } from "./crypto";
 import * as db from "./db";
-import { clientAddress, CODE_TTL, deviceFor, isLocal, newCode, pair, PairError, pairingLink, reachableUrls, revoke, whenRevoked } from "./devices";
+import { clientAddress, CODE_TTL, deviceFor, isLocal, knownHost, newCode, pair, PairError, pairingLink, reachableUrls, revoke, whenRevoked } from "./devices";
 import { events } from "./events";
 import { authUrl, exchangeCode, gmail, redirectUri } from "./gmail";
 import { stats } from "./stats";
@@ -42,7 +42,7 @@ function effortLevel(v: unknown): Effort | undefined {
 }
 
 /** A mistake in the request: its status and a message the UI can show as is. Anything else that throws is a fault, a 500. */
-const fail = (status: 400 | 404, error: string) => new HTTPException(status, { message: error });
+const fail = (status: 400 | 403 | 404, error: string) => new HTTPException(status, { message: error });
 
 async function body<T>(c: Context): Promise<Partial<T>> {
   const v = await c.req.json().catch(() => {
@@ -117,6 +117,12 @@ export function createApp(opts: AppOptions) {
 
   // ---------- phones ----------
   // see devices.ts: the QR in Settings › Phone carries the URLs and a one-time code, which a phone trades for a token
+  for (const path of ["/api/pair", "/api/devices/*"]) {
+    app.use(path, async (c, next) => {
+      if (!(await knownHost(c.req.raw, loadConfig()))) throw fail(403, "Open Tern at its own address to pair a phone.");
+      return next();
+    });
+  }
   app.post("/api/pair", async (c) => {
     const { code, name } = await body<{ code: string; name: string }>(c);
     try {

@@ -124,7 +124,7 @@ async function install(v: Record<string, string | boolean | undefined>) {
   const cfg = loadConfig();
   if (v.port) cfg.port = Number(v.port);
   if (v.host) cfg.host = String(v.host);
-  if (v["public-url"]) cfg.publicUrl = String(v["public-url"]);
+  if (v["public-url"]) cfg.publicUrl = checkPublicUrl(String(v["public-url"]));
   saveConfig(cfg);
 
   const bin = installBinary();
@@ -202,6 +202,13 @@ async function setPassword(off: boolean) {
   ok("password set");
 }
 
+/** A public URL Tern can hand out (OAuth redirect, the phone's QR): it needs its scheme. */
+function checkPublicUrl(value: string): string {
+  const u = URL.canParse(value) ? new URL(value) : null;
+  if (!u || !/^https?:$/.test(u.protocol) || !u.hostname) fail(`publicUrl must be a full URL, e.g. https://${value.replace(/^\w+:\/\//, "")}`);
+  return value.replace(/\/+$/, "");
+}
+
 function config(args: string[]) {
   const cfg = loadConfig() as Record<string, any>;
   const [key, value] = args;
@@ -224,7 +231,8 @@ function config(args: string[]) {
     // "" puts it back to the default: Tern sends no effort
     if (value && !EFFORTS.includes(value as Effort)) fail(`${key} must be one of ${EFFORTS.join(", ")}, or "" for the default`);
     obj[last] = value || undefined;
-  } else obj[last] = value === "true" ? true : value === "false" ? false : /^\d+$/.test(value) ? Number(value) : value;
+  } else if (key === "publicUrl") obj[last] = value ? checkPublicUrl(value) : undefined;
+  else obj[last] = value === "true" ? true : value === "false" ? false : /^\d+$/.test(value) ? Number(value) : value;
   saveConfig(cfg as Config);
   ok(`${key} = ${isKey ? "•••" : value}${service.status().running ? c.dim("  (run `tern restart` to apply)") : ""}`);
 }

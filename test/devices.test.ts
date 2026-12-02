@@ -144,3 +144,45 @@ test("with a password, a signed-in browser elsewhere still gets in, and a phone 
     saveConfig(cfg);
   }
 });
+
+test("Tern bound to this machine's own address (Tailscale, say) still lets this machine's browser in to pair", async () => {
+  const ip = [...devices.ownAddresses()].find((a) => !/^(127\.|::1$)/.test(a) && !a.includes(":"));
+  if (!ip) return; // a machine with loopback only has nothing to bind to
+  setServeAddress({ hostname: ip, port: 7420 });
+  try {
+    const self = from(ip);
+    const headers = { host: `${ip}:7420` };
+    expect((await call(self, "GET", "/api/threads", { headers })).status).toBe(200);
+    expect((await call(self, "POST", "/api/devices/pair", { headers })).status).toBe(200);
+  } finally {
+    setServeAddress({ hostname: "127.0.0.1", port: 7420 });
+  }
+});
+
+test("a publicUrl without a scheme doesn't stop pairing", async () => {
+  const cfg = loadConfig();
+  saveConfig({ ...cfg, publicUrl: "tern.example.ts.net" });
+  try {
+    expect((await call(LOCAL, "POST", "/api/devices/pair")).status).toBe(200);
+  } finally {
+    saveConfig(cfg);
+  }
+});
+
+test("a page elsewhere re-pointed at this machine (DNS rebinding) can't show a code or pair", async () => {
+  const evil = { host: "attacker.example:7420" };
+  expect((await call(LOCAL, "POST", "/api/devices/pair", { headers: evil })).status).toBe(403);
+  const { code } = (await (await call(LOCAL, "POST", "/api/devices/pair", { headers: { host: "localhost:7420" } })).json()) as { code: string };
+  expect((await call(LOCAL, "POST", "/api/pair", { body: { code }, headers: evil })).status).toBe(403);
+  // the names Tern goes by all work: its public URL, and the addresses the QR lists
+  const cfg = loadConfig();
+  saveConfig({ ...cfg, publicUrl: "https://tern.example.ts.net" });
+  setServeAddress({ hostname: "100.101.102.1", port: 7420 });
+  try {
+    expect((await call(PHONE, "POST", "/api/pair", { body: { code: "WRONG" }, headers: { host: "100.101.102.1:7420" } })).status).toBe(401);
+    expect((await call(PHONE, "POST", "/api/pair", { body: { code }, headers: { host: "tern.example.ts.net" } })).status).toBe(200);
+  } finally {
+    saveConfig(cfg);
+    setServeAddress({ hostname: "127.0.0.1", port: 7420 });
+  }
+});
