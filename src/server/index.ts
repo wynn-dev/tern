@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { classifyPending } from "./ai";
 import { createApp } from "./app";
 import { ensureDataDir, loadConfig, setServeAddress } from "./config";
-import { openDb } from "./db";
+import { openDb, pruneUploads } from "./db";
 import { seedDemo } from "./demo";
 import { startSyncLoop } from "./sync";
 import { dropBackup, startUpdateChecks } from "./update";
@@ -12,6 +12,7 @@ export async function serve(opts: { demo?: boolean; port?: number; host?: string
   const cfg = loadConfig();
   const demo = !!opts.demo;
   openDb(demo ? join(ensureDataDir(), "demo.db") : undefined);
+  pruneUploads();
   if (demo) seedDemo();
 
   let assets: Record<string, string> | undefined;

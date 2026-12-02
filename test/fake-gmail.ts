@@ -7,6 +7,33 @@
  */
 export const PER_MINUTE = 15_000;
 
+/** What a send carried: `{raw, threadId}` as JSON, or a multipart/related upload of JSON metadata and message/rfc822. */
+function readUpload(url: URL, init: RequestInit) {
+  const body = String(init.body);
+  if (url.searchParams.get("uploadType") !== "multipart") {
+    const { raw, threadId } = JSON.parse(body) as { raw: string; threadId?: string };
+    return { mime: Buffer.from(raw, "base64url").toString(), threadId };
+  }
+  const type = new Headers(init.headers).get("content-type") ?? "";
+  const boundary = /boundary=(\S+)/.exec(type)?.[1];
+  if (!type.startsWith("multipart/related") || !boundary) throw new Error(`fake Gmail: an upload of ${type}`);
+  const parts = body.split(`--${boundary}`).slice(1, -1).map((p) => p.slice(p.indexOf("\r\n\r\n") + 4).replace(/\r\n$/, ""));
+  const meta = JSON.parse(parts[0]) as { threadId?: string };
+  return { mime: parts[1], threadId: meta.threadId };
+}
+
+/** A sent message as Gmail hands it back: its headers, and its body as a text/plain part. */
+function sentMessage(m: { id: string; mime: string; threadId?: string }) {
+  const head = m.mime.slice(0, m.mime.indexOf("\r\n\r\n")).split("\r\n").map((l) => {
+    const i = l.indexOf(": ");
+    return { name: l.slice(0, i), value: l.slice(i + 2) };
+  });
+  return {
+    id: m.id, threadId: m.threadId ?? `t${m.id}`, labelIds: ["SENT"], snippet: "", historyId: "101", internalDate: String(Date.now()),
+    payload: { mimeType: "text/plain", headers: [...head, { name: "Message-ID", value: `<${m.id}@example.com>` }], body: { data: Buffer.from("sent").toString("base64url") } },
+  };
+}
+
 const COST: [RegExp, number][] = [
   [/^profile$/, 1], [/^labels$/, 1], [/^history$/, 2], [/^messages$/, 5], [/^messages\/send$/, 100],
   [/^messages\/[^/]+\/modify$/, 5], [/^messages\/[^/]+$/, 5], [/^threads\/[^/]+\/(modify|trash|untrash)$/, 10],
@@ -57,6 +84,10 @@ export class FakeGmail {
   refused = 0;
   /** Calls it served, by path, and when. */
   calls: { path: string; at: number }[] = [];
+  /** Messages sent through it, as RFC 822, with the thread they were sent into and whether they came as an upload. */
+  sent: { id: string; mime: string; threadId?: string; upload: boolean }[] = [];
+  /** Attachment bytes by `messageId/attachmentId`, for forwards. */
+  files: Record<string, Uint8Array> = {};
   readonly inbox: string[];
   readonly spam: string[];
 
@@ -113,7 +144,7 @@ export class FakeGmail {
   }
 
   async handle(url: URL, init?: RequestInit): Promise<Response> {
-    const path = url.pathname.replace(/^\/gmail\/v1\/users\/me\//, "");
+    const path = url.pathname.replace(/^\/(upload\/)?gmail\/v1\/users\/me\//, "");
     const units = COST.find(([re]) => re.test(path))?.[1] ?? 5;
     await Bun.sleep(this.latencyMs);
     if (!this.admit(units)) {
@@ -140,9 +171,22 @@ export class FakeGmail {
     }
     const modify = /^threads\/([^/]+)\/modify$/.exec(path);
     if (modify) return json({ id: modify[1], messages: [] });
+    if (path === "messages/send" && init?.method === "POST") {
+      const { mime, threadId } = readUpload(url, init);
+      const id = `sent${this.sent.length}`;
+      this.sent.push({ id, mime, threadId, upload: url.pathname.startsWith("/upload/") });
+      return json({ id, threadId: threadId ?? `t${id}`, labelIds: ["SENT"] });
+    }
+    const attachment = /^messages\/([^/]+)\/attachments\/([^/]+)$/.exec(path);
+    if (attachment) {
+      const data = this.files[`${attachment[1]}/${attachment[2]}`];
+      return data ? json({ data: Buffer.from(data).toString("base64url"), size: data.length }) : new Response("{}", { status: 404 });
+    }
     const get = /^messages\/([^/]+)$/.exec(path);
     if (get && init?.method !== "POST") {
       const id = get[1];
+      const sent = this.sent.find((m) => m.id === id);
+      if (sent) return json(sentMessage(sent));
       return this.inbox.includes(id) || this.spam.includes(id) ? json(this.message(id)) : new Response("{}", { status: 404 });
     }
     return new Response(JSON.stringify({ error: { code: 404, message: `fake Gmail has no ${path}` } }), { status: 404 });

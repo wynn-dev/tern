@@ -30,6 +30,16 @@ Everything ships as a single file: `bun build --compile` bundles the server, the
 
 Actions are optimistic twice: the UI patches its cache right away, and the server applies the change to SQLite before calling Gmail. If Gmail refuses, the labels are put back and the UI is told. Archive, trash and spam show an Undo toast.
 
+## Sending (`actions.ts`, `mime.ts`)
+
+- `POST /api/send` takes the body as the editor's HTML (or plain text), the addresses as typed lists, and what goes with it: `quote` (a reply quotes that message under the body, the way Gmail does, so every client folds it away, and answers it with In-Reply-To and References), `forward` (that message goes under the body with its From, Date, Subject and To), and `attachments`, each either an upload or a file on a message in the account (a forward keeps the original's files, fetched from Gmail when it goes).
+- The plain-text part is made from the HTML (`composedText`): the editor's lines, lists with their bullets and numbers, links with their address. The message is multipart/alternative, inside multipart/mixed when files go with it. Bcc stays in the headers; Gmail sends to it and strips it.
+- Everything that can be refused (addresses, the thread, attachments that are missing or over Gmail's 25 MB) is checked before the send is queued. With `delayMs` the server holds it (in memory) for that long so Undo (`DELETE /api/send/:id`) can take it back; once it has gone to Gmail it can't be. How it went is told on the event stream as `send`.
+- Messages over 3.5 MB go to Gmail as a multipart upload; a JSON body is capped at 5 MB.
+- Files are uploaded as you attach them (`POST /api/uploads`) into SQLite, deleted once sent, and pruned after 30 days.
+- `GET /api/contacts` ranks the people in your mail for recipient autocomplete: whom you've written to weighs three times who wrote to you, both fading over a few months; machine senders (noreply@, notifications@) are left out unless you've written to them. It's cached until the mail changes, and the browser filters it as you type.
+- Each account has a plain-text signature (`PATCH /api/accounts/:id`).
+
 ## Triage and inbox zero (`stats.ts`, `components/inbox-zero.tsx`)
 
 - The milestone is **zero unread in the Inbox**, per account and for All accounts; read mail may stay. An empty Inbox says "Inbox zero" instead of "Zero unread".

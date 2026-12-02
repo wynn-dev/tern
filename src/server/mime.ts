@@ -128,12 +128,15 @@ export function fromGmail(accountId: string, g: GmailMessage): Message {
   };
 }
 
-const formatAddress = (a: Address) => (a.name ? `${encodeWord(a.name)} <${a.email}>` : a.email);
+export const formatAddress = (a: Address) => (a.name ? `${encodeWord(a.name)} <${a.email}>` : a.email);
 
 /** RFC 2047 encode a header value when it isn't plain ASCII. */
 function encodeWord(s: string) {
   return /^[\x20-\x7e]*$/.test(s) ? (/[",<>@]/.test(s) ? `"${s.replace(/"/g, '\\"')}"` : s) : `=?UTF-8?B?${Buffer.from(s).toString("base64")}?=`;
 }
+
+/** A file that goes out with a message. */
+export type OutgoingFile = { filename: string; mimeType: string; data: Uint8Array };
 
 export type Outgoing = {
   from: Address;
@@ -145,46 +148,171 @@ export type Outgoing = {
   html?: string;
   inReplyTo?: string;
   references?: string;
+  attachments?: OutgoingFile[];
 };
 
-export function buildRaw(m: Outgoing): string {
-  const boundary = `tern_${crypto.randomUUID()}`;
+/**
+ * The message as RFC 822: text and HTML as multipart/alternative, inside multipart/mixed when files go with it.
+ * Bcc stays in the headers: Gmail sends to it and takes it out of what the other recipients get.
+ */
+export function buildMime(m: Outgoing): string {
+  const alt = `tern_alt_${crypto.randomUUID()}`;
+  const files = m.attachments ?? [];
+  const mixed = files.length ? `tern_mix_${crypto.randomUUID()}` : undefined;
   const headers = [
     `From: ${formatAddress(m.from)}`,
-    `To: ${m.to.map(formatAddress).join(", ")}`,
+    m.to.length && `To: ${m.to.map(formatAddress).join(", ")}`,
     m.cc?.length && `Cc: ${m.cc.map(formatAddress).join(", ")}`,
     m.bcc?.length && `Bcc: ${m.bcc.map(formatAddress).join(", ")}`,
     `Subject: ${encodeWord(m.subject)}`,
+    `Date: ${new Date().toUTCString().replace("GMT", "+0000")}`,
     m.inReplyTo && `In-Reply-To: ${m.inReplyTo}`,
     (m.references || m.inReplyTo) && `References: ${[m.references, m.inReplyTo].filter(Boolean).join(" ")}`,
     "MIME-Version: 1.0",
-    `Content-Type: multipart/alternative; boundary="${boundary}"`,
+    `Content-Type: ${mixed ? `multipart/mixed; boundary="${mixed}"` : `multipart/alternative; boundary="${alt}"`}`,
   ].filter((h): h is string => typeof h === "string");
-  const lines = [
-    ...headers,
-    "",
-    `--${boundary}`,
+  const body = [
+    `--${alt}`,
     "Content-Type: text/plain; charset=UTF-8",
     "Content-Transfer-Encoding: base64",
     "",
     wrap(Buffer.from(m.text).toString("base64")),
-    `--${boundary}`,
+    `--${alt}`,
     "Content-Type: text/html; charset=UTF-8",
     "Content-Transfer-Encoding: base64",
     "",
     wrap(Buffer.from(m.html ?? textToHtml(m.text)).toString("base64")),
-    `--${boundary}--`,
-    "",
+    `--${alt}--`,
   ];
-  return Buffer.from(lines.join("\r\n")).toString("base64url");
+  const lines = mixed
+    ? [
+        ...headers,
+        "",
+        `--${mixed}`,
+        `Content-Type: multipart/alternative; boundary="${alt}"`,
+        "",
+        ...body,
+        ...files.flatMap((f) => [
+          `--${mixed}`,
+          `Content-Type: ${safeType(f.mimeType)}; name="${asciiName(f.filename)}"`,
+          `Content-Disposition: attachment; filename="${asciiName(f.filename)}"${/^[\x20-\x7e]*$/.test(f.filename) ? "" : `; filename*=UTF-8''${encodeURIComponent(f.filename)}`}`,
+          "Content-Transfer-Encoding: base64",
+          "",
+          wrap(Buffer.from(f.data).toString("base64")),
+        ]),
+        `--${mixed}--`,
+        "",
+      ]
+    : [...headers, "", ...body, ""];
+  return lines.join("\r\n");
 }
+
+export const buildRaw = (m: Outgoing) => Buffer.from(buildMime(m)).toString("base64url");
+
+const safeType = (t: string) => (/^[\w.+-]+\/[\w.+-]+$/.test(t) ? t : "application/octet-stream");
+/** A filename as a quoted string: ASCII only (filename* carries the real one), no quotes or line breaks. */
+const asciiName = (s: string) => s.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
 
 const wrap = (s: string) => s.replace(/.{76}/g, "$&\r\n");
 
+const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
 export function textToHtml(text: string) {
-  const esc = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  return `<div style="font-family: -apple-system, system-ui, sans-serif; font-size: 14px; line-height: 1.5">${esc
+  return `<div style="font-family: -apple-system, system-ui, sans-serif; font-size: 14px; line-height: 1.5">${escapeHtml(text)
     .split(/\n{2,}/)
     .map((p) => `<p style="margin: 0 0 1em">${p.replace(/\n/g, "<br>")}</p>`)
     .join("")}</div>`;
 }
+
+/**
+ * The plain-text part for a body written as HTML: the editor's lines (divs, br), lists with their bullets and
+ * numbers, and links with where they go.
+ */
+export function composedText(html: string): string {
+  let out = "";
+  const lists: { ordered: boolean; n: number }[] = [];
+  let link: { href: string; at: number } | null = null;
+  const newline = () => {
+    if (out && !out.endsWith("\n")) out += "\n";
+  };
+  const re = /<(\/?)([a-z0-9]+)([^>]*)>|([^<]+)/gi;
+  let skip = 0;
+  for (let m; (m = re.exec(html)); ) {
+    const [, close, rawTag, attrs, text] = m;
+    if (text !== undefined) {
+      if (!skip) out += decodeEntities(text.replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">")).replace(/[\r\n]+/g, " ");
+      continue;
+    }
+    const tag = rawTag.toLowerCase();
+    if (tag === "style" || tag === "script") skip += close ? -1 : 1;
+    else if (tag === "br") out += "\n";
+    else if (tag === "div" || tag === "blockquote" || tag === "h1" || tag === "h2" || tag === "h3") newline();
+    else if (tag === "p") {
+      newline();
+      if (close) out += "\n";
+    } else if (tag === "ul" || tag === "ol") {
+      newline();
+      if (close) lists.pop();
+      else lists.push({ ordered: tag === "ol", n: 0 });
+    } else if (tag === "li" && !close) {
+      newline();
+      const l = lists.at(-1);
+      out += "  ".repeat(Math.max(0, lists.length - 1)) + (l?.ordered ? `${++l.n}. ` : "- ");
+    } else if (tag === "li") newline();
+    else if (tag === "a" && !close) {
+      const href = /href\s*=\s*"([^"]*)"/i.exec(attrs)?.[1];
+      link = href ? { href: decodeEntities(href), at: out.length } : null;
+    } else if (tag === "a" && link) {
+      const label = out.slice(link.at).trim();
+      if (label && label !== link.href && `mailto:${label}` !== link.href) out += ` (${link.href})`;
+      link = null;
+    }
+  }
+  return out.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+/** Where a message stands in a quote: "Wed, Dec 2, 2026 at 10:22 PM". */
+const quoteDate = (ms: number) => {
+  const d = new Date(ms);
+  return `${d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" })} at ${d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`;
+};
+
+/** A received message's HTML, cut down to what can sit inside another message's body. */
+function innerHtml(m: Pick<Message, "html" | "text">) {
+  if (!m.html) return textToHtml(m.text);
+  const body = /<body[^>]*>([\s\S]*)<\/body>/i.exec(m.html)?.[1] ?? m.html;
+  return body.replace(/<(script|head|title|meta|link)[\s\S]*?(<\/\1>|>)/gi, "").replace(/<\/?(html|body)[^>]*>/gi, "");
+}
+
+const who = (m: Pick<Message, "from_name" | "from_email">) => (m.from_name ? `${m.from_name} <${m.from_email}>` : m.from_email);
+
+/** The message a reply answers, quoted under it the way Gmail does, so Gmail and other clients fold it away. */
+export function quoteFor(m: Message): { text: string; html: string } {
+  const attr = `On ${quoteDate(m.internal_date)}, ${who(m)} wrote:`;
+  return {
+    text: `\n\n${attr}\n${m.text.split("\n").map((l) => (l ? `> ${l}` : ">")).join("\n")}`,
+    html: `<br><div class="gmail_quote"><div dir="ltr" class="gmail_attr">${escapeHtml(attr)}<br></div><blockquote class="gmail_quote" style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex">${innerHtml(m)}</blockquote></div>`,
+  };
+}
+
+/** A forwarded message under the note you add, with who sent it to whom and when. */
+export function forwardFor(m: Message): { text: string; html: string } {
+  const rows: [string, string][] = [
+    ["From", who(m)],
+    ["Date", quoteDate(m.internal_date)],
+    ["Subject", m.subject],
+    ["To", m.to.map(formatPlain).join(", ")],
+    ...(m.cc.length ? [["Cc", m.cc.map(formatPlain).join(", ")] as [string, string]] : []),
+  ];
+  return {
+    text: `\n\n---------- Forwarded message ---------\n${rows.map(([k, v]) => `${k}: ${v}`).join("\n")}\n\n${m.text}`,
+    html: `<br><div class="gmail_quote"><div dir="ltr" class="gmail_attr">---------- Forwarded message ---------<br>${rows
+      .map(([k, v]) => `${k}: ${escapeHtml(v)}<br>`)
+      .join("")}</div><br><br>${innerHtml(m)}</div>`,
+  };
+}
+
+const formatPlain = (a: Address) => (a.name ? `${a.name} <${a.email}>` : a.email);
+
+/** The body you wrote, as the HTML part: the editor's markup in a wrapper that sets a readable default font. */
+export const bodyHtml = (html: string) => `<div dir="ltr" style="font-family: -apple-system, system-ui, sans-serif; font-size: 14px; line-height: 1.5">${html}</div>`;

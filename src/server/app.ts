@@ -4,7 +4,7 @@ import { HTTPException } from "hono/http-exception";
 import { streamSSE } from "hono/streaming";
 import { existsSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
-import { ACTIONS, applyAction, send, SendError, type Action, type SendInput } from "./actions";
+import { ACTIONS, applyAction, cancelSend, MAX_ATTACHMENTS, send, SendError, type Action, type SendInput } from "./actions";
 import { AiError, aiStatus, classifyPending, draftReply, summarizeThread } from "./ai";
 import { EFFORTS, type Effort, loadConfig, saveConfig, type Config } from "./config";
 import { randomId, seal, sign, verify } from "./crypto";
@@ -103,6 +103,7 @@ export function createApp(opts: AppOptions) {
   // ---------- accounts ----------
   const publicAccount = (a: db.Account) => ({
     id: a.id, email: a.email, name: a.name, color: a.color, status: a.status, error: a.error, connected: !!a.token || opts.demo,
+    signature: a.signature ?? "",
   });
 
   app.get("/api/accounts", (c) => c.json({ accounts: db.listAccounts().map(publicAccount), counts: db.counts(), labels: db.userLabels() }));
@@ -146,10 +147,12 @@ export function createApp(opts: AppOptions) {
 
   app.patch("/api/accounts/:id", async (c) => {
     needAccount(c.req.param("id"));
-    const patch = await body<{ name: string; color: string }>(c);
+    const patch = await body<{ name: string; color: string; signature: string }>(c);
+    if (typeof patch.signature === "string" && patch.signature.length > 10_000) throw fail(400, "That signature is too long");
     db.updateAccount(c.req.param("id"), {
       ...(typeof patch.name === "string" && { name: patch.name }),
       ...(typeof patch.color === "string" && patch.color && { color: patch.color }),
+      ...(typeof patch.signature === "string" && { signature: patch.signature.replace(/\s+$/, "") }),
     });
     events.emit({ type: "account", accountId: c.req.param("id") });
     return c.json({ ok: true });
@@ -218,6 +221,23 @@ export function createApp(opts: AppOptions) {
     needAccount(input.accountId);
     return c.json(await send(input as SendInput, opts.demo));
   });
+  // Undo: a send held for it is taken back; one that has gone to Gmail can't be
+  app.delete("/api/send/:id", (c) => (cancelSend(c.req.param("id")) ? c.json({ ok: true }) : c.json({ error: "It's already sent." }, 409)));
+
+  // a file for a message you're writing: the body is the file, ?name= its name, Content-Type its type
+  app.post("/api/uploads", async (c) => {
+    const name = (c.req.query("name") ?? "").trim().replace(/[\\/\r\n]/g, "_").slice(0, 200) || "attachment";
+    const data = new Uint8Array(await c.req.arrayBuffer());
+    if (!data.length) throw fail(400, `${name} is empty`);
+    if (data.length > MAX_ATTACHMENTS) throw fail(400, `${name} is over 25 MB, more than Gmail takes`);
+    const type = (c.req.header("content-type") ?? "").split(";")[0].trim();
+    const u = { id: randomId(12), filename: name, mimeType: /^[\w.+-]+\/[\w.+-]+$/.test(type) ? type : "application/octet-stream", size: data.length };
+    db.saveUpload({ ...u, data });
+    return c.json(u);
+  });
+
+  // the people in your mail, best first, for the composer's To, Cc and Bcc
+  app.get("/api/contacts", (c) => c.json({ contacts: db.contacts() }));
 
   // ---------- AI ----------
   app.get("/api/ai/status", (c) => c.json(aiStatus()));

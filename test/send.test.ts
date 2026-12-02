@@ -1,38 +1,68 @@
-import { beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { FakeGmail } from "./fake-gmail";
 
 const dir = mkdtempSync(join(tmpdir(), "tern-send-"));
 process.env.TERN_HOME = dir;
 const db = await import("../src/server/db");
+const { seal } = await import("../src/server/crypto");
+const { events } = await import("../src/server/events");
+const { quota } = await import("../src/server/gmail");
 const { createApp } = await import("../src/server/app");
 
-const app = createApp({ demo: true });
-const send = async (body: Record<string, string>) => {
-  const res = await app.request("/api/send", {
-    method: "POST",
+const demo = createApp({ demo: true });
+const live = createApp({ demo: false });
+type Sent = { status: number; error?: string; id?: string; threadId?: string; sendAt?: number };
+const call = async (app: ReturnType<typeof createApp>, method: string, path: string, body?: unknown) => {
+  const res = await app.request(path, {
+    method,
     headers: { "x-tern": "1", "content-type": "application/json" },
-    body: JSON.stringify({ accountId: "a", subject: "Hi", text: "hello", ...body }),
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
-  return { status: res.status, ...((await res.json()) as { error?: string; threadId?: string }) };
+  return { status: res.status, ...((await res.json()) as Record<string, unknown>) } as Sent & Record<string, unknown>;
+};
+const send = (body: Record<string, unknown>, app = demo) => call(app, "POST", "/api/send", { accountId: "a", subject: "Hi", text: "hello", ...body });
+const upload = async (name: string, data: string | Uint8Array, type = "text/plain") => {
+  const res = await live.request(`/api/uploads?name=${encodeURIComponent(name)}`, { method: "POST", headers: { "x-tern": "1", "content-type": type }, body: data });
+  return { status: res.status, ...((await res.json()) as { id: string; error?: string; size: number; mimeType: string }) };
 };
 
+let gmail: FakeGmail;
+let uninstall = () => {};
 beforeAll(() => {
   db.openDb(join(dir, "t.db"));
-  db.upsertAccount({ id: "a", email: "me@x.io", name: "Me", token: null });
-  db.upsertAccount({ id: "b", email: "me@y.io", name: "Me", token: null });
+  const token = seal(JSON.stringify({ access_token: "at", refresh_token: "rt", expires_at: Date.now() + 3_600_000 }));
+  db.upsertAccount({ id: "a", email: "me@x.io", name: "Me", token });
+  db.upsertAccount({ id: "b", email: "me@y.io", name: "Me", token });
   db.upsertMessages([
     {
-      id: "1", account_id: "a", thread_id: "t", internal_date: 1, from_name: "Bo", from_email: "bo@x.io", to: [], cc: [],
-      subject: "Lunch?", snippet: "", text: "lunch?", html: "", labels: ["INBOX"], message_id: "<1@x.io>", references: "", attachments: [],
+      id: "1", account_id: "a", thread_id: "t", internal_date: Date.UTC(2026, 11, 2, 15, 0), from_name: "Bo", from_email: "bo@x.io", to: [{ name: "Me", email: "me@x.io" }], cc: [],
+      subject: "Lunch?", snippet: "", text: "lunch?\nat noon", html: "<html><head><style>p{}</style></head><body><p>lunch? <b>at noon</b></p></body></html>",
+      labels: ["INBOX"], message_id: "<1@x.io>", references: "<0@x.io>", attachments: [{ id: "att-1", filename: "menu.pdf", mimeType: "application/pdf", size: 9 }],
     },
   ]);
+  gmail = new FakeGmail({ messages: 0, minuteMs: 6_000 });
+  gmail.files["1/att-1"] = new TextEncoder().encode("%PDF-menu");
+  quota.minuteMs = gmail.minuteMs;
+  uninstall = gmail.install();
 });
+afterAll(() => uninstall());
+
+/** The decoded body of the first part of type `type` in an RFC 822 message. */
+function part(mime: string, type: string) {
+  const at = mime.indexOf(`Content-Type: ${type}`);
+  if (at < 0) return null;
+  const start = mime.indexOf("\r\n\r\n", at) + 4;
+  return Buffer.from(mime.slice(start, mime.indexOf("\r\n--", start)).replace(/\r\n/g, ""), "base64").toString();
+}
+const headers = (mime: string) => mime.slice(0, mime.indexOf("\r\n\r\n"));
 
 test("a recipient that isn't an address is refused with a 400 that names it", async () => {
   expect(await send({ to: "not-an-address" })).toEqual({ status: 400, error: "“not-an-address” isn't an email address" });
   expect(await send({ to: "bo@x.io", cc: "ann, cy@" })).toEqual({ status: 400, error: "“ann”, “cy@” aren't email addresses" });
+  expect(await send({ to: "bo@x.io", bcc: "nope" })).toEqual({ status: 400, error: "“nope” isn't an email address" });
   expect((await send({ to: " " })).status).toBe(400);
 });
 
@@ -47,4 +77,134 @@ test("a reply sent from an account the thread isn't in is refused", async () => 
   expect(res.status).toBe(400);
   expect(res.error).toContain("me@y.io");
   expect((await send({ threadId: "t", to: "bo@x.io" })).status).toBe(200);
+});
+
+test("a formatted reply goes to Gmail as HTML and plain text, in its thread, with the message it answers quoted", async () => {
+  const before = gmail.sent.length;
+  const res = await send(
+    { to: "Bo <bo@x.io>", threadId: "t", quote: "1", subject: "Re: Lunch?", html: "Sure, <b>noon</b> works.<div><ul><li>bring the <a href=\"https://x.io/menu\">menu</a></li><li>and Sam</li></ul></div>" },
+    live,
+  );
+  expect(res.status).toBe(200);
+  const [sent] = gmail.sent.slice(before);
+  expect(sent.threadId).toBe("t");
+  const head = headers(sent.mime);
+  expect(head).toContain("To: Bo <bo@x.io>");
+  expect(head).toContain("In-Reply-To: <1@x.io>");
+  expect(head).toContain("References: <0@x.io> <1@x.io>");
+  expect(head).toContain("multipart/alternative");
+  expect(part(sent.mime, "text/plain")).toBe(
+    "Sure, noon works.\n- bring the menu (https://x.io/menu)\n- and Sam\n\nOn Wed, Dec 2, 2026 at " +
+      new Date(Date.UTC(2026, 11, 2, 15, 0)).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) +
+      ", Bo <bo@x.io> wrote:\n> lunch?\n> at noon",
+  );
+  const html = part(sent.mime, "text/html")!;
+  expect(html).toContain("Sure, <b>noon</b> works.");
+  expect(html).toContain('<blockquote class="gmail_quote"');
+  expect(html).toContain("<p>lunch? <b>at noon</b></p>");
+  // the quoted message's own page wrapper and styles stay out of the reply
+  expect(html).not.toContain("<head>");
+  expect(html).not.toContain("<style>");
+  // it's fetched back and filed in the thread
+  expect(db.threadMessages("a", "t").some((m) => m.id === sent.id && m.labels.includes("SENT"))).toBe(true);
+});
+
+test("a forward carries the original's files and new ones, under a note, with Bcc kept out of To", async () => {
+  const up = await upload("notes – café.txt", "see you there");
+  expect(up.status).toBe(200);
+  expect(up).toMatchObject({ size: 13, mimeType: "text/plain" });
+  const before = gmail.sent.length;
+  const res = await send(
+    { to: "", bcc: "ann@x.io", subject: "Fwd: Lunch?", forward: "1", html: "FYI", attachments: [{ message: "1", id: "att-1" }, { upload: up.id }] },
+    live,
+  );
+  expect(res.status).toBe(200);
+  const [sent] = gmail.sent.slice(before);
+  const head = headers(sent.mime);
+  expect(head).not.toContain("To:");
+  expect(head).toContain("Bcc: ann@x.io");
+  expect(head).toContain("multipart/mixed");
+  expect(part(sent.mime, "text/plain")).toContain("FYI\n\n---------- Forwarded message ---------\nFrom: Bo <bo@x.io>\n");
+  expect(part(sent.mime, "text/plain")).toContain("Subject: Lunch?\nTo: Me <me@x.io>\n\nlunch?\nat noon");
+  expect(part(sent.mime, "application/pdf")).toBe("%PDF-menu");
+  expect(sent.mime).toContain('Content-Disposition: attachment; filename="notes _ caf_.txt"; filename*=UTF-8\'\'notes%20%E2%80%93%20caf%C3%A9.txt');
+  expect(part(sent.mime, "text/plain; name=")).toBe("see you there");
+  // what was uploaded for it is gone once it's sent
+  expect(db.getUpload(up.id)).toBeNull();
+});
+
+test("a message too big for a JSON body goes to Gmail as an upload", async () => {
+  const big = await upload("photo.jpg", new Uint8Array(4_000_000).fill(7), "image/jpeg");
+  const before = gmail.sent.length;
+  expect((await send({ to: "bo@x.io", attachments: [{ upload: big.id }] }, live)).status).toBe(200);
+  const [sent] = gmail.sent.slice(before);
+  expect(sent.upload).toBe(true);
+  expect(Buffer.from(part(sent.mime, "image/jpeg")!, "latin1").length).toBeGreaterThan(0);
+});
+
+test("attachments are checked before the send is queued", async () => {
+  expect(await send({ to: "bo@x.io", attachments: [{ upload: "gone" }] }, live)).toEqual({ status: 400, error: "An attachment didn't finish uploading. Attach it again." });
+  expect((await send({ to: "bo@x.io", attachments: [{ message: "1", id: "nope" }] }, live)).status).toBe(400);
+  db.saveUpload({ id: "huge1", filename: "a.bin", mimeType: "application/octet-stream", size: 14 * 1024 * 1024, data: new Uint8Array(1) });
+  db.saveUpload({ id: "huge2", filename: "b.bin", mimeType: "application/octet-stream", size: 14 * 1024 * 1024, data: new Uint8Array(1) });
+  expect(await send({ to: "bo@x.io", attachments: [{ upload: "huge1" }, { upload: "huge2" }] }, live)).toEqual({
+    status: 400, error: "Attachments come to 28 MB; Gmail takes up to 25 MB",
+  });
+  expect((await upload("empty.txt", "")).status).toBe(400);
+});
+
+test("a held send can be undone until it goes, and says when it went", async () => {
+  const seen: unknown[] = [];
+  const off = events.on((e) => e.type === "send" && seen.push(e));
+  try {
+    const before = gmail.sent.length;
+    const undone = await send({ to: "bo@x.io", subject: "Never mind", delayMs: 150 }, live);
+    expect(undone.status).toBe(200);
+    expect(undone.sendAt).toBeGreaterThan(Date.now());
+    expect((await call(live, "DELETE", `/api/send/${undone.id}`)).status).toBe(200);
+
+    const kept = await send({ to: "bo@x.io", subject: "On my way", delayMs: 150 }, live);
+    await Bun.sleep(600);
+    expect(gmail.sent.slice(before).map((m) => /Subject: (.*)/.exec(m.mime)?.[1])).toEqual(["On my way"]);
+    expect(seen).toEqual([{ type: "send", id: kept.id, status: "sent", accountId: "a", threadId: `t${gmail.sent.at(-1)!.id}` }]);
+    // gone to Gmail: too late to take back
+    expect(await call(live, "DELETE", `/api/send/${kept.id}`)).toEqual({ status: 409, error: "It's already sent." });
+  } finally {
+    off();
+  }
+});
+
+test("contacts rank whom you write to over who writes to you, and leave out machines", async () => {
+  const at = Date.now() - 3_600_000;
+  db.upsertMessages([
+    { id: "c1", account_id: "a", thread_id: "c1", internal_date: at, from_name: "Me", from_email: "me@x.io", to: [{ name: "Ada L", email: "Ada@x.io" }], cc: [{ name: "", email: "noreply@shop.io" }],
+      subject: "", snippet: "", text: "", html: "", labels: ["SENT"], message_id: "", references: "", attachments: [] },
+    { id: "c2", account_id: "a", thread_id: "c2", internal_date: at + 1, from_name: "Ada Lovelace", from_email: "ada@x.io", to: [], cc: [],
+      subject: "", snippet: "", text: "", html: "", labels: ["INBOX"], message_id: "", references: "", attachments: [] },
+    { id: "c3", account_id: "a", thread_id: "c3", internal_date: at, from_name: "GitHub", from_email: "notifications@github.com", to: [], cc: [],
+      subject: "", snippet: "", text: "", html: "", labels: ["INBOX"], message_id: "", references: "", attachments: [] },
+    ...["c5", "c6"].map((id) => ({ id, account_id: "a", thread_id: id, internal_date: at, from_name: "Cy", from_email: "cy@x.io", to: [], cc: [],
+      subject: "", snippet: "", text: "", html: "", labels: ["INBOX"], message_id: "", references: "", attachments: [] })),
+    { id: "c4", account_id: "a", thread_id: "c4", internal_date: at, from_name: "Spammy", from_email: "win@prize.io", to: [], cc: [],
+      subject: "", snippet: "", text: "", html: "", labels: ["SPAM"], message_id: "", references: "", attachments: [] },
+  ]);
+  const { contacts } = (await call(demo, "GET", "/api/contacts")) as unknown as { contacts: { name: string; email: string }[] };
+  const emails = contacts.map((c) => c.email);
+  // written to once and heard from once beats only heard from twice
+  expect(emails.indexOf("ada@x.io")).toBeLessThan(emails.indexOf("cy@x.io"));
+  // the latest name they went by
+  expect(contacts.find((c) => c.email === "ada@x.io")!.name).toBe("Ada Lovelace");
+  // written to, so kept, though it looks automated
+  expect(emails).toContain("noreply@shop.io");
+  expect(emails).not.toContain("notifications@github.com");
+  expect(emails).not.toContain("win@prize.io");
+  // you've written to Bo most of all
+  expect(emails[0]).toBe("bo@x.io");
+});
+
+test("each account keeps its own signature", async () => {
+  expect((await call(demo, "PATCH", "/api/accounts/a", { signature: "Sam\nNorthwind  \n\n" })).status).toBe(200);
+  const { accounts } = (await call(demo, "GET", "/api/accounts")) as unknown as { accounts: { id: string; signature: string }[] };
+  expect(accounts.find((a) => a.id === "a")!.signature).toBe("Sam\nNorthwind");
+  expect(accounts.find((a) => a.id === "b")!.signature).toBe("");
 });
