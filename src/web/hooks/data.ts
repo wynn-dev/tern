@@ -2,6 +2,7 @@ import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData, type Que
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { api, ApiError, onSignedOut, threadKey, type AccountsResponse, type Action, type Counts, type Session, type Stats, type Thread } from "@/lib/api";
+import { draftEvent, restoreOpenDraft } from "@/lib/drafts";
 import { reconcile, sendEvent } from "@/lib/outbox";
 import { unreadView, useStore } from "@/lib/store";
 
@@ -398,11 +399,15 @@ export function useLiveUpdates() {
       dropped = false;
       // sends that went (or didn't) while this page wasn't listening
       void reconcile(qc);
+      // and the draft that was open when the page last went away (once)
+      void restoreOpenDraft();
     };
     es.onmessage = (ev) => {
       const e = JSON.parse(ev.data) as { type: string; keys?: [string, string][] };
       // a send held for Undo went out (or didn't): its toast says so
       if (e.type === "send") sendEvent(e as unknown as Parameters<typeof sendEvent>[0]);
+      // a draft's copy reached Gmail, or didn't
+      if (e.type === "draft") draftEvent(e as unknown as Parameters<typeof draftEvent>[0]);
       for (const [a, t] of e.keys ?? []) pendingThreads.add(`${a}:${t}`);
       timer ??= setTimeout(flush, 250);
     };

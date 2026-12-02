@@ -1,6 +1,7 @@
 // What the composer works out without a DOM: recipients, suggestions, the editor's HTML. Tested in test/compose.test.ts.
 import { EMAIL, parseAddress, splitAddressList } from "../../server/mime";
-import type { Address, Contact } from "./api";
+import type { Address, Contact, SendInput } from "./api";
+import type { ComposeDraft } from "./store";
 
 /** One entry of a To, Cc or Bcc list, as a chip: who, and whether it's an address at all. */
 export type Recipient = Address & { raw: string; valid: boolean };
@@ -114,6 +115,12 @@ export function cleanPaste(html: string, doc: Document = document): string {
           if (tag === "A" && href && /^(https?:|mailto:)/i.test(href)) copy.setAttribute("href", href);
           walk(el, copy);
           to.appendChild(copy);
+          // paragraphs are apart by a blank line, as they read where they came from; the editor's lines have no margin
+          if (el.tagName === "P" && el.nextElementSibling?.tagName === "P") {
+            const gap = doc.createElement("div");
+            gap.appendChild(doc.createElement("br"));
+            to.appendChild(gap);
+          }
         } else if (/^(TR|H[1-6]|SECTION|ARTICLE|HEADER|FOOTER|TABLE)$/.test(el.tagName)) {
           const block = doc.createElement("div");
           walk(el, block);
@@ -140,3 +147,14 @@ export const bytes = (n: number) =>
 
 /** Gmail's limit on what one message can carry. */
 export const MAX_ATTACHMENTS = 25 * 1024 * 1024;
+
+/** What a draft sends, or saves to Drafts, from `accountId`: files still uploading (or that failed) aren't in it yet. */
+export const draftInput = (d: ComposeDraft, accountId: string): SendInput => {
+  const files = (d.files ?? []).flatMap((f): NonNullable<SendInput["attachments"]> =>
+    f.kind === "original" ? [{ message: f.message, id: f.id }] : f.upload ? [{ upload: f.upload }] : [],
+  );
+  return {
+    accountId, to: d.to, cc: d.cc || undefined, bcc: d.bcc || undefined, subject: d.subject, threadId: d.threadId,
+    text: d.text, html: d.html, quote: d.quote, forward: d.forward, attachments: files.length ? files : undefined,
+  };
+};

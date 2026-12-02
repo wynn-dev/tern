@@ -18,11 +18,15 @@ export type SendInput = {
 export type OutboxSend = {
   id: string; accountId: string; status: "held" | "sending" | "sent" | "failed"; error: string | null; threadId: string | null; sendAt: number; draft: unknown;
 };
+/** A draft in Drafts: its message, or the newest one in a conversation. */
+export type DraftRef = { messageId: string } | { threadId: string };
 export type Thread = {
   account_id: string; thread_id: string; subject: string; snippet: string; last_date: number; participants: Address[];
   count: number; unread: number; starred: number; in_inbox: number; in_sent: number; in_trash: number; in_spam: number;
   has_attachments: number; labels: string[]; category: string | null; priority: number | null; summary: string | null;
   needs_reply: number | null; ai_at: number | null;
+  /** In Drafts: the newest draft in it. */
+  draft?: { to: Address[]; snippet: string; date: number };
 };
 export type Message = {
   id: string; account_id: string; thread_id: string; internal_date: number; from_name: string; from_email: string;
@@ -34,7 +38,7 @@ export type Message = {
  * `inbox` is every thread in the inbox, read or not.
  */
 export type Counts = {
-  accounts: Record<string, { inbox: number; inboxUnread: number; needsReply: number; categories: Record<string, number> }>;
+  accounts: Record<string, { inbox: number; inboxUnread: number; needsReply: number; drafts?: number; categories: Record<string, number> }>;
   categories: Record<string, number>;
 };
 export type AccountsResponse = { accounts: Account[]; counts: Counts; labels: { account_id: string; id: string; name: string }[] };
@@ -100,13 +104,15 @@ export function onSignedOut(fn: () => void) {
   };
 }
 
-async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
+/** `keepalive`: the request outlives the page, for a save as it closes or reloads. */
+async function req<T>(method: string, path: string, body?: unknown, keepalive = false): Promise<T> {
   let res: Response;
   try {
     res = await fetch(path, {
       method,
       headers: { "x-tern": "1", ...(body !== undefined && { "content-type": "application/json" }) },
       body: body !== undefined ? JSON.stringify(body) : undefined,
+      ...(keepalive && { keepalive }),
     });
   } catch {
     throw new ApiError(0, "Can't reach Tern. Check that it's running.");
@@ -150,6 +156,19 @@ export const api = {
   outbox: () => req<{ sends: OutboxSend[] }>("GET", "/api/outbox").then((r) => r.sends),
   /** A failed send that's been dealt with (opened again): forget it. */
   dismissSend: (id: string) => req<{ ok: true }>("DELETE", `/api/outbox/${encodeURIComponent(id)}`),
+  /**
+   * Keep the composer's draft: it's saved in Tern at once, and copied to Gmail's drafts after (a `draft` event says
+   * how that went). A 409 means it's been sent or discarded since.
+   */
+  saveDraft: (id: string, m: SendInput, draft: unknown, keepalive = false) =>
+    req<{ ok: true }>("PUT", `/api/drafts/${encodeURIComponent(id)}`, { ...m, draft }, keepalive),
+  /** A draft as it was last saved, for a page that reloaded with it open; `error` is why Gmail doesn't have it yet. */
+  getDraft: (id: string) => req<{ draft: unknown; error: string | null }>("GET", `/api/drafts/${encodeURIComponent(id)}`),
+  deleteDraft: (id: string) => req<{ ok: boolean }>("DELETE", `/api/drafts/${encodeURIComponent(id)}`),
+  /** A draft in Drafts (Gmail's, or one of Tern's), by its message or the newest in a thread, made ready for the composer. */
+  openDraft: (accountId: string, which: DraftRef) => req<{ draft: unknown }>("POST", "/api/drafts/open", { accountId, ...which }).then((r) => r.draft),
+  /** Delete a draft in Drafts, in Gmail too. */
+  discardDraft: (accountId: string, which: DraftRef) => req<{ ok: boolean; id?: string }>("POST", "/api/drafts/discard", { accountId, ...which }),
   contacts: () => req<{ contacts: Contact[] }>("GET", "/api/contacts").then((r) => r.contacts),
   aiStatus: () => req<AiStatus>("GET", "/api/ai/status"),
   summarize: (accountId: string, threadId: string) => req<{ summary: string; actions: string[] }>("POST", "/api/ai/summarize", { accountId, threadId }),

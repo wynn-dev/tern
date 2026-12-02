@@ -9,6 +9,7 @@ import { AiError, aiStatus, classifyPending, draftReply, summarizeThread } from 
 import { EFFORTS, type Effort, loadConfig, saveConfig, type Config } from "./config";
 import { randomId, seal, sign, verify } from "./crypto";
 import * as db from "./db";
+import { closeDraftFor, discardMessage, draftIn, getSavedDraft, openDraft, saveDraft } from "./drafts";
 import { events } from "./events";
 import { authUrl, exchangeCode, gmail, redirectUri } from "./gmail";
 import { stats } from "./stats";
@@ -238,6 +239,36 @@ export function createApp(opts: AppOptions) {
     if (r?.status === "held" || r?.status === "sending") return c.json({ error: "It's still being sent" }, 409);
     db.dropSend(c.req.param("id"));
     return c.json({ ok: true });
+  });
+
+  // drafts, by the composer's id: kept here as they're saved, then copied to Gmail's drafts
+  app.put("/api/drafts/:id", async (c) => {
+    const { draft, ...input } = await body<SendInput & { draft?: unknown }>(c);
+    needAccount(input.accountId);
+    if (!saveDraft(c.req.param("id"), input as SendInput, draft ?? {}, opts.demo)) return c.json({ error: "This draft has been sent or discarded" }, 409);
+    return c.json({ ok: true });
+  });
+  app.get("/api/drafts/:id", (c) => {
+    const d = getSavedDraft(c.req.param("id"));
+    if (!d) throw fail(404, "This draft isn't kept any more");
+    return c.json(d);
+  });
+  app.delete("/api/drafts/:id", async (c) => c.json({ ok: await closeDraftFor(c.req.param("id"), opts.demo, "discarded") }));
+  // a draft in Drafts, from Gmail or Tern, by its message or the newest in a thread: to carry on writing, or delete
+  const draftMessage = async (c: Context) => {
+    const { accountId, messageId, threadId } = await body<{ accountId: string; messageId?: string; threadId?: string }>(c);
+    needAccount(accountId);
+    if (typeof messageId === "string") return { accountId: accountId!, messageId };
+    if (typeof threadId === "string") return { accountId: accountId!, messageId: draftIn(accountId!, threadId) };
+    throw fail(400, "Which draft?");
+  };
+  app.post("/api/drafts/open", async (c) => {
+    const { accountId, messageId } = await draftMessage(c);
+    return c.json({ draft: await openDraft(accountId, messageId, opts.demo) });
+  });
+  app.post("/api/drafts/discard", async (c) => {
+    const { accountId, messageId } = await draftMessage(c);
+    return c.json(await discardMessage(accountId, messageId, opts.demo));
   });
 
   // a file for a message you're writing: the body is the file, ?name= its name, Content-Type its type

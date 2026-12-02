@@ -14,6 +14,7 @@ const VIEWS = [
   { view: "needs-reply", label: "Needs reply" },
   { view: "starred", label: "Starred" },
   { view: "sent", label: "Sent" },
+  { view: "drafts", label: "Drafts" },
   { view: "all", label: "All mail" },
   { view: "spam", label: "Spam" },
   { view: "trash", label: "Trash" },

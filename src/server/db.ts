@@ -59,6 +59,8 @@ export type Thread = {
   summary: string | null;
   needs_reply: number | null;
   ai_at: number | null;
+  /** In Drafts: the newest draft in it, as its row shows it. */
+  draft?: { to: Address[]; snippet: string; date: number };
 };
 
 export const CATEGORIES = [
@@ -217,6 +219,20 @@ function migrateCompose() {
       thread_id TEXT,
       updated_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS drafts (
+      id TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL,
+      draft TEXT NOT NULL,
+      input TEXT NOT NULL,
+      updated_at INTEGER NOT NULL,
+      synced_at INTEGER,
+      gmail_account TEXT,
+      gmail_id TEXT,
+      message_id TEXT,
+      error TEXT,
+      closed INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS drafts_message ON drafts (gmail_account, message_id);
   `);
 }
 
@@ -403,6 +419,7 @@ export function queryThreads({ view, account, q, unread, cursor, limit = 60 }: T
   else if (view === "trash") where.push("t.in_trash = 1");
   else if (view === "spam") where.push("t.in_spam = 1");
   else if (view === "all") where.push("t.in_trash = 0 AND t.in_spam = 0");
+  else if (view === "drafts") where.push("t.in_trash = 0 AND EXISTS (SELECT 1 FROM json_each(t.labels) WHERE value = 'DRAFT')");
   else if (view === "needs-reply") where.push("t.needs_reply = 1 AND t.in_inbox = 1 AND t.in_trash = 0 AND t.in_spam = 0");
   else if (view.startsWith("category:")) {
     where.push("t.category = ? AND t.in_inbox = 1 AND t.in_trash = 0 AND t.in_spam = 0");
@@ -430,7 +447,18 @@ export function queryThreads({ view, account, q, unread, cursor, limit = 60 }: T
     args.push(ftsQuery(q));
   }
   const sql = `SELECT t.* FROM threads t ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY t.last_date DESC, t.account_id DESC, t.thread_id DESC LIMIT ?`;
-  return (db.query(sql).all(...args, limit) as ThreadRow[]).map(toThread);
+  const threads = (db.query(sql).all(...args, limit) as ThreadRow[]).map(toThread);
+  if (view === "drafts") for (const t of threads) t.draft = newestDraft(t.account_id, t.thread_id);
+  return threads;
+}
+
+/** A thread's newest draft, as Drafts lists it: who it's to, how it starts, when it was saved. */
+function newestDraft(accountId: string, threadId: string): Thread["draft"] {
+  const r = db
+    .query(`SELECT to_json, snippet, internal_date FROM messages WHERE account_id = ? AND thread_id = ?
+      AND EXISTS (SELECT 1 FROM json_each(labels) WHERE value = 'DRAFT') ORDER BY internal_date DESC LIMIT 1`)
+    .get(accountId, threadId) as { to_json: string; snippet: string; internal_date: number } | null;
+  return r ? { to: JSON.parse(r.to_json), snippet: r.snippet, date: r.internal_date } : undefined;
 }
 
 /** Turn free text into a safe FTS5 prefix query: `foo bar` → `"foo"* "bar"*`. */
@@ -465,7 +493,7 @@ export function threadMessages(accountId: string, threadId: string): Message[] {
 
 export type Counts = {
   /** `inbox` is every thread in the inbox, read or not: zero is inbox zero. */
-  accounts: Record<string, { inbox: number; inboxUnread: number; needsReply: number; categories: Record<string, number> }>;
+  accounts: Record<string, { inbox: number; inboxUnread: number; needsReply: number; drafts: number; categories: Record<string, number> }>;
   /** Unread per smart view across all accounts; each account's own are in `accounts[id].categories`. */
   categories: Record<string, number>;
 };
@@ -475,15 +503,16 @@ export function counts(): Counts {
     SELECT account_id,
       SUM(CASE WHEN in_inbox = 1 AND in_trash = 0 AND in_spam = 0 THEN 1 ELSE 0 END) AS inbox,
       SUM(CASE WHEN in_inbox = 1 AND in_trash = 0 AND in_spam = 0 AND unread = 1 THEN 1 ELSE 0 END) AS inbox_unread,
-      SUM(CASE WHEN in_inbox = 1 AND in_trash = 0 AND in_spam = 0 AND needs_reply = 1 THEN 1 ELSE 0 END) AS needs_reply
+      SUM(CASE WHEN in_inbox = 1 AND in_trash = 0 AND in_spam = 0 AND needs_reply = 1 THEN 1 ELSE 0 END) AS needs_reply,
+      SUM(CASE WHEN in_trash = 0 AND EXISTS (SELECT 1 FROM json_each(labels) WHERE value = 'DRAFT') THEN 1 ELSE 0 END) AS drafts
     FROM threads GROUP BY account_id
-  `).all() as { account_id: string; inbox: number; inbox_unread: number; needs_reply: number }[];
+  `).all() as { account_id: string; inbox: number; inbox_unread: number; needs_reply: number; drafts: number }[];
   const cats = db.query(`
     SELECT account_id, category, COUNT(*) AS n FROM threads
     WHERE category IS NOT NULL AND in_inbox = 1 AND in_trash = 0 AND in_spam = 0 AND unread = 1 GROUP BY account_id, category
   `).all() as { account_id: string; category: string; n: number }[];
   const out: Counts = {
-    accounts: Object.fromEntries(rows.map((r) => [r.account_id, { inbox: r.inbox, inboxUnread: r.inbox_unread, needsReply: r.needs_reply, categories: {} }])),
+    accounts: Object.fromEntries(rows.map((r) => [r.account_id, { inbox: r.inbox, inboxUnread: r.inbox_unread, needsReply: r.needs_reply, drafts: r.drafts, categories: {} }])),
     categories: {},
   };
   for (const c of cats) {
@@ -609,6 +638,60 @@ export function pruneOutbox() {
     Date.now() - 86400_000, Date.now() - 30 * 86400_000,
   );
 }
+
+/**
+ * A draft as the composer last saved it, kept here first so neither a restart nor Gmail being away loses it, and
+ * copied to Gmail's drafts after (`synced_at` is the save Gmail has). `gmail_*` say where its Gmail copy is: the
+ * account (From can change), the draft, and the message that holds it now. One sent or discarded is `closed`, and
+ * stays a day, so a save that was on its way as it went can't bring it back.
+ */
+export type DraftRow = {
+  id: string; accountId: string; draft: string; input: string; updatedAt: number; syncedAt: number | null;
+  gmailAccount: string | null; gmailId: string | null; messageId: string | null; error: string | null; closed: boolean;
+};
+
+const draftRow = (r: Record<string, unknown> | null): DraftRow | null =>
+  r && {
+    id: r.id as string, accountId: r.account_id as string, draft: r.draft as string, input: r.input as string, updatedAt: r.updated_at as number,
+    syncedAt: r.synced_at as number | null, gmailAccount: r.gmail_account as string | null, gmailId: r.gmail_id as string | null,
+    messageId: r.message_id as string | null, error: r.error as string | null, closed: !!r.closed,
+  };
+
+export const getDraft = (id: string) => draftRow(db.query("SELECT * FROM drafts WHERE id = ?").get(id) as Record<string, unknown> | null);
+
+/** The draft of ours whose Gmail copy is this message, if any. */
+export const draftForMessage = (accountId: string, messageId: string) =>
+  draftRow(db.query("SELECT * FROM drafts WHERE gmail_account = ? AND message_id = ? AND closed = 0").get(accountId, messageId) as Record<string, unknown> | null);
+
+/** Drafts Gmail doesn't have as they are now. */
+export const unsyncedDrafts = () =>
+  (db.query("SELECT * FROM drafts WHERE closed = 0 AND (synced_at IS NULL OR synced_at < updated_at)").all() as Record<string, unknown>[]).map((r) => draftRow(r)!);
+
+/** Keep what the composer holds; false for a draft that's been sent or discarded. */
+export function putDraft(d: { id: string; accountId: string; draft: string; input: string; gmail?: { account: string; id: string; messageId: string } }) {
+  const now = Date.now();
+  return db.query(`
+    INSERT INTO drafts (id, account_id, draft, input, updated_at, synced_at, gmail_account, gmail_id, message_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET account_id = excluded.account_id, draft = excluded.draft, input = excluded.input,
+      -- always later than the last save, so one in the same millisecond as a sync still counts as unsynced
+      updated_at = MAX(excluded.updated_at, drafts.updated_at + 1)
+    WHERE drafts.closed = 0
+  `).run(d.id, d.accountId, d.draft, d.input, now, d.gmail ? now : null, d.gmail?.account ?? null, d.gmail?.id ?? null, d.gmail?.messageId ?? null).changes > 0;
+}
+
+/** Gmail has the draft as it was saved at `at`, in this account, draft and message (or none: it's gone from Gmail). */
+export function draftSynced(id: string, at: number, gmail: { account: string; id: string; messageId: string } | null, error?: string) {
+  db.query("UPDATE drafts SET synced_at = ?, gmail_account = ?, gmail_id = ?, message_id = ?, error = ? WHERE id = ?").run(
+    error ? null : at, gmail?.account ?? null, gmail?.id ?? null, gmail?.messageId ?? null, error ?? null, id,
+  );
+}
+
+export const draftFailed = (id: string, error: string) => db.query("UPDATE drafts SET error = ? WHERE id = ?").run(error, id);
+/** It's been sent or discarded: no save brings it back. False when it already was, or never was. */
+export const closeDraft = (id: string) => db.query("UPDATE drafts SET closed = 1, updated_at = ? WHERE id = ? AND closed = 0").run(Date.now(), id).changes > 0;
+export const deleteDraft = (id: string) => db.query("DELETE FROM drafts WHERE id = ?").run(id).changes > 0;
+/** Closed drafts after a day. */
+export const pruneDrafts = () => db.query("DELETE FROM drafts WHERE closed = 1 AND updated_at < ?").run(Date.now() - 86400_000);
 
 export type Contact = { name: string; email: string; score: number };
 

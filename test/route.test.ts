@@ -8,6 +8,7 @@ test("round-trips every part of the view through the URL", () => {
   for (const route of [
     r(),
     r({ view: "sent" }),
+    r({ view: "drafts", selected: "work:t9" }),
     r({ view: "spam", account: "work" }),
     r({ view: "category:finance", query: "receipt 2026" }),
     r({ view: "label:Search infra/Q4 & more", selected: "work:18c2f" }),

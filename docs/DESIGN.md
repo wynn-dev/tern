@@ -50,6 +50,13 @@ Actions are optimistic twice: the UI patches its cache right away, and the serve
 - Files attach from the clip, by dropping them on the panel, or by pasting; each uploads at once with its progress on its chip, and Send waits for the ones still going.
 - ⌘↵ sends. The panel closes at once and a "Sending…" toast holds the Undo (`z` does the same) for 5 s; Undo brings the draft back as it was, files included. A send the server refuses comes back in the composer with why above the body. The page reconciles with `GET /api/outbox` whenever the event stream (re)opens, so a reload during the hold keeps its Undo, and a send that failed while no page was open is told with an Open that brings its draft back.
 
+## Drafts (`drafts.ts`, `lib/drafts.ts`)
+
+- A draft with anything written in it saves 1.5 s after the last change (`PUT /api/drafts/:id`, the client's id). Tern keeps it in the `drafts` table at once, then copies it to Gmail's Drafts in the background: one copy per draft at a time, and saves made meanwhile fold into one more. The composer shows Saving… / Saved, or "Saved in Tern" while Gmail hasn't taken it yet (a `draft` event says how each copy went). Drafts not yet in Gmail go at startup, and stopping waits up to 10 s for the ones on their way.
+- Esc and × close the composer and keep the draft, with a "Saved to Drafts" toast whose Open brings it back. The bin deletes it here and in Gmail, with Undo, which brings it back as a new draft. Nothing asks first. A reload with a draft open opens it again, and a page going away saves the last change with `keepalive`.
+- Sending closes the draft: the server drops its Gmail copy once the message has gone (a held send keeps it until then, so Undo puts it back in Drafts). A save to a closed draft gets 409. If the draft is still open, the composer says "Not in Drafts", and Esc keeps what it holds as a new draft.
+- The Drafts view (`g d`, with a count in the sidebar) lists every thread with a DRAFT message, across accounts: Tern's own, and ones written in Gmail, which a full sync fetches too. Opening one resumes it in the composer: Tern's as it was saved, Gmail's from its message, with its HTML cut down to what the editor writes. Delete removes it from Gmail too. If it's open in the composer, it closes there with an Undo.
+
 ## Triage and inbox zero (`stats.ts`, `components/inbox-zero.tsx`)
 
 - The milestone is **zero unread in the Inbox**, per account and for All accounts; read mail may stay. An empty Inbox says "Inbox zero" instead of "Zero unread".
@@ -94,7 +101,6 @@ There's one SSE stream, `/api/events`. Sync, AI and actions emit `{type, keys}`.
 
 ## Not yet
 
-- Drafts synced to Gmail
 - Gmail push (Pub/Sub) instead of the 30 s poll
 - Snooze and send-later (both need a scheduler)
 - Natural-language search ("receipts from Stripe last month") through Claude

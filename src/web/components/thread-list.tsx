@@ -4,6 +4,7 @@ import { AlertCircleIcon, HourglassIcon, Loader2Icon, PaperclipIcon, SearchIcon,
 import { motion } from "motion/react";
 import { type CSSProperties, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { keepOpen, openCopy, prefetchThread, useAccounts, useStats, useThread, useThreads } from "@/hooks/data";
+import { openFromDrafts } from "@/lib/drafts";
 import { api, threadKey, type Account, type Thread } from "@/lib/api";
 import { scopedCounts, viewUnread } from "@/lib/counts";
 import { accountTrouble, CATCHING_UP, displayName, firstName, shortDate, signedOut } from "@/lib/format";
@@ -58,7 +59,7 @@ function useRowMotion(scope: string, threads: Thread[], rendered: Shown[]) {
 }
 
 export const VIEW_TITLES: Record<string, string> = {
-  inbox: "Inbox", "needs-reply": "Needs reply", starred: "Starred", sent: "Sent", all: "All mail", trash: "Trash", spam: "Spam",
+  inbox: "Inbox", "needs-reply": "Needs reply", starred: "Starred", sent: "Sent", drafts: "Drafts", all: "All mail", trash: "Trash", spam: "Spam",
 };
 export const viewTitle = (v: string) => VIEW_TITLES[v] ?? (v.startsWith("category:") ? CATEGORY[v.slice(9)]?.label : v.slice(6)) ?? v;
 
@@ -112,6 +113,7 @@ const Row = memo(function Row({
   onSelect: () => void; onHover: () => void;
 }) {
   const unread = !!t.unread;
+  const draft = t.draft;
   const labels = t.labels.flatMap((id) => {
     const name = labelNames.get(`${t.account_id}:${id}`);
     return name && name !== hideLabel ? [name] : [];
@@ -129,11 +131,20 @@ const Row = memo(function Row({
     >
       {unread && <span className="absolute top-[18px] left-[14px] size-1.5 rounded-full bg-brand" />}
       <div className="flex items-center gap-2">
-        <span className={cn("truncate text-[13.5px]", unread ? "font-semibold text-foreground" : "font-medium text-foreground/80")}>
-          {participantsLabel(t, account?.email)}
-        </span>
+        {draft ? (
+          // a draft reads as Gmail's do: who it's going to, under its marker
+          <span className="truncate text-[13.5px] font-medium text-foreground/80">
+            <span className="text-destructive">Draft</span>
+            <span className="text-muted-foreground"> to </span>
+            {draft.to.length ? draft.to.slice(0, 3).map(draft.to.length > 1 ? firstName : displayName).join(", ") : <span className="text-muted-foreground">no one yet</span>}
+          </span>
+        ) : (
+          <span className={cn("truncate text-[13.5px]", unread ? "font-semibold text-foreground" : "font-medium text-foreground/80")}>
+            {participantsLabel(t, account?.email)}
+          </span>
+        )}
         {t.count > 1 && <span className="font-mono text-[11px] text-muted-foreground">{t.count}</span>}
-        {!!t.needs_reply && <span className="rounded bg-amber-500/12 px-1 text-[10.5px] leading-4 font-medium text-amber-800 dark:text-amber-400">Reply</span>}
+        {!!t.needs_reply && !draft && <span className="rounded bg-amber-500/12 px-1 text-[10.5px] leading-4 font-medium text-amber-800 dark:text-amber-400">Reply</span>}
         <span className="flex-1" />
         {!!t.has_attachments && <PaperclipIcon className="size-3 text-muted-foreground" />}
         {!!t.starred && <StarIcon className="size-3 fill-amber-400 text-amber-400" />}
@@ -142,7 +153,7 @@ const Row = memo(function Row({
         {showAccount && account && (
           <span role="img" aria-label={account.email} title={account.email} className="size-[7px] shrink-0 rounded-[2px]" style={{ background: account.color }} />
         )}
-        <span className={cn("shrink-0 text-[11.5px] tabular-nums", unread ? "text-foreground" : "text-muted-foreground")}>{shortDate(t.last_date)}</span>
+        <span className={cn("shrink-0 text-[11.5px] tabular-nums", unread ? "text-foreground" : "text-muted-foreground")}>{shortDate(draft?.date ?? t.last_date)}</span>
       </div>
       <div className="flex min-w-0 items-center gap-1.5">
         <span className={cn("flex-1 truncate text-[13px]", unread ? "text-foreground" : "text-foreground/75")}>{t.subject || "(no subject)"}</span>
@@ -154,7 +165,7 @@ const Row = memo(function Row({
         {labels.length > 2 && <span className="shrink-0 text-[10.5px] text-muted-foreground">+{labels.length - 2}</span>}
       </div>
       <div className="flex min-w-0 items-center gap-1.5 text-[12.5px] text-muted-foreground">
-        <span className="truncate">{t.summary || t.snippet}</span>
+        <span className="truncate">{draft ? draft.snippet || "Nothing written yet" : t.summary || t.snippet}</span>
       </div>
     </button>
   );
@@ -317,7 +328,11 @@ export function ThreadList() {
                     showCategory={!view.startsWith("category:")}
                     labelNames={labelNames}
                     hideLabel={view.startsWith("label:") ? view.slice(6) : undefined}
-                    onSelect={() => select(key)}
+                    onSelect={() => {
+                      select(key);
+                      // a draft opens to be finished, the conversation it's in beside it
+                      if (view === "drafts") void openFromDrafts(t.account_id, { threadId: t.thread_id });
+                    }}
                     onHover={() => prefetchThread(qc, t)}
                   />
                 </div>
@@ -417,6 +432,7 @@ export function emptyCopy(view: string, searching: boolean): { title: string; su
   if (view === "needs-reply") return { title: "Nothing needs a reply", sub: "Threads waiting on an answer from you show up here." };
   if (view === "starred") return { title: "No starred mail", sub: "Press S on a thread to star it and keep it here." };
   if (view === "sent") return { title: "Nothing sent yet", sub: "Mail you send shows up here." };
+  if (view === "drafts") return { title: "No drafts", sub: "Mail you start and don't send is kept here, and in Gmail." };
   if (view === "all") return { title: "No mail yet", sub: "Your mail shows up here as it syncs." };
   if (view === "spam") return { title: "No spam", sub: "Mail Gmail flags as spam lands here." };
   if (view === "trash") return { title: "Trash is empty", sub: "Mail you trash shows up here." };

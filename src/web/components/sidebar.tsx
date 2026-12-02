@@ -21,6 +21,7 @@ const NAV = [
   { view: "needs-reply", label: "Needs reply", kbd: "G R" },
   { view: "starred", label: "Starred", kbd: "G S" },
   { view: "sent", label: "Sent", kbd: "G T" },
+  { view: "drafts", label: "Drafts", kbd: "G D" },
   { view: "all", label: "All mail", kbd: "G A" },
   { view: "spam", label: "Spam", kbd: "G !" },
   { view: "trash", label: "Trash", kbd: "G #" },
@@ -89,7 +90,7 @@ export function Sidebar() {
               key={n.view}
               active={view === n.view}
               onClick={() => setView(n.view)}
-              count={n.view === "inbox" ? scoped.inboxUnread : n.view === "needs-reply" ? scoped.needsReply : undefined}
+              count={n.view === "inbox" ? scoped.inboxUnread : n.view === "needs-reply" ? scoped.needsReply : n.view === "drafts" ? scoped.drafts : undefined}
             >
               {n.label}
             </Item>

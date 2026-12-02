@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { drainOutbox, resumeOutbox } from "./actions";
+import { drainDrafts, resumeDrafts } from "./drafts";
 import { classifyPending } from "./ai";
 import { createApp } from "./app";
 import { ensureDataDir, loadConfig, setServeAddress } from "./config";
@@ -17,6 +18,8 @@ export async function serve(opts: { demo?: boolean; port?: number; host?: string
   if (demo) seedDemo();
   // sends held for Undo when Tern last stopped
   resumeOutbox(demo);
+  // drafts saved here that Gmail doesn't have yet
+  resumeDrafts(demo);
 
   let assets: Record<string, string> | undefined;
   try {
@@ -43,7 +46,7 @@ export async function serve(opts: { demo?: boolean; port?: number; host?: string
   const stop = async () => {
     server.stop();
     // a send that's going to Gmail finishes first; held ones go after the restart
-    await drainOutbox();
+    await Promise.all([drainOutbox(), drainDrafts()]);
     process.exit(0);
   };
   process.on("SIGTERM", stop);

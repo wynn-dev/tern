@@ -90,7 +90,7 @@ New mail shows up within about 10 seconds. Tern asks Gmail for changes every 10 
 
 Tern counts what you clear in it each day: unread inbox mail you read, and mail you archive or trash. The Inbox opens on Unread, which lists only unread mail. A thread you open stays there until you move on, so reading through it empties the list. When nothing in your inbox is unread, it marks the moment with a new piece of art each day and keeps your days-at-zero streak. Press `v` (or click All in the list header) to see read Inbox mail too. Tern remembers the choice for each account.
 
-Keyboard: `j/k` move · `enter` open · `e` archive · `#` trash · `s` star · `u` unread · `v` unread / all · `r` reply · `a` reply all · `f` forward · `c` compose · `⌘↵` send · `z` undo · `/` search · `g i` inbox · `⌘K` commands · `?` all shortcuts.
+Keyboard: `j/k` move · `enter` open · `e` archive · `#` trash · `s` star · `u` unread · `v` unread / all · `r` reply · `a` reply all · `f` forward · `c` compose · `⌘↵` send · `z` undo · `/` search · `g i` inbox · `g d` drafts · `⌘K` commands · `?` all shortcuts.
 
 ## Develop
 
