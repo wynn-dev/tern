@@ -25,6 +25,7 @@ const { Composer } = await import("../src/web/components/composer");
 const { SettingsDialog } = await import("../src/web/components/settings");
 const { TooltipProvider } = await import("../src/web/components/ui/tooltip");
 const { useStore } = await import("../src/web/lib/store");
+const { undoLastSend } = await import("../src/web/lib/outbox");
 
 /** Uploads, each answered by the test: `ok` or `fail`. */
 const uploads: { fail: (status: number) => void; ok: (id: string) => void }[] = [];
@@ -56,13 +57,19 @@ g.XMLHttpRequest = class {
   }
 };
 
-const posted: unknown[] = [];
+const posted: Record<string, unknown>[] = [];
+/** The next send is refused, as the server refuses one it can't send (files over 25 MB, say). */
+let refuse = false;
 const patched: { path: string; body: unknown }[] = [];
 const json = (b: unknown) => new Response(JSON.stringify(b), { headers: { "content-type": "application/json" } });
 g.fetch = async (url: string, init?: RequestInit) => {
   const path = new URL(url, "http://localhost").pathname;
   if (path === "/api/send") {
     posted.push(JSON.parse(String(init!.body)));
+    if (refuse) {
+      refuse = false;
+      return new Response(JSON.stringify({ error: "Attachments come to 30 MB; Gmail takes up to 25 MB" }), { status: 400, headers: { "content-type": "application/json" } });
+    }
     return json({ id: "s1", sendAt: Date.now() + 5000 });
   }
   if (path === "/api/contacts") return json({ contacts: [] });
@@ -99,7 +106,8 @@ async function render(what: "composer" | "settings" = "composer") {
 beforeEach(() => {
   uploads.length = 0;
   posted.length = 0;
-  useStore.setState({ compose: null });
+  refuse = false;
+  useStore.setState({ compose: null, account: null });
 });
 afterEach(async () => {
   await unmount?.();
@@ -107,7 +115,9 @@ afterEach(async () => {
   useStore.getState().closeCompose();
 });
 
-const sendButton = () => [...document.querySelectorAll("button")].find((b) => /Send|Attaching/.test(b.textContent ?? ""))! as unknown as HTMLButtonElement;
+/** The open panel's Send: the last one, past any panel still animating away. */
+const sendButton = () => [...document.querySelectorAll("button")].findLast((b) => /Send|Attaching/.test(b.textContent ?? ""))! as unknown as HTMLButtonElement;
+const fromButton = () => [...document.querySelectorAll("button")].findLast((b) => /me2?@x\.io/.test(b.textContent ?? ""))!;
 const flush = () => act(() => new Promise<void>((r) => setTimeout(r, 10)));
 const key = (el: Element, k: string) => act(async () => void el.dispatchEvent(new win.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }) as unknown as Event));
 
@@ -192,4 +202,38 @@ test("a signature typed in Settings is saved when Settings closes with Esc, whic
   await act(async () => useStore.setState({ settingsOpen: false }));
   await flush();
   expect(patched).toEqual([{ path: "/api/accounts/a", body: { signature: "Best,\nSam" } }]);
+});
+
+test("a send the server refuses comes back saying why, and Send works again", async () => {
+  refuse = true;
+  await act(async () => useStore.getState().openCompose({ to: "bo@x.io", subject: "Hi" }));
+  await render();
+  await act(async () => sendButton().click());
+  await flush();
+  // back well inside the panel's exit animation, as a refusal is
+  expect(useStore.getState().compose).not.toBeNull();
+  expect(document.querySelector('[role="alert"]')?.textContent ?? "").toContain("Not sent: Attachments come to 30 MB");
+  await act(async () => sendButton().click());
+  await flush();
+  expect(posted).toHaveLength(2);
+});
+
+test("Undo brings a new message back on the account it was sent from, whatever the sidebar shows by then", async () => {
+  useStore.setState({ account: "b" });
+  await act(async () => useStore.getState().openCompose({ to: "bo@x.io", subject: "Hi" }));
+  await render();
+  expect(fromButton().textContent).toContain("me2@x.io");
+  await act(async () => sendButton().click());
+  await flush();
+  expect(posted[0].accountId).toBe("b");
+  await act(async () => useStore.setState({ account: null }));
+  await act(async () => void undoLastSend());
+  await flush();
+  expect(useStore.getState().compose?.accountId).toBe("b");
+  expect(fromButton().textContent).toContain("me2@x.io");
+  // and Send works on it again
+  await act(async () => sendButton().click());
+  await flush();
+  expect(posted).toHaveLength(2);
+  expect(posted[1].accountId).toBe("b");
 });

@@ -157,7 +157,7 @@ export async function reconcile(qc: QueryClient) {
       continue;
     }
     if (!isDraft(s.draft)) continue;
-    const found: Held = { draft: s.draft, from: email(s.accountId), toastId: `send-${s.draft.id}`, id: s.id };
+    const found: Held = { draft: { ...s.draft, accountId: s.accountId }, from: email(s.accountId), toastId: `send-${s.draft.id}`, id: s.id };
     if (s.status === "held") {
       held.push(found);
       showHeld(found);
