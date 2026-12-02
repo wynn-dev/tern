@@ -180,27 +180,30 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
     cc: addRecipients(d.cc, [typed.cc]),
     bcc: addRecipients(d.bcc ?? "", [typed.bcc]),
   });
+  // sent: the panel stays a moment as it animates away, and a second click (a double-click) mustn't send it again
+  const sent = useRef(false);
   const trySend = () => {
-    if (!from) return;
+    if (!from || sent.current) return;
     const l = lines();
     up(l);
     setTyped({ to: "", cc: "", bcc: "" });
+    // anything to fix first stops a send that was waiting on files, so Send works again once it's fixed
+    const stop = (why: string, field?: Line) => {
+      setWaiting(false);
+      setProblem(why);
+      if (field) fields[field].current?.focus();
+    };
     const all = (["to", "cc", "bcc"] as const).map((k) => [k, recipients(l[k])] as const);
     const bad = all.flatMap(([k, rs]) => rs.filter((r) => !r.valid).map((r) => [k, r.raw] as const));
-    if (bad.length) {
-      setProblem(notAddresses(bad.map(([, r]) => r)));
-      return fields[bad[0][0]].current?.focus();
-    }
-    if (!all.some(([, rs]) => rs.length)) {
-      setProblem("Add someone to send it to.");
-      return fields.to.current?.focus();
-    }
+    if (bad.length) return stop(notAddresses(bad.map(([, r]) => r)), bad[0][0]);
+    if (!all.some(([, rs]) => rs.length)) return stop("Add someone to send it to.", "to");
     const failed = files.find((f) => f.kind === "upload" && f.error);
-    if (failed) return setProblem(`${failed.filename} didn't attach. Remove it, or drop it in again.`);
+    if (failed) return stop(`${failed.filename} didn't attach. Remove it, or drop it in again.`);
     // files still uploading: it goes as soon as they're in
     if (pending) return setWaiting(true);
     if (!d.subject.trim() && !confirm("Send this without a subject?")) return setWaiting(false);
     setWaiting(false);
+    sent.current = true;
     const draft = { ...liveDraft()!, ...l };
     const input: SendInput = {
       accountId: from.id, to: l.to, cc: l.cc || undefined, bcc: l.bcc || undefined, subject: d.subject, threadId: d.threadId,
@@ -232,6 +235,8 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
   };
 
   const onKey = (e: React.KeyboardEvent) => {
+    // keys in a menu it opened (From) reach here through the portal: Esc there closes the menu, not the draft
+    if (!panel.current?.contains(e.target as Node)) return;
     const mod = e.metaKey || e.ctrlKey;
     if (mod && e.key === "Enter") {
       e.preventDefault();

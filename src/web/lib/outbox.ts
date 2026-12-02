@@ -18,11 +18,27 @@ const drop = (h: Held) => {
   if (i >= 0) held.splice(i, 1);
 };
 
-/** Bring the draft back in the composer, with why it didn't go, if it didn't, above it. */
+/**
+ * Bring the draft back in the composer, with why it didn't go, if it didn't, above it. False when it couldn't: the
+ * draft open there has edits and was kept, so the caller holds on to this one.
+ */
 const restore = (h: Held, problem?: string) => {
   const { compose, closeCompose, openCompose } = useStore.getState();
   if (compose?.id === h.draft.id) closeCompose();
   openCompose({ ...h.draft, problem });
+  return useStore.getState().compose?.id === h.draft.id;
+};
+
+/** Restore it, or, with the composer taken, keep it in a toast whose Open tries again. */
+const bringBack = (h: Held, problem?: string) => {
+  if (restore(h, problem)) return toast.dismiss(h.toastId);
+  toast(problem ?? "Not sent", {
+    id: h.toastId,
+    description: h.draft.subject || undefined,
+    duration: Infinity,
+    closeButton: true,
+    action: { label: "Open", onClick: (e) => !restore(h, problem) && e.preventDefault() },
+  });
 };
 
 const showHeld = (h: Held) =>
@@ -42,8 +58,7 @@ async function takeBack(h: Held) {
   try {
     await api.unsend(h.id);
     // the draft coming back says it didn't go
-    toast.dismiss(h.toastId);
-    restore(h);
+    bringBack(h);
   } catch (e) {
     toast(e instanceof Error && /already sent/i.test(e.message) ? "It had already gone" : `Couldn't undo: ${(e as Error).message}`, { id: h.toastId, action: undefined });
   } finally {
@@ -69,8 +84,7 @@ export async function sendDraft(draft: ComposeDraft, input: SendInput, from: str
     else if (h.undo) await takeBack(h);
   } catch (e) {
     drop(h);
-    toast.dismiss(h.toastId);
-    restore(h, `Not sent: ${(e as Error).message}`);
+    bringBack(h, `Not sent: ${(e as Error).message}`);
   }
 }
 
@@ -106,8 +120,9 @@ function failed(h: Held, error?: string) {
     onDismiss: forget,
     action: {
       label: "Open",
-      onClick: () => {
-        restore(h, why);
+      onClick: (e) => {
+        // the composer kept the draft it had: this toast stays, so this one isn't lost
+        if (!restore(h, why)) return e.preventDefault();
         forget();
       },
     },
