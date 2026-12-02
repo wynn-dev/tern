@@ -479,7 +479,8 @@ export async function respondToInvite(accountId: string, messageId: string, thre
   const invite = (await threadInvites(accountId, threadId, demo)).find((i) => i.message_id === messageId);
   if (!invite) throw new CalendarError("There's no invite in this message", 404);
   if (invite.ics.method === "CANCEL") throw new CalendarError("This event was cancelled");
-  if (invite.event) return respond(accountId, invite.event.calendar_id, invite.event.id, response, demo);
+  // the copy Tern has may be a colleague's, from their shared calendar: yours may not have synced yet, so look for it below
+  if (invite.event && (demo || whoAmI(accountId, invite.event.calendar_id).primary)) return respond(accountId, invite.event.calendar_id, invite.event.id, response, demo);
   if (demo) throw new CalendarError("This invite isn't on the calendar", 404);
   const acc = getAccount(accountId)!;
   if (!calendarGranted(acc.scopes)) throw new CalendarError(`Allow Tern to use ${acc.email}'s calendar first.`, 409);

@@ -387,6 +387,31 @@ test("a meeting you and a colleague are both on: answering from their read-only 
   expect(cdb.getEvent(id, email, "roadmap")!.self_response).toBe("accepted");
 });
 
+test("an invite to a meeting already on a colleague's shared calendar can be answered before your own calendar's copy syncs", async () => {
+  const COLLEAGUE = "sam.ortiz@example.org";
+  const ev = { id: "roadmap", iCalUID: "roadmap-shared-uid@google.com", summary: "Roadmap", start: at(base + 16 * H), end: at(base + 17 * H), organizer: { email: COLLEAGUE } };
+  const { id, email, g } = connect({
+    setup: (g) => {
+      g.addCalendar({ id: COLLEAGUE, summary: "Sam Ortiz", accessRole: "reader", backgroundColor: "#f691b2", selected: true });
+      // Sam put the meeting on their calendar earlier; Tern syncs it from Sam's shared calendar
+      g.put(COLLEAGUE, { ...ev, attendees: [{ email: COLLEAGUE, self: true, organizer: true, responseStatus: "accepted" }] });
+    },
+  });
+  await syncCalendar(id);
+  // Sam now adds you: Google puts it on your calendar and mails you the invite; mail syncs before the calendar's next minute
+  const sam = { email: COLLEAGUE, organizer: true, responseStatus: "accepted" as const };
+  g.put(COLLEAGUE, { ...ev, attendees: [{ ...sam, self: true }, { email, responseStatus: "needsAction" }] });
+  g.put(email, { ...ev, attendees: [sam, { email, self: true, responseStatus: "needsAction" }] });
+  const m = inviteMail("inv-sf", "t-sf", ics(ev.iCalUID, base + 16 * H, base + 17 * H, email));
+  captureInvite(id, m);
+  db.upsertMessages([(await import("../src/server/mime")).fromGmail(id, m)]);
+  expect((await call("GET", `/api/invites/${id}/t-sf`)).json.invites[0].event.calendar_id).toBe(COLLEAGUE);
+  const yes = await call("POST", `/api/invites/${id}/t-sf/inv-sf/respond`, { response: "accepted" });
+  expect(yes.status).toBe(200);
+  expect(g.event(email, "roadmap")!.attendees!.find((a) => a.self)!.responseStatus).toBe("accepted");
+  expect(g.calls.some((c) => c.method === "PATCH" && c.path.includes("sam.ortiz"))).toBe(false);
+});
+
 test("answering an invite that arrived before the calendar synced finds it on Google by its UID", async () => {
   const { id, email, g } = connect();
   await syncCalendar(id);
