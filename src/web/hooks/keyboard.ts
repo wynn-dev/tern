@@ -5,6 +5,7 @@ import { useVisibleThreads } from "@/components/thread-list";
 import { type Account, type Action, api, threadKey, type Message, type Thread } from "@/lib/api";
 import { unreadView, useStore } from "@/lib/store";
 import { prefetchThread, staysInView, undoLast, useAccounts, useActions } from "./data";
+import { undoLastSend } from "@/lib/outbox";
 
 const GOTO: Record<string, string> = { i: "inbox", r: "needs-reply", s: "starred", t: "sent", a: "all", "!": "spam", "#": "trash" };
 
@@ -131,7 +132,8 @@ export function keyHandler(get: () => Ctx) {
       "!": () => removeAndAdvance(current?.in_spam ? "notspam" : "spam"),
       s: () => current && void act([current], current.starred ? "unstar" : "star"),
       u: () => current && void act([current], current.unread ? "read" : "unread"),
-      z: () => void undoLast(),
+      // a send still waiting comes back first; otherwise the last archive, delete or move
+      z: () => void (undoLastSend() || undoLast()),
       v: () => s.view === "inbox" && !s.query && s.toggleInboxShows(),
       r: () => void compose((t) => replyDraft(t.thread, t.messages, me(), false)),
       a: () => void compose((t) => replyDraft(t.thread, t.messages, me(), true)),

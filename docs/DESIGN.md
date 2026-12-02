@@ -41,6 +41,15 @@ Actions are optimistic twice: the UI patches its cache right away, and the serve
 - `GET /api/contacts` ranks the people in your mail for recipient autocomplete: whom you've written to weighs three times who wrote to you, both fading over a few months; machine senders (noreply@, notifications@) are left out unless you've written to them. It's cached until the mail changes, and the browser filters it as you type.
 - Each account has a plain-text signature (`PATCH /api/accounts/:id`).
 
+## Composer (`composer.tsx`, `recipients.tsx`, `editor.tsx`, `lib/outbox.ts`)
+
+- One panel for new mail, replies and forwards: From (only with more than one account; a reply or forward keeps the account it came to), To with Cc and Bcc behind their own words (⌘⇧C, ⌘⇧B), Subject, the body, then what goes with it. Hairlines between rows, no boxed fields.
+- Recipients are chips. Typing suggests people from `GET /api/contacts` by name or address; ↑↓ pick, Enter or Tab take one, a comma or leaving the field makes what's typed a chip, Backspace selects the last chip and then removes it, a double-click makes a chip text again. An address that isn't one stays as a red chip and Send says which.
+- The body is a contentEditable kept to bold, italic, links (⌘K), and lists (⌘⇧7, ⌘⇧8, or "- " and "1. " at the start of a line). Pasted HTML is cut down to those. The signature sits under the body and changes with From while it's untouched.
+- A reply quotes the message it answers, folded behind "…"; a forward shows the original under the body and carries its files as chips you can remove.
+- Files attach from the clip, by dropping them on the panel, or by pasting; each uploads at once with its progress on its chip, and Send waits for the ones still going.
+- ⌘↵ sends. The panel closes at once and a "Sending…" toast holds the Undo (`z` does the same) for 5 s; Undo brings the draft back as it was, files included. A send the server refuses comes back in the composer with why above the body. The page reconciles with `GET /api/outbox` whenever the event stream (re)opens, so a reload during the hold keeps its Undo, and a send that failed while no page was open is told with an Open that brings its draft back.
+
 ## Triage and inbox zero (`stats.ts`, `components/inbox-zero.tsx`)
 
 - The milestone is **zero unread in the Inbox**, per account and for All accounts; read mail may stay. An empty Inbox says "Inbox zero" instead of "Zero unread".
@@ -85,7 +94,7 @@ There's one SSE stream, `/api/events`. Sync, AI and actions emit `{type, keys}`.
 
 ## Not yet
 
-- Attachments in compose, rich-text compose, drafts synced to Gmail
+- Drafts synced to Gmail
 - Gmail push (Pub/Sub) instead of the 30 s poll
 - Snooze and send-later (both need a scheduler)
 - Natural-language search ("receipts from Stripe last month") through Claude
