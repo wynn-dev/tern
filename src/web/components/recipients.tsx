@@ -1,5 +1,5 @@
 import { XIcon } from "lucide-react";
-import { forwardRef, useId, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { forwardRef, useEffect, useId, useImperativeHandle, useMemo, useRef, useState } from "react";
 import type { Contact } from "@/lib/api";
 import { addRecipients, formatRecipient, recipients, removeRecipient, suggest } from "@/lib/compose";
 import { cn } from "@/lib/utils";
@@ -30,6 +30,10 @@ export const RecipientField = forwardRef<
   }
 >(function RecipientField({ label, value, onChange, typed, onTyped, contacts, taken, placeholder, children }, ref) {
   const input = useRef<HTMLInputElement>(null);
+  // a long list scrolls within its line: where you're typing stays in view as chips are added
+  useEffect(() => {
+    if (document.activeElement === input.current) input.current?.scrollIntoView?.({ block: "nearest" });
+  }, [value]);
   const [focused, setFocused] = useState(false);
   const [active, setActive] = useState(0);
   const [picked, setPicked] = useState<number | null>(null);
@@ -109,7 +113,8 @@ export const RecipientField = forwardRef<
         <label htmlFor={`${listId}-input`} className="w-12 shrink-0 pt-2 leading-5 text-muted-foreground">
           {label}
         </label>
-        <div data-fill="" className="flex min-w-0 flex-1 flex-wrap items-center gap-1 py-1.5">
+        {/* a long list (a big reply all, a pasted list) scrolls here, so it never pushes the body and Send out of the panel */}
+        <div data-fill="" className="scroll-thin flex max-h-[min(104px,14vh)] min-w-0 flex-1 flex-wrap items-center gap-1 overflow-y-auto py-1.5">
           {chips.map((c, i) => {
             const name = c.valid ? c.name || names.get(c.email.toLowerCase()) : "";
             return (
