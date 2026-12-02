@@ -43,7 +43,8 @@ ${c.bold("Usage")}
   tern doctor             check Google, Claude and the service
   tern uninstall [--purge]
                           remove the service (--purge also deletes mail data and settings)
-  tern serve [--demo]     run in the foreground (what the service runs)
+  tern serve [--demo] [--host ADDR] [--port N]
+                          run in the foreground (what the service runs); --host 0.0.0.0 lets paired phones in
 
 Data lives in ${c.dim(dataDir())}`;
 

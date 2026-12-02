@@ -1,0 +1,175 @@
+import { createHash, randomInt, timingSafeEqual } from "node:crypto";
+import { networkInterfaces } from "node:os";
+import { type Config, publicUrl, serveAddress } from "./config";
+import { randomId } from "./crypto";
+import * as db from "./db";
+
+/**
+ * Phones (and anything else off this machine) reach Tern with a device token,
+ * sent as `Authorization: Bearer <token>`. A device gets one by trading a
+ * one-time pairing code that Settings shows in a QR:
+ *
+ *   tern://pair?url=<base URL>&url=<another>…&code=<code>
+ *   POST /api/pair {code, name} → {token, deviceId}
+ *
+ * Only a token's SHA-256 is stored; tokens are 32 random bytes, so a fast hash is enough.
+ */
+
+export const CODE_TTL = 10 * 60_000;
+/** Wrong codes, from any address, before the code on screen stops working. */
+const CODE_TRIES = 5;
+/** Pairing attempts per address per minute. */
+const RATE = 5;
+
+// no 0/O, 1/I/L: easy to read off a screen and type
+const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+
+let pending: { code: string; expires: number; misses: number } | null = null;
+const attempts = new Map<string, number[]>();
+
+const hash = (token: string) => createHash("sha256").update(token).digest();
+const same = (a: string, b: string) => {
+  const x = Buffer.from(a), y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+};
+
+/** A fresh pairing code; it replaces the one before it. */
+export function newCode(now = Date.now()) {
+  const code = Array.from({ length: 8 }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join("");
+  pending = { code, expires: now + CODE_TTL, misses: 0 };
+  return pending;
+}
+
+export class PairError extends Error {
+  constructor(public status: 401 | 429, message: string) {
+    super(message);
+  }
+}
+
+/** Trade the pairing code for a device token. Throws PairError on a wrong, used or expired code, or too many tries. */
+export function pair(code: unknown, name: unknown, from: string, now = Date.now()) {
+  for (const [k, ts] of attempts) if (now - ts[ts.length - 1] >= 60_000) attempts.delete(k);
+  const recent = (attempts.get(from) ?? []).filter((t) => now - t < 60_000);
+  recent.push(now);
+  attempts.set(from, recent);
+  if (recent.length > RATE) throw new PairError(429, "Too many tries. Wait a minute and scan again.");
+
+  const p = pending;
+  const typed = typeof code === "string" ? code.trim().toUpperCase().replace(/[\s-]/g, "") : "";
+  if (!p || now > p.expires) throw new PairError(401, "This pairing code expired. Show a new one in Tern's Settings.");
+  if (!same(typed, p.code)) {
+    if (++p.misses >= CODE_TRIES) pending = null;
+    throw new PairError(401, "Wrong pairing code.");
+  }
+  pending = null;
+  const token = randomId(32);
+  const id = randomId(8);
+  const label = (typeof name === "string" && name.trim().slice(0, 80)) || "Phone";
+  db.createDevice({ id, name: label, tokenHash: hash(token).toString("hex"), now });
+  return { token, deviceId: id };
+}
+
+/** The device a bearer token belongs to, or null. Compares every stored hash in constant time. */
+export function deviceFor(token: string, now = Date.now()) {
+  const h = hash(token);
+  let found: db.Device | null = null;
+  for (const d of db.listDevices()) if (timingSafeEqual(h, Buffer.from(d.token_hash, "hex"))) found = d;
+  // last seen to the minute is plenty, and spares a write on every request
+  if (found && now - found.last_seen > 60_000) db.touchDevice(found.id, now);
+  return found;
+}
+
+const onRevoke = new Map<string, Set<() => void>>();
+/** Call `fn` when this device is revoked (to end its live-events stream); returns the undo. */
+export function whenRevoked(id: string, fn: () => void) {
+  const set = onRevoke.get(id) ?? new Set();
+  onRevoke.set(id, set.add(fn));
+  return () => void set.delete(fn);
+}
+
+/** Unpair a device: its token stops working at once, open streams included. False when there was none. */
+export function revoke(id: string) {
+  if (!db.deleteDevice(id)) return false;
+  for (const fn of onRevoke.get(id) ?? []) fn();
+  onRevoke.delete(id);
+  return true;
+}
+
+/** For tests. */
+export function resetPairing() {
+  pending = null;
+  attempts.clear();
+}
+
+type BunServer = { requestIP?: (r: Request) => { address: string } | null };
+const LOOPBACK = /^(127\.|::1$|::ffff:127\.)/;
+
+/**
+ * Is this request from this machine itself? Behind a local proxy (`tailscale serve`, nginx…)
+ * everything arrives from 127.0.0.1, so a forwarded request counts as remote.
+ * `env` is Bun's server; an in-process call with none (tests, app.request) counts as local.
+ */
+export function isLocal(req: Request, env: unknown): boolean {
+  if (req.headers.has("x-forwarded-for") || req.headers.has("forwarded") || req.headers.has("x-real-ip")) return false;
+  const server = env as BunServer | undefined;
+  if (typeof server?.requestIP !== "function") return true;
+  const ip = server.requestIP(req)?.address;
+  return !!ip && LOOPBACK.test(ip);
+}
+
+/** Who's asking, for rate limiting: the peer's address, or behind a local proxy the address it forwards for. */
+export function clientAddress(req: Request, env: unknown): string {
+  const server = env as BunServer | undefined;
+  const ip = typeof server?.requestIP === "function" ? server.requestIP(req)?.address : undefined;
+  if (ip && !LOOPBACK.test(ip)) return ip;
+  return req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || req.headers.get("x-real-ip") || ip || "local";
+}
+
+const isLoopbackHost = (h: string) => h === "localhost" || LOOPBACK.test(h);
+// Tailscale hands out 100.64.0.0/10
+const isTailscale = (ip: string) => /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ip);
+
+let magicDns: { name: string | null; at: number } = { name: null, at: 0 };
+/** This machine's Tailscale MagicDNS name, if the tailscale CLI is there to ask. */
+async function tailscaleName(): Promise<string | null> {
+  if (Date.now() - magicDns.at < 60_000) return magicDns.name;
+  let name: string | null = null;
+  try {
+    const p = Bun.spawn(["tailscale", "status", "--json"], { stdout: "pipe", stderr: "ignore" });
+    const t = setTimeout(() => p.kill(), 1500);
+    const out = await new Response(p.stdout).text();
+    clearTimeout(t);
+    name = (JSON.parse(out)?.Self?.DNSName as string | undefined)?.replace(/\.$/, "") || null;
+  } catch {
+    // no tailscale here
+  }
+  magicDns = { name, at: Date.now() };
+  return name;
+}
+
+/**
+ * The addresses a phone could reach Tern at, best first: the public URL, the Tailscale name and
+ * address, then the rest of this machine's network. Empty when Tern listens on localhost only.
+ */
+export async function reachableUrls(cfg: Config): Promise<string[]> {
+  const urls: string[] = [];
+  if (cfg.publicUrl && !isLoopbackHost(new URL(cfg.publicUrl).hostname)) urls.push(publicUrl(cfg));
+  const { hostname, port } = serveAddress() ?? { hostname: cfg.host, port: cfg.port };
+  if (isLoopbackHost(hostname)) return urls;
+  const any = hostname === "0.0.0.0" || hostname === "::";
+  const ips = any
+    ? Object.values(networkInterfaces()).flatMap((l) => l ?? []).filter((i) => i.family === "IPv4" && !i.internal).map((i) => i.address)
+    : [hostname];
+  ips.sort((a, b) => Number(isTailscale(b)) - Number(isTailscale(a)));
+  const name = ips.some(isTailscale) ? await tailscaleName() : null;
+  const hosts = [...(name ? [name] : []), ...ips];
+  for (const h of hosts) {
+    const u = `http://${h.includes(":") ? `[${h}]` : h}:${port}`;
+    if (!urls.includes(u)) urls.push(u);
+  }
+  return urls;
+}
+
+/** What the phone scans. */
+export const pairingLink = (urls: string[], code: string) =>
+  `tern://pair?${[...urls.map((u) => ["url", u]), ["code", code]].map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&")}`;

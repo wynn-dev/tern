@@ -9,6 +9,7 @@ import { AiError, aiStatus, classifyPending, draftReply, summarizeThread } from 
 import { EFFORTS, type Effort, loadConfig, saveConfig, type Config } from "./config";
 import { randomId, seal, sign, verify } from "./crypto";
 import * as db from "./db";
+import { clientAddress, CODE_TTL, deviceFor, isLocal, newCode, pair, PairError, pairingLink, reachableUrls, revoke, whenRevoked } from "./devices";
 import { events } from "./events";
 import { authUrl, exchangeCode, gmail, redirectUri } from "./gmail";
 import { stats } from "./stats";
@@ -64,16 +65,29 @@ export function createApp(opts: AppOptions) {
   const app = new Hono();
 
   // ---------- auth ----------
+  // a paired phone's device id, per request
+  const devices = new WeakMap<Request, string>();
+  /**
+   * A device token (Authorization: Bearer, or ?token= on the event stream) decides by itself. Otherwise the
+   * password session when there is a password, and with none, only this machine gets in.
+   */
   const authed = (c: Context) => {
-    const cfg = loadConfig();
-    if (!cfg.passwordHash) return true;
-    const sid = verify(getCookie(c, "tern_session"));
-    return !!sid && db.hasSession(sid);
+    const bearer = c.req.header("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1] ?? (c.req.path === "/api/events" ? c.req.query("token") : undefined);
+    if (bearer !== undefined) {
+      const d = deviceFor(bearer);
+      if (d) devices.set(c.req.raw, d.id);
+      return !!d;
+    }
+    if (loadConfig().passwordHash) {
+      const sid = verify(getCookie(c, "tern_session"));
+      return !!sid && db.hasSession(sid);
+    }
+    return isLocal(c.req.raw, c.env);
   };
 
   app.use("/api/*", async (c, next) => {
     if (c.req.method !== "GET" && c.req.header("x-tern") !== "1") return c.json({ error: "Missing X-Tern header" }, 403);
-    if (c.req.path === "/api/login" || c.req.path === "/api/session") return next();
+    if (c.req.path === "/api/login" || c.req.path === "/api/session" || c.req.path === "/api/pair") return next();
     if (!authed(c)) return c.json({ error: "Sign in first" }, 401);
     return next();
   });
@@ -83,7 +97,8 @@ export function createApp(opts: AppOptions) {
   app.post("/api/login", async (c) => {
     const { password } = await body<{ password: string }>(c);
     const hash = loadConfig().passwordHash;
-    if (!hash || !(await Bun.password.verify(typeof password === "string" ? password : "", hash))) {
+    if (!hash) return c.json({ error: "Tern has no password. Pair from Settings › Phone, or set one with `tern password`." }, 401);
+    if (!(await Bun.password.verify(typeof password === "string" ? password : "", hash))) {
       await Bun.sleep(400);
       return c.json({ error: "Wrong password" }, 401);
     }
@@ -97,6 +112,30 @@ export function createApp(opts: AppOptions) {
     const sid = verify(getCookie(c, "tern_session"));
     if (sid) db.deleteSession(sid);
     deleteCookie(c, "tern_session", { path: "/" });
+    return c.json({ ok: true });
+  });
+
+  // ---------- phones ----------
+  // see devices.ts: the QR in Settings › Phone carries the URLs and a one-time code, which a phone trades for a token
+  app.post("/api/pair", async (c) => {
+    const { code, name } = await body<{ code: string; name: string }>(c);
+    try {
+      return c.json(pair(code, name, clientAddress(c.req.raw, c.env)));
+    } catch (e) {
+      if (e instanceof PairError) return c.json({ error: e.message }, e.status);
+      throw e;
+    }
+  });
+  app.get("/api/devices", (c) =>
+    c.json({ devices: db.listDevices().map((d) => ({ id: d.id, name: d.name, createdAt: d.created_at, lastSeen: d.last_seen })) }),
+  );
+  app.post("/api/devices/pair", async (c) => {
+    const { code, expires } = newCode();
+    const urls = await reachableUrls(loadConfig());
+    return c.json({ code, expiresAt: expires, ttl: CODE_TTL, urls, link: pairingLink(urls, code) });
+  });
+  app.delete("/api/devices/:id", (c) => {
+    if (!revoke(c.req.param("id"))) throw fail(404, "No such device");
     return c.json({ ok: true });
   });
 
@@ -328,11 +367,17 @@ export function createApp(opts: AppOptions) {
       // a tab that just (re)connected may have missed mail: look for it now
       if (!opts.demo) syncSoon();
       const ping = setInterval(() => void stream.writeSSE({ event: "ping", data: "" }), 25_000);
-      stream.onAbort(() => {
-        off();
-        clearInterval(ping);
+      const device = devices.get(c.req.raw);
+      // a revoked phone's stream ends with it
+      await new Promise<void>((end) => {
+        const unwatch = device ? whenRevoked(device, end) : () => {};
+        stream.onAbort(() => {
+          unwatch();
+          end();
+        });
       });
-      await new Promise(() => {});
+      off();
+      clearInterval(ping);
     }),
   );
 

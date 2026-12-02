@@ -81,7 +81,7 @@ With no endpoint set, Tern removes `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` a
 | `tern open` | open in the browser |
 | `tern logs -f` | follow the log |
 | `tern restart` / `stop` / `start` | |
-| `tern password` | require a password (do this before exposing Tern beyond localhost) |
+| `tern password` | require a password, so a browser on another machine can sign in |
 | `tern config [key] [value]` | e.g. `tern config port 8080`, `tern config sync.initialDays 120` |
 | `tern doctor` | check the service, Google and Claude |
 | `tern uninstall [--purge]` | remove the service (and with `--purge`, all local data) |
@@ -91,6 +91,19 @@ New mail shows up within about 10 seconds. Tern asks Gmail for changes every 10 
 Tern counts what you clear in it each day: unread inbox mail you read, and mail you archive or trash. The Inbox opens on Unread, which lists only unread mail. A thread you open stays there until you move on, so reading through it empties the list. When nothing in your inbox is unread, it marks the moment with a new piece of art each day and keeps your days-at-zero streak. Press `v` (or click All in the list header) to see read Inbox mail too. Tern remembers the choice for each account.
 
 Keyboard: `j/k` move · `enter` open · `e` archive · `#` trash · `s` star · `u` unread · `v` unread / all · `r` reply · `a` reply all · `c` compose · `/` search · `g i` inbox · `⌘K` commands · `?` all shortcuts.
+
+## Reach Tern from your phone
+
+Tern listens only on this computer by default. To reach it from your phone, put both on your own network. [Tailscale](https://tailscale.com) is the easy way: install it on the computer and the phone, and sign in to both with the same account. Then let Tern listen beyond localhost and restart it:
+
+```sh
+tern config host 0.0.0.0     # or just your Tailscale address, e.g. 100.101.102.103
+tern restart
+```
+
+Open *Settings → Phone → Pair a phone* and scan the QR with the Tern app. The QR holds the addresses Tern can be reached at (your Tailscale name first) and a one-time code that works for 10 minutes. The app trades it for its own token. Each paired phone is listed with when it was last seen, and the trash button unpairs it at once.
+
+Anything that doesn't come from this computer needs a token (`Authorization: Bearer <token>`) or, if you've set one with `tern password`, the password. A request forwarded by a proxy on this computer, like `tern serve` behind `tailscale serve`, counts as remote too. Tern stores only a hash of each token and never logs them. Pairing allows five tries a minute, and five wrong codes kill the code on screen.
 
 ## Develop
 
