@@ -337,6 +337,27 @@ test("answering an invite that arrived before the calendar synced finds it on Go
   expect((await call("GET", `/api/invites/${id}/t-late`)).json.invites[0]).toMatchObject({ event: { id: "late" }, response: "declined" });
 });
 
+test("answering an invite before the account's first calendar sync doesn't fail after Google took the answer", async () => {
+  // the calendar was just allowed: Google has the invite, Tern has no calendars yet
+  const { id, email, g } = connect();
+  g.put(email, {
+    id: "early", iCalUID: "early-uid@google.com", summary: "Retro", start: at(base + 14 * H), end: at(base + 15 * H),
+    attendees: [{ email: "priya@northwind.io", organizer: true, responseStatus: "accepted" }, { email, self: true, responseStatus: "needsAction" }],
+  });
+  const m = inviteMail("inv-early", "t-early", ics("early-uid@google.com", base + 14 * H, base + 15 * H, email));
+  captureInvite(id, m);
+  db.upsertMessages([(await import("../src/server/mime")).fromGmail(id, m)]);
+  expect(cdb.listCalendars(id)).toEqual([]);
+  const yes = await call("POST", `/api/invites/${id}/t-early/inv-early/respond`, { response: "accepted" });
+  expect(yes).toMatchObject({ status: 200 });
+  expect(g.event(email, "early")!.attendees!.find((a) => a.self)!.responseStatus).toBe("accepted");
+  // the primary calendar by its address, as Google names it in the list
+  expect(g.calls.find((c) => c.method === "PATCH")!.path).toBe(`calendars/${email}/events/early`);
+  // the sync it starts brings the calendar and the answered event
+  await syncCalendar(id);
+  expect(cdb.getEvent(id, email, "early")!.self_response).toBe("accepted");
+});
+
 test("an invite in mail synced before Tern kept them is read from its .ics attachment, once", async () => {
   const { id, email } = connect();
   const text = ics("old-uid@google.com", base + 3 * H, base + 4 * H, email);

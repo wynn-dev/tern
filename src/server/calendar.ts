@@ -319,11 +319,13 @@ export async function respond(accountId: string, calendarId: string, eventId: st
   const next = attendees.map((a, j) => (j === i ? { ...a, responseStatus: response } : a));
   const saved = await gcal.patch(accountId, calendarId, series, { attendees: next });
   const mine = fromGoogle(accountId, calendarId, saved);
+  // Google has the answer now: what's left only puts it in SQLite, where the calendar has to be already
+  const known = !!getCalendar(accountId, calendarId);
   if (local || saved.recurrence?.length) setSelfResponse(accountId, calendarId, series, response, mine?.attendees);
   // not synced yet (an invite that just came): keep it now, so the answer shows at once
-  else if (mine && saved.status !== "cancelled") applyEvents(accountId, calendarId, [mine], []);
-  // a repeating one's instances come with the next sync
-  if (!local && saved.recurrence?.length) void syncCalendar(accountId, { force: true });
+  else if (known && mine && saved.status !== "cancelled") applyEvents(accountId, calendarId, [mine], []);
+  // a repeating one's instances, or an event on a calendar Tern hasn't listed yet, come with the next sync
+  if (!local && (saved.recurrence?.length || !known)) void syncCalendar(accountId, { force: true });
   emit(accountId);
 }
 
@@ -462,6 +464,7 @@ export async function respondToInvite(accountId: string, messageId: string, thre
   // not synced yet (it just arrived): Google has it on the primary calendar by its UID
   const found = (await gcal.events(accountId, "primary", { iCalUID: invite.ics.uid })).items?.find((g) => g.status !== "cancelled");
   if (!found) throw new CalendarError("This invite isn't on your Google Calendar, so Tern can't answer it. Open it in Gmail to answer.", 409);
-  const primary = listCalendars(accountId).find((c) => c.kind === "primary")?.id ?? "primary";
+  // before the first sync there's no list yet: Google's primary calendar goes by the account's address
+  const primary = listCalendars(accountId).find((c) => c.kind === "primary")?.id ?? acc.email;
   return respond(accountId, primary, found.id, response);
 }
