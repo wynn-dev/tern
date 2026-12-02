@@ -54,11 +54,13 @@ export default function Pair() {
     setPaused(false);
   };
 
-  // opened from a tern://pair link (the system Camera, or a tap)
+  // opened from a tern://pair link (the system Camera, or a tap). A link with several url= params comes as a
+  // fresh array on every render, so the effect keys on the link rebuilt as a string: it asks once per link.
+  const urls = ([] as string[]).concat(params.url ?? []);
+  const opened = urls.length && params.code ? `tern://pair?${urls.map((u) => `url=${encodeURIComponent(u)}`).join("&")}&code=${encodeURIComponent(params.code)}` : null;
   useEffect(() => {
-    const urls = ([] as string[]).concat(params.url ?? []);
-    if (!urls.length || !params.code) return;
-    const offer = parseOffer(`tern://pair?${urls.map((u) => `url=${encodeURIComponent(u)}`).join("&")}&code=${encodeURIComponent(params.code)}`);
+    if (!opened) return;
+    const offer = parseOffer(opened);
     if (!offer) return setError("That link isn't a Tern pairing link.");
     // a link can come from anywhere (a web page, a message): say which server it pairs with before it does
     Alert.alert(
@@ -70,7 +72,7 @@ export default function Pair() {
       ],
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [params.url, params.code]);
+  }, [opened]);
 
   const submitManual = async () => {
     const offer = parseOffer(link);
