@@ -29,6 +29,16 @@ const exec = (cmd: string, value?: string) => {
  * cut down to those (cleanPaste). React sets it up once and never re-renders what's in it; every input reports
  * the HTML and its plain text (composedText, the same the server sends) to the composer.
  */
+/** Set `r` to the end of what's written: before the signature, if there is one. */
+function endOfText(box: HTMLElement, r: Range) {
+  const sig = box.querySelector("[data-signature]");
+  const before = sig?.previousElementSibling?.previousElementSibling ?? null;
+  const last = sig ? before : box.lastElementChild;
+  if (last) r.selectNodeContents(last);
+  else r.selectNodeContents(box);
+  r.collapse(false);
+}
+
 export const Editor = forwardRef<
   EditorHandle,
   {
@@ -93,15 +103,7 @@ export const Editor = forwardRef<
       const r = document.createRange();
       const first = box.firstElementChild;
       if (at === "start" && first) r.setStart(first, 0);
-      else {
-        // the end of what's written: before the signature, if there is one
-        const sig = box.querySelector("[data-signature]");
-        const before = sig?.previousElementSibling?.previousElementSibling ?? null;
-        const last = sig ? before : box.lastElementChild;
-        if (last) r.selectNodeContents(last);
-        else r.selectNodeContents(box);
-        r.collapse(false);
-      }
+      else endOfText(box, r);
       s.removeAllRanges();
       s.addRange(r);
     },
@@ -129,6 +131,12 @@ export const Editor = forwardRef<
             r.selectNodeContents(a!);
             sel.addRange(r);
           } else if (range && el.current?.contains(range.startContainer)) sel.addRange(range);
+          else if (el.current) {
+            // the caret was elsewhere (To, Subject): the link goes at the end of what's written
+            const r = document.createRange();
+            endOfText(el.current, r);
+            sel.addRange(r);
+          }
         },
       };
     },

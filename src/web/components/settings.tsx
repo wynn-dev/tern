@@ -1,6 +1,6 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckIcon, CopyIcon, ExternalLinkIcon, Loader2Icon, PlusIcon, RefreshCwIcon, Trash2Icon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAccounts } from "@/hooks/data";
 import { type ThemePref, useTheme } from "@/hooks/theme";
 import { type Account, type AiPatch, api, type Effort, type KeyHeader, type Settings } from "@/lib/api";
@@ -273,29 +273,49 @@ function AccountRow({ account: a, onReconnect }: { account: Account; onReconnect
   );
 }
 
-/** What goes under mail from this account, saved as you leave the field. */
+/**
+ * What goes under mail from this account: saved a moment after you stop typing, and as the field goes (closing
+ * Settings with Esc takes it away without a blur).
+ */
 function SignatureEditor({ account: a }: { account: Account }) {
   const qc = useQueryClient();
   const [v, setV] = useState(a.signature ?? "");
-  const save = useMutation({
-    mutationFn: (signature: string) => api.updateAccount(a.id, { signature }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["accounts"] }),
-    onError: (e) => toast.error(`Couldn't save the signature: ${e.message}`),
-  });
+  const [saving, setSaving] = useState(0);
+  const saved = useRef(a.signature ?? "");
+  const latest = useRef(v);
+  latest.current = v;
+  // a plain call, not a mutation: it has to finish after the field has gone
+  const persist = useRef((signature: string) => {
+    if (signature.trimEnd() === saved.current.trimEnd()) return;
+    saved.current = signature;
+    setSaving((n) => n + 1);
+    api
+      .updateAccount(a.id, { signature })
+      .then(
+        () => qc.invalidateQueries({ queryKey: ["accounts"] }),
+        (e: Error) => toast.error(`Couldn't save the signature: ${e.message}`),
+      )
+      .finally(() => setSaving((n) => n - 1));
+  }).current;
+  useEffect(() => {
+    const t = setTimeout(() => persist(v), 800);
+    return () => clearTimeout(t);
+  }, [v, persist]);
+  useEffect(() => () => persist(latest.current), [persist]);
   return (
     <div className="px-3 pb-3 pl-8">
       <textarea
         autoFocus
         value={v}
         onChange={(e) => setV(e.target.value)}
-        onBlur={() => v.trimEnd() !== (a.signature ?? "") && save.mutate(v)}
+        onBlur={() => persist(v)}
         rows={3}
         aria-label={`Signature for ${a.email}`}
         placeholder={"Your name\nWhat you do · how to reach you"}
         className="block w-full resize-y rounded-md border bg-transparent px-2.5 py-2 text-[13px] leading-relaxed outline-none placeholder:text-muted-foreground/60 focus-visible:border-foreground/25"
       />
       <p className="mt-1.5 text-[12px] text-muted-foreground">
-        {save.isPending ? "Saving…" : "Goes under new mail, replies and forwards from this account. Plain text."}
+        {saving ? "Saving…" : "Goes under new mail, replies and forwards from this account. Plain text."}
       </p>
     </div>
   );

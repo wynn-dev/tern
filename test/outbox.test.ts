@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import { toast as sonner } from "sonner";
 import { reconcile, sendDraft, sendEvent, undoLastSend } from "../src/web/lib/outbox";
-import { useStore, type ComposeDraft } from "../src/web/lib/store";
+import { editCompose, liveDraft, useStore, type ComposeDraft } from "../src/web/lib/store";
 
 globalThis.requestAnimationFrame ??= (fn) => setTimeout(fn, 0) as unknown as number; // sonner dismisses on a frame
 const realFetch = globalThis.fetch;
@@ -75,4 +75,44 @@ test("a send goes with its draft, and its result arrives as an event or, missed,
   // the event was missed (Tern restarted): the outbox says it went, and there's nothing left to undo
   await reconcile(q);
   expect(undoLastSend()).toBe(false);
+});
+
+test("Undo, or Open on a failed send, while another draft with edits is open loses neither", async () => {
+  const realConfirm = globalThis.confirm;
+  globalThis.confirm = () => false;
+  try {
+    const calls = server({ "POST /api/send": { id: "s3", sendAt: Date.now() + 5000 } });
+    const q = qc();
+    useStore.getState().openCompose(draft("A"));
+    await sendDraft(draft("A"), { accountId: "a", to: "bo@x.io", subject: "About A" }, "me@x.io", q);
+    // B, written in, keeps the composer when asked
+    useStore.getState().openCompose(draft("B", { text: "" }));
+    editCompose({ ...liveDraft()!, text: "Half of B" });
+    expect(undoLastSend()).toBe(true);
+    await Bun.sleep(0);
+    expect(calls).toContain("DELETE /api/send/s3");
+    expect(useStore.getState().compose!.id).toBe("B");
+    // A waits in its toast; with the composer free, Open brings it back
+    const t = sonner.getToasts().find((x) => "id" in x && x.id === "send-A") as { action: { onClick: (e: unknown) => void } } | undefined;
+    expect(t).toBeDefined();
+    useStore.getState().closeCompose();
+    let prevented = false;
+    t!.action.onClick({ preventDefault: () => (prevented = true) });
+    expect(prevented).toBe(false);
+    expect(useStore.getState().compose).toMatchObject({ id: "A", subject: "About A" });
+
+    // a failed send's Open keeps its toast, and the server's copy, while the composer is taken
+    editCompose({ ...liveDraft()!, text: "More of A" });
+    server({ "GET /api/outbox": { sends: [{ id: "s4", accountId: "a", status: "failed", error: "Quota", threadId: null, sendAt: 0, draft: draft("C") }] } });
+    await reconcile(q);
+    const f = sonner.getToasts().find((x) => "title" in x && x.title === "Not sent: Quota") as { action: { onClick: (e: unknown) => void } };
+    const after = server({});
+    f.action.onClick({ preventDefault: () => (prevented = true) });
+    await Bun.sleep(0);
+    expect(prevented).toBe(true);
+    expect(after).not.toContain("DELETE /api/outbox/s4");
+    expect(useStore.getState().compose!.id).toBe("A");
+  } finally {
+    globalThis.confirm = realConfirm;
+  }
 });
