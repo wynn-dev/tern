@@ -17,10 +17,18 @@ import { RecipientField, type RecipientFieldHandle } from "./recipients";
 import { Button } from "./ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "./ui/dropdown-menu";
 
+/** A panel for each time a draft is opened: one brought back (an Undo, a refused send) as its last one animates away is new, not that one returning. */
+const opens = new WeakMap<ComposeDraft, number>();
+let opened = 0;
+const openKey = (d: ComposeDraft) => {
+  if (!opens.has(d)) opens.set(d, ++opened);
+  return opens.get(d)!;
+};
+
 export function Composer() {
   const draft = useStore((s) => s.compose);
   // the live draft, when it carries what you'd written over from the reply it replaced
-  return <AnimatePresence>{draft && <ComposerPanel key={draft.id} initial={liveDraft()?.id === draft.id ? liveDraft()! : draft} />}</AnimatePresence>;
+  return <AnimatePresence>{draft && <ComposerPanel key={openKey(draft)} initial={liveDraft()?.id === draft.id ? liveDraft()! : draft} />}</AnimatePresence>;
 }
 
 type Line = "to" | "cc" | "bcc";
@@ -204,7 +212,8 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
     if (!d.subject.trim() && !confirm("Send this without a subject?")) return setWaiting(false);
     setWaiting(false);
     sent.current = true;
-    const draft = { ...liveDraft()!, ...l };
+    // the account it goes from comes back with it (Undo, a refused send), whatever the sidebar shows by then
+    const draft = { ...liveDraft()!, ...l, accountId: from.id };
     const input: SendInput = {
       accountId: from.id, to: l.to, cc: l.cc || undefined, bcc: l.bcc || undefined, subject: d.subject, threadId: d.threadId,
       text: d.text, html: d.html, quote: d.quote, forward: d.forward,

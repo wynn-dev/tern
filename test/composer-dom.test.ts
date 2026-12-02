@@ -6,5 +6,5 @@ test("Send, Esc, files and signatures (test/composer.dom.tsx)", () => {
   const out = run.stderr.toString() + run.stdout.toString();
   if (run.exitCode !== 0) console.error(out);
   expect(run.exitCode).toBe(0);
-  expect(out).toMatch(/\b5 pass\b/);
+  expect(out).toMatch(/\b7 pass\b/);
 }, 60_000);
