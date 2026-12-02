@@ -1,0 +1,133 @@
+name: iOS
+
+# The iPhone app in mobile/: checked on every pull request that touches it, and on main built on GitHub's
+# macOS runner, signed with the App Store Connect API key and uploaded to TestFlight. No EAS.
+#
+# Secrets: ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 (the .p8 file's text), APPLE_TEAM_ID.
+on:
+  push:
+    branches: [main]
+    paths: ["mobile/**", ".github/workflows/ios.yml"]
+  pull_request:
+    paths: ["mobile/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    working-directory: mobile
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun test
+      # the native project generates from app.config.ts: fail here, not 15 minutes into the macOS build
+      - run: bunx expo config --type public > /dev/null
+
+  testflight:
+    needs: check
+    if: github.event_name != 'pull_request'
+    # GitHub's Xcode 27 image (standard size, free for public repos): the iPhone Duo runs iOS 27, and an app built
+    # with an older SDK runs in compatibility mode on its unfolded screen
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      TERN_BUNDLE_ID: dev.wynn.tern
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - name: Xcode
+        working-directory: .
+        run: |
+          xcode=$(ls -d /Applications/Xcode_27.[0-9]*.app | grep -v beta | sort -V | tail -1)
+          sudo xcode-select -s "$xcode"
+          xcodebuild -version
+      - run: bun install --frozen-lockfile
+
+      - name: API key
+        run: |
+          for v in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8 APPLE_TEAM_ID; do
+            [ -n "${!v}" ] || { echo "::error::The $v secret isn't set on this repository"; exit 1; }
+          done
+          key="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
+          printf '%s\n' "$ASC_KEY_P8" > "$key"
+          chmod 600 "$key"
+          echo "ASC_KEY_PATH=$key" >> "$GITHUB_ENV"
+
+      - name: App Store Connect (bundle id, app record, build number)
+        run: |
+          bun scripts/asc.ts bundle-id
+          bun scripts/asc.ts app
+          # CFBundleVersion must rise with every upload: the run number, or above the newest build if that's higher
+          n=$(bun scripts/asc.ts next-build "$GITHUB_RUN_NUMBER")
+          echo "Build number $n"
+          echo "TERN_BUILD_NUMBER=$n" >> "$GITHUB_ENV"
+
+      - name: Prebuild
+        run: bunx expo prebuild --platform ios --clean --no-install && (cd ios && pod install)
+
+      - name: Archive
+        run: |
+          xcodebuild archive \
+            -workspace ios/Tern.xcworkspace -scheme Tern -configuration Release \
+            -destination generic/platform=iOS -archivePath "$RUNNER_TEMP/Tern.xcarchive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic \
+            > "$RUNNER_TEMP/archive.log" 2>&1 \
+            || { grep -E 'error:' "$RUNNER_TEMP/archive.log" | head -40; tail -60 "$RUNNER_TEMP/archive.log"; exit 1; }
+          tail -3 "$RUNNER_TEMP/archive.log"
+
+      - name: Sign and upload to TestFlight
+        run: |
+          set -o pipefail
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>$APPLE_TEAM_ID</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+            <key>uploadSymbols</key><true/>
+            <key>testFlightInternalTestingOnly</key><false/>
+          </dict></plist>
+          EOF
+          # signs with the team's cloud-managed Apple Distribution certificate and uploads in the same step
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/Tern.xcarchive" -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath "$RUNNER_TEMP/export" -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            2>&1 | tee "$RUNNER_TEMP/export.log" | grep -vE '^\s*$' | tail -40
+
+      - name: Wait for TestFlight processing
+        run: bun scripts/asc.ts wait-build "$TERN_BUILD_NUMBER"
+
+      - name: Logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcode-logs
+          path: ${{ runner.temp }}/*.log
+          if-no-files-found: ignore
+
+      - name: Forget the key
+        if: always()
+        run: rm -f "$RUNNER_TEMP"/AuthKey_*.p8

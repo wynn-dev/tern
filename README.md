@@ -105,6 +105,20 @@ Open *Settings → Phone → Pair a phone* and scan the QR with the Tern app. Th
 
 Anything that doesn't come from this computer needs a token (`Authorization: Bearer <token>`) or, if you've set one with `tern password`, the password. A request forwarded by a proxy on this computer, like `tern serve` behind `tailscale serve`, counts as remote too. Behind `tailscale serve`, set `tern config publicUrl https://<machine>.<tailnet>.ts.net` so the QR lists that address. Tern stores only a hash of each token and never logs them. Pairing allows five tries a minute, and five wrong codes kill the code on screen.
 
+## iPhone
+
+Tern has an iPhone app (`mobile/`, Expo), installed through TestFlight. It reads, searches, archives, stars, replies and sends across all your accounts, and updates live like the web app. Folded, an iPhone Duo shows one column. Unfolded, it shows the list beside the reader, and the open thread stays open when you fold or unfold it.
+
+To connect it, [make Tern reachable from your phone](#reach-tern-from-your-phone), then scan the code from *Settings → Phone → Pair a phone* with the app, or paste its link. The app keeps its token in the iPhone's Keychain. *Unpair* in the app's Settings forgets the token on the phone; to revoke it, remove the phone in Tern's Settings on the computer.
+
+Every push to `main` that touches `mobile/` builds the app on GitHub's macOS runner (`.github/workflows/ios.yml`, no EAS), signs it with the App Store Connect API key and uploads it to TestFlight. The workflow needs four repository secrets: `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` (the `.p8` file's text) and `APPLE_TEAM_ID`. To work on the app:
+
+```sh
+cd mobile && bun install
+bun test && bun run typecheck
+bunx expo run:ios      # needs a Mac with Xcode 27; try it on the iPhone Duo simulator, folded and unfolded
+```
+
 ## Develop
 
 ```sh

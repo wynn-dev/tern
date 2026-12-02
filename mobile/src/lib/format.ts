@@ -1,0 +1,108 @@
+import type { Address, Message, Thread } from "./types";
+
+const DAY = 86_400_000;
+const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+
+/** A list row's date, as Mail shows it: a time today, "Yesterday", a weekday this week, then a date. */
+export function listDate(ms: number, now = new Date()): string {
+  const d = new Date(ms);
+  const today = startOfDay(now);
+  if (ms >= today) return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  if (ms >= today - DAY) return "Yesterday";
+  if (ms >= today - 6 * DAY) return d.toLocaleDateString(undefined, { weekday: "long" });
+  if (d.getFullYear() === now.getFullYear()) return d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  return d.toLocaleDateString(undefined, { day: "numeric", month: "numeric", year: "2-digit" });
+}
+
+/** A message's date in the reader: "Today at 9:41", "Mon 3 Nov at 9:41". */
+export function messageDate(ms: number, now = new Date()): string {
+  const d = new Date(ms);
+  const time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  const today = startOfDay(now);
+  if (ms >= today) return `Today at ${time}`;
+  if (ms >= today - DAY) return `Yesterday at ${time}`;
+  const date = d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", ...(d.getFullYear() !== now.getFullYear() && { year: "numeric" }) });
+  return `${date} at ${time}`;
+}
+
+export const displayName = (a: Pick<Address, "name" | "email">) => a.name?.trim() || a.email.split("@")[0];
+export const firstName = (a: Pick<Address, "name" | "email">) => displayName(a).split(/\s+/)[0];
+
+/** Who a row names: the one sender, or the first names of everyone, "me" for your own address. */
+export function participantsLine(t: Pick<Thread, "participants">, me?: string): string {
+  const ps = t.participants ?? [];
+  if (!ps.length) return "(no sender)";
+  if (ps.length === 1) return ps[0].email === me ? "Me" : displayName(ps[0]);
+  const names = ps.map((p) => (p.email === me ? "me" : firstName(p)));
+  return [...new Set(names)].slice(0, 3).join(", ") + (ps.length > 3 ? ` +${ps.length - 3}` : "");
+}
+
+export function initials(a: Pick<Address, "name" | "email">): string {
+  const words = displayName(a).replace(/[^\p{L}\p{N}\s]/gu, "").trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return a.email.slice(0, 1).toUpperCase();
+  return ((words[0][0] ?? "") + (words.length > 1 ? (words[words.length - 1][0] ?? "") : "")).toUpperCase();
+}
+
+/** A stable colour for a sender's avatar, from a small palette that reads well in light and dark. */
+const AVATAR = ["#8e8e93", "#5e5ce6", "#0a84ff", "#30b0c7", "#34c759", "#ff9f0a", "#ff6482", "#bf5af2", "#ac8e68"];
+export function avatarColor(email: string): string {
+  let h = 0;
+  for (const ch of email.toLowerCase()) h = (h * 31 + ch.charCodeAt(0)) | 0;
+  return AVATAR[Math.abs(h) % AVATAR.length];
+}
+
+export const subjectOf = (s: string | null | undefined) => s?.trim() || "(no subject)";
+
+/** "Re: " once, however many the subject already has. */
+export const replySubject = (s: string) => (/^re:/i.test(s.trim()) ? s.trim() : `Re: ${s.trim()}`);
+
+/** Who a reply goes to: the last message's sender, or, replying to your own, its recipients. `all` adds everyone else but you. */
+export function replyRecipients(messages: Message[], myEmails: string[], all: boolean): { to: string; cc: string } {
+  const mine = new Set(myEmails.map((e) => e.toLowerCase()));
+  const last = [...messages].reverse().find((m) => !mine.has(m.from_email.toLowerCase())) ?? messages.at(-1);
+  if (!last) return { to: "", cc: "" };
+  const fromMe = mine.has(last.from_email.toLowerCase());
+  const to = fromMe ? last.to.map((a) => a.email) : [last.from_email];
+  const seen = new Set([...to.map((e) => e.toLowerCase()), ...mine]);
+  const cc: string[] = [];
+  if (all) {
+    for (const a of [...last.to, ...last.cc]) {
+      const e = a.email.toLowerCase();
+      if (!seen.has(e)) {
+        seen.add(e);
+        cc.push(a.email);
+      }
+    }
+  }
+  return { to: to.join(", "), cc: cc.join(", ") };
+}
+
+/** The text a plain-text message shows: quoted history (lines starting ">", and the "On … wrote:" line above them) trimmed off the end. */
+export function withoutQuote(text: string): { body: string; quoted: boolean } {
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  let cut = lines.length;
+  while (cut > 0 && (lines[cut - 1].startsWith(">") || !lines[cut - 1].trim())) cut--;
+  if (cut === lines.length) return { body: text.trim(), quoted: false };
+  if (cut > 0 && /^On .+wrote:$/.test(lines[cut - 1].trim())) cut--;
+  return { body: lines.slice(0, cut).join("\n").trim(), quoted: true };
+}
+
+export function fileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/** The original below a reply or forward, as plain text, the way Mail quotes it. */
+export function quoted(m: Message, mode: "reply" | "replyAll" | "forward"): string {
+  const from = m.from_name ? `${m.from_name} <${m.from_email}>` : m.from_email;
+  const when = new Date(m.internal_date).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  const text = (m.text || m.snippet).trim();
+  if (mode === "forward") {
+    const to = m.to.map((a) => (a.name ? `${a.name} <${a.email}>` : a.email)).join(", ");
+    return `\n\n---------- Forwarded message ----------\nFrom: ${from}\nDate: ${when}\nSubject: ${m.subject}\nTo: ${to}\n\n${text}`;
+  }
+  return `\n\nOn ${when}, ${from} wrote:\n${text.split("\n").map((l) => `> ${l}`).join("\n")}`;
+}
+
+export const forwardSubject = (s: string) => (/^fwd?:/i.test(s.trim()) ? s.trim() : `Fwd: ${s.trim()}`);

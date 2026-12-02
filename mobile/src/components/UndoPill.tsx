@@ -1,0 +1,43 @@
+import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect";
+import { useEffect } from "react";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import Animated, { FadeInDown, FadeOutDown } from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useToast } from "@/lib/client";
+import { C } from "./theme";
+
+/** "Archived · Undo", floating above the toolbar on Liquid Glass for a few seconds after an action. */
+export function UndoPill({ bottom = 64 }: { bottom?: number }) {
+  const { text, undo, id, hide } = useToast();
+  const insets = useSafeAreaInsets();
+  useEffect(() => {
+    if (!text) return;
+    const t = setTimeout(hide, undo ? 5000 : 3500);
+    return () => clearTimeout(t);
+  }, [id, text, undo, hide]);
+  if (!text) return null;
+  const glass = isLiquidGlassAvailable();
+  const Body = glass ? GlassView : View;
+  return (
+    <Animated.View key={id} entering={FadeInDown.duration(200)} exiting={FadeOutDown.duration(160)} style={[styles.wrap, { bottom: insets.bottom + bottom }]} pointerEvents="box-none">
+      <Body style={[styles.pill, !glass && styles.fallback]} {...(glass ? { glassEffectStyle: "regular" as const, isInteractive: true } : {})}>
+        <Text style={styles.text} numberOfLines={2}>
+          {text}
+        </Text>
+        {undo ? (
+          <Pressable onPress={undo} hitSlop={12} accessibilityRole="button">
+            <Text style={styles.undo}>Undo</Text>
+          </Pressable>
+        ) : null}
+      </Body>
+    </Animated.View>
+  );
+}
+
+const styles = StyleSheet.create({
+  wrap: { position: "absolute", left: 0, right: 0, alignItems: "center" },
+  pill: { flexDirection: "row", alignItems: "center", gap: 18, paddingHorizontal: 20, paddingVertical: 13, borderRadius: 999, maxWidth: 420 },
+  fallback: { backgroundColor: C.cell, shadowColor: "#000", shadowOpacity: 0.15, shadowRadius: 16, shadowOffset: { width: 0, height: 4 } },
+  text: { fontSize: 15, fontWeight: "500", color: C.label, flexShrink: 1 },
+  undo: { fontSize: 15, fontWeight: "600", color: C.tint },
+});

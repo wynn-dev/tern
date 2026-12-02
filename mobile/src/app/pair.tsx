@@ -1,0 +1,188 @@
+import { CameraView, useCameraPermissions } from "expo-camera";
+import * as Device from "expo-device";
+import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect";
+import * as Haptics from "expo-haptics";
+import { useLocalSearchParams } from "expo-router";
+import { SymbolView } from "expo-symbols";
+import { useEffect, useRef, useState } from "react";
+import { ActivityIndicator, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { C } from "@/components/theme";
+import { ApiError, createApi, pair } from "@/lib/api";
+import { cleanCode, isLoopback, parseOffer, serverUrl, type PairingOffer } from "@/lib/pairing";
+import { useSession } from "@/lib/session";
+
+/**
+ * Pairing: scan the code Tern's Settings › Phone shows (or paste its link), and trade it for this phone's token.
+ * The system Camera works too: the code is a tern:// link, which opens this screen with it.
+ */
+export default function Pair() {
+  const { right } = useSafeAreaInsets();
+  const params = useLocalSearchParams<{ url?: string | string[]; code?: string }>();
+  const ended = useSession((s) => s.ended);
+  const save = useSession((s) => s.save);
+  const [permission, requestPermission] = useCameraPermissions();
+  const [manual, setManual] = useState(false);
+  const [link, setLink] = useState("");
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(ended);
+  const scanned = useRef<string | null>(null);
+
+  const go = async (offer: PairingOffer) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const name = Device.deviceName ?? Device.modelName ?? "iPhone";
+      const r = await pair(offer, name);
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      await save({ server: r.server, token: r.token, deviceId: r.deviceId });
+    } catch (e) {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      setError(e instanceof Error ? e.message : String(e));
+      scanned.current = null;
+      setBusy(false);
+    }
+  };
+
+  // opened from a tern://pair link (the system Camera, or a tap)
+  useEffect(() => {
+    const urls = ([] as string[]).concat(params.url ?? []);
+    if (!urls.length || !params.code) return;
+    const offer = parseOffer(`tern://pair?${urls.map((u) => `url=${encodeURIComponent(u)}`).join("&")}&code=${encodeURIComponent(params.code)}`);
+    if (offer) void go(offer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params.url, params.code]);
+
+  const submitManual = async () => {
+    const offer = parseOffer(link);
+    if (offer) return go(offer);
+    const server = serverUrl(link);
+    if (!server) return setError("Paste the pairing link from Tern's Settings › Phone, or type the server's address.");
+    if (code.trim()) return go({ urls: [server], code: cleanCode(code) });
+    // Tern on this same device (the simulator, or a server on localhost) lets you in without pairing
+    if (isLoopback(server)) {
+      setBusy(true);
+      try {
+        const s = await createApi(() => ({ server, token: null })).session();
+        if (!s.authed) throw new ApiError(401, "This Tern has a password. Pair with a code instead.");
+        await save({ server, token: null, deviceId: null });
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+        setBusy(false);
+      }
+      return;
+    }
+    setError("Enter the 8-letter code that Tern shows next to the QR code.");
+  };
+
+  const glass = isLiquidGlassAvailable();
+  const Card = glass ? GlassView : View;
+
+  return (
+    <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: C.groupedBg }}>
+      <ScrollView contentContainerStyle={[styles.page, { paddingRight: 24 + right }]} keyboardShouldPersistTaps="handled" contentInsetAdjustmentBehavior="automatic">
+        <View style={styles.hero}>
+          <View style={styles.mark}>
+            <SymbolView name="envelope.fill" size={30} tintColor="white" />
+          </View>
+          <Text style={styles.title}>Pair with Tern</Text>
+          <Text style={styles.lede}>On the computer running Tern, open Settings › Phone › Pair a phone, then scan the code.</Text>
+        </View>
+
+        {!manual ? (
+          <View style={styles.scanner}>
+            {permission?.granted ? (
+              <CameraView
+                style={StyleSheet.absoluteFill}
+                facing="back"
+                barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
+                onBarcodeScanned={({ data }) => {
+                  if (busy || scanned.current === data) return;
+                  scanned.current = data;
+                  const offer = parseOffer(data);
+                  if (offer) {
+                    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                    void go(offer);
+                  } else setError("That QR code isn't a Tern pairing code.");
+                }}
+              />
+            ) : (
+              <Pressable style={styles.allow} onPress={requestPermission} accessibilityRole="button">
+                <SymbolView name="qrcode.viewfinder" size={44} tintColor={C.tint} weight="light" />
+                <Text style={styles.allowText}>{permission?.canAskAgain === false ? "Allow camera access in Settings to scan" : "Scan Pairing Code"}</Text>
+              </Pressable>
+            )}
+            {busy ? (
+              <View style={styles.busy}>
+                <ActivityIndicator color="white" />
+                <Text style={styles.busyText}>Pairing…</Text>
+              </View>
+            ) : null}
+          </View>
+        ) : (
+          <Card style={[styles.form, !glass && { backgroundColor: C.cell }]}>
+            <TextInput
+              style={styles.input}
+              value={link}
+              onChangeText={setLink}
+              placeholder="Pairing link or server address"
+              placeholderTextColor={C.tertiary}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+              autoFocus
+            />
+            <View style={styles.sep} />
+            <TextInput
+              style={styles.input}
+              value={code}
+              onChangeText={setCode}
+              placeholder="Code (not needed with a link)"
+              placeholderTextColor={C.tertiary}
+              autoCapitalize="characters"
+              autoCorrect={false}
+              onSubmitEditing={submitManual}
+              returnKeyType="go"
+            />
+          </Card>
+        )}
+
+        {error ? <Text style={styles.error}>{error}</Text> : null}
+
+        {manual ? (
+          <Pressable style={({ pressed }) => [styles.primary, pressed && { opacity: 0.7 }, busy && { opacity: 0.5 }]} onPress={submitManual} disabled={busy} accessibilityRole="button">
+            {busy ? <ActivityIndicator color="white" /> : <Text style={styles.primaryText}>Pair</Text>}
+          </Pressable>
+        ) : null}
+        <Pressable onPress={() => (setManual((v) => !v), setError(null))} style={styles.link} accessibilityRole="button">
+          <Text style={styles.linkText}>{manual ? "Scan a Code Instead" : "Enter Link or Address"}</Text>
+        </Pressable>
+        <Text style={styles.foot}>Your phone needs to reach the computer: the same Wi-Fi, or Tailscale on both. Tern keeps this phone's key in the Keychain.</Text>
+      </ScrollView>
+    </KeyboardAvoidingView>
+  );
+}
+
+const styles = StyleSheet.create({
+  page: { padding: 24, paddingTop: 48, gap: 16, alignItems: "stretch", maxWidth: 520, width: "100%", alignSelf: "center" },
+  hero: { alignItems: "center", gap: 10, marginBottom: 8 },
+  mark: { width: 64, height: 64, borderRadius: 16, backgroundColor: "#18181b", alignItems: "center", justifyContent: "center", borderCurve: "continuous" },
+  title: { fontSize: 28, fontWeight: "700", color: C.label, letterSpacing: -0.6 },
+  lede: { fontSize: 16, lineHeight: 22, color: C.secondary, textAlign: "center" },
+  scanner: { aspectRatio: 1, borderRadius: 28, overflow: "hidden", backgroundColor: C.cell, borderCurve: "continuous" },
+  allow: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12 },
+  allowText: { fontSize: 17, fontWeight: "500", color: C.tint },
+  busy: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: "rgba(0,0,0,0.45)", alignItems: "center", justifyContent: "center", gap: 10 },
+  busyText: { color: "white", fontSize: 17, fontWeight: "600" },
+  form: { borderRadius: 22, overflow: "hidden", borderCurve: "continuous" },
+  input: { fontSize: 17, color: C.label, paddingHorizontal: 18, paddingVertical: 15 },
+  sep: { height: StyleSheet.hairlineWidth, backgroundColor: C.separator, marginLeft: 18 },
+  error: { fontSize: 15, lineHeight: 20, color: C.red, textAlign: "center" },
+  primary: { backgroundColor: C.tint, borderRadius: 999, paddingVertical: 15, alignItems: "center" },
+  primaryText: { color: "white", fontSize: 17, fontWeight: "600" },
+  link: { alignItems: "center", paddingVertical: 8 },
+  linkText: { fontSize: 17, color: C.tint },
+  foot: { fontSize: 13, lineHeight: 18, color: C.secondary, textAlign: "center", marginTop: 8 },
+});
