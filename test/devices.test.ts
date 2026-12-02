@@ -1,6 +1,6 @@
 import { beforeAll, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 
 const dir = mkdtempSync(join(tmpdir(), "tern-devices-"));
@@ -193,4 +193,32 @@ test("a rebinding name that merely starts with 127. isn't loopback", async () =>
   const { code } = (await (await call(LOCAL, "POST", "/api/devices/pair", { headers: { host: "127.0.0.1:7420" } })).json()) as { code: string };
   expect((await call(LOCAL, "POST", "/api/pair", { body: { code }, headers: evil })).status).toBe(403);
   expect((await call(LOCAL, "POST", "/api/pair", { body: { code }, headers: { host: "[::1]:7420" } })).status).toBe(200);
+});
+
+test("a phone reads and sends mail, but pairing, unpairing and the server's settings stay with the computer", async () => {
+  const { token, deviceId } = await pairPhone("Kept in its lane");
+  expect((await call(PHONE, "GET", "/api/threads", { token })).status).toBe(200);
+  expect((await call(PHONE, "POST", "/api/sync", { token })).status).toBe(200);
+  expect((await call(PHONE, "GET", "/api/devices", { token })).status).toBe(403);
+  expect((await call(PHONE, "POST", "/api/devices/pair", { token })).status).toBe(403);
+  expect((await call(PHONE, "DELETE", `/api/devices/${deviceId}`, { token })).status).toBe(403);
+  expect((await call(PHONE, "PUT", "/api/settings", { token, body: { ai: { claudePath: "/tmp/x" } } })).status).toBe(403);
+  expect(loadConfig().ai.claudePath).not.toBe("/tmp/x");
+  expect((await call(PHONE, "POST", "/api/update", { token })).status).toBe(403);
+  // the computer itself still can
+  expect((await call(LOCAL, "GET", "/api/devices")).status).toBe(200);
+  expect((await call(LOCAL, "DELETE", `/api/devices/${deviceId}`)).status).toBe(200);
+});
+
+test("every API route and the live stream check the Host, and this machine's own names pass", async () => {
+  const evil = { host: "attacker.example:7420" };
+  expect((await call(LOCAL, "GET", "/api/threads", { headers: evil })).status).toBe(403);
+  expect((await call(LOCAL, "GET", "/api/events", { headers: evil })).status).toBe(403);
+  expect((await call(LOCAL, "PUT", "/api/settings", { headers: evil, body: {} })).status).toBe(403);
+  const { token } = await pairPhone();
+  expect((await call(PHONE, "GET", "/api/threads", { token, headers: evil })).status).toBe(403);
+
+  const name = hostname().toLowerCase();
+  expect((await call(LOCAL, "GET", "/api/threads", { headers: { host: `${name}:7420` } })).status).toBe(200);
+  expect((await call(LOCAL, "GET", "/api/threads", { headers: { host: `${name.split(".")[0]}.local:7420` } })).status).toBe(200);
 });

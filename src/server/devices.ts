@@ -1,6 +1,6 @@
 import { createHash, randomInt, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
-import { networkInterfaces } from "node:os";
+import { hostname, networkInterfaces } from "node:os";
 import { type Config, publicUrl, serveAddress } from "./config";
 import { randomId } from "./crypto";
 import * as db from "./db";
@@ -145,16 +145,22 @@ const hostOf = (u: string) => {
   }
 };
 
+/** This machine's own names: `mymac` and `mymac.local`, as a browser on it might be pointed. */
+const ownNames = () => {
+  const n = hostname().toLowerCase();
+  return [n, `${n.split(".")[0]}.local`];
+};
+
 /**
- * Was this request addressed to Tern by one of its own names? Pairing hands out a lasting token, so a
- * page elsewhere whose name was re-pointed at this machine (DNS rebinding) mustn't get one through the
- * user's browser: its Host is its own name, not localhost, the configured host or public URL, or an
- * address the QR advertises.
+ * Was this request addressed to Tern by one of its own names? A page elsewhere whose name was re-pointed
+ * at this machine (DNS rebinding) mustn't read mail or get a lasting token through the user's browser:
+ * its Host is its own name, not localhost, this machine's name or addresses, the configured host or
+ * public URL, or an address the QR advertises.
  */
 export async function knownHost(req: Request, cfg: Config): Promise<boolean> {
   const h = hostOf(`http://${req.headers.get("host") ?? new URL(req.url).host}`);
   if (!h) return false;
-  if (isLoopbackHost(h) || ownAddresses().has(h)) return true;
+  if (isLoopbackHost(h) || ownAddresses().has(h) || ownNames().includes(h)) return true;
   const names = [cfg.host, serveAddress()?.hostname, ...(cfg.publicUrl ? [hostOf(cfg.publicUrl)] : []), ...(await reachableUrls(cfg)).map(hostOf)];
   return names.some((n) => n && bare(n) === h);
 }

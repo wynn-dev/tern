@@ -141,7 +141,7 @@ async function install(v: Record<string, string | boolean | undefined>) {
     console.log();
     if ((prompt("Set up the Google connection now? [Y/n]") ?? "y").toLowerCase() !== "n") await setupGoogle();
   }
-  if (cfg.host !== "127.0.0.1" && !cfg.passwordHash) warn("Tern is reachable from your network without a password. Run `tern password`.");
+  if (cfg.host !== "127.0.0.1") console.log(c.dim("Tern listens beyond this computer: pair a phone from Settings › Phone; another computer's browser needs `tern password`."));
   if (!Bun.which("claude")) warn("Claude Code isn't installed, so AI features are off. Install it and run `claude` once to sign in with your Claude subscription.");
 }
 

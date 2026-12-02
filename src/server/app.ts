@@ -87,6 +87,7 @@ export function createApp(opts: AppOptions) {
 
   app.use("/api/*", async (c, next) => {
     if (c.req.method !== "GET" && c.req.header("x-tern") !== "1") return c.json({ error: "Missing X-Tern header" }, 403);
+    if (!(await knownHost(c.req.raw, loadConfig()))) return c.json({ error: "Open Tern at its own address." }, 403);
     if (c.req.path === "/api/login" || c.req.path === "/api/session" || c.req.path === "/api/pair") return next();
     if (!authed(c)) return c.json({ error: "Sign in first" }, 401);
     return next();
@@ -117,12 +118,12 @@ export function createApp(opts: AppOptions) {
 
   // ---------- phones ----------
   // see devices.ts: the QR in Settings › Phone carries the URLs and a one-time code, which a phone trades for a token
-  for (const path of ["/api/pair", "/api/devices/*"]) {
-    app.use(path, async (c, next) => {
-      if (!(await knownHost(c.req.raw, loadConfig()))) throw fail(403, "Open Tern at its own address to pair a phone.");
-      return next();
-    });
-  }
+  // a phone reads and sends mail; pairing, unpairing and the server's settings stay with this computer or a password session
+  const notPhone = async (c: Context, next: () => Promise<void>) => {
+    if (devices.has(c.req.raw)) throw fail(403, "Do that on the computer running Tern.");
+    return next();
+  };
+  app.use("/api/devices/*", notPhone);
   app.post("/api/pair", async (c) => {
     const { code, name } = await body<{ code: string; name: string }>(c);
     try {
@@ -330,7 +331,7 @@ export function createApp(opts: AppOptions) {
     });
   });
 
-  app.put("/api/settings", async (c) => {
+  app.put("/api/settings", notPhone, async (c) => {
     const patch = await body<{ google: { clientId: string; clientSecret: string }; ai: Partial<Config["ai"]> & { apiKeySet?: unknown } }>(c);
     const cfg = loadConfig();
     if (patch.google?.clientId) cfg.google = { clientId: patch.google.clientId.trim(), clientSecret: patch.google.clientSecret?.trim() || cfg.google?.clientSecret || "" };
@@ -358,7 +359,7 @@ export function createApp(opts: AppOptions) {
     return c.json(opts.demo ? demoUpdateStatus() : updateStatus());
   });
   // only ever on the person's click: nothing installs by itself
-  app.post("/api/update", async (c) => {
+  app.post("/api/update", notPhone, async (c) => {
     if (opts.demo) throw new UpdateError("Updating is off in the demo.");
     const r = await installUpdate(serviceControl, installedBin());
     return c.json({ ...r, status: updateStatus() });
