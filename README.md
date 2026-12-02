@@ -95,7 +95,7 @@ The calendar (`g c`) syncs every account's Google calendars into the same databa
 
 Calendar keys: `←/→` weeks · `t` today · `w`/`a` week or agenda · `j/k` events · `c` new event (`⌘↵` adds it) · `y/m/n` answer the open event or invite.
 
-Keyboard: `j/k` move · `enter` open · `e` archive · `#` trash · `s` star · `u` unread · `v` unread / all · `r` reply · `a` reply all · `f` forward · `c` compose · `⌘↵` send · `z` undo · `/` search · `g i` inbox · `⌘K` commands · `?` all shortcuts.
+Keyboard: `j/k` move · `enter` open · `e` archive · `#` trash · `s` star · `u` unread · `v` unread / all · `r` reply · `a` reply all · `f` forward · `c` compose · `⌘↵` send · `z` undo · `/` search · `g i` inbox · `g d` drafts · `⌘K` commands · `?` all shortcuts.
 
 ## Reach Tern from your phone
 

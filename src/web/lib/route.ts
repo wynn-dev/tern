@@ -8,7 +8,7 @@
  */
 export type Route = { view: string; account: string | null; query: string; selected: string | null };
 
-const FOLDERS = new Set(["inbox", "needs-reply", "starred", "sent", "all", "trash", "spam", "calendar"]);
+const FOLDERS = new Set(["inbox", "needs-reply", "starred", "sent", "drafts", "all", "trash", "spam", "calendar"]);
 
 export function parseRoute(url: { pathname: string; search: string }): Route {
   const parts = url.pathname.split("/").filter(Boolean).map((p) => {

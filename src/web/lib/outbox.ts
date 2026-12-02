@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { api, type AccountsResponse, type SendInput } from "./api";
+import { keep, keepable } from "./drafts";
 import { useStore, type ComposeDraft } from "./store";
 import { toast } from "./toast";
 
@@ -26,7 +27,10 @@ const restore = (h: Held, problem?: string) => {
   const { compose, closeCompose, openCompose } = useStore.getState();
   if (compose?.id === h.draft.id) closeCompose();
   openCompose({ ...h.draft, problem });
-  return useStore.getState().compose?.id === h.draft.id;
+  if (useStore.getState().compose?.id !== h.draft.id) return false;
+  // it's a draft again: back in Drafts, so closing it keeps it
+  keep(h.draft);
+  return true;
 };
 
 /** Restore it, or, with the composer taken, keep it in a toast whose Open tries again. */
@@ -88,12 +92,6 @@ export async function sendDraft(draft: ComposeDraft, input: SendInput, from: str
   }
 }
 
-/** The draft as the server keeps it with the send: no upload progress, no old problem. */
-const keepable = (d: ComposeDraft): ComposeDraft => ({
-  ...d,
-  problem: undefined,
-  files: d.files?.map((f) => (f.kind === "upload" ? { ...f, progress: undefined } : f)),
-});
 
 function settle(h: Held, status: "sent" | "failed", at?: { accountId: string; threadId?: string }, error?: string) {
   if (h.done) return;

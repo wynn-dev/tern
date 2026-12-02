@@ -1,12 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArchiveIcon, ArrowLeftIcon, CheckCircle2Icon, ChevronDownIcon, DownloadIcon, ForwardIcon, InboxIcon, Loader2Icon, MailIcon, MailOpenIcon,
-  MoreHorizontalIcon, OctagonAlertIcon, PaperclipIcon, ReplyAllIcon, ReplyIcon, SparklesIcon, StarIcon, Trash2Icon, Undo2Icon,
+  MoreHorizontalIcon, OctagonAlertIcon, PaperclipIcon, PencilIcon, ReplyAllIcon, ReplyIcon, SparklesIcon, StarIcon, Trash2Icon, Undo2Icon,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useState } from "react";
 import { markRead, readKey, useAccounts, useActions, useThread } from "@/hooks/data";
 import { api, type Message, type Thread } from "@/lib/api";
+import { discardFromDrafts, openFromDrafts } from "@/lib/drafts";
 import { addressLabel, bytes, displayName, longDate } from "@/lib/format";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -90,8 +91,11 @@ function ThreadView({ thread, messages }: { thread: Thread; messages: Message[] 
     if (!ai?.enabled && summary.isError) summary.reset();
   }, [ai?.enabled, summary.isError]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const last = messages.at(-1)!;
-  const reply = (all: boolean) => openCompose(replyDraft(thread, messages, account?.email, all));
+  // drafts are yours to finish, not to answer: Reply and Forward go to the last real message, and a thread that's
+  // only a draft has neither
+  const real = sentMessages(messages);
+  const last = real.at(-1);
+  const reply = (all: boolean) => openCompose(replyDraft(thread, real, account?.email, all));
 
   return (
     <>
@@ -167,6 +171,8 @@ function ThreadView({ thread, messages }: { thread: Thread; messages: Message[] 
                 key={m.id}
                 m={m}
                 me={account?.email}
+                // a draft that was the whole conversation leaves nothing to show once it's deleted
+                onDiscarded={messages.length === 1 ? () => select(null) : undefined}
                 open={expanded.has(m.id) || i === messages.length - 1}
                 onToggle={() =>
                   setExpanded((s) => {
@@ -179,7 +185,7 @@ function ThreadView({ thread, messages }: { thread: Thread; messages: Message[] 
             ))}
           </div>
 
-          <div className="mt-5 flex flex-wrap items-center gap-2">
+          {last && <div className="mt-5 flex flex-wrap items-center gap-2">
             <Button variant="outline" onClick={() => reply(false)}>
               <ReplyIcon /> Reply <kbd className="ml-1">R</kbd>
             </Button>
@@ -191,8 +197,8 @@ function ThreadView({ thread, messages }: { thread: Thread; messages: Message[] 
             <Button variant="outline" onClick={() => openCompose(forwardDraft(thread, last))}>
               <ForwardIcon /> Forward <kbd className="ml-1">F</kbd>
             </Button>
-            {ai?.enabled && <AiDraftButton thread={thread} messages={messages} me={account?.email} />}
-          </div>
+            {ai?.enabled && <AiDraftButton thread={thread} messages={real} me={account?.email} />}
+          </div>}
         </div>
       </div>
     </>
@@ -200,8 +206,12 @@ function ThreadView({ thread, messages }: { thread: Thread; messages: Message[] 
 }
 
 function initialExpanded(messages: Message[]) {
-  return messages.filter((m, i) => i === messages.length - 1 || m.labels.includes("UNREAD")).map((m) => m.id);
+  return messages.filter((m, i) => i === messages.length - 1 || m.labels.includes("UNREAD") || isDraft(m)).map((m) => m.id);
 }
+
+const isDraft = (m: Message) => m.labels.includes("DRAFT");
+/** The thread's messages without its drafts: what Reply, Reply all and Forward answer. */
+export const sentMessages = (messages: Message[]) => messages.filter((m) => !isDraft(m));
 
 function AiCard({
   thread, aiOn, summary, loading, error, onSummarize,
@@ -248,9 +258,10 @@ function AiCard({
   );
 }
 
-function MessageCard({ m, me, open, onToggle }: { m: Message; me?: string; open: boolean; onToggle: () => void }) {
+function MessageCard({ m, me, open, onToggle, onDiscarded }: { m: Message; me?: string; open: boolean; onToggle: () => void; onDiscarded?: () => void }) {
   const from = { name: m.from_name, email: m.from_email };
   const mine = m.from_email === me;
+  const draft = isDraft(m);
   const recipients = [...m.to, ...m.cc].map((a) => (a.email === me ? "me" : addressLabel(a))).join(", ");
   const body = useMemo(() => stripQuoted(m.text), [m.text]);
   const [showQuoted, setShowQuoted] = useState(false);
@@ -262,10 +273,12 @@ function MessageCard({ m, me, open, onToggle }: { m: Message; me?: string; open:
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-2">
             {/* in a narrow reader the address gives way first, never the name */}
-            <span className="max-w-full shrink-0 truncate text-[13.5px] font-medium">{mine ? "You" : displayName(from)}</span>
-            {!mine && open && <span className="truncate text-[12px] text-muted-foreground">{m.from_email}</span>}
+            <span className="max-w-full shrink-0 truncate text-[13.5px] font-medium">
+              {draft ? <span className="text-destructive">Draft</span> : mine ? "You" : displayName(from)}
+            </span>
+            {!mine && !draft && open && <span className="truncate text-[12px] text-muted-foreground">{m.from_email}</span>}
           </div>
-          <div className="truncate text-[12.5px] text-muted-foreground">{open ? `to ${recipients}` : m.snippet}</div>
+          <div className="truncate text-[12.5px] text-muted-foreground">{open ? (recipients ? `to ${recipients}` : "No one to send it to yet") : m.snippet}</div>
         </div>
         {m.attachments.length > 0 && <PaperclipIcon className="size-3.5 text-muted-foreground" />}
         <span className="shrink-0 text-[12px] text-muted-foreground tabular-nums">{longDate(m.internal_date)}</span>
@@ -311,6 +324,16 @@ function MessageCard({ m, me, open, onToggle }: { m: Message; me?: string; open:
                       <DownloadIcon className="size-3.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
                     </a>
                   ))}
+                </div>
+              )}
+              {draft && (
+                <div className={cn("mt-3.5 flex items-center gap-1.5", !m.html && "pl-[42px]")}>
+                  <Button variant="outline" size="sm" onClick={() => void openFromDrafts(m.account_id, { messageId: m.id })}>
+                    <PencilIcon /> Edit
+                  </Button>
+                  <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={async () => (await discardFromDrafts(m.account_id, { messageId: m.id })) && onDiscarded?.()}>
+                    <Trash2Icon /> Delete
+                  </Button>
                 </div>
               )}
             </div>

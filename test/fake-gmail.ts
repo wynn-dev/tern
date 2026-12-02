@@ -7,29 +7,33 @@
  */
 export const PER_MINUTE = 15_000;
 
-/** What a send carried: `{raw, threadId}` as JSON, or a multipart/related upload of JSON metadata and message/rfc822. */
+/**
+ * What a send carried: `{raw, threadId}` as JSON, or a multipart/related upload of JSON metadata and message/rfc822.
+ * A draft's is the same inside `message`.
+ */
 function readUpload(url: URL, init: RequestInit) {
   const body = String(init.body);
   if (url.searchParams.get("uploadType") !== "multipart") {
-    const { raw, threadId } = JSON.parse(body) as { raw: string; threadId?: string };
+    const json = JSON.parse(body) as { raw: string; threadId?: string; message?: { raw: string; threadId?: string } };
+    const { raw, threadId } = json.message ?? json;
     return { mime: Buffer.from(raw, "base64url").toString(), threadId };
   }
   const type = new Headers(init.headers).get("content-type") ?? "";
   const boundary = /boundary=(\S+)/.exec(type)?.[1];
   if (!type.startsWith("multipart/related") || !boundary) throw new Error(`fake Gmail: an upload of ${type}`);
   const parts = body.split(`--${boundary}`).slice(1, -1).map((p) => p.slice(p.indexOf("\r\n\r\n") + 4).replace(/\r\n$/, ""));
-  const meta = JSON.parse(parts[0]) as { threadId?: string };
-  return { mime: parts[1], threadId: meta.threadId };
+  const meta = JSON.parse(parts[0]) as { threadId?: string; message?: { threadId?: string } };
+  return { mime: parts[1], threadId: meta.message?.threadId ?? meta.threadId };
 }
 
 /** A sent message as Gmail hands it back: its headers, and its body as a text/plain part. */
-function sentMessage(m: { id: string; mime: string; threadId?: string }) {
+function sentMessage(m: { id: string; mime: string; threadId?: string }, labelIds = ["SENT"]) {
   const head = m.mime.slice(0, m.mime.indexOf("\r\n\r\n")).split("\r\n").map((l) => {
     const i = l.indexOf(": ");
     return { name: l.slice(0, i), value: l.slice(i + 2) };
   });
   return {
-    id: m.id, threadId: m.threadId ?? `t${m.id}`, labelIds: ["SENT"], snippet: "", historyId: "101", internalDate: String(Date.now()),
+    id: m.id, threadId: m.threadId ?? `t${m.id}`, labelIds, snippet: "", historyId: "101", internalDate: String(Date.now()),
     payload: { mimeType: "text/plain", headers: [...head, { name: "Message-ID", value: `<${m.id}@example.com>` }], body: { data: Buffer.from("sent").toString("base64url") } },
   };
 }
@@ -86,6 +90,13 @@ export class FakeGmail {
   calls: { path: string; at: number }[] = [];
   /** Messages sent through it, as RFC 822, with the thread they were sent into and whether they came as an upload. */
   sent: { id: string; mime: string; threadId?: string; upload: boolean }[] = [];
+  /** Drafts as they are now, by draft id: the message that holds each (a new one every save), as RFC 822. */
+  drafts = new Map<string, { id: string; messageId: string; mime: string; threadId?: string }>();
+  /** Every save of a draft, in order: create or update, with the draft's id. */
+  draftSaves: { id: string; method: string; upload: boolean }[] = [];
+  private draftN = 0;
+  /** Refuse saving drafts with this, as a 400, while set. */
+  refuseDrafts?: string;
   /** Attachment bytes by `messageId/attachmentId`, for forwards. */
   files: Record<string, Uint8Array> = {};
   readonly inbox: string[];
@@ -163,7 +174,8 @@ export class FakeGmail {
     if (path === "profile") return json({ emailAddress: "me@example.com", historyId: "100", messagesTotal: this.inbox.length });
     if (path === "labels") return json({ labels: [{ id: "INBOX", name: "INBOX", type: "system" }, { id: "SPAM", name: "SPAM", type: "system" }] });
     if (path === "messages") {
-      const ids = url.searchParams.getAll("labelIds").includes("SPAM") ? this.spam : this.inbox;
+      const labels = url.searchParams.getAll("labelIds");
+      const ids = labels.includes("SPAM") ? this.spam : labels.includes("DRAFT") ? [...this.drafts.values()].map((d) => d.messageId) : this.inbox;
       const max = Number(url.searchParams.get("maxResults") ?? 100);
       const from = Number(url.searchParams.get("pageToken") ?? 0);
       const page = ids.slice(from, from + max);
@@ -177,6 +189,34 @@ export class FakeGmail {
       this.sent.push({ id, mime, threadId, upload: url.pathname.startsWith("/upload/") });
       return json({ id, threadId: threadId ?? `t${id}`, labelIds: ["SENT"] });
     }
+    const draft = /^drafts(?:\/([^/]+))?$/.exec(path);
+    if (draft) {
+      const method = init?.method ?? "GET";
+      const id = draft[1];
+      if (this.refuseDrafts && (method === "POST" || method === "PUT")) return new Response(JSON.stringify({ error: { code: 400, message: this.refuseDrafts } }), { status: 400 });
+      if (!id && method === "GET") return json({ drafts: [...this.drafts.values()].map((d) => ({ id: d.id, message: { id: d.messageId, threadId: d.threadId ?? `t${d.messageId}` } })) });
+      if (!id && method === "POST") {
+        const { mime, threadId } = readUpload(url, init!);
+        const d = { id: `r${++this.draftN}`, messageId: `dm${this.draftN}`, mime, threadId };
+        this.drafts.set(d.id, d);
+        this.draftSaves.push({ id: d.id, method, upload: url.pathname.startsWith("/upload/") });
+        return json({ id: d.id, message: { id: d.messageId, threadId: threadId ?? `t${d.messageId}` } });
+      }
+      const was = id ? this.drafts.get(id) : undefined;
+      if (!was) return new Response(JSON.stringify({ error: { code: 404, message: "Requested entity was not found." } }), { status: 404 });
+      if (method === "DELETE") {
+        this.drafts.delete(was.id);
+        return new Response(null, { status: 204 });
+      }
+      if (method === "PUT") {
+        const { mime, threadId } = readUpload(url, init!);
+        const d = { id: was.id, messageId: `dm${++this.draftN}`, mime, threadId };
+        this.drafts.set(d.id, d);
+        this.draftSaves.push({ id: d.id, method, upload: url.pathname.startsWith("/upload/") });
+        return json({ id: d.id, message: { id: d.messageId, threadId: threadId ?? `t${d.messageId}` } });
+      }
+      return json({ id: was.id, message: sentMessage({ id: was.messageId, mime: was.mime, threadId: was.threadId }, ["DRAFT"]) });
+    }
     const attachment = /^messages\/([^/]+)\/attachments\/([^/]+)$/.exec(path);
     if (attachment) {
       const data = this.files[`${attachment[1]}/${attachment[2]}`];
@@ -187,6 +227,8 @@ export class FakeGmail {
       const id = get[1];
       const sent = this.sent.find((m) => m.id === id);
       if (sent) return json(sentMessage(sent));
+      const d = [...this.drafts.values()].find((x) => x.messageId === id);
+      if (d) return json(sentMessage({ id, mime: d.mime, threadId: d.threadId }, ["DRAFT"]));
       return this.inbox.includes(id) || this.spam.includes(id) ? json(this.message(id)) : new Response("{}", { status: 404 });
     }
     return new Response(JSON.stringify({ error: { code: 404, message: `fake Gmail has no ${path}` } }), { status: 404 });

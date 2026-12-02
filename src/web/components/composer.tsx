@@ -6,8 +6,9 @@ import {
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAccounts } from "@/hooks/data";
-import { api, upload, type SendInput } from "@/lib/api";
-import { addRecipients, bytes, initialBody, linkHref, MAX_ATTACHMENTS, recipients } from "@/lib/compose";
+import { api, upload } from "@/lib/api";
+import { addRecipients, bytes, draftInput, initialBody, linkHref, MAX_ATTACHMENTS, recipients } from "@/lib/compose";
+import { scheduleSave, sending, useSaveState } from "@/lib/drafts";
 import { sendDraft } from "@/lib/outbox";
 import { draftFields, editCompose, isDirty, liveDraft, useStore, type ComposeDraft, type DraftFile } from "@/lib/store";
 import { toast } from "@/lib/toast";
@@ -38,6 +39,7 @@ const keys = (k: string, shift = false) => (isMac ? `⌘${shift ? "⇧" : ""}${k
 
 function ComposerPanel({ initial }: { initial: ComposeDraft }) {
   const discard = useStore((s) => s.discardCompose);
+  const putAway = useStore((s) => s.putAwayCompose);
   const min = useStore((s) => s.composeMinimized);
   const minimize = useStore((s) => s.minimizeCompose);
   const view = useStore((s) => s.account);
@@ -66,6 +68,8 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
     setD((x) => {
       const next = { ...x, ...(typeof p === "function" ? p(x) : p) };
       editCompose(next);
+      // kept in Drafts a moment after the last change, once there's something to keep
+      scheduleSave(next, isDirty(useStore.getState().compose));
       return next;
     }), []);
   // opened with no account (All accounts): it's from the first one, pinned like any other
@@ -114,8 +118,9 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
   }, [present]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
+    // what's written is saved as the page goes (lib/drafts); a file still uploading isn't
     const warn = (e: BeforeUnloadEvent) => {
-      if (isDirty(useStore.getState().compose) || pendingUploads.current.size) e.preventDefault();
+      if (pendingUploads.current.size) e.preventDefault();
     };
     addEventListener("beforeunload", warn);
     return () => removeEventListener("beforeunload", warn);
@@ -220,12 +225,8 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
     sent.current = true;
     // the account it goes from comes back with it (Undo, a refused send), whatever the sidebar shows by then
     const draft = { ...liveDraft()!, ...l, accountId: from.id };
-    const input: SendInput = {
-      accountId: from.id, to: l.to, cc: l.cc || undefined, bcc: l.bcc || undefined, subject: d.subject, threadId: d.threadId,
-      text: d.text, html: d.html, quote: d.quote, forward: d.forward,
-      attachments: files.length ? files.map((f) => (f.kind === "upload" ? { upload: f.upload! } : { message: f.message, id: f.id })) : undefined,
-    };
-    void sendDraft(draft, input, from.email, qc);
+    sending(draft);
+    void sendDraft(draft, draftInput(draft, from.id), from.email, qc);
   };
   // the files it waited on are in (or one failed): go on
   useEffect(() => {
@@ -268,7 +269,7 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
       if (link) {
         setLink(null);
         link.restore();
-      } else discard();
+      } else putAway();
     }
   };
 
@@ -337,7 +338,7 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
             {big ? <Minimize2Icon className="!size-3.5" /> : <Maximize2Icon className="!size-3.5" />}
           </Button>
         )}
-        <Button size="icon-sm" variant="ghost" aria-label="Close" title="Close (Esc)" onClick={discard}>
+        <Button size="icon-sm" variant="ghost" aria-label="Close" title="Close, keeping it in Drafts (Esc)" onClick={putAway}>
           <XIcon />
         </Button>
       </div>
@@ -490,6 +491,7 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
           }}
         />
         <div className="flex-1" />
+        <SaveStatus id={d.id} />
         <Tool label="Discard" onClick={discard}>
           <Trash2Icon />
         </Tool>
@@ -513,6 +515,23 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
         )}
       </AnimatePresence>
     </motion.div>
+  );
+}
+
+/** How keeping it in Drafts is going, quietly: nothing until it's first saved. */
+function SaveStatus({ id }: { id: string }) {
+  const s = useSaveState(id);
+  if (!s) return null;
+  const [label, title, bad] =
+    s.state === "saving" ? ["Saving…", undefined, false]
+    : s.state === "failed" ? ["Not saved", `Tern couldn't keep it: ${s.error}. It tries again as you type.`, true]
+    : s.state === "gone" ? ["Not in Drafts", "It was sent or deleted elsewhere. Esc keeps what's here in Drafts, as a new draft.", true]
+    : s.gmail ? ["Saved in Tern", `Gmail doesn't have it yet: ${s.gmail}. Tern tries again later; it's safe here meanwhile.`, false]
+    : ["Saved", "Kept in Drafts, in Gmail too", false];
+  return (
+    <span role="status" title={title} className={cn("mr-1.5 text-[11.5px] tabular-nums", bad ? "text-destructive" : "text-muted-foreground/80")}>
+      {label}
+    </span>
   );
 }
 

@@ -51,6 +51,11 @@ test("pasted HTML keeps bold, italic, links and lists, and drops the rest", () =
   expect(cleanPaste(html, doc)).toBe(`<div>Hi <b>there</b> friend</div>\n    <ul><li><a href="https://x.io">link</a></li><li><a>bad</a></li></ul><div>Title</div>`);
 });
 
+test("paragraphs (a draft written elsewhere, a page) keep the blank line between them", () => {
+  const doc = new GlobalWindow().document as unknown as Document;
+  expect(cleanPaste(`<div><p style="margin:0 0 1em">Hi Dana,</p><p>One<br>Two</p></div>`, doc)).toBe("<div><div>Hi Dana,</div><div><br></div><div>One<br>Two</div></div>");
+});
+
 test("a typed link gets its scheme", () => {
   expect(linkHref("tern.app/docs")).toBe("https://tern.app/docs");
   expect(linkHref("priya@x.io")).toBe("mailto:priya@x.io");
