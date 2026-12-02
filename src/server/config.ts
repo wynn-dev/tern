@@ -85,6 +85,7 @@ export function saveConfig(cfg: Config) {
 // where this process actually listens: `tern serve --port/--host` override the config file
 let serving: { hostname: string; port: number } | null = null;
 export const setServeAddress = (addr: { hostname: string; port: number }) => void (serving = addr);
+export const serveAddress = () => serving;
 
 export function publicUrl(cfg: Config): string {
   if (cfg.publicUrl) return cfg.publicUrl.replace(/\/$/, "");

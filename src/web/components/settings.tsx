@@ -12,6 +12,7 @@ import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
 import { IconButton } from "./ui/icon-button";
 import { Input } from "./ui/input";
+import { PhoneSection } from "./phone";
 import { UpdateSection } from "./update";
 
 const MODELS = [
@@ -68,7 +69,7 @@ export function SettingsDialog() {
     <Dialog open={settingsOpen} onOpenChange={(o) => set({ settingsOpen: o })}>
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-[600px]">
         <DialogTitle>Settings</DialogTitle>
-        <DialogDescription className="-mt-3">Accounts, the Google connection, AI and updates.</DialogDescription>
+        <DialogDescription className="-mt-3">Accounts, the Google connection, your phone, AI and updates.</DialogDescription>
         {settingsOpen && <SettingsBody />}
       </DialogContent>
     </Dialog>
@@ -154,6 +155,8 @@ function SettingsBody() {
       {!session?.demo && <GoogleSection settings={settings} />}
 
       <AppearanceSection />
+
+      <PhoneSection />
 
       <Section
         title="AI"

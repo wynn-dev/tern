@@ -43,7 +43,8 @@ ${c.bold("Usage")}
   tern doctor             check Google, Claude and the service
   tern uninstall [--purge]
                           remove the service (--purge also deletes mail data and settings)
-  tern serve [--demo]     run in the foreground (what the service runs)
+  tern serve [--demo] [--host ADDR] [--port N]
+                          run in the foreground (what the service runs); --host 0.0.0.0 lets paired phones in
 
 Data lives in ${c.dim(dataDir())}`;
 
@@ -123,7 +124,7 @@ async function install(v: Record<string, string | boolean | undefined>) {
   const cfg = loadConfig();
   if (v.port) cfg.port = Number(v.port);
   if (v.host) cfg.host = String(v.host);
-  if (v["public-url"]) cfg.publicUrl = String(v["public-url"]);
+  if (v["public-url"]) cfg.publicUrl = checkPublicUrl(String(v["public-url"]));
   saveConfig(cfg);
 
   const bin = installBinary();
@@ -140,7 +141,7 @@ async function install(v: Record<string, string | boolean | undefined>) {
     console.log();
     if ((prompt("Set up the Google connection now? [Y/n]") ?? "y").toLowerCase() !== "n") await setupGoogle();
   }
-  if (cfg.host !== "127.0.0.1" && !cfg.passwordHash) warn("Tern is reachable from your network without a password. Run `tern password`.");
+  if (cfg.host !== "127.0.0.1") console.log(c.dim("Tern listens beyond this computer: pair a phone from Settings › Phone; another computer's browser needs `tern password`."));
   if (!Bun.which("claude")) warn("Claude Code isn't installed, so AI features are off. Install it and run `claude` once to sign in with your Claude subscription.");
 }
 
@@ -201,6 +202,13 @@ async function setPassword(off: boolean) {
   ok("password set");
 }
 
+/** A public URL Tern can hand out (OAuth redirect, the phone's QR): it needs its scheme. */
+function checkPublicUrl(value: string): string {
+  const u = URL.canParse(value) ? new URL(value) : null;
+  if (!u || !/^https?:$/.test(u.protocol) || !u.hostname) fail(`publicUrl must be a full URL, e.g. https://${value.replace(/^\w+:\/\//, "")}`);
+  return value.replace(/\/+$/, "");
+}
+
 function config(args: string[]) {
   const cfg = loadConfig() as Record<string, any>;
   const [key, value] = args;
@@ -223,7 +231,8 @@ function config(args: string[]) {
     // "" puts it back to the default: Tern sends no effort
     if (value && !EFFORTS.includes(value as Effort)) fail(`${key} must be one of ${EFFORTS.join(", ")}, or "" for the default`);
     obj[last] = value || undefined;
-  } else obj[last] = value === "true" ? true : value === "false" ? false : /^\d+$/.test(value) ? Number(value) : value;
+  } else if (key === "publicUrl") obj[last] = value ? checkPublicUrl(value) : undefined;
+  else obj[last] = value === "true" ? true : value === "false" ? false : /^\d+$/.test(value) ? Number(value) : value;
   saveConfig(cfg as Config);
   ok(`${key} = ${isKey ? "•••" : value}${service.status().running ? c.dim("  (run `tern restart` to apply)") : ""}`);
 }

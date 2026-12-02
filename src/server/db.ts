@@ -176,6 +176,14 @@ function migrate() {
       id TEXT PRIMARY KEY,
       created_at INTEGER NOT NULL
     );
+    -- paired phones: only a SHA-256 of each device token is kept
+    CREATE TABLE IF NOT EXISTS devices (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      token_hash TEXT NOT NULL UNIQUE,
+      created_at INTEGER NOT NULL,
+      last_seen INTEGER NOT NULL
+    );
 
     CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
       subject, sender, body, content='messages', content_rowid='rowid', tokenize='unicode61 remove_diacritics 2'
@@ -649,4 +657,22 @@ export function contacts(limit = 3000): Contact[] {
     .slice(0, limit);
   contactsCache = { at: stamp.at, list };
   return list;
+}
+
+// ---------- paired devices ----------
+
+export type Device = { id: string; name: string; token_hash: string; created_at: number; last_seen: number };
+
+export function createDevice(d: { id: string; name: string; tokenHash: string; now: number }) {
+  db.query("INSERT INTO devices (id, name, token_hash, created_at, last_seen) VALUES (?, ?, ?, ?, ?)").run(d.id, d.name, d.tokenHash, d.now, d.now);
+}
+export function listDevices() {
+  return db.query("SELECT * FROM devices ORDER BY created_at").all() as Device[];
+}
+export function touchDevice(id: string, now: number) {
+  db.query("UPDATE devices SET last_seen = ? WHERE id = ?").run(now, id);
+}
+/** False when there was no such device. */
+export function deleteDevice(id: string) {
+  return db.query("DELETE FROM devices WHERE id = ?").run(id).changes > 0;
 }
