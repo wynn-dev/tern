@@ -1,6 +1,23 @@
 export type Address = { name: string; email: string };
 export type Attachment = { id: string; filename: string; mimeType: string; size: number };
-export type Account = { id: string; email: string; name: string; color: string; status: string; error: string | null; connected: boolean };
+export type Account = {
+  id: string; email: string; name: string; color: string; status: string; error: string | null; connected: boolean;
+  /** Plain text, put under what you write from this account. */
+  signature?: string;
+};
+/** Someone from your mail, for recipient autocomplete; `score` is how much you write to each other, lately. */
+export type Contact = { name: string; email: string; score: number };
+/** A file uploaded for a message you're writing. */
+export type Upload = { id: string; filename: string; mimeType: string; size: number };
+/** What goes to POST /api/send: see src/server/actions.ts. */
+export type SendInput = {
+  accountId: string; to: string; cc?: string; bcc?: string; subject: string; text?: string; html?: string; threadId?: string;
+  quote?: string; forward?: string; attachments?: ({ upload: string } | { message: string; id: string })[]; delayMs?: number;
+};
+/** A send in the server's outbox; `draft` is what the composer sent with it (held and failed ones only). */
+export type OutboxSend = {
+  id: string; accountId: string; status: "held" | "sending" | "sent" | "failed"; error: string | null; threadId: string | null; sendAt: number; draft: unknown;
+};
 export type Thread = {
   account_id: string; thread_id: string; subject: string; snippet: string; last_date: number; participants: Address[];
   count: number; unread: number; starred: number; in_inbox: number; in_sent: number; in_trash: number; in_spam: number;
@@ -114,7 +131,7 @@ export const api = {
   accounts: () => req<AccountsResponse>("GET", "/api/accounts"),
   connect: () => req<{ url: string; redirectUri: string }>("POST", "/api/accounts/connect"),
   completeConnect: (url: string) => req<{ account: Account }>("POST", "/api/accounts/complete", { url }),
-  updateAccount: (id: string, patch: Partial<Pick<Account, "name" | "color">>) => req("PATCH", `/api/accounts/${id}`, patch),
+  updateAccount: (id: string, patch: Partial<Pick<Account, "name" | "color" | "signature">>) => req("PATCH", `/api/accounts/${id}`, patch),
   removeAccount: (id: string) => req("DELETE", `/api/accounts/${id}`),
   sync: (id: string) => req("POST", `/api/accounts/${id}/sync`),
   /** Look for new mail in every account now; the server does it at most once every 5 s. */
@@ -127,8 +144,17 @@ export const api = {
   /** `undo`: it takes back the action before it, so that one stops counting toward the day's stats. */
   act: (account: string, thread: string, action: Action, undo = false) => req("POST", `/api/threads/${account}/${thread}/${action}${undo ? "?undo=1" : ""}`),
   stats: (account: string | null) => req<Stats>("GET", `/api/stats${account ? `?account=${encodeURIComponent(account)}` : ""}`),
-  send: (m: { accountId: string; to: string; cc?: string; bcc?: string; subject: string; text: string; threadId?: string }) =>
-    req<{ id: string; threadId: string }>("POST", "/api/send", m),
+  /**
+   * With `delayMs` it's held that long, for Undo (`unsend`); how it went comes on the event stream, and in `outbox`.
+   * `draft` is kept with it, to open again if it fails.
+   */
+  send: (m: SendInput, draft?: unknown) => req<{ id: string; threadId?: string; sendAt?: number }>("POST", "/api/send", { ...m, draft }),
+  unsend: (id: string) => req<{ ok: true }>("DELETE", `/api/send/${encodeURIComponent(id)}`),
+  /** Held sends and how the last ones went: for a page that wasn't listening (reloaded, or Tern restarted). */
+  outbox: () => req<{ sends: OutboxSend[] }>("GET", "/api/outbox").then((r) => r.sends),
+  /** A failed send that's been dealt with (opened again): forget it. */
+  dismissSend: (id: string) => req<{ ok: true }>("DELETE", `/api/outbox/${encodeURIComponent(id)}`),
+  contacts: () => req<{ contacts: Contact[] }>("GET", "/api/contacts").then((r) => r.contacts),
   aiStatus: () => req<AiStatus>("GET", "/api/ai/status"),
   summarize: (accountId: string, threadId: string) => req<{ summary: string; actions: string[] }>("POST", "/api/ai/summarize", { accountId, threadId }),
   draft: (accountId: string, threadId: string, instruction?: string) => req<{ body: string }>("POST", "/api/ai/draft", { accountId, threadId, instruction }),
@@ -143,3 +169,26 @@ export const api = {
 };
 
 export const threadKey = (t: { account_id: string; thread_id: string }) => `${t.account_id}:${t.thread_id}`;
+
+/** Upload a file for a message you're writing, telling `progress` (0 to 1) as it goes; fetch can't say how far an upload got. */
+export function upload(file: File, progress?: (p: number) => void, signal?: AbortSignal): Promise<Upload> {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open("POST", `/api/uploads?name=${encodeURIComponent(file.name || "attachment")}`);
+    x.setRequestHeader("x-tern", "1");
+    x.setRequestHeader("content-type", file.type || "application/octet-stream");
+    x.upload.onprogress = (e) => e.lengthComputable && progress?.(e.loaded / e.total);
+    x.onload = () => {
+      let json: { error?: string } & Partial<Upload> = {};
+      try {
+        json = JSON.parse(x.responseText);
+      } catch {}
+      if (x.status >= 200 && x.status < 300) resolve(json as Upload);
+      else reject(new ApiError(x.status, json.error ?? `Couldn't attach ${file.name}`));
+    };
+    x.onerror = () => reject(new ApiError(0, "Can't reach Tern. Check that it's running."));
+    x.onabort = () => reject(new ApiError(0, "Cancelled"));
+    signal?.addEventListener("abort", () => x.abort());
+    x.send(file);
+  });
+}

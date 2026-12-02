@@ -346,22 +346,21 @@ export function replyDraft(thread: Thread, messages: Message[], me: string | und
   const last = [...messages].reverse().find((m) => m.from_email !== me) ?? messages.at(-1)!;
   const to = last.from_email === me ? last.to.map((a) => a.email) : [last.from_email];
   const cc = all ? [...last.to, ...last.cc].map((a) => a.email).filter((e) => e !== me && !to.includes(e)) : [];
-  const quoted = `\n\nOn ${longDate(last.internal_date)}, ${displayName({ name: last.from_name, email: last.from_email })} wrote:\n${last.text
-    .split("\n")
-    .map((l) => `> ${l}`)
-    .join("\n")}`;
+  // the server quotes it under the reply (quote); this is how the composer shows it
+  const quoted = `On ${longDate(last.internal_date)}, ${displayName({ name: last.from_name, email: last.from_email })} wrote:\n${last.text}`;
   return {
     mode: "reply" as const, accountId: thread.account_id, threadId: thread.thread_id, to: to.join(", "), cc: cc.join(", "),
-    subject: reSubject(thread.subject, "Re"), text: "", quoted,
+    subject: reSubject(thread.subject, "Re"), text: "", quote: last.id, quoted,
   };
 }
 
+/** A forward carries the message and its files; the server writes the forwarded block under your note (forward). */
 export function forwardDraft(thread: Thread, m: Message) {
-  const files = m.attachments.map((a) => a.filename);
   return {
-    mode: "forward" as const, accountId: thread.account_id, to: "", cc: "", subject: reSubject(thread.subject, "Fwd"),
-    text: `\n\n---------- Forwarded message ----------\nFrom: ${m.from_name} <${m.from_email}>\nDate: ${longDate(m.internal_date)}\nSubject: ${m.subject}\n\n${m.text}`,
-    note: files.length ? `Attachments aren't included: ${files.join(", ")}` : undefined,
+    mode: "forward" as const, accountId: thread.account_id, to: "", cc: "", subject: reSubject(thread.subject, "Fwd"), text: "",
+    forward: m.id,
+    forwarded: { from: m.from_name ? `${m.from_name} <${m.from_email}>` : m.from_email, date: longDate(m.internal_date), subject: m.subject, text: m.text },
+    files: m.attachments.map((a) => ({ kind: "original" as const, key: `${m.id}/${a.id}`, message: m.id, id: a.id, filename: a.filename, size: a.size, mimeType: a.mimeType })),
   };
 }
 
