@@ -1,21 +1,40 @@
 import { create } from "zustand";
 import { formatRoute, historyMode, parseRoute, type Route } from "./route";
 
+/** A file on a draft: one you attached (`upload` once it's uploaded), or one a forward carries from the original. */
+export type DraftFile = { key: string; filename: string; size: number; mimeType: string } & (
+  | { kind: "upload"; upload?: string; progress?: number; error?: string }
+  | { kind: "original"; message: string; id: string }
+);
+
 export type ComposeDraft = {
   id: string;
   accountId?: string;
   to: string;
   cc: string;
+  bcc?: string;
   subject: string;
+  /** The body as plain text: what an AI draft opens with, and what the composer has written since. */
   text: string;
+  /** The body as the editor holds it; it's what goes out, with `text` as its plain-text part. */
+  html?: string;
   threadId?: string;
   mode: "new" | "reply" | "forward";
-  /** The message being replied to, quoted under the reply when sent. */
+  /** A reply: the message quoted under it when sent, and what it says, shown folded under the body. */
+  quote?: string;
   quoted?: string;
-  /** Shown above the body and never sent, e.g. that a forward leaves the attachments out. */
+  /** A forward: the message that goes under the body, and who sent it when, shown there. */
+  forward?: string;
+  forwarded?: { from: string; date: string; subject: string; text: string };
+  files?: DraftFile[];
+  /** Shown above the body and never sent. */
   note?: string;
+  /** Why it came back unsent, shown as the composer opens. */
+  problem?: string;
   /** Written for you (an AI draft): work you'd lose from the start, so closing it asks like an edited one. */
   generated?: boolean;
+  /** What it held once the composer set it up (the signature in, say): edits are measured from here. */
+  base?: string;
 };
 
 /** What the Inbox lists: only unread threads, or all of them. */
@@ -60,10 +79,11 @@ export const editCompose = (d: ComposeDraft) => {
   if (live?.id === d.id) live = d;
 };
 
-const fields = (d: ComposeDraft) => [d.to, d.cc, d.subject, d.text].map((v) => v.trim()).join("\u0000");
+export const draftFields = (d: ComposeDraft) =>
+  [d.to, d.cc, d.bcc ?? "", d.subject, d.text, (d.files ?? []).map((f) => f.key).join(" ")].map((v) => v.trim()).join("\u0000");
 /** Edited since it was opened, or written by the AI: a Forward's copied message or a reply's prefilled To don't count. */
 export const isDirty = (opened: ComposeDraft | null) =>
-  !!opened && !!live && live.id === opened.id && (!!opened.generated || fields(live) !== fields(opened));
+  !!opened && !!live && live.id === opened.id && (!!opened.generated || draftFields(live) !== (live.base ?? draftFields(opened)));
 
 const confirmDiscard = () => confirm("Discard the draft you're writing?");
 

@@ -1,14 +1,20 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ChevronDownIcon, ChevronUpIcon, Loader2Icon, Maximize2Icon, Minimize2Icon, MinusIcon, MoreHorizontalIcon, PaperclipIcon, SendIcon, XIcon } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  BoldIcon, ChevronDownIcon, ChevronUpIcon, CornerDownLeftIcon, FileIcon, ItalicIcon, LinkIcon, ListIcon, ListOrderedIcon, Loader2Icon,
+  LockIcon, Maximize2Icon, Minimize2Icon, MinusIcon, PaperclipIcon, Trash2Icon, XIcon,
+} from "lucide-react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAccounts } from "@/hooks/data";
-import { api } from "@/lib/api";
-import { editCompose, isDirty, liveDraft, useStore, type ComposeDraft } from "@/lib/store";
-import { cn } from "@/lib/utils";
+import { api, upload, type SendInput } from "@/lib/api";
+import { addRecipients, bytes, initialBody, linkHref, MAX_ATTACHMENTS, recipients } from "@/lib/compose";
+import { sendDraft } from "@/lib/outbox";
+import { draftFields, editCompose, isDirty, liveDraft, useStore, type ComposeDraft, type DraftFile } from "@/lib/store";
 import { toast } from "@/lib/toast";
+import { cn } from "@/lib/utils";
+import { Editor, NO_FORMATS, type EditorHandle, type Format, type Formats } from "./editor";
+import { RecipientField, type RecipientFieldHandle } from "./recipients";
 import { Button } from "./ui/button";
-import { invalidAddresses } from "../../server/mime";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "./ui/dropdown-menu";
 
 export function Composer() {
@@ -17,36 +23,53 @@ export function Composer() {
   return <AnimatePresence>{draft && <ComposerPanel key={draft.id} initial={liveDraft()?.id === draft.id ? liveDraft()! : draft} />}</AnimatePresence>;
 }
 
+type Line = "to" | "cc" | "bcc";
+const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+/** A shortcut as this computer writes it: ⌘⇧8 on a Mac, Ctrl+Shift+8 elsewhere. */
+const keys = (k: string, shift = false) => (isMac ? `⌘${shift ? "⇧" : ""}${k}` : `Ctrl+${shift ? "Shift+" : ""}${k}`);
+
 function ComposerPanel({ initial }: { initial: ComposeDraft }) {
-  const close = useStore((s) => s.closeCompose);
   const discard = useStore((s) => s.discardCompose);
   const min = useStore((s) => s.composeMinimized);
   const minimize = useStore((s) => s.minimizeCompose);
   const view = useStore((s) => s.account);
   const { data } = useAccounts();
   const accounts = data?.accounts ?? [];
+  const contacts = useQuery({ queryKey: ["contacts"], queryFn: api.contacts, staleTime: 5 * 60_000 }).data ?? [];
   const qc = useQueryClient();
   const [d, setD] = useState(initial);
-  const [showCc, setShowCc] = useState(!!initial.cc);
+  const [typed, setTyped] = useState<Record<Line, string>>({ to: "", cc: "", bcc: "" });
+  const [shown, setShown] = useState({ cc: !!initial.cc, bcc: !!initial.bcc });
   const [showQuoted, setShowQuoted] = useState(false);
   const [big, setBig] = useState(false);
-  const body = useRef<HTMLTextAreaElement>(null);
-  const toRef = useRef<HTMLInputElement>(null);
-  const ccRef = useRef<HTMLInputElement>(null);
-  // a field's address check shows once you leave the field or try to send
-  const [checked, setChecked] = useState({ to: false, cc: false });
+  const [problem, setProblem] = useState<string | null>(initial.problem ?? null);
+  const [formats, setFormats] = useState<Formats>(NO_FORMATS);
+  const [link, setLink] = useState<{ href: string; restore: () => void; editing: boolean } | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [waiting, setWaiting] = useState(false);
+  const editor = useRef<EditorHandle>(null);
+  const fields = { to: useRef<RecipientFieldHandle>(null), cc: useRef<RecipientFieldHandle>(null), bcc: useRef<RecipientFieldHandle>(null) };
+  const fileInput = useRef<HTMLInputElement>(null);
 
   const from = accounts.find((a) => a.id === (d.accountId ?? view)) ?? accounts[0];
-  // a reply stays in its own account: its thread and In-Reply-To don't exist in another mailbox
-  const fromLocked = d.mode === "reply" && !!d.threadId;
-  const up = (p: Partial<ComposeDraft>) =>
+  // a reply or forward stays in its own account: the message it quotes or carries, and its thread, are only there
+  const fromLocked = !!(d.quote || d.forward || (d.mode === "reply" && d.threadId));
+  const up = useCallback((p: Partial<ComposeDraft> | ((d: ComposeDraft) => Partial<ComposeDraft>)) =>
     setD((x) => {
-      const next = { ...x, ...p };
+      const next = { ...x, ...(typeof p === "function" ? p(x) : p) };
       editCompose(next);
       return next;
-    });
-  const bad = { to: invalidAddresses(d.to), cc: invalidAddresses(d.cc) };
-  const problem = checked.to && bad.to.length ? notAddresses(bad.to) : checked.cc && bad.cc.length ? notAddresses(bad.cc) : null;
+    }), []);
+  const files = d.files ?? [];
+  const pending = files.some((f) => f.kind === "upload" && !f.upload && !f.error);
+  const taken = useMemo(
+    () => new Set([d.to, d.cc, d.bcc ?? ""].flatMap((l) => recipients(l).filter((r) => r.valid).map((r) => r.email))),
+    [d.to, d.cc, d.bcc],
+  );
+
+  // the body it opens with: one brought back (Undo) as it was, else what's written for you and the signature
+  const [initialHtml] = useState(() => initial.html ?? initialBody(initial.text, from?.signature ?? ""));
+  const signature = useRef(initial.html ? null : (from?.signature ?? ""));
 
   // focus moves into the draft as it opens, and back to where you were (the Reply button, the list) as it
   // closes or is minimized, so a minimized draft never holds the keyboard away from the thread
@@ -58,15 +81,17 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
   };
   useEffect(() => {
     opener.current = document.activeElement as HTMLElement | null;
-    (d.to ? body.current : toRef.current)?.focus();
-    if (d.to) body.current?.setSelectionRange(0, 0);
+    if (d.to || d.cc || d.bcc) editor.current?.focus(initial.html ? "end" : "start");
+    else fields.to.current?.focus();
+    // what it holds now, signature in, is where edits count from
+    if (!initial.base) up((x) => ({ base: draftFields(x) }));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const panel = useRef<HTMLDivElement>(null);
   const holdsFocus = () => !!panel.current?.contains(document.activeElement);
   const wasMin = useRef(min);
   useEffect(() => {
-    if (wasMin.current && !min) body.current?.focus();
+    if (wasMin.current && !min) editor.current?.focus("end");
     if (!wasMin.current && min && holdsFocus()) giveBack();
     wasMin.current = min;
   }, [min]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -78,50 +103,182 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
 
   useEffect(() => {
     const warn = (e: BeforeUnloadEvent) => {
-      if (isDirty(useStore.getState().compose)) e.preventDefault();
+      if (isDirty(useStore.getState().compose) || pendingUploads.current.size) e.preventDefault();
     };
     addEventListener("beforeunload", warn);
     return () => removeEventListener("beforeunload", warn);
   }, []);
 
-  const send = useMutation({
-    mutationFn: () =>
-      api.send({
-        accountId: from!.id, to: d.to, cc: d.cc || undefined, subject: d.subject, threadId: d.threadId,
-        text: d.text + (d.quoted ?? ""),
-      }),
-    onSuccess: () => {
-      toast.success("Sent", { description: `from ${from!.email}` });
-      void qc.invalidateQueries({ queryKey: ["threads"] });
-      if (d.threadId) void qc.invalidateQueries({ queryKey: ["thread", `${from!.id}:${d.threadId}`] });
-      close();
-    },
-    onError: (e) => toast.error(`Not sent: ${e.message}`),
-  });
-
-  const trySend = () => {
-    if (!from || send.isPending) return;
-    if (!d.to.trim()) return toRef.current?.focus();
-    if (bad.to.length || bad.cc.length) {
-      setChecked({ to: true, cc: true });
-      return (bad.to.length ? toRef : ccRef).current?.focus();
+  // ---------- files ----------
+  const pendingUploads = useRef(new Map<string, AbortController>());
+  useEffect(() => () => pendingUploads.current.forEach((c) => c.abort()), []);
+  const patchFile = (key: string, p: Partial<DraftFile>) =>
+    up((x) => ({ files: (x.files ?? []).map((f) => (f.key === key ? ({ ...f, ...p } as DraftFile) : f)) }));
+  const removeFile = (key: string) => {
+    pendingUploads.current.get(key)?.abort();
+    up((x) => ({ files: (x.files ?? []).filter((f) => f.key !== key) }));
+  };
+  const addFiles = (list: File[]) => {
+    let total = files.reduce((n, f) => n + f.size, 0);
+    const fresh: DraftFile[] = [];
+    for (const file of list) {
+      const filename = file.name || "Pasted file";
+      if (!file.size) {
+        toast.error(`${filename} is empty`);
+        continue;
+      }
+      if (total + file.size > MAX_ATTACHMENTS) {
+        toast.error(`${filename} doesn't fit`, { description: `A message can carry 25 MB; this one has ${bytes(total)} already.` });
+        continue;
+      }
+      total += file.size;
+      const f: DraftFile = { key: crypto.randomUUID(), kind: "upload", filename, size: file.size, mimeType: file.type || "application/octet-stream", progress: 0 };
+      fresh.push(f);
+      const ac = new AbortController();
+      pendingUploads.current.set(f.key, ac);
+      upload(file, (progress) => patchFile(f.key, { progress }), ac.signal)
+        .then((u) => patchFile(f.key, { upload: u.id, progress: 1 }))
+        .catch((e: Error) => !ac.signal.aborted && patchFile(f.key, { error: e.message }))
+        .finally(() => pendingUploads.current.delete(f.key));
     }
-    if (!d.subject.trim() && !confirm("Send this without a subject?")) return;
-    send.mutate();
+    if (fresh.length) up((x) => ({ files: [...(x.files ?? []), ...fresh] }));
+  };
+
+  const drag = useRef(0);
+  const hasFiles = (e: React.DragEvent) => e.dataTransfer.types.includes("Files");
+  const dragProps = {
+    onDragEnter: (e: React.DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      drag.current++;
+      setDragging(true);
+    },
+    onDragOver: (e: React.DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+    },
+    onDragLeave: (e: React.DragEvent) => {
+      if (!hasFiles(e)) return;
+      if (--drag.current > 0) return;
+      drag.current = 0;
+      setDragging(false);
+    },
+    onDrop: (e: React.DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      drag.current = 0;
+      setDragging(false);
+      if (min) minimize(false);
+      addFiles([...e.dataTransfer.files]);
+    },
+  };
+
+  // ---------- sending ----------
+  const lines = () => ({
+    to: addRecipients(d.to, [typed.to]),
+    cc: addRecipients(d.cc, [typed.cc]),
+    bcc: addRecipients(d.bcc ?? "", [typed.bcc]),
+  });
+  const trySend = () => {
+    if (!from) return;
+    const l = lines();
+    up(l);
+    setTyped({ to: "", cc: "", bcc: "" });
+    const all = (["to", "cc", "bcc"] as const).map((k) => [k, recipients(l[k])] as const);
+    const bad = all.flatMap(([k, rs]) => rs.filter((r) => !r.valid).map((r) => [k, r.raw] as const));
+    if (bad.length) {
+      setProblem(notAddresses(bad.map(([, r]) => r)));
+      return fields[bad[0][0]].current?.focus();
+    }
+    if (!all.some(([, rs]) => rs.length)) {
+      setProblem("Add someone to send it to.");
+      return fields.to.current?.focus();
+    }
+    const failed = files.find((f) => f.kind === "upload" && f.error);
+    if (failed) return setProblem(`${failed.filename} didn't attach. Remove it, or drop it in again.`);
+    // files still uploading: it goes as soon as they're in
+    if (pending) return setWaiting(true);
+    if (!d.subject.trim() && !confirm("Send this without a subject?")) return setWaiting(false);
+    setWaiting(false);
+    const draft = { ...liveDraft()!, ...l };
+    const input: SendInput = {
+      accountId: from.id, to: l.to, cc: l.cc || undefined, bcc: l.bcc || undefined, subject: d.subject, threadId: d.threadId,
+      text: d.text, html: d.html, quote: d.quote, forward: d.forward,
+      attachments: files.length ? files.map((f) => (f.kind === "upload" ? { upload: f.upload! } : { message: f.message, id: f.id })) : undefined,
+    };
+    void sendDraft(draft, input, from.email, qc);
+  };
+  // the files it waited on are in (or one failed): go on
+  useEffect(() => {
+    if (waiting && !pending) trySend();
+  }, [waiting, pending]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ---------- formatting ----------
+  const format = (f: Format) => editor.current?.format(f);
+  const openLink = () => {
+    const at = editor.current?.linkAt();
+    if (at) setLink({ href: at.href.replace(/^mailto:/, ""), restore: at.restore, editing: !!at.href });
+  };
+  const applyLink = (href: string) => {
+    if (!link) return;
+    editor.current?.setLink(href ? linkHref(href) : "", link.restore);
+    setLink(null);
+  };
+
+  const showLine = (k: "cc" | "bcc") => {
+    setShown((s) => ({ ...s, [k]: true }));
+    requestAnimationFrame(() => fields[k].current?.focus());
   };
 
   const onKey = (e: React.KeyboardEvent) => {
-    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+    const mod = e.metaKey || e.ctrlKey;
+    if (mod && e.key === "Enter") {
       e.preventDefault();
       trySend();
-    }
-    if (e.key === "Escape") {
+    } else if (mod && e.shiftKey && e.key.toLowerCase() === "c") {
+      e.preventDefault();
+      showLine("cc");
+    } else if (mod && e.shiftKey && e.key.toLowerCase() === "b") {
+      e.preventDefault();
+      showLine("bcc");
+    } else if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
-      discard();
+      if (link) {
+        setLink(null);
+        link.restore();
+      } else discard();
     }
   };
+
+  const changeFrom = (id: string) => {
+    const next = accounts.find((a) => a.id === id);
+    if (!next || next.id === from?.id) return;
+    // its signature replaces the one there, unless you've changed that one
+    if (signature.current !== null && editor.current?.swapSignature(signature.current, next.signature ?? "")) signature.current = next.signature ?? "";
+    up({ accountId: id });
+  };
+
   const title = d.mode === "reply" ? "Reply" : d.mode === "forward" ? "Forward" : "New message";
+  const field = (k: Line, label: string, extra?: React.ReactNode) => (
+    <RecipientField
+      ref={fields[k]}
+      label={label}
+      value={k === "bcc" ? (d.bcc ?? "") : d[k]}
+      onChange={(v) => {
+        setProblem(null);
+        up({ [k]: v });
+      }}
+      typed={typed[k]}
+      onTyped={(v) => setTyped((t) => ({ ...t, [k]: v }))}
+      contacts={contacts}
+      taken={taken}
+      placeholder={k === "to" ? "Name or address" : undefined}
+    >
+      {extra}
+    </RecipientField>
+  );
 
   return (
     <motion.div
@@ -133,20 +290,22 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
       exit={{ opacity: 0, y: 16, scale: 0.98 }}
       transition={{ type: "spring", duration: 0.28, bounce: 0.12 }}
       onKeyDown={onKey}
+      {...dragProps}
       className={cn(
-        "fixed right-6 bottom-6 z-40 flex flex-col overflow-hidden rounded-xl border bg-popover shadow-2xl shadow-black/15 transition-[width,height] duration-200 ease-(--ease-snap)",
-        min ? "h-10 w-[320px]" : big ? "h-[min(760px,calc(100vh-48px))] w-[min(880px,calc(100vw-48px))]" : "h-[520px] w-[560px]",
+        "@container fixed right-6 bottom-6 z-40 flex flex-col overflow-hidden rounded-lg border bg-popover text-[13px] transition-[width,height] duration-200 ease-(--ease-snap)",
+        "shadow-[0_1px_2px_rgb(0_0_0/0.04),0_16px_48px_-16px_rgb(0_0_0/0.22)] dark:shadow-[0_16px_48px_-12px_rgb(0_0_0/0.6)]",
+        min ? "h-10 w-[320px]" : big ? "h-[min(780px,calc(100vh-48px))] w-[min(900px,calc(100vw-48px))]" : "h-[min(600px,calc(100vh-48px))] w-[600px]",
       )}
     >
-      <div className={cn("flex h-10 shrink-0 items-center gap-1 px-3", !min && "border-b")}>
+      <div className={cn("flex h-10 shrink-0 items-center gap-0.5 pr-2 pl-4", !min && "border-b")}>
         {min ? (
           <button onClick={() => minimize(false)} className="flex min-w-0 flex-1 items-baseline gap-2 self-stretch text-left outline-none" title="Show the draft">
-            <span className="shrink-0 text-[13px] font-medium">{title}</span>
+            <span className="shrink-0 font-medium">{title}</span>
             <span className="truncate text-[12px] text-muted-foreground">{d.subject || d.to}</span>
           </button>
         ) : (
           <>
-            <span className="text-[13px] font-medium">{title}</span>
+            <span className="truncate font-medium">{d.subject.trim() || title}</span>
             <div className="flex-1" />
           </>
         )}
@@ -158,91 +317,74 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
             {big ? <Minimize2Icon className="!size-3.5" /> : <Maximize2Icon className="!size-3.5" />}
           </Button>
         )}
-        <Button size="icon-sm" variant="ghost" aria-label="Discard draft" title="Discard draft" onClick={discard}>
+        <Button size="icon-sm" variant="ghost" aria-label="Close" title="Close (Esc)" onClick={discard}>
           <XIcon />
         </Button>
       </div>
 
-      <div className={cn("divide-y border-b text-[13px]", min && "hidden")}>
-        <Field label="From">
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              disabled={fromLocked}
-              title={fromLocked ? "A reply goes from the account the conversation is in" : undefined}
-              className="flex items-center gap-1.5 rounded px-1 py-0.5 outline-none hover:bg-accent disabled:hover:bg-transparent"
-            >
-              {from && <span className="size-1.5 rounded-full" style={{ background: from.color }} />}
-              {from?.email ?? "No account"}
-              {accounts.length > 1 && !fromLocked && <ChevronDownIcon className="size-3 text-muted-foreground" />}
-            </DropdownMenuTrigger>
-            {accounts.length > 1 && !fromLocked && (
-              <DropdownMenuContent align="start">
-                <DropdownMenuLabel>Send from</DropdownMenuLabel>
-                {accounts.map((a) => (
-                  <DropdownMenuItem key={a.id} onSelect={() => up({ accountId: a.id })}>
-                    <span className="size-1.5 rounded-full" style={{ background: a.color }} />
-                    {a.email}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            )}
-          </DropdownMenu>
-        </Field>
-        <Field label="To">
-          <input
-            ref={toRef}
-            value={d.to}
-            onChange={(e) => up({ to: e.target.value })}
-            onBlur={() => setChecked((c) => ({ ...c, to: true }))}
-            aria-invalid={checked.to && bad.to.length > 0}
-            className="flex-1 bg-transparent outline-none aria-invalid:text-destructive"
-            placeholder="name@example.com"
-          />
-          {!showCc && (
-            <button onClick={() => setShowCc(true)} className="text-[12px] text-muted-foreground hover:text-foreground">
-              Cc
-            </button>
-          )}
-        </Field>
-        {showCc && (
-          <Field label="Cc">
-            <input
-              ref={ccRef}
-              autoFocus={!initial.cc}
-              value={d.cc}
-              onChange={(e) => up({ cc: e.target.value })}
-              onBlur={() => setChecked((c) => ({ ...c, cc: true }))}
-              aria-invalid={checked.cc && bad.cc.length > 0}
-              className="flex-1 bg-transparent outline-none aria-invalid:text-destructive"
-            />
-          </Field>
+      <div className={cn("shrink-0 divide-y border-b", min && "hidden")}>
+        {accounts.length > 1 && (
+          <div className="flex h-9 items-center gap-3 px-4">
+            <span className="w-12 shrink-0 text-muted-foreground">From</span>
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                disabled={fromLocked}
+                title={fromLocked ? (d.mode === "forward" ? "A forward goes from the account the message is in" : "A reply goes from the account the conversation is in") : undefined}
+                className="-mx-1.5 flex h-6 items-center gap-1.5 rounded-[5px] px-1.5 outline-none hover:bg-accent focus-visible:bg-accent disabled:hover:bg-transparent"
+              >
+                {from && <span className="size-1.5 rounded-full" style={{ background: from.color }} />}
+                {from?.name && <span>{from.name}</span>}
+                <span className={cn(from?.name && "text-muted-foreground")}>{from?.email ?? "No account"}</span>
+                {fromLocked ? <LockIcon className="size-3 text-muted-foreground/60" /> : <ChevronDownIcon className="size-3 text-muted-foreground" />}
+              </DropdownMenuTrigger>
+              {!fromLocked && (
+                <DropdownMenuContent align="start">
+                  <DropdownMenuLabel>Send from</DropdownMenuLabel>
+                  {accounts.map((a) => (
+                    <DropdownMenuItem key={a.id} onSelect={() => changeFrom(a.id)}>
+                      <span className="size-1.5 rounded-full" style={{ background: a.color }} />
+                      {a.email}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              )}
+            </DropdownMenu>
+          </div>
         )}
-        <Field label="Subject">
-          <input value={d.subject} onChange={(e) => up({ subject: e.target.value })} className="flex-1 bg-transparent font-medium outline-none" />
-        </Field>
+        {field(
+          "to",
+          "To",
+          (!shown.cc || !shown.bcc) && (
+            <>
+              {!shown.cc && <LineToggle onClick={() => showLine("cc")} keys={keys("C", true)}>Cc</LineToggle>}
+              {!shown.bcc && <LineToggle onClick={() => showLine("bcc")} keys={keys("B", true)}>Bcc</LineToggle>}
+            </>
+          ),
+        )}
+        {shown.cc && field("cc", "Cc")}
+        {shown.bcc && field("bcc", "Bcc")}
+        <label className="flex h-9 items-center gap-3 px-4">
+          <span className="w-12 shrink-0 text-muted-foreground">Subject</span>
+          <input value={d.subject} onChange={(e) => up({ subject: e.target.value })} className="min-w-0 flex-1 bg-transparent font-medium outline-none" />
+        </label>
       </div>
 
-      {d.note && !min && (
-        <div className="flex items-center gap-2 border-b bg-muted/50 px-4 py-2 text-[12px] text-muted-foreground">
-          <PaperclipIcon className="size-3.5 shrink-0" />
-          <span className="truncate" title={d.note}>{d.note}</span>
-        </div>
-      )}
-
       {problem && !min && (
-        <div role="alert" className="border-b bg-destructive/8 px-4 py-2 text-[12px] text-destructive">
+        <div role="alert" className="shrink-0 border-b bg-destructive/8 px-4 py-2 text-[12px] text-destructive">
           {problem}
         </div>
       )}
 
-      <div className={cn("scroll-thin flex-1 overflow-y-auto", min && "hidden")}>
-        <textarea
-          ref={body}
-          value={d.text}
-          onChange={(e) => up({ text: e.target.value })}
-          aria-label="Message"
-          placeholder="Write something…"
-          className="block min-h-[60%] w-full resize-none bg-transparent px-4 py-3 text-[14px] leading-relaxed outline-none placeholder:text-muted-foreground"
+      <div className={cn("scroll-thin relative min-h-0 flex-1 overflow-y-auto", min && "hidden")}>
+        {d.note && <div className="mx-4 mt-3 text-[12px] text-muted-foreground">{d.note}</div>}
+        <Editor
+          ref={editor}
+          initialHtml={initialHtml}
+          onChange={(html, text) => up({ html, text })}
+          onFiles={addFiles}
+          onFormats={setFormats}
+          onLinkKey={openLink}
+          placeholder={d.mode === "forward" ? "Add a note…" : "Write something…"}
         />
         {d.quoted && (
           <div className="px-4 pb-4">
@@ -250,35 +392,245 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
               onClick={() => setShowQuoted((v) => !v)}
               aria-label={showQuoted ? "Hide quoted text" : "Show quoted text"}
               aria-expanded={showQuoted}
-              className="flex h-5 items-center rounded bg-muted px-1.5 text-muted-foreground hover:text-foreground"
+              title={showQuoted ? "Hide quoted text" : "Show the message you're replying to; it goes under yours"}
+              className="flex h-5 items-center gap-1 rounded-[4px] border px-1.5 text-[11.5px] text-muted-foreground hover:bg-accent hover:text-foreground"
             >
-              <MoreHorizontalIcon className="size-3.5" />
+              <span className="tracking-[0.2em]">···</span>
             </button>
-            {showQuoted && <pre className="mt-2 font-sans text-[12.5px] whitespace-pre-wrap text-muted-foreground">{d.quoted.trim()}</pre>}
+            {showQuoted && <Quoted text={d.quoted} />}
           </div>
+        )}
+        {d.forwarded && <Forwarded m={d.forwarded} />}
+        {files.length > 0 && (
+          <ul aria-label="Attachments" className="flex flex-wrap gap-1.5 px-4 pb-4">
+            {files.map((f) => (
+              <FileChip key={f.key} f={f} onRemove={() => removeFile(f.key)} />
+            ))}
+          </ul>
         )}
       </div>
 
-      <div className={cn("flex items-center gap-2 border-t px-3 py-2.5", min && "hidden")}>
-        <Button variant="brand" onClick={trySend} disabled={!from || !d.to.trim() || send.isPending}>
-          {send.isPending ? <Loader2Icon className="animate-spin" /> : <SendIcon />}
-          Send
+      {link && !min && (
+        <LinkBox
+          initial={link.href}
+          editing={link.editing}
+          onApply={applyLink}
+          onCancel={() => {
+            setLink(null);
+            link.restore();
+          }}
+        />
+      )}
+
+      <div className={cn("flex h-12 shrink-0 items-center gap-0.5 border-t px-2.5", min && "hidden")}>
+        <Button onClick={trySend} disabled={!from || waiting} className="mr-1.5 gap-2 pr-2 pl-3" title={`Send (${keys("Enter").replace("⌘Enter", "⌘↵")})`}>
+          {waiting ? (
+            <>
+              <Loader2Icon className="animate-spin" />
+              Attaching…
+            </>
+          ) : (
+            <>
+              Send
+              <span className="flex items-center gap-0.5 rounded-[4px] bg-primary-foreground/15 px-1 py-px text-[10.5px] font-normal opacity-80">
+                {isMac ? "⌘" : "Ctrl"}
+                <CornerDownLeftIcon className="!size-2.5" />
+              </span>
+            </>
+          )}
         </Button>
-        <span className="text-[11.5px] text-muted-foreground">
-          <kbd>⌘</kbd> <kbd>↵</kbd>
-        </span>
+        <Tool label="Bold" keys={keys("B")} active={formats.bold} onClick={() => format("bold")}>
+          <BoldIcon />
+        </Tool>
+        <Tool label="Italic" keys={keys("I")} active={formats.italic} onClick={() => format("italic")}>
+          <ItalicIcon />
+        </Tool>
+        <Tool label="Link" keys={keys("K")} active={formats.link || !!link} onClick={openLink}>
+          <LinkIcon />
+        </Tool>
+        <Tool label="Bulleted list" keys={keys("8", true)} active={formats.insertUnorderedList} onClick={() => format("insertUnorderedList")}>
+          <ListIcon />
+        </Tool>
+        <Tool label="Numbered list" keys={keys("7", true)} active={formats.insertOrderedList} onClick={() => format("insertOrderedList")}>
+          <ListOrderedIcon />
+        </Tool>
+        <span className="mx-1 h-4 w-px bg-border" />
+        <Tool label="Attach files" onClick={() => fileInput.current?.click()}>
+          <PaperclipIcon />
+        </Tool>
+        <input
+          ref={fileInput}
+          type="file"
+          multiple
+          hidden
+          aria-label="Attach files"
+          onChange={(e) => {
+            addFiles([...(e.target.files ?? [])]);
+            e.target.value = "";
+          }}
+        />
+        <div className="flex-1" />
+        <Tool label="Discard" onClick={discard}>
+          <Trash2Icon />
+        </Tool>
       </div>
+
+      <AnimatePresence>
+        {dragging && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.12 }}
+            className="pointer-events-none absolute inset-1.5 z-30 grid place-items-center rounded-md border border-dashed border-foreground/25 bg-popover/90 backdrop-blur-[2px]"
+          >
+            <div className="flex flex-col items-center gap-2 text-muted-foreground">
+              <PaperclipIcon className="size-5" />
+              <span className="text-[13px] font-medium text-foreground">Drop files to attach</span>
+              <span className="text-[12px]">Up to 25 MB in all</span>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </motion.div>
   );
 }
 
-const notAddresses = (bad: string[]) => `${bad.map((b) => `“${b}”`).join(", ")} ${bad.length > 1 ? "aren't email addresses" : "isn't an email address"}. Separate addresses with commas.`;
+const notAddresses = (bad: string[]) => `${bad.map((b) => `“${b}”`).join(", ")} ${bad.length > 1 ? "aren't email addresses" : "isn't an email address"}.`;
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+function LineToggle({ onClick, keys, children }: { onClick: () => void; keys: string; children: React.ReactNode }) {
   return (
-    <label className="flex h-9 items-center gap-3 px-4">
-      <span className="w-12 shrink-0 text-muted-foreground">{label}</span>
+    <button type="button" onClick={onClick} title={`Add ${children} (${keys})`} className="rounded-[4px] px-1.5 text-[12px] text-muted-foreground hover:bg-accent hover:text-foreground">
       {children}
-    </label>
+    </button>
+  );
+}
+
+function Tool({ label, keys, active, onClick, children }: { label: string; keys?: string; active?: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      aria-pressed={active === undefined ? undefined : active}
+      title={keys ? `${label} (${keys})` : label}
+      // the text keeps its selection: the button acts on it
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={onClick}
+      className={cn(
+        "grid size-7 place-items-center rounded-[5px] text-muted-foreground outline-none transition-colors duration-100 hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 [&_svg]:size-[15px]",
+        active && "bg-accent text-foreground",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+function LinkBox({ initial, editing, onApply, onCancel }: { initial: string; editing: boolean; onApply: (href: string) => void; onCancel: () => void }) {
+  const [v, setV] = useState(initial);
+  return (
+    <div className="absolute bottom-[52px] left-2.5 z-20 flex h-9 w-[340px] items-center gap-1 rounded-md border bg-popover pr-1 pl-2.5 shadow-[0_6px_24px_-6px_rgb(0_0_0/0.18)]">
+      <LinkIcon className="size-3.5 shrink-0 text-muted-foreground" />
+      <input
+        autoFocus
+        value={v}
+        onChange={(e) => setV(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            onApply(v);
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            onCancel();
+          }
+        }}
+        aria-label="Link address"
+        placeholder="Paste or type a link"
+        className="min-w-0 flex-1 bg-transparent px-1 outline-none placeholder:text-muted-foreground/70"
+      />
+      {editing && (
+        <button type="button" onClick={() => onApply("")} className="h-7 rounded-[5px] px-2 text-[12px] text-muted-foreground hover:bg-accent hover:text-foreground">
+          Remove
+        </button>
+      )}
+      <button type="button" onClick={() => onApply(v)} disabled={!v.trim()} className="h-7 rounded-[5px] px-2 text-[12px] font-medium hover:bg-accent disabled:opacity-40">
+        {editing ? "Update" : "Add"}
+      </button>
+    </div>
+  );
+}
+
+/** The message a reply quotes, as it will go under yours. */
+function Quoted({ text }: { text: string }) {
+  const [head, ...rest] = text.trim().split("\n");
+  return (
+    <div className="mt-2.5 text-[12.5px] leading-relaxed text-muted-foreground">
+      <div>{head}</div>
+      <div className="mt-1 border-l pl-3 whitespace-pre-wrap">{rest.join("\n").trim()}</div>
+    </div>
+  );
+}
+
+/** The message a forward carries, under your note: who sent it when, and (opened) what it says. */
+function Forwarded({ m }: { m: NonNullable<ComposeDraft["forwarded"]> }) {
+  const [open, setOpen] = useState(false);
+  const long = m.text.length > 400 || m.text.split("\n").length > 8;
+  return (
+    <div className="mx-4 mb-4 border-l pl-3 text-[12.5px] leading-relaxed">
+      <div className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">Forwarded message</div>
+      <div className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 text-muted-foreground">
+        <span>From</span>
+        <span className="truncate text-foreground">{m.from}</span>
+        <span>Date</span>
+        <span>{m.date}</span>
+        <span>Subject</span>
+        <span className="truncate">{m.subject}</span>
+      </div>
+      {m.text.trim() && (
+        <div className={cn("relative mt-2 whitespace-pre-wrap text-muted-foreground", !open && long && "max-h-[7.5em] overflow-hidden")}>
+          {m.text.trim()}
+          {!open && long && <div className="absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-popover" />}
+        </div>
+      )}
+      {long && (
+        <button type="button" onClick={() => setOpen((o) => !o)} className="mt-1 text-[12px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
+          {open ? "Show less" : "Show all"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function FileChip({ f, onRemove }: { f: DraftFile; onRemove: () => void }) {
+  const uploading = f.kind === "upload" && !f.upload && !f.error;
+  const failed = f.kind === "upload" && !!f.error;
+  return (
+    <li
+      title={failed ? f.error : `${f.filename}, ${bytes(f.size)}`}
+      className={cn(
+        "relative flex h-8 max-w-[260px] items-center gap-2 overflow-hidden rounded-md border pr-1 pl-2.5",
+        failed && "border-destructive/40 bg-destructive/8 text-destructive",
+      )}
+    >
+      <FileIcon className={cn("size-3.5 shrink-0", failed ? "text-destructive" : "text-muted-foreground")} />
+      <span className="truncate text-[12.5px]">{f.filename}</span>
+      <span className={cn("shrink-0 text-[11.5px] tabular-nums", failed ? "text-destructive/80" : "text-muted-foreground")}>
+        {failed ? "Failed" : uploading ? `${Math.round((f.progress ?? 0) * 100)}%` : bytes(f.size)}
+      </span>
+      <button
+        type="button"
+        onClick={onRemove}
+        aria-label={`Remove ${f.filename}`}
+        className="grid size-6 shrink-0 place-items-center rounded-[4px] text-muted-foreground hover:bg-accent hover:text-foreground"
+      >
+        <XIcon className="size-3.5" />
+      </button>
+      {uploading && (
+        <span className="absolute inset-x-0 bottom-0 h-px bg-border">
+          <span className="block h-full bg-foreground/60 transition-[width] duration-150" style={{ width: `${(f.progress ?? 0) * 100}%` }} />
+        </span>
+      )}
+    </li>
   );
 }

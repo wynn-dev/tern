@@ -37,9 +37,10 @@ export function invalidAddresses(v: string | undefined): string[] {
   return splitAddressList(v).filter((s) => !EMAIL.test(parseAddress(s).email)).map((s) => s.trim());
 }
 
-const EMAIL = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:".]+(\.[^\s@<>()[\]\\,;:".]+)+$/;
+export const EMAIL = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:".]+(\.[^\s@<>()[\]\\,;:".]+)+$/;
 
-function splitAddressList(v: string | undefined): string[] {
+/** The entries of a typed address list, as typed: commas and semicolons inside quotes or <…> don't split. */
+export function splitAddressList(v: string | undefined): string[] {
   if (!v) return [];
   const out: string[] = [];
   // split on commas and semicolons that are not inside quotes or angle brackets
@@ -57,7 +58,7 @@ function splitAddressList(v: string | undefined): string[] {
   return out;
 }
 
-function parseAddress(s: string): Address {
+export function parseAddress(s: string): Address {
   s = s.trim();
   const m = s.match(/^(.*?)\s*<([^>]+)>$/);
   if (m) return { name: m[1].replace(/^"|"$/g, "").replace(/\\"/g, '"').trim(), email: m[2].trim().toLowerCase() };

@@ -230,30 +230,70 @@ function AccountRow({ account: a, onReconnect }: { account: Account; onReconnect
     onError: (e) => toast.error(`Couldn't remove ${a.email}: ${e.message}`),
   });
   const syncing = sync.isPending || a.status === "syncing";
+  const [editing, setEditing] = useState(false);
   return (
-    <div className="flex items-center gap-3 px-3 py-2.5">
-      <span className="size-2 rounded-full" style={{ background: a.color }} />
-      <div className="min-w-0 flex-1">
-        <div className="truncate text-[13px] font-medium">{a.email}</div>
-        <div className={cn("text-[12px]", a.status === "error" ? "text-destructive" : "text-muted-foreground")}>
-          {a.status === "error" ? a.error : a.status === "limited" ? CATCHING_UP : syncing ? "Syncing…" : "Up to date"}
+    <div>
+      <div className="flex items-center gap-3 px-3 py-2.5">
+        <span className="size-2 rounded-full" style={{ background: a.color }} />
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-[13px] font-medium">{a.email}</div>
+          <div className={cn("text-[12px]", a.status === "error" ? "text-destructive" : "text-muted-foreground")}>
+            {a.status === "error" ? a.error : a.status === "limited" ? CATCHING_UP : syncing ? "Syncing…" : "Up to date"}
+          </div>
         </div>
+        <button
+          type="button"
+          onClick={() => setEditing((e) => !e)}
+          aria-expanded={editing}
+          className="h-7 rounded-md px-2 text-[12px] text-muted-foreground hover:bg-accent hover:text-foreground"
+        >
+          {a.signature ? "Signature" : "Add signature"}
+        </button>
+        {a.status === "error" && (
+          <Button size="sm" variant="outline" onClick={onReconnect}>
+            Reconnect
+          </Button>
+        )}
+        <IconButton label={`Check ${a.email} for new mail`} disabled={sync.isPending} onClick={() => sync.mutate()}>
+          <RefreshCwIcon className={cn("!size-3.5", syncing && "animate-spin")} />
+        </IconButton>
+        <IconButton
+          label={`Remove ${a.email}`}
+          disabled={remove.isPending}
+          onClick={() => confirm(`Remove ${a.email} from Tern? Its mail is deleted from Tern only, never from Gmail.`) && remove.mutate()}
+        >
+          {remove.isPending ? <Loader2Icon className="!size-3.5 animate-spin" /> : <Trash2Icon className="!size-3.5" />}
+        </IconButton>
       </div>
-      {a.status === "error" && (
-        <Button size="sm" variant="outline" onClick={onReconnect}>
-          Reconnect
-        </Button>
-      )}
-      <IconButton label={`Check ${a.email} for new mail`} disabled={sync.isPending} onClick={() => sync.mutate()}>
-        <RefreshCwIcon className={cn("!size-3.5", syncing && "animate-spin")} />
-      </IconButton>
-      <IconButton
-        label={`Remove ${a.email}`}
-        disabled={remove.isPending}
-        onClick={() => confirm(`Remove ${a.email} from Tern? Its mail is deleted from Tern only, never from Gmail.`) && remove.mutate()}
-      >
-        {remove.isPending ? <Loader2Icon className="!size-3.5 animate-spin" /> : <Trash2Icon className="!size-3.5" />}
-      </IconButton>
+      {editing && <SignatureEditor account={a} />}
+    </div>
+  );
+}
+
+/** What goes under mail from this account, saved as you leave the field. */
+function SignatureEditor({ account: a }: { account: Account }) {
+  const qc = useQueryClient();
+  const [v, setV] = useState(a.signature ?? "");
+  const save = useMutation({
+    mutationFn: (signature: string) => api.updateAccount(a.id, { signature }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["accounts"] }),
+    onError: (e) => toast.error(`Couldn't save the signature: ${e.message}`),
+  });
+  return (
+    <div className="px-3 pb-3 pl-8">
+      <textarea
+        autoFocus
+        value={v}
+        onChange={(e) => setV(e.target.value)}
+        onBlur={() => v.trimEnd() !== (a.signature ?? "") && save.mutate(v)}
+        rows={3}
+        aria-label={`Signature for ${a.email}`}
+        placeholder={"Your name\nWhat you do · how to reach you"}
+        className="block w-full resize-y rounded-md border bg-transparent px-2.5 py-2 text-[13px] leading-relaxed outline-none placeholder:text-muted-foreground/60 focus-visible:border-foreground/25"
+      />
+      <p className="mt-1.5 text-[12px] text-muted-foreground">
+        {save.isPending ? "Saving…" : "Goes under new mail, replies and forwards from this account. Plain text."}
+      </p>
     </div>
   );
 }
