@@ -55,6 +55,18 @@ export const startOfWeek = (ms: number) => {
   const d = new Date(startOfDay(ms));
   return addDays(d.getTime(), -((d.getDay() + 6) % 7));
 };
+/**
+ * How far into its day a moment is, in hours by the clock rather than hours gone by: on a day the clocks change, 10:00
+ * is still 10 down the grid. Clipped to the day.
+ */
+export const clockHours = (ms: number, day: number) => {
+  if (ms <= day) return 0;
+  if (ms >= addDays(day, 1)) return 24;
+  const d = new Date(ms);
+  return d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600;
+};
+/** The moment a day's clock shows so many minutes past midnight. */
+export const atClock = (day: number, minutes: number) => new Date(day).setHours(0, minutes, 0, 0);
 /** A local day as YYYY-MM-DD, the form all-day events' dates take. */
 export const isoDay = (ms: number) => {
   const d = new Date(ms);

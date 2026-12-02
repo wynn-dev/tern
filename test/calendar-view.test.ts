@@ -33,6 +33,28 @@ test("a free column to the right is taken up again", () => {
   expect(p.d.width).toBeCloseTo(200 / 3);
 });
 
+/** Whether two placed events share any of the day's width. */
+const sideOverlap = (a: ReturnType<typeof layoutDay>[number], b: ReturnType<typeof layoutDay>[number]) =>
+  Math.min(a.left + a.width, b.left + b.width) - Math.max(a.left, b.left) > 0;
+
+test("an event beside one lying on another doesn't widen over it", () => {
+  const p = byId(layoutDay(day, [
+    ev("standup", at(8, 45), at(9, 15)),
+    ev("review", at(9), at(10)),
+    ev("oneonone", at(9, 45), at(11)), // lies on review, in its column
+    ev("planning", at(10), at(11)), // beside the 1:1, same hours
+  ]));
+  expect(sideOverlap(p.oneonone, p.planning)).toBe(false);
+});
+
+test("one lying on another doesn't take its host's width over a later event beside it", () => {
+  // c lies on a; a widens over d's column (they don't overlap), but c does overlap d
+  const p = byId(layoutDay(day, [ev("a", at(9), at(9, 45)), ev("c", at(9, 30), at(11)), ev("d", at(9, 45), at(10, 15))]));
+  expect(p.c.leftPx).toBeGreaterThan(p.a.leftPx);
+  expect(sideOverlap(p.c, p.d)).toBe(false);
+  expect(p.a.width).toBe(100);
+});
+
 test("an overnight event is cut at midnight on each day, and one ending at midnight stays on its day", () => {
   const late = ev("late", at(23), addDays(day, 1) + 60 * 60_000);
   expect(layoutDay(day, [late])[0].height).toBeGreaterThan(0);

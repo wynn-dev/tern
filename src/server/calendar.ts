@@ -69,14 +69,25 @@ export const writable = (c: Pick<Calendar, "access">) => c.access === "owner" ||
 
 const dayStart = (d: string) => Date.parse(`${d}T00:00:00Z`);
 
-export function fromGoogle(accountId: string, calendarId: string, g: GEvent): CalEvent | null {
+/**
+ * Who "you" are on a calendar's copy of an event. Google marks as `self` the owner of the calendar the copy is on, so on
+ * someone else's shared calendar that's them: only on the account's primary calendar is `self` you; elsewhere it's your address.
+ */
+export type Me = { email: string; primary: boolean };
+export function whoAmI(accountId: string, calendarId: string): Me {
+  const email = getAccount(accountId)?.email.toLowerCase() ?? "";
+  return { email, primary: calendarId === "primary" || calendarId.toLowerCase() === email || getCalendar(accountId, calendarId)?.kind === "primary" };
+}
+export const isMe = (a: { email?: string; self?: boolean }, me: Me) => (!!a.self && me.primary) || (!!me.email && a.email?.toLowerCase() === me.email);
+
+export function fromGoogle(accountId: string, calendarId: string, g: GEvent, me: Me = whoAmI(accountId, calendarId)): CalEvent | null {
   if (!g.start || (!g.start.date && !g.start.dateTime)) return null;
   const allDay = !!g.start.date;
   const start = allDay ? dayStart(g.start.date!) : Date.parse(g.start.dateTime!);
   const end = allDay ? dayStart(g.end?.date ?? g.start.date!) : Date.parse(g.end?.dateTime ?? g.start.dateTime!);
   const attendees: Attendee[] = (g.attendees ?? []).filter((a) => !a.resource && a.email).map((a) => ({
     name: a.displayName ?? "", email: a.email!.toLowerCase(), response: a.responseStatus ?? "needsAction",
-    ...(a.self && { self: true }), ...(a.organizer && { organizer: true }), ...(a.optional && { optional: true }),
+    ...(isMe(a, me) && { self: true }), ...(a.organizer && { organizer: true }), ...(a.optional && { optional: true }),
   }));
   return {
     account_id: accountId, calendar_id: calendarId, id: g.id, ical_uid: g.iCalUID ?? "", recurring_id: g.recurringEventId ?? null,
@@ -166,7 +177,10 @@ async function syncList(accountId: string) {
 }
 
 const iso = (ms: number) => new Date(ms).toISOString();
-const live = (accountId: string, calId: string, items: GEvent[]) => items.filter((g) => g.status !== "cancelled").flatMap((g) => fromGoogle(accountId, calId, g) ?? []);
+const live = (accountId: string, calId: string, items: GEvent[]) => {
+  const me = whoAmI(accountId, calId);
+  return items.filter((g) => g.status !== "cancelled").flatMap((g) => fromGoogle(accountId, calId, g, me) ?? []);
+};
 
 async function fullEvents(accountId: string, cal: Calendar) {
   const now = Date.now();
@@ -312,9 +326,9 @@ export async function respond(accountId: string, calendarId: string, eventId: st
   }
   if (!calendarGranted(acc.scopes)) throw new CalendarError(`Allow Tern to use ${acc.email}'s calendar first.`, 409);
   const g = await gcal.get(accountId, calendarId, series);
-  const me = acc.email.toLowerCase();
+  const me = whoAmI(accountId, calendarId);
   const attendees = g.attendees ?? [];
-  const i = attendees.findIndex((a) => a.self || a.email?.toLowerCase() === me);
+  const i = attendees.findIndex((a) => isMe(a, me));
   if (i < 0) throw new CalendarError("You're not on this event's guest list, so there's nothing to answer.");
   const next = attendees.map((a, j) => (j === i ? { ...a, responseStatus: response } : a));
   const saved = await gcal.patch(accountId, calendarId, series, { attendees: next });
@@ -457,7 +471,7 @@ export async function respondToInvite(accountId: string, messageId: string, thre
   const invite = (await threadInvites(accountId, threadId, demo)).find((i) => i.message_id === messageId);
   if (!invite) throw new CalendarError("There's no invite in this message", 404);
   if (invite.ics.method === "CANCEL") throw new CalendarError("This event was cancelled");
-  if (invite.event) return respond(accountId, invite.event.calendar_id, invite.event.recurring_id ?? invite.event.id, response, demo);
+  if (invite.event) return respond(accountId, invite.event.calendar_id, invite.event.id, response, demo);
   if (demo) throw new CalendarError("This invite isn't on the calendar", 404);
   const acc = getAccount(accountId)!;
   if (!calendarGranted(acc.scopes)) throw new CalendarError(`Allow Tern to use ${acc.email}'s calendar first.`, 409);

@@ -11,7 +11,7 @@ const db = await import("../src/server/db");
 const cdb = await import("../src/server/calendar-db");
 const { seal } = await import("../src/server/crypto");
 const { CALENDAR_SCOPES, quota } = await import("../src/server/gmail");
-const { calendarQuota, CALENDAR_LIMITED, captureInvite, syncCalendar, threadInvites } = await import("../src/server/calendar");
+const { calendarQuota, CALENDAR_LIMITED, captureInvite, respondToInvite, syncCalendar, threadInvites } = await import("../src/server/calendar");
 const { syncAccount } = await import("../src/server/sync");
 const { createApp } = await import("../src/server/app");
 
@@ -317,6 +317,41 @@ test("an invite in the reader: the event, your answer, conflicts from any accoun
   expect((await call("POST", `/api/invites/${id}/t-inv/inv1/respond`, { response: "sure" })).status).toBe(400);
 });
 
+test("on someone else's shared calendar, Google's `self` is its owner: their invites aren't yours to answer", async () => {
+  const COLLEAGUE = "sam.ortiz@example.org";
+  const { id, email, g } = connect({
+    setup: (g) => {
+      g.addCalendar({ id: COLLEAGUE, summary: "Sam Ortiz", accessRole: "reader", backgroundColor: "#f691b2", selected: true });
+      const organizer = { email: "priya@northwind.io", organizer: true, responseStatus: "accepted" as const };
+      // Sam's copy of a meeting Sam is asked to; Google marks Sam as self, since it's Sam's calendar
+      g.put(COLLEAGUE, { id: "sams", summary: "Vendor call", start: at(base + 14 * H), end: at(base + 15 * H), attendees: [organizer, { email: COLLEAGUE, self: true, responseStatus: "needsAction" }] });
+      // a meeting you're both on: on Sam's copy you're just a guest by address
+      g.put(COLLEAGUE, { id: "both", summary: "Roadmap", start: at(base + 16 * H), end: at(base + 17 * H), attendees: [organizer, { email: COLLEAGUE, self: true, responseStatus: "accepted" }, { email: g.email, responseStatus: "tentative" }] });
+    },
+  });
+  await syncCalendar(id);
+  const sams = cdb.getEvent(id, COLLEAGUE, "sams")!;
+  expect(sams.self_response).toBeNull();
+  expect(sams.attendees.some((a) => a.self)).toBe(false);
+  const both = cdb.getEvent(id, COLLEAGUE, "both")!;
+  expect(both.self_response).toBe("tentative");
+  expect(both.attendees.find((a) => a.self)!.email).toBe(email);
+
+  // answering Sam's invite doesn't touch Sam's answer
+  expect((await call("POST", `/api/calendar/events/${id}/${encodeURIComponent(COLLEAGUE)}/sams/respond`, { response: "accepted" })).status).toBe(400);
+  expect(g.calls.some((c) => c.method === "PATCH")).toBe(false);
+
+  // rows synced before this was right are put right when Tern starts
+  const d = db.getDb();
+  d.query("UPDATE events SET self_response = 'needsAction', attendees = ? WHERE account_id = ? AND id = 'sams'").run(
+    JSON.stringify([{ name: "", email: COLLEAGUE, response: "needsAction", self: true }]), id,
+  );
+  cdb.migrateCalendar(d);
+  expect(cdb.getEvent(id, COLLEAGUE, "sams")!.self_response).toBeNull();
+  expect(cdb.getEvent(id, COLLEAGUE, "sams")!.attendees[0].self).toBeUndefined();
+  expect(cdb.getEvent(id, COLLEAGUE, "both")!.self_response).toBe("tentative");
+});
+
 test("answering an invite that arrived before the calendar synced finds it on Google by its UID", async () => {
   const { id, email, g } = connect();
   await syncCalendar(id);
@@ -356,6 +391,23 @@ test("answering an invite before the account's first calendar sync doesn't fail 
   // the sync it starts brings the calendar and the answered event
   await syncCalendar(id);
   expect(cdb.getEvent(id, email, "early")!.self_response).toBe("accepted");
+});
+
+test("in the demo, answering an invite to a repeating event answers the series it's on", async () => {
+  const { id, email, g } = connect({
+    setup: (g) => g.put(g.email, {
+      id: "weekly_1", recurringEventId: "weekly", iCalUID: "weekly-uid@google.com", summary: "Weekly sync", start: at(base + 11 * H), end: at(base + 12 * H),
+      attendees: [{ email: "priya@northwind.io", organizer: true, responseStatus: "accepted" }, { email: g.email, self: true, responseStatus: "needsAction" }],
+    }),
+  });
+  await syncCalendar(id);
+  const m = inviteMail("inv-w", "t-w", ics("weekly-uid@google.com", base + 11 * H, base + 12 * H, email));
+  captureInvite(id, m);
+  db.upsertMessages([(await import("../src/server/mime")).fromGmail(id, m)]);
+  const calls = g.calls.length;
+  await respondToInvite(id, "inv-w", "t-w", "tentative", true);
+  expect(cdb.getEvent(id, email, "weekly_1")!.self_response).toBe("tentative");
+  expect(g.calls.length).toBe(calls); // the demo never calls Google
 });
 
 test("an invite in mail synced before Tern kept them is read from its .ics attachment, once", async () => {

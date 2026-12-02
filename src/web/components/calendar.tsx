@@ -5,9 +5,10 @@ import {
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAccounts } from "@/hooks/data";
+import { goingTo } from "@/hooks/keyboard";
 import type { Account } from "@/lib/api";
 import {
-  addDays, allowCalendar, calApi, calName, type CalEvent, type Calendar, calendarKey, calendarOf, type CalMode, DAY, dayLabel, daySpan, eventKey,
+  addDays, allowCalendar, atClock, calApi, calName, type CalEvent, type Calendar, calendarKey, calendarOf, clockHours, type CalMode, DAY, dayLabel, daySpan, eventKey,
   fromIsoDay, hourLabel, isoDay, KIND_LABEL, range, RESPONSES, type Response, sameDay, startOfDay, shortTime, startOfWeek, time, useCal, useCalendars, useEvents,
   useRespond, useSetShown, viewOnlyReason, whenText,
 } from "@/lib/calendar";
@@ -253,18 +254,19 @@ export function layoutDay(day: number, events: CalEvent[]): Placed[] {
   let clusterEnd = -Infinity;
   const flush = () => {
     const cols = Math.max(0, ...cluster.map((c) => c.col)) + 1;
-    // side by side ones widen into free columns to their right; ones on top reach as far as what they lie on
+    // each widens into the columns to its right that nothing it overlaps starts in (ones lying on others included), and one
+    // on top no further than what it lies on; a host comes before what lies on it
     for (const c of cluster) {
-      if (c.host) continue;
       c.right = c.col + 1;
-      while (c.right < cols && !cluster.some((o) => !o.host && o.col === c.right && o.s < c.t && o.t > c.s)) c.right++;
+      while (c.right < cols && !cluster.some((o) => o.col === c.right && o.s < c.t && o.t > c.s)) c.right++;
+      if (c.host) c.right = Math.min(c.right, c.host.right);
     }
     cluster.forEach((c, i) => {
-      if (c.host) c.right = c.host.right;
-      const height = Math.max(((c.t - c.s) / 3600_000) * HOUR, 18);
+      const top = clockHours(c.s, day) * HOUR;
+      const height = Math.max(clockHours(c.t, day) * HOUR - top, 18);
       const onTop = cluster.find((o) => o.host === c);
       out.push({
-        e: c.e, top: ((c.s - day) / 3600_000) * HOUR, height, room: onTop ? ((onTop.s - c.s) / 3600_000) * HOUR : height,
+        e: c.e, top, height, room: onTop ? clockHours(onTop.s, day) * HOUR - top : height,
         left: (c.col / cols) * 100, leftPx: 2 + c.depth * INDENT, width: ((c.right - c.col) / cols) * 100, widthPx: -4 - c.depth * INDENT, z: i + 1,
       });
     });
@@ -323,7 +325,7 @@ function Week({ from, events, cals, loading }: { from: number; events: CalEvent[
     const el = scroller.current;
     if (!el) return;
     const inWeek = now >= from && now < addDays(from, 7);
-    const land = () => (el.scrollTop = inWeek ? Math.max(0, ((now - startOfDay(now)) / 3600_000 - 2) * HOUR) : 7.5 * HOUR);
+    const land = () => (el.scrollTop = inWeek ? Math.max(0, (clockHours(now, startOfDay(now)) - 2) * HOUR) : 7.5 * HOUR);
     land();
     const ro = new ResizeObserver(land);
     ro.observe(el);
@@ -400,7 +402,7 @@ function Week({ from, events, cals, loading }: { from: number; events: CalEvent[
                 onClick={(ev) => {
                   if (ev.target !== ev.currentTarget) return;
                   const y = ev.clientY - ev.currentTarget.getBoundingClientRect().top;
-                  const start = d + Math.floor(y / (HOUR / 2)) * 1800_000;
+                  const start = atClock(d, Math.floor(y / (HOUR / 2)) * 30);
                   openDraft({ start, end: start + 3600_000 });
                 }}
               >
@@ -426,7 +428,7 @@ function Week({ from, events, cals, loading }: { from: number; events: CalEvent[
                   />
                 ))}
                 {today && (
-                  <div aria-hidden className="pointer-events-none absolute right-0 left-0 z-40 h-px bg-brand" style={{ top: ((now - d) / 3600_000) * HOUR }}>
+                  <div aria-hidden className="pointer-events-none absolute right-0 left-0 z-40 h-px bg-brand" style={{ top: clockHours(now, d) * HOUR }}>
                     <span className="absolute -top-[3.5px] -left-[4px] size-2 rounded-full bg-brand" />
                   </div>
                 )}
@@ -815,6 +817,8 @@ function useCalendarKeys(events: CalEvent[]) {
       const el = ev.target as HTMLElement;
       if (ev.metaKey || ev.ctrlKey || ev.altKey || el.closest("input, textarea, select, [contenteditable=true], [role=dialog], [role=menu]")) return;
       if (useStore.getState().view !== "calendar" || useStore.getState().paletteOpen) return;
+      // the key after `g` goes somewhere (keyboard.ts), whichever of the two listeners hears it first
+      if (ev.defaultPrevented || goingTo()) return;
       const s = useCal.getState();
       const events = latest.current;
       const i = events.findIndex((e) => eventKey(e) === s.selected);
@@ -869,7 +873,7 @@ const pad = (n: number) => String(n).padStart(2, "0");
 const hhmm = (ms: number) => `${pad(new Date(ms).getHours())}:${pad(new Date(ms).getMinutes())}`;
 const at = (day: string, t: string) => {
   const [h, m] = t.split(":").map(Number);
-  return fromIsoDay(day) + (h * 60 + m) * 60_000;
+  return atClock(fromIsoDay(day), h * 60 + m);
 };
 /** The next half hour, an hour long: what `c` starts from. */
 function nextSlot(anchor: number) {
