@@ -4,13 +4,27 @@ import { seal, unseal } from "./crypto";
 import { getAccount, updateAccount } from "./db";
 import type { GmailMessage } from "./mime";
 
+/** Calendar: read every calendar in the account's list (subscribed and shared ones too), and edit events and answer invites. */
+export const CALENDAR_SCOPES = ["https://www.googleapis.com/auth/calendar.readonly", "https://www.googleapis.com/auth/calendar.events"];
+
 const SCOPES = [
   "https://www.googleapis.com/auth/gmail.modify",
   "https://www.googleapis.com/auth/gmail.send",
+  ...CALENDAR_SCOPES,
   "openid",
   "email",
   "profile",
 ];
+
+/**
+ * Did the account grant the calendar? Google's consent screen lets people untick it, and accounts connected before
+ * Tern had a calendar never granted it (their scopes are null): mail works the same either way.
+ */
+export function calendarGranted(scopes: string | null | undefined) {
+  const s = new Set((scopes ?? "").split(/\s+/));
+  const full = s.has("https://www.googleapis.com/auth/calendar");
+  return (full || s.has(CALENDAR_SCOPES[0])) && (full || s.has(CALENDAR_SCOPES[1]));
+}
 
 type Token = { access_token: string; refresh_token: string; expires_at: number };
 
@@ -22,7 +36,8 @@ function client() {
   return g;
 }
 
-export function authUrl(state: string) {
+/** `loginHint`: the account asked again for a scope it hasn't granted (the calendar), so Google goes straight to it. */
+export function authUrl(state: string, loginHint?: string) {
   const u = new URL("https://accounts.google.com/o/oauth2/v2/auth");
   u.search = new URLSearchParams({
     client_id: client().clientId,
@@ -33,6 +48,7 @@ export function authUrl(state: string) {
     prompt: "consent",
     include_granted_scopes: "true",
     state,
+    ...(loginHint && { login_hint: loginHint }),
   }).toString();
   return u.toString();
 }
@@ -46,7 +62,7 @@ async function tokenRequest(body: Record<string, string>) {
   });
   const json = (await res.json()) as any;
   if (!res.ok) throw new Error(`Google token error: ${json.error_description || json.error || res.status}`);
-  return json as { access_token: string; refresh_token?: string; expires_in: number; id_token?: string };
+  return json as { access_token: string; refresh_token?: string; expires_in: number; id_token?: string; scope?: string };
 }
 
 export async function exchangeCode(code: string) {
@@ -56,7 +72,7 @@ export async function exchangeCode(code: string) {
     await fetch("https://openidconnect.googleapis.com/v1/userinfo", { headers: { authorization: `Bearer ${t.access_token}` } })
   ).json()) as { email: string; name?: string };
   const token: Token = { access_token: t.access_token, refresh_token: t.refresh_token, expires_at: Date.now() + t.expires_in * 1000 };
-  return { email: profile.email.toLowerCase(), name: profile.name ?? "", token: seal(JSON.stringify(token)) };
+  return { email: profile.email.toLowerCase(), name: profile.name ?? "", token: seal(JSON.stringify(token)), scopes: t.scope ?? "" };
 }
 
 const refreshing = new Map<string, Promise<string>>();
@@ -72,7 +88,8 @@ async function accessToken(accountId: string): Promise<string> {
       try {
         const t = await tokenRequest({ refresh_token: tok.refresh_token, grant_type: "refresh_token" });
         const next: Token = { ...tok, access_token: t.access_token, expires_at: Date.now() + t.expires_in * 1000 };
-        updateAccount(accountId, { token: seal(JSON.stringify(next)) });
+        // what's granted can change (a scope revoked in the Google account): the refresh says what it is now
+        updateAccount(accountId, { token: seal(JSON.stringify(next)), ...(t.scope && { scopes: t.scope }) });
         return t.access_token;
       } catch (e) {
         updateAccount(accountId, { status: "error", error: "Sign-in expired. Reconnect this account." });
@@ -86,8 +103,9 @@ async function accessToken(accountId: string): Promise<string> {
   return p;
 }
 
+/** A refusal from Google; `body` is its error body, for the reasons in it. */
 export class GmailError extends Error {
-  constructor(public status: number, message: string, public rateLimited = false) {
+  constructor(public status: number, message: string, public rateLimited = false, public body?: unknown) {
     super(message);
   }
 }
@@ -97,7 +115,8 @@ export class GmailError extends Error {
  * through at once. Tern spends a steady 12,000 a minute with a second's worth of burst for user actions, so no minute
  * goes over (burst + unitsPerMinute < 15,000) and no second does either. minuteMs is there for tests.
  */
-export const quota = { unitsPerMinute: 12_000, burst: 250, minuteMs: 60_000 };
+export type Quota = { unitsPerMinute: number; burst: number; minuteMs: number };
+export const quota: Quota = { unitsPerMinute: 12_000, burst: 250, minuteMs: 60_000 };
 
 /** Gmail's quota units per call (developers.google.com/workspace/gmail/api/reference/quota). */
 const COST = { profile: 1, labels: 1, history: 2, get: 5, list: 5, modifyMessage: 5, attachment: 5, modifyThread: 10, trash: 10, send: 100 };
@@ -113,7 +132,11 @@ type Waiter = { cost: number; background: boolean; go: () => void };
 
 /** One account's share of the quota: a token bucket weighted by units, shared by sync, actions and send. */
 class Bucket {
-  private tokens = quota.burst;
+  constructor(private quota: Quota) {
+    this.tokens = quota.burst;
+  }
+
+  private tokens: number;
   private at = Date.now();
   private pausedUntil = 0;
   private queue: Waiter[] = [];
@@ -140,8 +163,8 @@ class Bucket {
     if (this.timer) return;
     const now = Date.now();
     if (now < this.pausedUntil) return void (this.timer = setTimeout(() => ((this.timer = undefined), this.pump()), this.pausedUntil - now));
-    const rate = quota.unitsPerMinute / quota.minuteMs;
-    this.tokens = Math.min(quota.burst, this.tokens + (now - this.at) * rate);
+    const rate = this.quota.unitsPerMinute / this.quota.minuteMs;
+    this.tokens = Math.min(this.quota.burst, this.tokens + (now - this.at) * rate);
     this.at = now;
     while (this.queue.length) {
       // the user's calls go first; sync waits behind them
@@ -158,8 +181,13 @@ class Bucket {
   }
 }
 
-const buckets = new Map<string, Bucket>();
-const bucket = (accountId: string) => buckets.get(accountId) ?? buckets.set(accountId, new Bucket()).get(accountId)!;
+/** A Google API Tern calls, with its own quota per account: Gmail's, the Calendar's. */
+export type Service = { quota: Quota; bucket: (accountId: string) => Bucket; rateLimited: string; name: string };
+export function service(name: string, q: Quota, rateLimited: string): Service {
+  const buckets = new Map<string, Bucket>();
+  return { name, quota: q, rateLimited, bucket: (a) => buckets.get(a) ?? buckets.set(a, new Bucket(q)).get(a)! };
+}
+const GMAIL = service("Gmail", quota, RATE_LIMITED);
 
 /** Is this a quota error? Gmail sends them as 429, or as 403 with a rate-limit reason. */
 function isRateLimit(status: number, body: any) {
@@ -182,18 +210,17 @@ function retryAfter(res: Response, body: any): number | undefined {
   return Number.isFinite(at) ? Math.max(0, at - Date.now()) : undefined;
 }
 
-async function api<T>(
-  accountId: string,
-  path: string,
-  cost: number,
-  init?: RequestInit & { query?: Record<string, string | string[] | undefined> },
-): Promise<T> {
-  // "upload/…" goes to the media endpoint, which takes messages bigger than a JSON body may be
-  const url = new URL(path.startsWith("upload/") ? `https://gmail.googleapis.com/upload/gmail/v1/users/me/${path.slice(7)}` : `https://gmail.googleapis.com/gmail/v1/users/me/${path}`);
+type Init = RequestInit & { query?: Record<string, string | string[] | undefined> };
+
+/** One call to a Google API as the account: within its quota, waiting out rate limits and retrying transient errors. */
+export async function googleApi<T>(svc: Service, accountId: string, base: string, cost: number, init?: Init): Promise<T> {
+  const url = new URL(base);
   for (const [k, v] of Object.entries(init?.query ?? {})) {
     if (v === undefined) continue;
     for (const one of Array.isArray(v) ? v : [v]) url.searchParams.append(k, one);
   }
+  const { quota } = svc;
+  const bucket = svc.bucket;
   for (let attempt = 0, limited = 0; ; ) {
     await bucket(accountId).take(cost);
     const res = await fetch(url, {
@@ -210,16 +237,20 @@ async function api<T>(
       // paused even when giving up, so the next sync tick waits it out instead of asking again
       bucket(accountId).pause(ms);
       if (limited++ < 4) continue;
-      throw new GmailError(res.status, RATE_LIMITED, true);
+      throw new GmailError(res.status, svc.rateLimited, true, body);
     }
     // back off on transient errors
     if (res.status >= 500 && attempt < 4) {
       await Bun.sleep(500 * 2 ** attempt++ + Math.random() * 250);
       continue;
     }
-    throw new GmailError(res.status, body?.error?.message ?? `Gmail ${res.status}`);
+    throw new GmailError(res.status, body?.error?.message ?? `${svc.name} ${res.status}`, false, body);
   }
 }
+
+const api = <T>(accountId: string, path: string, cost: number, init?: Init) =>
+  // "upload/…" goes to the media endpoint, which takes messages bigger than a JSON body may be
+  googleApi<T>(GMAIL, accountId, path.startsWith("upload/") ? `https://gmail.googleapis.com/upload/gmail/v1/users/me/${path.slice(7)}` : `https://gmail.googleapis.com/gmail/v1/users/me/${path}`, cost, init);
 
 export const gmail = {
   profile: (a: string) => api<{ emailAddress: string; historyId: string; messagesTotal: number }>(a, "profile", COST.profile),

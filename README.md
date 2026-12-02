@@ -44,7 +44,7 @@ From a terminal, `tern update` does the same thing. `tern version` prints the bu
 Tern talks to Gmail through *your own* Google OAuth client, so your mail only ever flows between Google, your machine and Claude.
 
 1. Create a project at https://console.cloud.google.com/projectcreate.
-2. Enable the Gmail API.
+2. Enable the Gmail API and the Google Calendar API. Without the Calendar API, mail still works and the calendar says it's off.
 3. On the OAuth consent screen, choose **External**, add your Gmail addresses as test users, then **Publish app**. While an app is in *Testing*, Google expires its sign-ins every 7 days. Once it's published (unverified is fine for personal use), they don't expire. When you sign in you'll see an "unverified app" warning: click *Advanced → Go to Tern*.
 4. Create an **OAuth client ID** of type **Web application** with the redirect URI `http://localhost:7420/oauth/callback`.
 5. Run `tern setup google` (or open Settings in the app) and paste the client ID and secret.

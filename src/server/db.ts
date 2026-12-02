@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
+import { migrateCalendar } from "./calendar-db";
 import { ensureDataDir } from "./config";
 
 export type Account = {
@@ -14,6 +15,8 @@ export type Account = {
   created_at: number;
   /** Plain text, put under what you write from this account. */
   signature: string;
+  /** The OAuth scopes the account granted, space-separated; null for one connected before Tern kept them. */
+  scopes: string | null;
 };
 
 export type Address = { name: string; email: string };
@@ -80,6 +83,7 @@ export function openDb(path = join(ensureDataDir(), "tern.db")): Database {
   db = new Database(path, { create: true, strict: true });
   db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
   migrate();
+  migrateCalendar(db);
   return db;
 }
 
@@ -253,7 +257,7 @@ export function upsertAccount(a: { id: string; email: string; name: string; toke
   return getAccount(a.id)!;
 }
 
-export function updateAccount(id: string, patch: Partial<Pick<Account, "token" | "history_id" | "status" | "error" | "name" | "color" | "signature">>) {
+export function updateAccount(id: string, patch: Partial<Pick<Account, "token" | "history_id" | "status" | "error" | "name" | "color" | "signature" | "scopes">>) {
   const keys = Object.keys(patch) as (keyof typeof patch)[];
   if (!keys.length) return;
   db.query(`UPDATE accounts SET ${keys.map((k) => `${k} = ?`).join(", ")} WHERE id = ?`).run(...keys.map((k) => patch[k] ?? null), id);

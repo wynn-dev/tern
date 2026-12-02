@@ -6,12 +6,14 @@ import { existsSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
 import { ACTIONS, applyAction, cancelSend, MAX_ATTACHMENTS, send, SendError, type Action, type SendInput } from "./actions";
 import { AiError, aiStatus, classifyPending, draftReply, summarizeThread } from "./ai";
+import { CalendarError, calendarSoon, createEvent, respond, respondToInvite, syncCalendar, threadInvites, writable } from "./calendar";
+import { calendarAccount, eventsBetween, getCalendar, getEvent, listCalendars, type Response, setCalendarAccount, setCalendarShown } from "./calendar-db";
 import { EFFORTS, type Effort, loadConfig, saveConfig, type Config } from "./config";
 import { randomId, seal, sign, verify } from "./crypto";
 import * as db from "./db";
 import { clientAddress, CODE_TTL, deviceFor, isLocal, knownHost, newCode, pair, PairError, pairingLink, reachableUrls, revoke, whenRevoked } from "./devices";
 import { events } from "./events";
-import { authUrl, exchangeCode, gmail, redirectUri } from "./gmail";
+import { authUrl, calendarGranted, exchangeCode, gmail, redirectUri } from "./gmail";
 import { stats } from "./stats";
 import { syncAccount, syncSoon } from "./sync";
 import { checkForUpdate, demoUpdateStatus, installUpdate, UpdateError, updateStatus } from "./update";
@@ -24,7 +26,8 @@ const MIME: Record<string, string> = {
   ".woff2": "font/woff2", ".png": "image/png", ".ico": "image/x-icon", ".json": "application/json", ".webmanifest": "application/manifest+json",
 };
 
-const pendingOAuth = new Map<string, number>();
+/** Sign-ins under way, by state: when each started, and where to land after (the calendar, for one asked from there). */
+const pendingOAuth = new Map<string, { at: number; returnTo: string }>();
 
 /** An endpoint URL from Settings, checked; "" clears it, back to the Claude Code login. */
 function endpointUrl(v: unknown): string | undefined {
@@ -157,36 +160,47 @@ export function createApp(opts: AppOptions) {
   });
 
   // ---------- accounts ----------
-  const publicAccount = (a: db.Account) => ({
-    id: a.id, email: a.email, name: a.name, color: a.color, status: a.status, error: a.error, connected: !!a.token || opts.demo,
-    signature: a.signature ?? "",
-  });
+  const publicAccount = (a: db.Account) => {
+    const cal = calendarAccount(a.id);
+    return {
+      id: a.id, email: a.email, name: a.name, color: a.color, status: a.status, error: a.error, connected: !!a.token || opts.demo,
+      signature: a.signature ?? "",
+      // the calendar's own state: an account that hasn't granted it, or can't sync it, still has its mail
+      calendar: { granted: calendarGranted(a.scopes), status: cal.status, error: cal.error },
+    };
+  };
 
   app.get("/api/accounts", (c) => c.json({ accounts: db.listAccounts().map(publicAccount), counts: db.counts(), labels: db.userLabels() }));
 
-  app.post("/api/accounts/connect", (c) => {
+  // `account`: ask an account already here for what it hasn't granted yet (the calendar), and come back to the calendar
+  app.post("/api/accounts/connect", async (c) => {
     if (opts.demo) return c.json({ error: "Connecting accounts is off in the demo" }, 400);
+    const { account } = (await c.req.json().catch(() => ({}))) as { account?: unknown };
+    const acc = typeof account === "string" ? needAccount(account) : null;
     const state = randomId();
-    pendingOAuth.set(state, Date.now());
-    return c.json({ url: authUrl(state), redirectUri: redirectUri() });
+    pendingOAuth.set(state, { at: Date.now(), returnTo: acc ? "/calendar" : "/" });
+    return c.json({ url: authUrl(state, acc?.email), redirectUri: redirectUri() });
   });
 
   async function completeOAuth(code: string | null, state: string | null) {
     const started = state ? pendingOAuth.get(state) : undefined;
-    if (!code || !state || !started || Date.now() - started > 15 * 60_000) throw fail(400, "This sign-in link expired. Start again.");
+    if (!code || !state || !started || Date.now() - started.at > 15 * 60_000) throw fail(400, "This sign-in link expired. Start again.");
     pendingOAuth.delete(state);
-    const { email, name, token } = await exchangeCode(code);
+    const { email, name, token, scopes } = await exchangeCode(code);
     const acc = db.upsertAccount({ id: randomId(8), email, name, token });
+    db.updateAccount(acc.id, { scopes });
+    if (calendarGranted(scopes)) setCalendarAccount(acc.id, { status: "idle", error: null });
     events.emit({ type: "account", accountId: acc.id });
     void syncAccount(acc.id);
-    return acc;
+    void syncCalendar(acc.id, { force: true });
+    return { ...acc, returnTo: started.returnTo, calendar: calendarGranted(scopes) };
   }
 
   app.get("/oauth/callback", async (c) => {
     try {
       if ((await access(c)) !== "ok") return c.redirect("/?error=" + encodeURIComponent("Sign in to Tern, then connect again."));
       const acc = await completeOAuth(c.req.query("code") ?? null, c.req.query("state") ?? null);
-      return c.redirect(`/?connected=${encodeURIComponent(acc.email)}`);
+      return c.redirect(`${acc.returnTo}?connected=${encodeURIComponent(acc.email)}${acc.calendar ? "&calendar=1" : ""}`);
     } catch (e) {
       return c.redirect(`/?error=${encodeURIComponent((e as Error).message)}`);
     }
@@ -229,7 +243,10 @@ export function createApp(opts: AppOptions) {
 
   // a tab came back into view: check for new mail now rather than at the next tick
   app.post("/api/sync", (c) => {
-    if (!opts.demo) syncSoon();
+    if (!opts.demo) {
+      syncSoon();
+      calendarSoon();
+    }
     return c.json({ ok: true });
   });
 
@@ -329,6 +346,70 @@ export function createApp(opts: AppOptions) {
     return c.json({ ok: true });
   });
 
+  // ---------- calendar ----------
+  const needCalendar = (accountId: string, id: string) => {
+    const cal = getCalendar(accountId, id);
+    if (!cal) throw fail(404, "No such calendar");
+    return cal;
+  };
+  const RESPONSES: Response[] = ["accepted", "tentative", "declined"];
+  const response = (v: unknown) => {
+    if (!RESPONSES.includes(v as Response)) throw fail(400, `Answer with one of ${RESPONSES.join(", ")}`);
+    return v as Response;
+  };
+
+  app.get("/api/calendars", (c) => c.json({ calendars: listCalendars().map((cal) => ({ ...cal, writable: writable(cal) })) }));
+
+  app.patch("/api/calendars/:account/:id", async (c) => {
+    needCalendar(c.req.param("account"), c.req.param("id"));
+    const { shown } = await body<{ shown: boolean }>(c);
+    if (typeof shown !== "boolean") throw fail(400, "shown must be true or false");
+    setCalendarShown(c.req.param("account"), c.req.param("id"), shown);
+    return c.json({ ok: true });
+  });
+
+  // the calendar is open: look for changes now rather than at the next minute's sync
+  app.post("/api/calendars/sync", (c) => {
+    if (!opts.demo) calendarSoon();
+    return c.json({ ok: true });
+  });
+
+  app.get("/api/calendar/events", (c) => {
+    const from = Number(c.req.query("from")), to = Number(c.req.query("to"));
+    if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) throw fail(400, "from and to must be times in ms, from before to");
+    if (to - from > 400 * 86400_000) throw fail(400, "Ask for at most 400 days of events at once");
+    return c.json({ events: eventsBetween(from, to, { account: c.req.query("account") || undefined }) });
+  });
+
+  app.post("/api/calendar/events", async (c) => {
+    const e = await body<Parameters<typeof createEvent>[0]>(c);
+    needAccount(e.accountId);
+    if (typeof e.calendarId !== "string") throw fail(400, "Pick a calendar");
+    needCalendar(e.accountId!, e.calendarId);
+    return c.json({ event: await createEvent({ ...e, summary: typeof e.summary === "string" ? e.summary : "", start: Number(e.start), end: Number(e.end) } as Parameters<typeof createEvent>[0], opts.demo) });
+  });
+
+  app.post("/api/calendar/events/:account/:calendar/:id/respond", async (c) => {
+    const { account, calendar, id } = c.req.param();
+    if (!getEvent(account, calendar, id)) throw fail(404, "No such event");
+    const r = response((await body<{ response: string }>(c)).response);
+    await respond(account, calendar, id, r, opts.demo);
+    return c.json({ ok: true });
+  });
+
+  app.get("/api/invites/:account/:thread", async (c) => {
+    needThread(c.req.param("account"), c.req.param("thread"));
+    return c.json({ invites: await threadInvites(c.req.param("account"), c.req.param("thread"), opts.demo) });
+  });
+
+  app.post("/api/invites/:account/:thread/:message/respond", async (c) => {
+    const { account, thread, message } = c.req.param();
+    needThread(account, thread);
+    const r = response((await body<{ response: string }>(c)).response);
+    await respondToInvite(account, message, thread, r, opts.demo);
+    return c.json({ ok: true });
+  });
+
   // ---------- settings ----------
   app.get("/api/settings", (c) => {
     const cfg = loadConfig();
@@ -403,6 +484,7 @@ export function createApp(opts: AppOptions) {
     if (err instanceof AiError) return c.json({ error: err.message, code: err.code }, err.httpStatus);
     if (err instanceof SendError) return c.json({ error: err.message }, 400);
     if (err instanceof UpdateError) return c.json({ error: err.message }, 409);
+    if (err instanceof CalendarError) return c.json({ error: err.message }, err.status);
     console.error(`[api] ${c.req.method} ${c.req.path}:`, err.message);
     return c.json({ error: err.message }, 500);
   });
