@@ -1,3 +1,4 @@
+import { captureInvite } from "./calendar";
 import { loadConfig } from "./config";
 import {
   deleteMessage, getAccount, hasMessage, listAccounts, replaceLabels, setMessageLabels, updateAccount, upsertMessages,
@@ -38,6 +39,8 @@ async function fetchAndStore(accountId: string, ids: string[], progress?: (done:
       try {
         // fetch first: `batch.push(await …)` would push into the batch another worker flushed meanwhile
         const m = await gmail.get(accountId, id);
+        // an invite's calendar part, for the reader to show with Yes / Maybe / No
+        captureInvite(accountId, m);
         batch.push(fromGmail(accountId, m));
       } catch (e) {
         if (!(e instanceof GmailError && e.status === 404)) throw e;

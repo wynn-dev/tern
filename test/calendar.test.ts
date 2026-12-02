@@ -1,0 +1,381 @@
+import { afterEach, beforeAll, expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { FakeCalendar } from "./fake-calendar";
+import { FakeGmail } from "./fake-gmail";
+
+const dir = mkdtempSync(join(tmpdir(), "tern-cal-"));
+process.env.TERN_HOME = dir;
+const db = await import("../src/server/db");
+const cdb = await import("../src/server/calendar-db");
+const { seal } = await import("../src/server/crypto");
+const { CALENDAR_SCOPES, quota } = await import("../src/server/gmail");
+const { calendarQuota, CALENDAR_LIMITED, captureInvite, syncCalendar, threadInvites } = await import("../src/server/calendar");
+const { syncAccount } = await import("../src/server/sync");
+const { createApp } = await import("../src/server/app");
+
+beforeAll(() => db.openDb(join(dir, "cal.db")));
+
+const app = createApp({ demo: false });
+const call = async (method: string, path: string, body?: unknown) => {
+  const res = await app.request(path, { method, headers: { "x-tern": "1", "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  return { status: res.status, json: (await res.json()) as any };
+};
+
+const uninstall: (() => void)[] = [];
+afterEach(() => {
+  while (uninstall.length) uninstall.pop()!();
+});
+
+const GRANTED = ["https://www.googleapis.com/auth/gmail.modify", ...CALENDAR_SCOPES].join(" ");
+let n = 0;
+/** A connected account, its own fake Calendar answering for its token. */
+function connect(opts: { scopes?: string | null; setup?: (g: FakeCalendar) => void } = {}) {
+  const id = `cal${++n}`;
+  const email = `${id}@example.com`;
+  const token = seal(JSON.stringify({ access_token: `at-${id}`, refresh_token: "rt", expires_at: Date.now() + 3_600_000 }));
+  db.upsertAccount({ id, email, name: id, token });
+  db.updateAccount(id, { scopes: opts.scopes === undefined ? GRANTED : opts.scopes });
+  const g = new FakeCalendar(email, `at-${id}`);
+  opts.setup?.(g);
+  uninstall.push(g.install());
+  return { id, email, g };
+}
+
+const H = 3600_000;
+const at = (ms: number) => ({ dateTime: new Date(ms).toISOString() });
+// whole hours, so tests don't depend on the minute they run in
+const base = Math.ceil(Date.now() / H) * H + 24 * H;
+
+const IMPORTED = "8c1f0e7a5b2d4c3e@import.calendar.google.com";
+const SHARED = "jordan.lee@example.org";
+const HOLIDAYS = "en.dutch#holiday@group.v.calendar.google.com";
+
+/** An account like a real one: its primary calendar, a subscribed iCal feed, someone's free/busy share and holidays. */
+function richAccount() {
+  return connect({
+    setup: (g) => {
+      g.addCalendar({ id: IMPORTED, summary: "iCloud – Climbing", accessRole: "reader", backgroundColor: "#b99aff", selected: true });
+      g.addCalendar({ id: SHARED, summary: "Jordan Lee", accessRole: "freeBusyReader", backgroundColor: "#f691b2", selected: true });
+      g.addCalendar({ id: HOLIDAYS, summary: "Holidays in the Netherlands", accessRole: "reader", backgroundColor: "#16a765", selected: true });
+      g.put(g.email, { id: "standup", summary: "Standup", start: at(base + 9 * H), end: at(base + 9.5 * H) });
+      g.put(IMPORTED, { id: "climb", iCalUID: "climb-uid@icloud.com", summary: "Bouldering", location: "Monk", start: at(base + 18 * H), end: at(base + 20 * H) });
+      g.put(SHARED, { id: "busy1", summary: "Private: dentist", start: at(base + 10 * H), end: at(base + 11 * H) });
+      const day = new Date(base + 2 * 24 * H).toISOString().slice(0, 10);
+      const next = new Date(base + 3 * 24 * H).toISOString().slice(0, 10);
+      g.put(HOLIDAYS, { id: "sint", summary: "Sinterklaas", start: { date: day }, end: { date: next }, transparency: "transparent" });
+    },
+  });
+}
+
+test("every calendar on the list syncs, a subscribed iCal feed and a free/busy share included, with Google's colours and roles", async () => {
+  const { id, g } = richAccount();
+  await syncCalendar(id);
+  const cals = cdb.listCalendars(id);
+  expect(cals.map((c) => [c.id, c.kind, c.access, c.color])).toEqual([
+    [g.email, "primary", "owner", "#9fc6e7"],
+    [IMPORTED, "subscribed", "reader", "#b99aff"],
+    [SHARED, "shared", "freeBusyReader", "#f691b2"],
+    [HOLIDAYS, "holiday", "reader", "#16a765"],
+  ]);
+  const evs = cdb.eventsBetween(base, base + 4 * 24 * H, { account: id });
+  expect(evs.map((e) => [e.calendar_id, e.summary])).toEqual([
+    [g.email, "Standup"],
+    [SHARED, ""], // free/busy only: Google sends no title, the UI says Busy
+    [IMPORTED, "Bouldering"],
+    [HOLIDAYS, "Sinterklaas"],
+  ]);
+  const climb = evs.find((e) => e.id === "climb")!;
+  expect(climb).toMatchObject({ ical_uid: "climb-uid@icloud.com", location: "Monk", start: base + 18 * H, end: base + 20 * H, all_day: 0 });
+  expect(evs.find((e) => e.id === "sint")).toMatchObject({ all_day: 1, busy: 0 });
+  expect(cdb.calendarAccount(id)).toMatchObject({ status: "idle", error: null });
+
+  // the API says which ones are view-only
+  const { json } = await call("GET", "/api/calendars");
+  const mine = json.calendars.filter((c: any) => c.account_id === id);
+  expect(mine.map((c: any) => c.writable)).toEqual([true, false, false, false]);
+});
+
+test("the next sync asks only for what changed, with each calendar's sync token, and applies edits and deletions", async () => {
+  const { id, g } = richAccount();
+  await syncCalendar(id);
+  g.calls = [];
+  g.put(IMPORTED, { id: "climb", summary: "Bouldering (moved)", start: at(base + 19 * H), end: at(base + 21 * H) });
+  g.put(IMPORTED, { id: "climb2", summary: "Lead climbing", start: at(base + 42 * H), end: at(base + 44 * H) });
+  g.cancel(g.email, "standup");
+  await syncCalendar(id);
+  // no full fetch: every events call carried a sync token, and none a time window
+  const evCalls = g.calls.filter((c) => c.path.endsWith("/events"));
+  expect(evCalls.length).toBe(4);
+  expect(evCalls.every((c) => c.query.syncToken && !c.query.timeMin)).toBe(true);
+  const evs = cdb.eventsBetween(base, base + 4 * 24 * H, { account: id });
+  expect(evs.find((e) => e.id === "climb")).toMatchObject({ summary: "Bouldering (moved)", start: base + 19 * H });
+  expect(evs.some((e) => e.id === "climb2")).toBe(true);
+  expect(evs.some((e) => e.id === "standup")).toBe(false);
+});
+
+test("an expired sync token (410 Gone) falls back to a full fetch of that calendar", async () => {
+  const { id, g } = richAccount();
+  await syncCalendar(id);
+  g.expireTokens();
+  g.cancel(IMPORTED, "climb");
+  g.put(IMPORTED, { id: "climb3", summary: "Campus board", start: at(base + 30 * H), end: at(base + 31 * H) });
+  g.calls = [];
+  await syncCalendar(id);
+  expect(cdb.calendarAccount(id)).toMatchObject({ status: "idle", error: null });
+  const evs = cdb.eventsBetween(base, base + 4 * 24 * H, { account: id });
+  expect(evs.filter((e) => e.calendar_id === IMPORTED).map((e) => e.summary)).toEqual(["Campus board"]);
+  // asked with the old token, was refused, then fetched whole
+  expect(g.calls.some((c) => c.path === "users/me/calendarList" && !c.query.syncToken)).toBe(true);
+  expect(g.calls.filter((c) => c.path === `calendars/${IMPORTED}/events`).map((c) => (c.query.syncToken ? "token" : "full"))).toEqual(["token", "full"]);
+  // and the next one is incremental again
+  g.calls = [];
+  await syncCalendar(id);
+  expect(g.calls.filter((c) => c.path.endsWith("/events")).every((c) => c.query.syncToken)).toBe(true);
+});
+
+test("a calendar removed from the list in Google goes, with its events", async () => {
+  const { id, g } = richAccount();
+  await syncCalendar(id);
+  g.removeCalendar(IMPORTED);
+  await syncCalendar(id);
+  expect(cdb.listCalendars(id).map((c) => c.id)).not.toContain(IMPORTED);
+  expect(cdb.eventsBetween(base, base + 4 * 24 * H, { account: id, all: true }).some((e) => e.calendar_id === IMPORTED)).toBe(false);
+});
+
+test("turning a calendar off hides its events and keeps them; turning it on brings them back at once", async () => {
+  const { id } = richAccount();
+  await syncCalendar(id);
+  const off = await call("PATCH", `/api/calendars/${id}/${encodeURIComponent(IMPORTED)}`, { shown: false });
+  expect(off.status).toBe(200);
+  const { json } = await call("GET", `/api/events?from=${base}&to=${base + 4 * 24 * H}&account=${id}`);
+  expect(json.events.some((e: any) => e.calendar_id === IMPORTED)).toBe(false);
+  // a sync leaves the choice alone
+  await syncCalendar(id, { force: true });
+  expect(cdb.listCalendars(id).find((c) => c.id === IMPORTED)!.shown).toBe(0);
+  await call("PATCH", `/api/calendars/${id}/${encodeURIComponent(IMPORTED)}`, { shown: true });
+  const back = await call("GET", `/api/events?from=${base}&to=${base + 4 * 24 * H}&account=${id}`);
+  expect(back.json.events.some((e: any) => e.calendar_id === IMPORTED)).toBe(true);
+});
+
+test("events from every account land in one week", async () => {
+  const a = richAccount();
+  const b = connect({ setup: (g) => g.put(g.email, { id: "lunch", summary: "Lunch with Ana", start: at(base + 12 * H), end: at(base + 13 * H) }) });
+  await Promise.all([syncCalendar(a.id), syncCalendar(b.id)]);
+  const { json } = await call("GET", `/api/events?from=${base}&to=${base + 7 * 24 * H}`);
+  const titles = json.events.filter((e: any) => e.account_id === a.id || e.account_id === b.id).map((e: any) => e.summary);
+  expect(titles).toEqual(["Standup", "", "Lunch with Ana", "Bouldering", "Sinterklaas"]);
+});
+
+test("an account that hasn't granted the calendar keeps its mail and never calls the Calendar API", async () => {
+  const mail = new FakeGmail({ messages: 5, minuteMs: 6_000 });
+  quota.minuteMs = mail.minuteMs;
+  uninstall.push(mail.install());
+  const { id, g } = connect({ scopes: null });
+  await syncCalendar(id);
+  await syncAccount(id);
+  expect(g.calls).toEqual([]);
+  expect(db.getAccount(id)).toMatchObject({ status: "idle", error: null });
+  const { json } = await call("GET", "/api/accounts");
+  expect(json.accounts.find((a: any) => a.id === id).calendar).toEqual({ granted: false, status: "idle", error: null });
+  quota.minuteMs = 60_000;
+});
+
+test("a calendar scope Google says isn't there after all turns into the prompt to allow it, not an error on the account", async () => {
+  const { id, g } = connect();
+  g.noScope = true;
+  await syncCalendar(id);
+  const acc = db.getAccount(id)!;
+  expect(acc.status).toBe("idle");
+  const { json } = await call("GET", "/api/accounts");
+  expect(json.accounts.find((a: any) => a.id === id).calendar).toMatchObject({ granted: false, error: null });
+});
+
+test("when Google Calendar rate-limits, sync says so plainly, waits it out and finishes", async () => {
+  calendarQuota.minuteMs = 400;
+  const { id, g } = richAccount();
+  g.blockAfter = { served: 3, ms: 300 };
+  const seen: string[] = [];
+  const off = (await import("../src/server/events")).events.on((e) => e.type === "calendar" && seen.push(cdb.calendarAccount(id).status));
+  await syncCalendar(id);
+  off();
+  calendarQuota.minuteMs = 60_000;
+  expect(g.refused).toBeGreaterThan(0);
+  expect(seen).toContain("limited");
+  expect(cdb.calendarAccount(id)).toMatchObject({ status: "idle", error: null });
+  expect(cdb.eventsBetween(base, base + 4 * 24 * H, { account: id }).length).toBe(4);
+  expect(CALENDAR_LIMITED).not.toMatch(/Gmail/);
+}, 15_000);
+
+test("creating an event: on your own calendar it goes to Google and shows at once; a read-only one says it's view-only", async () => {
+  const { id, g } = richAccount();
+  await syncCalendar(id);
+  const made = await call("POST", "/api/events", {
+    accountId: id, calendarId: g.email, summary: "  Coffee with Priya ", start: base + 15 * H, end: base + 15.5 * H, timeZone: "Europe/Amsterdam",
+  });
+  expect(made.status).toBe(200);
+  const insert = g.calls.find((c) => c.method === "POST")!;
+  expect(insert.body).toEqual({
+    summary: "Coffee with Priya",
+    start: { dateTime: new Date(base + 15 * H).toISOString(), timeZone: "Europe/Amsterdam" },
+    end: { dateTime: new Date(base + 15.5 * H).toISOString(), timeZone: "Europe/Amsterdam" },
+  });
+  expect(cdb.eventsBetween(base, base + 24 * H, { account: id }).map((e) => e.summary)).toContain("Coffee with Priya");
+
+  const allDay = await call("POST", "/api/events", { accountId: id, calendarId: g.email, summary: "Offsite", allDay: true, startDate: "2027-01-11", endDate: "2027-01-12" });
+  expect(allDay.status).toBe(200);
+  expect(g.calls.filter((c) => c.method === "POST").at(-1)!.body).toMatchObject({ start: { date: "2027-01-11" }, end: { date: "2027-01-13" } });
+
+  g.calls = [];
+  const ro = await call("POST", "/api/events", { accountId: id, calendarId: IMPORTED, summary: "Nope", start: base, end: base + H });
+  expect(ro.status).toBe(400);
+  expect(ro.json.error).toMatch(/iCloud – Climbing is view-only/);
+  expect(g.calls).toEqual([]);
+  expect((await call("POST", "/api/events", { accountId: id, calendarId: g.email, summary: "Backwards", start: base + H, end: base })).json.error).toMatch(/end after/);
+  expect((await call("POST", "/api/events", { accountId: id, calendarId: g.email, summary: "", start: base, end: base + H })).json.error).toMatch(/title/);
+});
+
+/** A Google Calendar invite as Gmail's API returns it: the event inline as text/calendar, and again as invite.ics. */
+function inviteMail(id: string, threadId: string, ics: string) {
+  const data = Buffer.from(ics).toString("base64url");
+  return {
+    id, threadId, labelIds: ["INBOX", "UNREAD"], internalDate: String(Date.now()),
+    payload: {
+      mimeType: "multipart/mixed",
+      headers: [{ name: "From", value: "Priya Natarajan <priya@northwind.io>" }, { name: "Subject", value: "Invitation: Planning @ Mon" }],
+      parts: [
+        { mimeType: "multipart/alternative", parts: [
+          { mimeType: "text/plain", body: { data: Buffer.from("Planning").toString("base64url") } },
+          { mimeType: "text/calendar", headers: [{ name: "Content-Type", value: 'text/calendar; charset="UTF-8"; method=REQUEST' }], body: { data, size: ics.length } },
+        ] },
+        { mimeType: "application/ics", filename: "invite.ics", body: { attachmentId: "att1", size: ics.length } },
+      ],
+    },
+  };
+}
+
+const ics = (uid: string, start: number, end: number, email: string, method = "REQUEST") => [
+  "BEGIN:VCALENDAR", "PRODID:-//Google Inc//Google Calendar 70.9054//EN", "VERSION:2.0", "CALSCALE:GREGORIAN", `METHOD:${method}`, "BEGIN:VEVENT",
+  `DTSTART:${new Date(start).toISOString().replace(/[-:]|\.\d+/g, "")}`, `DTEND:${new Date(end).toISOString().replace(/[-:]|\.\d+/g, "")}`,
+  "ORGANIZER;CN=Priya Natarajan:mailto:priya@northwind.io", `UID:${uid}`,
+  "ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=ACCEPTED;CN=Priya Natarajan;X-NUM-GUESTS=0:mailto:priya@northwind.io",
+  `ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;CN=${email};X-NUM-GUESTS=0:mailto:${email}`,
+  "SUMMARY:Search infra planning", "LOCATION:Room 4.2 \\, Amsterdam", "SEQUENCE:0", "STATUS:CONFIRMED", "END:VEVENT", "END:VCALENDAR", "",
+].join("\r\n");
+
+test("an invite in the reader: the event, your answer, conflicts from any account; Yes reaches Google and the calendar", async () => {
+  // a day no other test uses, so their events don't count as conflicts
+  const base = Math.ceil(Date.now() / H) * H + 6 * 24 * H;
+  const { id, email, g } = connect({
+    setup: (g) => {
+      g.put(g.email, {
+        id: "plan", iCalUID: "plan-uid@google.com", summary: "Search infra planning", start: at(base + 10 * H), end: at(base + 11 * H),
+        organizer: { email: "priya@northwind.io", displayName: "Priya Natarajan" },
+        attendees: [
+          { email: "priya@northwind.io", displayName: "Priya Natarajan", responseStatus: "accepted", organizer: true },
+          { email: g.email, responseStatus: "needsAction", self: true },
+        ],
+      });
+    },
+  });
+  // something at the same time on another account's calendar, and a free one that doesn't count
+  const other = connect({
+    setup: (g) => {
+      g.put(g.email, { id: "dentist", summary: "Dentist", start: at(base + 10.5 * H), end: at(base + 11.5 * H) });
+      g.put(g.email, { id: "wfh", summary: "Working from home", start: at(base + 9 * H), end: at(base + 17 * H), transparency: "transparent" });
+    },
+  });
+  await Promise.all([syncCalendar(id), syncCalendar(other.id)]);
+
+  const m = inviteMail("inv1", "t-inv", ics("plan-uid@google.com", base + 10 * H, base + 11 * H, email));
+  expect(captureInvite(id, m)).toBe(true);
+  const { fromGmail } = await import("../src/server/mime");
+  db.upsertMessages([fromGmail(id, m)]);
+
+  const got = await call("GET", `/api/invites/${id}/t-inv`);
+  expect(got.status).toBe(200);
+  const [inv] = got.json.invites;
+  expect(inv).toMatchObject({
+    message_id: "inv1", response: "needsAction", granted: true,
+    ics: { method: "REQUEST", summary: "Search infra planning", location: "Room 4.2 , Amsterdam", start: base + 10 * H, end: base + 11 * H },
+    event: { id: "plan", calendar_id: email },
+  });
+  expect(inv.conflicts.map((e: any) => e.summary)).toEqual(["Dentist"]);
+
+  const yes = await call("POST", `/api/invites/${id}/t-inv/inv1/respond`, { response: "accepted" });
+  expect(yes.status).toBe(200);
+  const patch = g.calls.find((c) => c.method === "PATCH")!;
+  expect(patch.query.sendUpdates).toBe("all");
+  expect(patch.body.attendees.find((a: any) => a.self).responseStatus).toBe("accepted");
+  // Priya's own answer is untouched
+  expect(patch.body.attendees.find((a: any) => a.organizer).responseStatus).toBe("accepted");
+  expect(g.event(email, "plan")!.attendees!.find((a) => a.self)!.responseStatus).toBe("accepted");
+  expect(cdb.getEvent(id, email, "plan")!.self_response).toBe("accepted");
+  expect((await call("GET", `/api/invites/${id}/t-inv`)).json.invites[0].response).toBe("accepted");
+
+  expect((await call("POST", `/api/invites/${id}/t-inv/inv1/respond`, { response: "sure" })).status).toBe(400);
+});
+
+test("answering an invite that arrived before the calendar synced finds it on Google by its UID", async () => {
+  const { id, email, g } = connect();
+  await syncCalendar(id);
+  // Google adds the invite to the calendar as it arrives; Tern hasn't synced it yet
+  g.put(email, {
+    id: "late", iCalUID: "late-uid@google.com", summary: "Retro", start: at(base + 14 * H), end: at(base + 15 * H),
+    attendees: [{ email: "priya@northwind.io", organizer: true, responseStatus: "accepted" }, { email, self: true, responseStatus: "needsAction" }],
+  });
+  const m = inviteMail("inv2", "t-late", ics("late-uid@google.com", base + 14 * H, base + 15 * H, email));
+  captureInvite(id, m);
+  db.upsertMessages([(await import("../src/server/mime")).fromGmail(id, m)]);
+  expect((await call("GET", `/api/invites/${id}/t-late`)).json.invites[0]).toMatchObject({ event: null, response: "needsAction" });
+  const no = await call("POST", `/api/invites/${id}/t-late/inv2/respond`, { response: "declined" });
+  expect(no.status).toBe(200);
+  expect(g.calls.some((c) => c.query.iCalUID === "late-uid@google.com")).toBe(true);
+  expect(g.event(email, "late")!.attendees!.find((a) => a.self)!.responseStatus).toBe("declined");
+});
+
+test("an invite in mail synced before Tern kept them is read from its .ics attachment, once", async () => {
+  const { id, email } = connect();
+  const text = ics("old-uid@google.com", base + 3 * H, base + 4 * H, email);
+  let fetched = 0;
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input));
+    if (url.hostname === "gmail.googleapis.com" && url.pathname.endsWith("/attachments/att9")) {
+      fetched++;
+      return Response.json({ data: Buffer.from(text).toString("base64url"), size: text.length });
+    }
+    return real(input, init);
+  }) as typeof fetch;
+  uninstall.push(() => void (globalThis.fetch = real));
+  db.upsertMessages([{
+    id: "old1", account_id: id, thread_id: "t-old", internal_date: Date.now(), from_name: "Priya", from_email: "priya@northwind.io", to: [], cc: [],
+    subject: "Retro", snippet: "", text: "", html: "", labels: ["INBOX"], message_id: "", references: "",
+    attachments: [{ id: "att9", filename: "invite.ics", mimeType: "application/ics", size: 900 }],
+  }]);
+  // the message has an .ics, so Gmail is asked for its calendar part; this fake Gmail serves only the attachment
+  cdb.saveInvite(id, "old1", null, "att9");
+  expect((await threadInvites(id, "t-old"))[0].ics.uid).toBe("old-uid@google.com");
+  await threadInvites(id, "t-old");
+  expect(fetched).toBe(1);
+});
+
+test("a thread without an invite has none, and costs Gmail nothing", async () => {
+  const { id } = connect();
+  db.upsertMessages([{
+    id: "plain", account_id: id, thread_id: "t-plain", internal_date: Date.now(), from_name: "Bo", from_email: "bo@x.io", to: [], cc: [],
+    subject: "Lunch?", snippet: "", text: "", html: "", labels: ["INBOX"], message_id: "", references: "", attachments: [],
+  }]);
+  expect(await threadInvites(id, "t-plain")).toEqual([]);
+});
+
+test("bad calendar input is a 400, unknown ones a 404", async () => {
+  const { id } = connect();
+  expect((await call("GET", "/api/events?from=10&to=5")).status).toBe(400);
+  expect((await call("GET", "/api/events?from=x&to=5")).status).toBe(400);
+  expect((await call("PATCH", `/api/calendars/${id}/nope`, { shown: false })).status).toBe(404);
+  expect((await call("POST", "/api/events", { accountId: id, calendarId: "nope", summary: "x", start: 1, end: 2 })).status).toBe(404);
+  expect((await call("POST", `/api/events/${id}/nope/nope/respond`, { response: "accepted" })).status).toBe(404);
+  expect((await call("GET", `/api/invites/${id}/nope`)).status).toBe(404);
+});

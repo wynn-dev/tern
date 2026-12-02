@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { drainOutbox, resumeOutbox } from "./actions";
 import { classifyPending } from "./ai";
+import { startCalendarLoop } from "./calendar";
 import { createApp } from "./app";
 import { ensureDataDir, loadConfig, setServeAddress } from "./config";
 import { openDb, pruneUploads } from "./db";
@@ -35,6 +36,7 @@ export async function serve(opts: { demo?: boolean; port?: number; host?: string
 
   if (!demo) {
     startSyncLoop(() => void classifyPending());
+    startCalendarLoop();
     startUpdateChecks();
     // up on the installed binary: the copy of the one before it, kept in case the restart failed, can go
     if (process.execPath === installedBin()) dropBackup(installedBin());
