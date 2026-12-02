@@ -217,12 +217,28 @@ export function createApp(opts: AppOptions) {
   });
 
   app.post("/api/send", async (c) => {
-    const input = await body<SendInput>(c);
+    const { draft, ...input } = await body<SendInput & { draft?: unknown }>(c);
     needAccount(input.accountId);
-    return c.json(await send(input as SendInput, opts.demo));
+    return c.json(await send(input as SendInput, opts.demo, draft));
   });
   // Undo: a send held for it is taken back; one that has gone to Gmail can't be
   app.delete("/api/send/:id", (c) => (cancelSend(c.req.param("id")) ? c.json({ ok: true }) : c.json({ error: "It's already sent." }, 409)));
+  // held sends and how the last ones went, for a page that wasn't listening (reloaded, or Tern restarted)
+  app.get("/api/outbox", (c) =>
+    c.json({
+      sends: db.listOutbox().map((r) => ({
+        id: r.id, accountId: r.accountId, status: r.status, error: r.error, threadId: r.threadId, sendAt: r.sendAt,
+        draft: r.status === "held" || r.status === "failed" ? JSON.parse(r.draft ?? "null") : null,
+      })),
+    }),
+  );
+  // a failed send whose draft was opened again, or dismissed: it's dealt with
+  app.delete("/api/outbox/:id", (c) => {
+    const r = db.getOutbox(c.req.param("id"));
+    if (r?.status === "held" || r?.status === "sending") return c.json({ error: "It's still being sent" }, 409);
+    db.dropSend(c.req.param("id"));
+    return c.json({ ok: true });
+  });
 
   // a file for a message you're writing: the body is the file, ?name= its name, Content-Type its type
   app.post("/api/uploads", async (c) => {

@@ -174,6 +174,58 @@ test("a held send can be undone until it goes, and says when it went", async () 
   }
 });
 
+type Outbox = { sends: { id: string; status: string; error: string | null; threadId: string | null; draft: unknown }[] };
+const outbox = async (id: string) => ((await call(live, "GET", "/api/outbox")) as unknown as Outbox).sends.find((s) => s.id === id);
+
+test("a held send outlives a restart: it goes when Tern is back, and the page that sent it can ask how it went", async () => {
+  const { pauseOutbox, resumeOutbox } = await import("../src/server/actions");
+  const before = gmail.sent.length;
+  const held = await send({ to: "bo@x.io", subject: "Across a restart", delayMs: 150, draft: { id: "d1", subject: "Across a restart" } }, live);
+  // Tern stops before it's due: nothing goes, and it's still on disk with the composer's copy
+  pauseOutbox();
+  await Bun.sleep(300);
+  expect(gmail.sent.length).toBe(before);
+  expect(await outbox(held.id!)).toMatchObject({ status: "held", draft: { id: "d1" } });
+  // back up, past when it was due: it goes at once, and Undo can't reach it any more
+  resumeOutbox(false);
+  await Bun.sleep(200);
+  expect(gmail.sent.slice(before).map((m) => /Subject: (.*)/.exec(m.mime)?.[1])).toEqual(["Across a restart"]);
+  expect(await outbox(held.id!)).toMatchObject({ status: "sent", threadId: `t${gmail.sent.at(-1)!.id}`, draft: null });
+  expect((await call(live, "DELETE", `/api/send/${held.id}`)).status).toBe(409);
+});
+
+test("a send Tern can't finish after a restart is failed, says why, and keeps its draft to open again", async () => {
+  const { INTERRUPTED, pauseOutbox, resumeOutbox } = await import("../src/server/actions");
+  // Gmail had this one when Tern stopped: it may have gone, so it isn't sent twice
+  db.holdSend({ id: "mid", accountId: "a", input: JSON.stringify({ accountId: "a", to: "bo@x.io", subject: "?" }), draft: '{"id":"d2"}', sendAt: Date.now() });
+  db.moveSend("mid", "held", "sending");
+  // this one's file is gone by the time it's due
+  const file = await upload("notes.txt", "notes");
+  const gone = await send({ to: "bo@x.io", subject: "With notes", attachments: [{ upload: file.id }], delayMs: 5_000, draft: { id: "d3" } }, live);
+  pauseOutbox();
+  db.deleteUploads([file.id]);
+  db.holdSend({ id: "due", accountId: "a", input: JSON.stringify({ accountId: "a", to: "bo@x.io", subject: "x", attachments: [{ upload: file.id }] }), sendAt: Date.now() - 1 });
+
+  const seen: unknown[] = [];
+  const off = events.on((e) => e.type === "send" && seen.push(e));
+  try {
+    resumeOutbox(false);
+    await Bun.sleep(100);
+    expect(await outbox("mid")).toMatchObject({ status: "failed", error: INTERRUPTED, draft: { id: "d2" } });
+    expect(await outbox("due")).toMatchObject({ status: "failed", error: "An attachment didn't finish uploading. Attach it again." });
+    expect(seen).toEqual([{ type: "send", id: "due", status: "failed", accountId: "a", error: "An attachment didn't finish uploading. Attach it again." }]);
+    // still held, and still undoable after the restart
+    expect(await outbox(gone.id!)).toMatchObject({ status: "held", draft: { id: "d3" } });
+    expect((await call(live, "DELETE", `/api/send/${gone.id}`)).status).toBe(200);
+    expect(await outbox(gone.id!)).toBeUndefined();
+    // opened again: dealt with
+    expect((await call(live, "DELETE", "/api/outbox/mid")).status).toBe(200);
+    expect(await outbox("mid")).toBeUndefined();
+  } finally {
+    off();
+  }
+});
+
 test("contacts rank whom you write to over who writes to you, and leave out machines", async () => {
   const at = Date.now() - 3_600_000;
   db.upsertMessages([

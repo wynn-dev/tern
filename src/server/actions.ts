@@ -1,5 +1,8 @@
 import { randomId } from "./crypto";
-import { deleteUploads, getAccount, getMessage, getThread, getUpload, setMessageLabels, threadMessages, upsertMessages, type Account, type Attachment, type Message } from "./db";
+import {
+  deleteUploads, dropSend, getAccount, getMessage, getOutbox, getThread, getUpload, holdSend, listOutbox, moveSend, pruneOutbox, setMessageLabels, threadMessages,
+  upsertMessages, type Account, type Attachment, type Message,
+} from "./db";
 import { events } from "./events";
 import { gmail } from "./gmail";
 import { recordAction } from "./stats";
@@ -187,14 +190,46 @@ async function deliver({ acc, out, threadId, files }: Ready, demo: boolean) {
   return sent;
 }
 
-/** Sends held for Undo, by id; a send leaves here as it goes to Gmail, and can't be taken back after that. */
-const outbox = new Map<string, { timer: ReturnType<typeof setTimeout>; accountId: string }>();
+/** The timers of sends held for Undo, by id. What they send, and where each stands, is in the outbox table. */
+const timers = new Map<string, ReturnType<typeof setTimeout>>();
+/** Sends this Tern is handing to Gmail right now, each until it's settled. */
+const inflight = new Map<string, Promise<void>>();
+
+/** Tern restarted while Gmail had it: it may have gone or not, and sending it again could send it twice. */
+export const INTERRUPTED = "Tern restarted while sending this. Check Sent before you send it again.";
+
+/** The held send `id`, sent now if nobody took it back: it moves to `sending`, so Undo can't reach it any more. */
+function release(id: string, demo: boolean, ready?: Ready) {
+  timers.delete(id);
+  const row = getOutbox(id);
+  if (!row || !moveSend(id, "held", "sending")) return;
+  const going = (async () => {
+    try {
+      // held since before a restart: what it refers to is checked again
+      const sent = await deliver(ready ?? prepare(JSON.parse(row.input) as SendInput), demo);
+      moveSend(id, "sending", "sent", { threadId: sent.threadId });
+      events.emit({ type: "send", id, status: "sent", accountId: row.accountId, threadId: sent.threadId });
+    } catch (e) {
+      const error = (e as Error).message;
+      moveSend(id, "sending", "failed", { error });
+      events.emit({ type: "send", id, status: "failed", accountId: row.accountId, error });
+    } finally {
+      inflight.delete(id);
+    }
+  })();
+  inflight.set(id, going);
+}
+
+const schedule = (id: string, at: number, demo: boolean, ready?: Ready) =>
+  timers.set(id, setTimeout(() => release(id, demo, ready), Math.max(0, at - Date.now())));
 
 /**
  * Send a message, now or after `delayMs`. Everything that can be refused is checked first, so a held send that goes
- * out later only fails on Gmail's side; how it went is told on the event stream as `send` with the id returned here.
+ * out later only fails on Gmail's side; how it went is told on the event stream as `send` with the id returned here,
+ * and kept in the outbox (GET /api/outbox) for a page that wasn't listening. `draft` is the composer's copy, kept
+ * with it so a send that fails can open again as it was.
  */
-export async function send(input: SendInput, demo: boolean): Promise<{ id: string; threadId?: string; sendAt?: number }> {
+export async function send(input: SendInput, demo: boolean, draft?: unknown): Promise<{ id: string; threadId?: string; sendAt?: number }> {
   const ready = prepare(input);
   const delay = Math.min(Math.max(0, Number(input.delayMs) || 0), MAX_DELAY_MS);
   if (!delay) {
@@ -203,22 +238,44 @@ export async function send(input: SendInput, demo: boolean): Promise<{ id: strin
     return sent;
   }
   const id = randomId(12);
-  const timer = setTimeout(() => {
-    outbox.delete(id);
-    deliver(ready, demo).then(
-      (sent) => events.emit({ type: "send", id, status: "sent", accountId: ready.acc.id, threadId: sent.threadId }),
-      (e: Error) => events.emit({ type: "send", id, status: "failed", accountId: ready.acc.id, error: e.message }),
-    );
-  }, delay);
-  outbox.set(id, { timer, accountId: ready.acc.id });
-  return { id, sendAt: Date.now() + delay };
+  const sendAt = Date.now() + delay;
+  const { delayMs: _, ...kept } = input;
+  holdSend({ id, accountId: ready.acc.id, input: JSON.stringify(kept), draft: draft === undefined ? undefined : JSON.stringify(draft), sendAt });
+  schedule(id, sendAt, demo, ready);
+  return { id, sendAt };
 }
 
 /** Take back a held send. False when it has already gone to Gmail (or never was). */
 export function cancelSend(id: string) {
-  const held = outbox.get(id);
-  if (!held) return false;
-  clearTimeout(held.timer);
-  outbox.delete(id);
+  if (!dropSend(id, "held")) return false;
+  clearTimeout(timers.get(id));
+  timers.delete(id);
   return true;
+}
+
+/**
+ * At startup: sends held when Tern stopped go out when they were due (at once, if that's passed), and one Gmail had
+ * when it stopped is marked failed, since only Sent can say whether it went.
+ */
+export function resumeOutbox(demo: boolean) {
+  pruneOutbox();
+  for (const row of listOutbox()) {
+    if (row.status === "held" && !timers.has(row.id)) schedule(row.id, row.sendAt, demo);
+    else if (row.status === "sending" && !inflight.has(row.id)) moveSend(row.id, "sending", "failed", { error: INTERRUPTED });
+  }
+}
+
+/**
+ * Before Tern stops: let the sends Gmail has now finish (up to `ms`), so a restart doesn't leave one unsure. Held
+ * ones stay in the outbox and go after the restart.
+ */
+export async function drainOutbox(ms = 10_000) {
+  pauseOutbox();
+  await Promise.race([Promise.all(inflight.values()), Bun.sleep(ms)]);
+}
+
+/** Stop every held send's timer, leaving them in the outbox, as a restart would. For tests. */
+export function pauseOutbox() {
+  for (const t of timers.values()) clearTimeout(t);
+  timers.clear();
 }

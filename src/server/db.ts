@@ -206,6 +206,17 @@ function migrateCompose() {
       data BLOB NOT NULL,
       created_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS outbox (
+      id TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL,
+      input TEXT NOT NULL,
+      draft TEXT,
+      send_at INTEGER NOT NULL,
+      status TEXT NOT NULL,
+      error TEXT,
+      thread_id TEXT,
+      updated_at INTEGER NOT NULL
+    );
   `);
 }
 
@@ -550,6 +561,53 @@ export function deleteUploads(ids: string[]) {
 /** Files attached to something never sent, after `days`: a draft that's kept has them in Gmail too. */
 export function pruneUploads(days = 30) {
   db.query("DELETE FROM uploads WHERE created_at < ?").run(Date.now() - days * 86400_000);
+}
+
+/**
+ * A send held for Undo, kept on disk so a restart (an update, a crash) doesn't lose it: `held` until it goes,
+ * `sending` while Gmail has it, then `sent` or `failed`. `input` is what was asked to send; `draft` is the composer's
+ * own copy, handed back if it fails so it can open again as it was.
+ */
+export type OutboxRow = {
+  id: string; accountId: string; input: string; draft: string | null; sendAt: number;
+  status: "held" | "sending" | "sent" | "failed"; error: string | null; threadId: string | null; updatedAt: number;
+};
+
+const outboxRow = (r: Record<string, unknown> | null): OutboxRow | null =>
+  r && {
+    id: r.id as string, accountId: r.account_id as string, input: r.input as string, draft: r.draft as string | null, sendAt: r.send_at as number,
+    status: r.status as OutboxRow["status"], error: r.error as string | null, threadId: r.thread_id as string | null, updatedAt: r.updated_at as number,
+  };
+
+export function holdSend(o: { id: string; accountId: string; input: string; draft?: string; sendAt: number }) {
+  db.query("INSERT INTO outbox (id, account_id, input, draft, send_at, status, updated_at) VALUES (?, ?, ?, ?, ?, 'held', ?)").run(
+    o.id, o.accountId, o.input, o.draft ?? null, o.sendAt, Date.now(),
+  );
+}
+
+export const getOutbox = (id: string) => outboxRow(db.query("SELECT * FROM outbox WHERE id = ?").get(id) as Record<string, unknown> | null);
+
+export const listOutbox = () => (db.query("SELECT * FROM outbox ORDER BY send_at").all() as Record<string, unknown>[]).map((r) => outboxRow(r)!);
+
+/** Move a send from one state to the next; false when it wasn't in `from` (taken back, or already moved on). */
+export function moveSend(id: string, from: OutboxRow["status"], to: OutboxRow["status"], p: { error?: string; threadId?: string } = {}) {
+  return db.query("UPDATE outbox SET status = ?, error = ?, thread_id = COALESCE(?, thread_id), updated_at = ? WHERE id = ? AND status = ?")
+    .run(to, p.error ?? null, p.threadId ?? null, Date.now(), id, from).changes > 0;
+}
+
+/** Forget a send: one taken back while held (`status` held), or a failed one whose draft was opened again. */
+export function dropSend(id: string, status?: OutboxRow["status"]) {
+  return (status
+    ? db.query("DELETE FROM outbox WHERE id = ? AND status = ?").run(id, status)
+    : db.query("DELETE FROM outbox WHERE id = ?").run(id)
+  ).changes > 0;
+}
+
+/** Sends that went, after a day (long enough for a closed tab to hear how they went); failed ones after 30. */
+export function pruneOutbox() {
+  db.query("DELETE FROM outbox WHERE (status = 'sent' AND updated_at < ?) OR (status = 'failed' AND updated_at < ?)").run(
+    Date.now() - 86400_000, Date.now() - 30 * 86400_000,
+  );
 }
 
 export type Contact = { name: string; email: string; score: number };
