@@ -1,8 +1,9 @@
 import { join } from "node:path";
+import { drainOutbox, resumeOutbox } from "./actions";
 import { classifyPending } from "./ai";
 import { createApp } from "./app";
 import { ensureDataDir, loadConfig, setServeAddress } from "./config";
-import { openDb } from "./db";
+import { openDb, pruneUploads } from "./db";
 import { seedDemo } from "./demo";
 import { startSyncLoop } from "./sync";
 import { dropBackup, startUpdateChecks } from "./update";
@@ -12,7 +13,10 @@ export async function serve(opts: { demo?: boolean; port?: number; host?: string
   const cfg = loadConfig();
   const demo = !!opts.demo;
   openDb(demo ? join(ensureDataDir(), "demo.db") : undefined);
+  pruneUploads();
   if (demo) seedDemo();
+  // sends held for Undo when Tern last stopped
+  resumeOutbox(demo);
 
   let assets: Record<string, string> | undefined;
   try {
@@ -36,8 +40,10 @@ export async function serve(opts: { demo?: boolean; port?: number; host?: string
     if (process.execPath === installedBin()) dropBackup(installedBin());
   }
 
-  const stop = () => {
+  const stop = async () => {
     server.stop();
+    // a send that's going to Gmail finishes first; held ones go after the restart
+    await drainOutbox();
     process.exit(0);
   };
   process.on("SIGTERM", stop);

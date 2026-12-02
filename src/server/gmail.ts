@@ -188,7 +188,8 @@ async function api<T>(
   cost: number,
   init?: RequestInit & { query?: Record<string, string | string[] | undefined> },
 ): Promise<T> {
-  const url = new URL(`https://gmail.googleapis.com/gmail/v1/users/me/${path}`);
+  // "upload/…" goes to the media endpoint, which takes messages bigger than a JSON body may be
+  const url = new URL(path.startsWith("upload/") ? `https://gmail.googleapis.com/upload/gmail/v1/users/me/${path.slice(7)}` : `https://gmail.googleapis.com/gmail/v1/users/me/${path}`);
   for (const [k, v] of Object.entries(init?.query ?? {})) {
     if (v === undefined) continue;
     for (const one of Array.isArray(v) ? v : [v]) url.searchParams.append(k, one);
@@ -256,6 +257,22 @@ export const gmail = {
   untrashThread: (a: string, threadId: string) => api<unknown>(a, `threads/${threadId}/untrash`, COST.trash, { method: "POST" }),
   send: (a: string, raw: string, threadId?: string) =>
     api<{ id: string; threadId: string }>(a, "messages/send", COST.send, { method: "POST", body: JSON.stringify({ raw, threadId }) }),
+  /** Send an RFC 822 message: as JSON when it's small, else as a multipart upload, which takes up to 35 MB. */
+  sendMime: (a: string, mime: string, threadId?: string) => {
+    if (mime.length < SMALL_MESSAGE) return gmail.send(a, Buffer.from(mime).toString("base64url"), threadId);
+    const { body, type } = related({ threadId }, mime);
+    return api<{ id: string; threadId: string }>(a, "upload/messages/send", COST.send, { method: "POST", body, headers: { "content-type": type }, query: { uploadType: "multipart" } });
+  },
   attachment: (a: string, messageId: string, id: string) =>
     api<{ data: string; size: number }>(a, `messages/${messageId}/attachments/${id}`, COST.attachment),
 };
+
+/** Past this, a message goes up as a multipart upload: a JSON body with the message in it is capped at 5 MB. */
+const SMALL_MESSAGE = 3_500_000;
+
+/** A multipart/related upload body: the JSON metadata, then the message. */
+function related(meta: object, mime: string) {
+  const b = `tern_up_${crypto.randomUUID()}`;
+  const body = [`--${b}`, "Content-Type: application/json; charset=UTF-8", "", JSON.stringify(meta), `--${b}`, "Content-Type: message/rfc822", "", mime, `--${b}--`, ""].join("\r\n");
+  return { body, type: `multipart/related; boundary=${b}` };
+}

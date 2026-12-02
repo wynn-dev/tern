@@ -12,6 +12,8 @@ export type Account = {
   status: string;
   error: string | null;
   created_at: number;
+  /** Plain text, put under what you write from this account. */
+  signature: string;
 };
 
 export type Address = { name: string; email: string };
@@ -188,6 +190,33 @@ function migrate() {
       INSERT INTO messages_fts(messages_fts, rowid, subject, sender, body) VALUES ('delete', old.rowid, old.subject, old.from_name || ' ' || old.from_email, old.text);
       INSERT INTO messages_fts(rowid, subject, sender, body) VALUES (new.rowid, new.subject, new.from_name || ' ' || new.from_email, new.text);
     END;
+  `);  migrateCompose();
+}
+
+/** What writing mail needs: each account's signature, and files attached to messages not sent yet. */
+function migrateCompose() {
+  const cols = (db.query("PRAGMA table_info(accounts)").all() as { name: string }[]).map((c) => c.name);
+  if (!cols.includes("signature")) db.exec("ALTER TABLE accounts ADD COLUMN signature TEXT NOT NULL DEFAULT ''");
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS uploads (
+      id TEXT PRIMARY KEY,
+      filename TEXT NOT NULL,
+      mime_type TEXT NOT NULL,
+      size INTEGER NOT NULL,
+      data BLOB NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS outbox (
+      id TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL,
+      input TEXT NOT NULL,
+      draft TEXT,
+      send_at INTEGER NOT NULL,
+      status TEXT NOT NULL,
+      error TEXT,
+      thread_id TEXT,
+      updated_at INTEGER NOT NULL
+    );
   `);
 }
 
@@ -216,7 +245,7 @@ export function upsertAccount(a: { id: string; email: string; name: string; toke
   return getAccount(a.id)!;
 }
 
-export function updateAccount(id: string, patch: Partial<Pick<Account, "token" | "history_id" | "status" | "error" | "name" | "color">>) {
+export function updateAccount(id: string, patch: Partial<Pick<Account, "token" | "history_id" | "status" | "error" | "name" | "color" | "signature">>) {
   const keys = Object.keys(patch) as (keyof typeof patch)[];
   if (!keys.length) return;
   db.query(`UPDATE accounts SET ${keys.map((k) => `${k} = ?`).join(", ")} WHERE id = ?`).run(...keys.map((k) => patch[k] ?? null), id);
@@ -425,6 +454,11 @@ export function getThread(accountId: string, threadId: string): { thread: Thread
   return { thread: toThread(t), messages: rows.map(toMessage) };
 }
 
+export function getMessage(accountId: string, id: string): Message | null {
+  const r = db.query("SELECT * FROM messages WHERE account_id = ? AND id = ?").get(accountId, id) as MessageRow | null;
+  return r && toMessage(r);
+}
+
 export function threadMessages(accountId: string, threadId: string): Message[] {
   return (db.query("SELECT * FROM messages WHERE account_id = ? AND thread_id = ? ORDER BY internal_date").all(accountId, threadId) as MessageRow[]).map(toMessage);
 }
@@ -500,4 +534,119 @@ export function hasSession(id: string) {
 }
 export function deleteSession(id: string) {
   db.query("DELETE FROM sessions WHERE id = ?").run(id);
+}
+
+// ---------- writing mail ----------
+
+export type Upload = { id: string; filename: string; mimeType: string; size: number };
+
+export function saveUpload(u: Upload & { data: Uint8Array }) {
+  db.query("INSERT INTO uploads (id, filename, mime_type, size, data, created_at) VALUES (?, ?, ?, ?, ?, ?)").run(
+    u.id, u.filename, u.mimeType, u.size, u.data, Date.now(),
+  );
+}
+
+export function getUpload(id: string): (Upload & { data: Uint8Array }) | null {
+  const r = db.query("SELECT id, filename, mime_type, size, data FROM uploads WHERE id = ?").get(id) as
+    | { id: string; filename: string; mime_type: string; size: number; data: Uint8Array }
+    | null;
+  return r && { id: r.id, filename: r.filename, mimeType: r.mime_type, size: r.size, data: r.data };
+}
+
+export function deleteUploads(ids: string[]) {
+  const del = db.query("DELETE FROM uploads WHERE id = ?");
+  db.transaction(() => ids.forEach((id) => del.run(id)))();
+}
+
+/** Files attached to something never sent, after `days`: a draft that's kept has them in Gmail too. */
+export function pruneUploads(days = 30) {
+  db.query("DELETE FROM uploads WHERE created_at < ?").run(Date.now() - days * 86400_000);
+}
+
+/**
+ * A send held for Undo, kept on disk so a restart (an update, a crash) doesn't lose it: `held` until it goes,
+ * `sending` while Gmail has it, then `sent` or `failed`. `input` is what was asked to send; `draft` is the composer's
+ * own copy, handed back if it fails so it can open again as it was.
+ */
+export type OutboxRow = {
+  id: string; accountId: string; input: string; draft: string | null; sendAt: number;
+  status: "held" | "sending" | "sent" | "failed"; error: string | null; threadId: string | null; updatedAt: number;
+};
+
+const outboxRow = (r: Record<string, unknown> | null): OutboxRow | null =>
+  r && {
+    id: r.id as string, accountId: r.account_id as string, input: r.input as string, draft: r.draft as string | null, sendAt: r.send_at as number,
+    status: r.status as OutboxRow["status"], error: r.error as string | null, threadId: r.thread_id as string | null, updatedAt: r.updated_at as number,
+  };
+
+export function holdSend(o: { id: string; accountId: string; input: string; draft?: string; sendAt: number }) {
+  db.query("INSERT INTO outbox (id, account_id, input, draft, send_at, status, updated_at) VALUES (?, ?, ?, ?, ?, 'held', ?)").run(
+    o.id, o.accountId, o.input, o.draft ?? null, o.sendAt, Date.now(),
+  );
+}
+
+export const getOutbox = (id: string) => outboxRow(db.query("SELECT * FROM outbox WHERE id = ?").get(id) as Record<string, unknown> | null);
+
+export const listOutbox = () => (db.query("SELECT * FROM outbox ORDER BY send_at").all() as Record<string, unknown>[]).map((r) => outboxRow(r)!);
+
+/** Move a send from one state to the next; false when it wasn't in `from` (taken back, or already moved on). */
+export function moveSend(id: string, from: OutboxRow["status"], to: OutboxRow["status"], p: { error?: string; threadId?: string } = {}) {
+  return db.query("UPDATE outbox SET status = ?, error = ?, thread_id = COALESCE(?, thread_id), updated_at = ? WHERE id = ? AND status = ?")
+    .run(to, p.error ?? null, p.threadId ?? null, Date.now(), id, from).changes > 0;
+}
+
+/** Forget a send: one taken back while held (`status` held), or a failed one whose draft was opened again. */
+export function dropSend(id: string, status?: OutboxRow["status"]) {
+  return (status
+    ? db.query("DELETE FROM outbox WHERE id = ? AND status = ?").run(id, status)
+    : db.query("DELETE FROM outbox WHERE id = ?").run(id)
+  ).changes > 0;
+}
+
+/** Sends that went, after a day (long enough for a closed tab to hear how they went); failed ones after 30. */
+export function pruneOutbox() {
+  db.query("DELETE FROM outbox WHERE (status = 'sent' AND updated_at < ?) OR (status = 'failed' AND updated_at < ?)").run(
+    Date.now() - 86400_000, Date.now() - 30 * 86400_000,
+  );
+}
+
+export type Contact = { name: string; email: string; score: number };
+
+const AUTOMATED = /^(no-?reply|do-?not-?reply|notifications?|mailer-daemon|bounces?|postmaster)([+.-]|@)|@(bounce|email|mail|mailer|notifications?)\.[^.]+\.[^.]+$/i;
+
+let contactsCache: { at: string; list: Contact[] } | null = null;
+
+/**
+ * The people in your mail, best first: whom you've written to counts three times what writing to you does, and
+ * either fades over a few months. Senders that are machines (noreply@, notifications@) are left out unless you've
+ * written to them. Their name is the last one they went by. Kept until the mail changes.
+ */
+export function contacts(limit = 3000): Contact[] {
+  const stamp = db.query("SELECT COALESCE(MAX(rowid), 0) || ':' || COUNT(*) AS at FROM messages").get() as { at: string };
+  if (contactsCache?.at === stamp.at) return contactsCache.list;
+  const now = Date.now();
+  const rows = db.query(`
+    WITH c(email, name, w, at) AS (
+      SELECT lower(from_email), from_name, 1, internal_date FROM messages
+        WHERE from_email != '' AND NOT EXISTS (SELECT 1 FROM json_each(labels) WHERE value IN ('SENT', 'SPAM', 'DRAFT'))
+      UNION ALL
+      SELECT lower(json_extract(j.value, '$.email')), json_extract(j.value, '$.name'), 3, m.internal_date
+        FROM messages m, json_each(m.to_json) j WHERE EXISTS (SELECT 1 FROM json_each(m.labels) WHERE value = 'SENT')
+      UNION ALL
+      SELECT lower(json_extract(j.value, '$.email')), json_extract(j.value, '$.name'), 3, m.internal_date
+        FROM messages m, json_each(m.cc_json) j WHERE EXISTS (SELECT 1 FROM json_each(m.labels) WHERE value = 'SENT')
+    )
+    SELECT email,
+      MAX(CASE WHEN name != '' THEN printf('%020d', at) || name END) AS named,
+      SUM(w / (1.0 + (? - at) / 86400000.0 / 60)) AS score,
+      MAX(w) AS wrote
+    FROM c WHERE email LIKE '%_@_%' GROUP BY email
+  `).all(now) as { email: string; named: string | null; score: number; wrote: number }[];
+  const list = rows
+    .filter((r) => r.wrote === 3 || !AUTOMATED.test(r.email))
+    .map((r) => ({ email: r.email, name: r.named?.slice(20) ?? "", score: Math.round(r.score * 1000) / 1000 }))
+    .sort((a, b) => b.score - a.score || a.email.localeCompare(b.email))
+    .slice(0, limit);
+  contactsCache = { at: stamp.at, list };
+  return list;
 }

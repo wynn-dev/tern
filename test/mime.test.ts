@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { b64url, buildRaw, fromGmail, invalidAddresses, parseAddressList } from "../src/server/mime";
+import { b64url, buildRaw, composedText, fromGmail, invalidAddresses, parseAddressList } from "../src/server/mime";
 
 test("parses address lists with quotes and commas", () => {
   expect(parseAddressList(`"Lovelace, Ada" <Ada@Example.com>, bob@example.com`)).toEqual([
@@ -66,4 +66,13 @@ test("builds a threaded reply with encoded headers", () => {
   expect(raw).not.toContain("Cc:");
   const [head] = raw.split("\r\n\r\n");
   expect(head.split("\r\n").every((l) => /^[\w-]+: /.test(l))).toBe(true);
+});
+
+test("the plain-text part keeps the editor's lines, lists and links", () => {
+  expect(composedText("Hi Bo,<div><br></div><div>Two things &amp; a <i>link</i>:</div><ol><li>the <a href=\"https://x.io/a?b=1&amp;c=2\">deck</a></li><li>dinner<ul><li>Sunday</li></ul></li></ol><div>Sam</div>")).toBe(
+    "Hi Bo,\n\nTwo things & a link:\n1. the deck (https://x.io/a?b=1&c=2)\n2. dinner\n  - Sunday\nSam",
+  );
+  // a link whose words are its address isn't spelled out twice
+  expect(composedText('<a href="https://x.io">https://x.io</a> or <a href="mailto:bo@x.io">bo@x.io</a>')).toBe("https://x.io or bo@x.io");
+  expect(composedText("<p>One</p><p>Two</p>")).toBe("One\n\nTwo");
 });
