@@ -2,7 +2,7 @@ import { keepPreviousData, useQueries, useQuery, type UseQueryResult } from "@ta
 import { haptic } from "./haptics";
 import { useEffect, useMemo, useState } from "react";
 import { Alert, AppState } from "react-native";
-import { addDays, answeredText, calendarKey, DEFAULT_COLUMNS, DEFAULT_HOUR, eventKey, HOUR_MAX, HOUR_MIN, nearestColumns, startOfWeek, time, timesOf, changedText, useCal, type Posture } from "./calendar";
+import { addDays, answeredText, calendarKey, DEFAULT_COLUMNS, DEFAULT_HOUR, eventKey, HOUR_MAX, HOUR_MIN, nearestColumns, time, undoEdit, weeksOf, changedText, useCal, type Posture } from "./calendar";
 import { calendarKeys, deleteEvent, holdForUndo, respondToEvent, respondToInvite, updateEvent } from "./calendar-data";
 import { api, queryClient, useAccounts, useToast } from "./client";
 import { readLocal, writeLocal } from "./local";
@@ -34,8 +34,7 @@ export function useEvents(from: number, to: number) {
  * so a day scrolled to fetches only the week that's new, and the ones before stay up while it loads.
  */
 export function useWeeks(from: number, to: number) {
-  const weeks: number[] = [];
-  for (let w = startOfWeek(from); w < to; w = addDays(w, 7)) weeks.push(w);
+  const weeks = weeksOf(from, to);
   return useQueries({
     queries: weeks.map((w) => ({ queryKey: calendarKeys.events(w, addDays(w, 7)), queryFn: () => api.events(w, addDays(w, 7)), staleTime: 15_000 })),
     combine: combineWeeks,
@@ -190,7 +189,7 @@ export async function changeEvent(e: CalEvent, next: CalEvent, edit: EventEdit, 
       useToast.getState().hide();
       haptic.select();
       const was = { start: e.start, end: e.end, all_day: e.all_day, start_date: e.start_date, end_date: e.end_date };
-      void changeEvent(saved, { ...saved, ...was, summary: e.summary, location: e.location, description: e.description }, { ...timesOf(e), summary: e.summary, location: e.location, description: e.description }, "one", { inSheet: true });
+      void changeEvent(saved, { ...saved, ...was, summary: e.summary, location: e.location, description: e.description }, undoEdit(e, edit), "one", { inSheet: true });
     };
     useToast.getState().show(changedText(e, next, scope), undo);
     return saved;

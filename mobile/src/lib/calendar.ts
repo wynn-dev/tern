@@ -194,9 +194,29 @@ export function changedText(e: CalEvent, next: CalEvent, scope: "one" | "followi
   return later ? `${later}${resized ? "changed" : "moved"} to ${to}` : `${resized ? "Changed" : "Moved"} to ${to}`;
 }
 
+/** The weeks (their Mondays, or the locale's first day) the days from..to fall in. Nothing asked (the agenda shows
+ * instead, 0 to 0): none, not the week round 1 January 1970. */
+export function weeksOf(from: number, to: number) {
+  const weeks: number[] = [];
+  if (to > from) for (let w = startOfWeek(from); w < to; w = addDays(w, 7)) weeks.push(w);
+  return weeks;
+}
+
 /** What puts an event's times back as they were: its days when it's all day, else its start and end. */
 export const timesOf = (e: CalEvent): EventEdit =>
   e.all_day ? { allDay: true, startDate: e.start_date, endDate: isoDay(addDays(fromIsoDay(e.end_date), -1)) } : { start: e.start, end: e.end };
+
+/**
+ * What Undo sends to put back a change: the times as they were, and only the words the change touched. A drag of an
+ * untitled event sent its empty title back too, which Tern refuses ("Give the event a title"), so Undo failed.
+ */
+export function undoEdit(e: CalEvent, edit: EventEdit): EventEdit {
+  const back: EventEdit = timesOf(e);
+  if (edit.summary !== undefined) back.summary = e.summary;
+  if (edit.location !== undefined) back.location = e.location ?? "";
+  if (edit.description !== undefined) back.description = e.description ?? "";
+  return back;
+}
 
 // ---------- words ----------
 

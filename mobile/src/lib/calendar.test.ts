@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { addDays, dayLabel, time, allDayAt, agendaWhen, changedText, edgeSpeed, movedAllDay, pinchedFirst, shiftedDays, timesOf, titleShift, atClock, canChange, chipAt, defaultCalendar, draftOf, dragged, eventEdit, firstShown, hoursScrollMax, linkParts, nearestColumns, pinchedColumns, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, slotAt, startOfWeek, guestTally, hourLabel, inviteEvent, isoDay, layoutAllDay, layoutDay, newEvent, nextSlot, overlapsText, plain, withResponse } from "./calendar";
+import { addDays, dayLabel, time, allDayAt, agendaWhen, changedText, edgeSpeed, movedAllDay, pinchedFirst, shiftedDays, timesOf, undoEdit, weeksOf, titleShift, atClock, canChange, chipAt, defaultCalendar, draftOf, dragged, eventEdit, firstShown, hoursScrollMax, linkParts, nearestColumns, pinchedColumns, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, slotAt, startOfWeek, guestTally, hourLabel, inviteEvent, isoDay, layoutAllDay, layoutDay, newEvent, nextSlot, overlapsText, plain, withResponse } from "./calendar";
 import type { CalEvent, Calendar } from "./types";
 
 const DAY0 = new Date(2026, 11, 2).getTime(); // a Wednesday
@@ -382,4 +382,19 @@ test("a drag held near an edge scrolls on, faster the nearer it is, and not at a
   expect(edgeSpeed(760, 100, 700)).toBe(14); // past the edge: as fast as it goes
   expect(edgeSpeed(110, 100, 700)).toBeLessThan(0); // up, towards the earlier hours
   expect(edgeSpeed(110, 100, 200)).toBe(0); // a grid too short to have edges to scroll from
+});
+
+test("Undo sends back the times, and only the words the change touched: an untitled event's drag undoes", () => {
+  const e = { ...ev("t", [9, 0], [10, 0]), summary: "" };
+  expect(undoEdit(e, { start: e.start + 3600_000, end: e.end + 3600_000, allDay: false })).toEqual({ start: e.start, end: e.end });
+  const trip = allDay("trip", "2026-12-02", "2026-12-05");
+  expect(undoEdit(trip, movedAllDay(trip, 2).edit)).toEqual({ allDay: true, startDate: "2026-12-02", endDate: "2026-12-04" });
+  const named = { ...e, summary: "Lunch", location: "Café" };
+  expect(undoEdit(named, { summary: "Brunch", location: "" })).toEqual({ start: e.start, end: e.end, summary: "Lunch", location: "Café" });
+});
+
+test("the weeks the grid's days fall in, and none when no days are asked (the agenda)", () => {
+  expect(weeksOf(0, 0)).toEqual([]);
+  expect(weeksOf(DAY0, addDays(DAY0, 3))).toEqual([startOfWeek(DAY0)]);
+  expect(weeksOf(DAY0, addDays(DAY0, 10))).toEqual([startOfWeek(DAY0), addDays(startOfWeek(DAY0), 7)]);
 });
