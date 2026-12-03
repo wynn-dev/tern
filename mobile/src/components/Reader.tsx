@@ -11,6 +11,7 @@ import { rowIn, type Page } from "@/lib/lists";
 import { foldRange, isDraft, newest, readerPlace } from "@/lib/reader";
 import { arrivedBy } from "@/lib/useNeighbours";
 import type { Address, Message, Thread } from "@/lib/types";
+import { addressMenu } from "./address";
 import { Attachments } from "./Attachments";
 import { InviteCards } from "./InviteCards";
 import { MailBody, openLink, QuoteToggle } from "./MailBody";
@@ -53,13 +54,26 @@ function Avatar({ name, email, size = 40 }: { name: string; email: string; size?
   );
 }
 
-/** Name and address, as a message's details list them. */
+/**
+ * Name and address, as a message's details list them: the name in the tint colour, as Mail's, and a tap on it offers
+ * New Message and Copy Address.
+ */
 function Who({ a }: { a: Address }) {
   return (
-    <Text style={styles.detailValue} selectable>
-      {a.name ? <Text style={{ color: C.label }}>{a.name} </Text> : null}
-      {a.email}
-    </Text>
+    <Pressable
+      onPress={() => addressMenu(a)}
+      hitSlop={{ top: 4, bottom: 4 }}
+      // only the name is the button, not the row's blank to its right
+      style={({ pressed }) => [{ alignSelf: "flex-start" }, pressed && { opacity: 0.55 }]}
+      accessibilityRole="button"
+      accessibilityLabel={a.name ? `${a.name}, ${a.email}` : a.email}
+      accessibilityHint="New message or copy the address"
+    >
+      <Text style={styles.detailValue}>
+        {a.name ? <Text style={{ color: C.tint }}>{a.name} </Text> : null}
+        <Text style={a.name ? null : { color: C.tint }}>{a.email}</Text>
+      </Text>
+    </Pressable>
   );
 }
 

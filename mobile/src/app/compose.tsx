@@ -8,14 +8,16 @@ import { createContext, forwardRef, use, useEffect, useLayoutEffect, useMemo, us
 import { ActionSheetIOS, ActivityIndicator, Alert, Image, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type LayoutChangeEvent, type ScrollViewInstance, type TextInputInstance, type ViewInstance } from "react-native";
 import Animated, { useAnimatedKeyboard, useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { copyAddress } from "@/components/address";
 import { C } from "@/components/theme";
 import { pickFiles, pickPhotos, upload, type Picked } from "@/lib/attach";
 import { api, beforeSignOut, useAccounts, useThread, useToast } from "@/lib/client";
 import {
-  adding, answered, breakable, chipLine, dropLine, moveEntry, otherLines, resting, continueList, firstField, fitting, fromMailto, invalid, isDraft, leftNote, listAt, listOf, moved, newDraftId, noRecipients, oneLine, opening, parseAddress, pick, recipientsOf, resolve, savedForm, scrollToShow, settle, shownAs, suggest, toggleList, typed, without,
+  adding, answered, breakable, chipLine, dropLine, isAddress, moveEntry, otherLines, resting, continueList, firstField, fitting, fromMailto, invalid, isDraft, leftNote, listAt, listOf, moved, newDraftId, noRecipients, oneLine, opening, parseAddress, pick, recipientsOf, resolve, savedForm, scrollToShow, settle, shownAs, suggest, toggleList, typed, without,
   type ComposeDraft, type Contact, type Fields, type DraftFile, type ListKind, type Mode, type Recipients, type Selection,
 } from "@/lib/compose";
 import { discardDraft, isKept, openDraft, SAVE_MS, saveDraft, takeDraft } from "@/lib/drafts";
+import { chipSheet } from "@/lib/address";
 import { attachmentKind, displayName, draftEdited, fileSize, messageDate, withoutQuote } from "@/lib/format";
 import { keepOpenDraft } from "@/lib/kept";
 import { send as sendHeld } from "@/lib/outbox";
@@ -119,10 +121,11 @@ function Chip({ i, label, name, address, bad, on, lifted, moves, onPress, onRemo
         accessibilityLabel={`${label} ${name}${bad ? ", not an email address" : ""}`}
         accessibilityValue={name !== address ? { text: address } : undefined}
         accessibilityHint="Double tap to select, then delete to remove"
-        accessibilityActions={[{ name: "delete", label: "Remove" }, ...moves.map((w) => ({ name: w, label: `Move to ${LINE_LABEL[w]}` }))]}
+        accessibilityActions={[{ name: "delete", label: "Remove" }, ...moves.map((w) => ({ name: w, label: `Move to ${LINE_LABEL[w]}` })), ...(bad ? [] : [{ name: "copy", label: "Copy Address" }])]}
         onAccessibilityAction={({ nativeEvent }) => {
           const a = nativeEvent.actionName;
           if (a === "delete") onRemove();
+          else if (a === "copy") copyAddress(address);
           else if (moves.includes(a as Which)) onMoveTo(a as Which);
         }}
         style={[styles.chip, on && styles.chipOn, lifted && styles.chipLifted]}
@@ -648,13 +651,14 @@ function Composer() {
     const entry = field[which][0].entries[i];
     if (entry === undefined) return;
     const name = shownAs(entry, names);
-    const email = parseAddress(entry).email;
-    const moves = otherLines(which);
+    const sheet = chipSheet({ name, email: isAddress(entry) ? parseAddress(entry).email : null, moves: otherLines(which) });
     ActionSheetIOS.showActionSheetWithOptions(
-      { title: name, message: email && email !== name ? email : undefined, options: [...moves.map((w) => `Move to ${LINE_LABEL[w]}`), "Remove", "Cancel"], destructiveButtonIndex: moves.length, cancelButtonIndex: moves.length + 1 },
+      { title: sheet.title, message: sheet.message, options: sheet.options.map((o) => o.label), destructiveButtonIndex: sheet.destructive, cancelButtonIndex: sheet.cancel },
       (k) => {
-        if (k < moves.length) return moveTo(which, i, moves[k]);
-        if (k !== moves.length) return;
+        const id = sheet.options[k]?.id;
+        if (id === "copy") return copyAddress(parseAddress(entry).email);
+        if (id === "to" || id === "cc" || id === "bcc") return moveTo(which, i, id);
+        if (id !== "remove") return;
         haptic.select();
         field[which][1]((r) => without(r, i));
       },
