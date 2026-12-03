@@ -118,7 +118,22 @@ The calendar button in the bar opens the calendar: every calendar of every accou
 
 To connect it, [make Tern reachable from your phone](#reach-tern-from-your-phone), then scan the code from *Settings → Phone → Pair a phone* with the app, or paste its link. The app keeps its token in the iPhone's Keychain. *Unpair* in the app's Settings forgets the token on the phone; to revoke it, remove the phone in Tern's Settings on the computer.
 
-Every push to `main` that touches `mobile/` builds the app on GitHub's macOS runner (`.github/workflows/ios.yml`, no EAS), signs it with the App Store Connect API key and uploads it to TestFlight. The workflow needs four repository secrets: `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` (the `.p8` file's text) and `APPLE_TEAM_ID`. To work on the app:
+### How the app updates
+
+Most changes reach the phone without TestFlight. The app takes its JavaScript from the Tern it's paired with, as an over-the-air update ([expo-updates](https://docs.expo.dev/versions/latest/sdk/updates/), no EAS): each Tern release carries the app code of its own commit, signed in CI, so the phone runs the code that matches the server it talks to. The app asks on launch without waiting, downloads in the background, and starts the new code on the next launch. It also looks when it comes back after an hour away.
+
+- **Signed.** The release workflow signs each update with the `TERN_UPDATES_KEY` secret; the app ships its certificate (`mobile/updates/certificate.pem`) and refuses anything unsigned, signed by another key, or changed after signing. Tern itself refuses to serve an update that doesn't verify. Only paired phones can fetch one.
+- **Only for matching native code.** The app's runtime version is a fingerprint of its native code. Tern offers an update only to a phone built with the same fingerprint; any other phone keeps its built-in code.
+- **Never stuck.** A download that fails or doesn't match its hashes is dropped. An update that crashes before its first screen is rolled back to the code before it, and never tried again. Launch never waits for Tern: offline or slow, the app starts on the code it has. The built-in code and each update are dated by their last commit, and the phone runs the newest of the two, so a new TestFlight build is never replaced by older code.
+- **Versions told apart.** If the phone's code and Tern's API don't match (Tern on the computer is older, or the phone hasn't restarted onto Tern's newer code yet), the app says what to do and carries on.
+
+A TestFlight build is needed only for native changes. On each push to `main` that touches `mobile/`, `.github/workflows/ios.yml` compares the app's fingerprint with the last TestFlight build's, kept in the `testflight` tag's message (`git show testflight`). It builds on GitHub's macOS runner, signs with the App Store Connect API key and uploads to TestFlight only when:
+
+- the fingerprint differs, or there's no readable record of the last build;
+- the last build is 60 days old or more (a daily run checks, ahead of TestFlight's 90-day expiry);
+- or you run the workflow by hand with *force* ticked.
+
+The workflow needs five repository secrets: `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` (the `.p8` file's text), `APPLE_TEAM_ID`, and, for the update's signature in `release.yml`, `TERN_UPDATES_KEY` (the update signing key's PEM text). Without it, releases carry no app update and phones keep the code they have. To work on the app:
 
 ```sh
 cd mobile && bun install
