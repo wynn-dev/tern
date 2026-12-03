@@ -109,12 +109,11 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
         windowSize={11}
         style={{ backgroundColor: C.bg }}
       />
-      {rows.length === 0 ? (
-        // a search's keyboard covers the bottom, with the search field just above it (about as tall as the bars)
-        <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={insets.bottom} style={[styles.over, { top: insets.top, bottom: insets.bottom }]}>
-          {emptyMessage()}
-        </KeyboardAvoidingView>
-      ) : null}
+      {/* a search's keyboard covers the bottom, with the search field just above it (about as tall as the bars). Always
+          mounted, so it has heard the keyboard come up even when the list only empties after (a search typed to no match). */}
+      <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={insets.bottom} style={[styles.over, { top: insets.top, bottom: insets.bottom }]}>
+        {rows.length === 0 ? emptyMessage() : null}
+      </KeyboardAvoidingView>
     </View>
   );
 }
