@@ -86,7 +86,7 @@ type Shown = { key: string; source: { html: string; baseUrl: string } };
  * (images loaded, the quote shown, dark mode) draws in a second view out of sight and takes the old one's place
  * once drawn, so the mail never blinks blank.
  */
-/** `chrome={false}`: the page alone, without the Load Images banner, the quote toggle or Actual Size, as in a preview. */
+/** `chrome={false}`: the page alone, without the Load Images banner, the quote toggle or Actual Size (nor its pinch), as in a preview. */
 export function MailBody({ id, html, text, title, chrome = true }: { id: string; html: string; text?: string; title?: string; chrome?: boolean }) {
   const dark = useColorScheme() === "dark";
   const { fontScale, width } = useWindowDimensions();
@@ -117,7 +117,7 @@ export function MailBody({ id, html, text, title, chrome = true }: { id: string;
     try {
       const m = JSON.parse(e.nativeEvent.data) as { height?: number; zoom?: number; pinch?: boolean };
       const live = pages.live?.n === n;
-      if (m.pinch && live) setFull(true);
+      if (m.pinch && live && chrome) setFull(true);
       if (!(m.height && m.height > 0)) return;
       remember(shownKey, m.height);
       // the page drawing out of sight reports only once it can take the old one's place

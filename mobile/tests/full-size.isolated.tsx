@@ -102,3 +102,22 @@ test("a mail address in the full-size page closes the sheet, then opens the comp
   expect(closed).toBe(true);
   expect(pushed).toEqual([{ pathname: "/compose", params: { mode: "new", mailto: "mailto:help@x.dev" } }]);
 });
+
+test("a preview (chrome={false}) shows the page alone: no Load Images, no Actual Size, and a pinch opens no sheet", () => {
+  // a receipt wider than the screen, with a remote image and a quote: in the reader each brings its control
+  const html = '<table width="900"><tr><td><img src="https://x.dev/logo.png">Paid</td></tr></table><blockquote>earlier</blockquote>';
+  const props = { id: "m3", html, text: "Paid", title: "Receipt", chrome: false };
+  // a fresh MailBody: the hooks' state above is the earlier tests' reader, its sheet open
+  states.length = 0;
+  const drawing = find(render(props), (e) => e.type === WebView)[0];
+  (drawing.props.onMessage as (e: unknown) => void)({ nativeEvent: { data: JSON.stringify({ height: 300, zoom: 0.4 }) } });
+  const page = find(render(props), (e) => e.type === WebView)[0];
+  (page.props.onMessage as (e: unknown) => void)({ nativeEvent: { data: JSON.stringify({ pinch: true }) } });
+  const tree = render(props);
+  expect(find(tree, (e) => (e.type as { displayName?: string }).displayName === "Pressable")).toEqual([]);
+  expect(find(tree, (e) => typeof e.type === "function" && (e.type as { name?: string }).name === "FullSize")).toEqual([]);
+  // the same mail in the reader has them
+  states.length = 0;
+  const full = render({ ...props, id: "m4", chrome: true });
+  expect(find(full, (e) => (e.type as { displayName?: string }).displayName === "Pressable").length).toBeGreaterThan(0);
+});
