@@ -20,8 +20,10 @@ const config: ExpoConfig = {
     supportsTablet: false,
     appleTeamId: process.env.APPLE_TEAM_ID || "G6U9X94K54",
     infoPlist: {
-      // Tern talks to the user's own server, often by its LAN or Tailscale address over plain http
-      NSAppTransportSecurity: { NSAllowsArbitraryLoads: true, NSAllowsLocalNetworking: true },
+      // Tern talks to the user's own server, often by its LAN or Tailscale address over plain http. Arbitrary loads
+      // alone: with NSAllowsLocalNetworking beside it, iOS ignores NSAllowsArbitraryLoads and lets plain http reach
+      // only .local names and LAN addresses, so a Tailscale name or 100.x address fails before it's even tried.
+      NSAppTransportSecurity: { NSAllowsArbitraryLoads: true },
       NSLocalNetworkUsageDescription: "Tern connects to your Tern server on your own network.",
       NSCameraUsageDescription: "Tern scans the pairing code that Tern's Settings shows.",
       ITSAppUsesNonExemptEncryption: false,
