@@ -1,7 +1,7 @@
 import SegmentedControlClass, { type SegmentedControlProps } from "@react-native-segmented-control/segmented-control";
 import { haptic } from "@/lib/haptics";
 import { router, Stack } from "expo-router";
-import { useEffect, useMemo, useState, type ComponentType } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Directions, GestureDetector, useFlingGesture } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -9,6 +9,7 @@ import { Agenda } from "@/components/Calendar/Agenda";
 import { DayGrid } from "@/components/Calendar/DayGrid";
 import { Notices } from "@/components/Calendar/Notices";
 import { WeekStrip } from "@/components/Calendar/WeekStrip";
+import { Empty } from "@/components/EmptyState";
 import { C } from "@/components/theme";
 import { UndoPill } from "@/components/UndoPill";
 import { addDays, daySpan, gridDays, startOfDay, startOfWeek, useCal } from "@/lib/calendar";
@@ -78,6 +79,11 @@ export default function CalendarScreen() {
   };
   const next = useFlingGesture({ direction: Directions.LEFT, runOnJS: true, onActivate: () => go(step) });
   const prev = useFlingGesture({ direction: Directions.RIGHT, runOnJS: true, onActivate: () => go(-step) });
+  // the week strip turns a week at a time, as Calendar's does
+  const nextWeek = useFlingGesture({ direction: Directions.LEFT, runOnJS: true, onActivate: () => go(7) });
+  const prevWeek = useFlingGesture({ direction: Directions.RIGHT, runOnJS: true, onActivate: () => go(-7) });
+  // the hour the grid is scrolled to, while the calendar's open: kept through other days, a fold, and the agenda
+  const kept = useRef<number | null>(null);
 
   const quickAdd = (start?: number) => {
     useCal.getState().setDraft(start ? { start, end: start + 3600_000 } : null);
@@ -87,7 +93,11 @@ export default function CalendarScreen() {
     setAnchor(d);
     if (mode === "agenda") setMode("days");
   };
-  const onToday = sameView(mode, regular, anchor, today);
+  // Today is always there, as in Calendar: on today already, it scrolls back to now
+  const toToday = () => {
+    haptic.select();
+    useCal.getState().revealAt(Date.now());
+  };
 
   return (
     <>
@@ -98,7 +108,7 @@ export default function CalendarScreen() {
         <Stack.Toolbar.Button icon="checklist" onPress={() => router.push("/calendars")} accessibilityLabel="Calendars" />
       </Stack.Toolbar>
       <Stack.Toolbar>
-        <Stack.Toolbar.Button hidden={onToday} onPress={() => setAnchor(Date.now())} accessibilityLabel="Today">
+        <Stack.Toolbar.Button onPress={toToday} accessibilityLabel="Today">
           Today
         </Stack.Toolbar.Button>
         <Stack.Toolbar.Spacer />
@@ -117,16 +127,28 @@ export default function CalendarScreen() {
 
       <View style={[styles.root, { paddingLeft: left, paddingRight: right }]} collapsable={false}>
         <Notices />
-        {mode === "days" && !regular ? <WeekStrip anchor={anchor} today={today} busy={busy} onDay={setAnchor} /> : null}
+        {mode === "days" && !regular ? (
+          <GestureDetector gesture={nextWeek}>
+            <GestureDetector gesture={prevWeek}>
+              <View collapsable={false}>
+                <WeekStrip anchor={anchor} today={today} busy={busy} onDay={setAnchor} />
+              </View>
+            </GestureDetector>
+          </GestureDetector>
+        ) : null}
         {q.isError && !q.data ? (
           <View style={styles.center}>
-            <Text style={styles.error}>Couldn't load the calendar: {q.error.message}</Text>
-            <Pressable onPress={() => void q.refetch()} accessibilityRole="button">
-              <Text style={styles.retry}>Try Again</Text>
+            <View style={{ height: 220 }}>
+              <Empty icon="calendar.badge.exclamationmark" title="Couldn't load the calendar" line={q.error.message} />
+            </View>
+            <Pressable onPress={() => void q.refetch()} accessibilityRole="button" hitSlop={10} disabled={q.isFetching}>
+              <Text style={[styles.retry, q.isFetching && { color: C.secondary }]}>{q.isFetching ? "Trying…" : "Try Again"}</Text>
             </Pressable>
           </View>
         ) : mode === "agenda" ? (
           <Agenda
+            // a new first day starts the list at its top
+            key={from}
             from={from}
             to={to}
             events={events}
@@ -142,8 +164,8 @@ export default function CalendarScreen() {
           <GestureDetector gesture={next}>
             <GestureDetector gesture={prev}>
               <View style={{ flex: 1 }} collapsable={false}>
-                {!regular ? <Text style={styles.dayTitle}>{new Date(anchor).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}</Text> : null}
-                <DayGrid days={days} events={events} cals={cals} now={now} anchor={anchor} onEvent={(e) => openEvents([e])} onMore={openEvents} onEmpty={quickAdd} onDay={setAnchor} bottomInset={bottom + 64} />
+                {!regular ? <Text style={styles.dayTitle} numberOfLines={1} maxFontSizeMultiplier={1.6}>{new Date(anchor).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}</Text> : null}
+                <DayGrid days={days} events={events} cals={cals} now={now} anchor={anchor} onEvent={(e) => openEvents([e])} onMore={openEvents} onEmpty={quickAdd} onDay={setAnchor} bottomInset={bottom + 64} kept={kept} />
               </View>
             </GestureDetector>
           </GestureDetector>
@@ -154,16 +176,9 @@ export default function CalendarScreen() {
   );
 }
 
-/** Is today already where you are? Then Today has nothing to do. */
-function sameView(mode: "agenda" | "days", regular: boolean, anchor: number, today: number) {
-  if (mode === "agenda") return startOfWeek(anchor) === startOfWeek(today) && anchor === today;
-  return regular ? gridDays(anchor).includes(today) && anchor === today : anchor === today;
-}
-
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: C.bg },
-  center: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12, padding: 32 },
-  error: { fontSize: 15, color: C.secondary, textAlign: "center" },
+  center: { flex: 1, alignItems: "center", justifyContent: "center", gap: 4, padding: 32 },
   retry: { fontSize: 17, color: C.tint },
   dayTitle: { fontSize: 15, fontWeight: "600", color: C.label, paddingHorizontal: 16, paddingVertical: 8 },
 });

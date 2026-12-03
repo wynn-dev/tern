@@ -1,7 +1,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { haptic } from "./haptics";
 import { useEffect, useMemo, useState } from "react";
-import { Alert } from "react-native";
+import { Alert, AppState } from "react-native";
 import { answeredText, calendarKey, eventKey } from "./calendar";
 import { calendarKeys, respondToEvent, respondToInvite } from "./calendar-data";
 import { api, queryClient, useAccounts, useToast } from "./client";
@@ -92,12 +92,28 @@ export async function setShown(cal: Calendar, shown: boolean) {
   }
 }
 
-/** The time now, a minute at a time: the red line on the grid, and what's past. */
+/**
+ * The time now, a minute at a time on the minute: the red line on the grid, and what's past. Coming back to the app
+ * catches up at once, rather than showing the time it was put away (and yesterday as today) for up to a minute.
+ */
 export function useNow() {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(t);
+    let t: ReturnType<typeof setTimeout>;
+    const tick = () => {
+      setNow(Date.now());
+      t = setTimeout(tick, 60_000 - (Date.now() % 60_000) + 50);
+    };
+    t = setTimeout(tick, 60_000 - (Date.now() % 60_000) + 50);
+    const sub = AppState.addEventListener("change", (s) => {
+      if (s !== "active") return;
+      clearTimeout(t);
+      tick();
+    });
+    return () => {
+      clearTimeout(t);
+      sub.remove();
+    };
   }, []);
   return now;
 }

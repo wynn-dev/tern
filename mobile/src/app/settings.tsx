@@ -9,6 +9,7 @@ import { signOut, useAccounts } from "@/lib/client";
 import { useConnection } from "@/lib/connection";
 import { messageDate } from "@/lib/format";
 import { useSession } from "@/lib/session";
+import type { Account } from "@/lib/types";
 
 function Section({ title, footer, children }: { title?: string; footer?: string; children: React.ReactNode }) {
   return (
@@ -30,6 +31,9 @@ function Row({ children, last, onPress, hint }: { children: React.ReactNode; las
     </Pressable>
   );
 }
+
+/** What Tern has of an account, as iOS lists an account's Mail, Calendars: its calendar once allowed, mail only until the calendar's allowed (mail works either way); "" on an older Tern. */
+const accountReach = (a: Account) => (!a.calendar ? "" : !a.calendar.granted ? "Mail · Calendar not allowed" : a.calendar.status === "error" ? "Mail · Calendar can't sync" : "Mail, Calendar");
 
 /** `mymac.tail1234.ts.net:7420`, without the scheme. */
 const hostOf = (server: string) => server.replace(/^https?:\/\//, "");
@@ -79,7 +83,10 @@ export default function Settings() {
             {online ? null : <SymbolView name="info.circle" size={20} tintColor={C.tint} accessibilityElementsHidden />}
           </Row>
         </Section>
-        <Section title="Accounts" footer="Add accounts and change their colours in Tern on your computer.">
+        <Section
+          title="Accounts"
+          footer={list.some((a) => a.calendar && !a.calendar.granted) ? "Add accounts, change their colours and allow their calendars in Tern on your computer." : "Add accounts and change their colours in Tern on your computer."}
+        >
           {list.map((a, i) => (
             <Row key={a.id} last={i === list.length - 1}>
               <View style={[styles.dot, { backgroundColor: a.color }]} />
@@ -91,9 +98,12 @@ export default function Settings() {
                   <Text style={[styles.sub, { color: C.red }]} numberOfLines={2}>
                     {a.error}
                   </Text>
-                ) : a.name ? (
-                  <Text style={styles.sub}>{a.name}</Text>
-                ) : null}
+                ) : (
+                  // what Tern has of it: mail always, its calendar once allowed on the computer
+                  <Text style={styles.sub} numberOfLines={2}>
+                    {[a.name, accountReach(a)].filter(Boolean).join(" · ")}
+                  </Text>
+                )}
               </View>
             </Row>
           ))}
