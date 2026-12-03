@@ -1,4 +1,5 @@
 import { listAccounts, replaceLabels, setThreadAi, upsertAccount, upsertMessages, type Message } from "./db";
+import { demoInviteTime, seedDemoCalendar } from "./demo-calendar";
 import { textToHtml } from "./mime";
 
 /** Seed three fake accounts with a believable inbox, for `tern serve --demo`. */
@@ -15,6 +16,10 @@ export function seedDemo() {
   const labelId = (acc: number, name: string) => `Label_${labelNames[acc].indexOf(name) + 1}`;
   const now = Date.now();
   const H = 3600_000;
+  // the invite is for the next working day, so it's in the week the calendar opens on
+  const plan = demoInviteTime(now);
+  const when = (f: "short" | "long") =>
+    `${new Date(plan.start).toLocaleDateString("en-GB", f === "short" ? { weekday: "short", day: "numeric", month: "short" } : { weekday: "long", day: "numeric", month: "long" })} 10:00${f === "long" ? " – 11:00" : ""}`;
   type Seed = {
     acc: number; from: [string, string]; subject: string; body: string; ago: number; unread?: boolean; starred?: boolean;
     category: string; priority: number; summary: string; reply?: boolean; replies?: { from: [string, string] | "me"; body: string; ago: number }[];
@@ -65,9 +70,9 @@ export function seedDemo() {
       summary: "Elena wants two project photos swapped and the contact email updated",
       body: "Hi! Love how it turned out. Two small things: can we swap the photos on the Haus am See project (use the ones in the shared folder), and change the contact address to studio@fischer-arch.de?\n\nThank you!\nElena",
       replies: [{ from: "me", body: "Hi Elena, of course. I'll get both done tomorrow morning.", ago: 29 }, { from: ["Elena Fischer", "elena@fischer-arch.de"], body: "Perfect, thanks so much!", ago: 28 }] },
-    { acc: 1, from: ["Google Calendar", "calendar-notification@google.com"], labels: ["Search infra"], subject: "Invitation: Search infra planning @ Mon 24 Nov 10:00", ago: 33, category: "work", priority: 2,
-      summary: "Planning meeting Monday 24 Nov 10:00–11:00, invited by Priya",
-      body: "Search infra planning\nMonday 24 Nov 2026 10:00 – 11:00 (CET)\nOrganizer: Priya Natarajan\nJoin with Google Meet" },
+    { acc: 1, from: ["Google Calendar", "calendar-notification@google.com"], labels: ["Search infra"], subject: `Invitation: Search infra planning @ ${when("short")}`, ago: 33, category: "work", priority: 2,
+      summary: `Planning meeting ${when("long")}, invited by Priya`,
+      body: `Search infra planning\n${when("long")}\nOrganizer: Priya Natarajan\nJoin with Google Meet` },
     { acc: 0, from: ["Strava", "no-reply@strava.com"], subject: "Jordan gave you kudos", ago: 40, category: "social", priority: 0,
       summary: "Jordan gave kudos on your Sunday long run",
       body: "Jordan Lee gave you kudos on Sunday Long Run (21.1 km)." },
@@ -120,6 +125,8 @@ export function seedDemo() {
   });
   upsertMessages(msgs);
   for (const [a, t, s] of ai) setThreadAi(a, t, { category: s.category, priority: s.priority, summary: s.summary, needs_reply: !!s.reply });
+  const invite = seeds.findIndex((s) => s.subject.startsWith("Invitation:"));
+  seedDemoCalendar(accounts, invite < 0 ? undefined : `demo-${invite}-0`, now);
 }
 
 function htmlCard(s: { from: [string, string]; subject: string; body: string }) {

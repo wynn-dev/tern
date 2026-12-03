@@ -3,7 +3,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { Window } from "happy-dom";
 import type { Action, Message, Thread } from "../src/web/lib/api";
 import { makeActions, staysInView } from "../src/web/hooks/data";
-import { keyHandler } from "../src/web/hooks/keyboard";
+import { goingTo, keyHandler } from "../src/web/hooks/keyboard";
 import { useStore } from "../src/web/lib/store";
 
 const thread = (id: string, p: Partial<Thread> = {}): Thread => ({
@@ -259,4 +259,15 @@ test("Move to inbox in Trash or Spam takes the row out of the list at once", asy
       expect(calls).toEqual([`/api/threads/a/x/${restore}`]);
     }
   });
+});
+
+test("in the calendar, the key after g goes somewhere and is the calendar's own key in no listener", () => {
+  useStore.setState({ view: "calendar" });
+  expect(press("g")).toBe(true);
+  // the calendar's listener, if it hears c first, stands aside while g waits for where to go
+  expect(goingTo()).toBe(true);
+  // and if the global one hears it first, it takes it (so the calendar's sees it prevented) and stops waiting
+  expect(press("i")).toBe(true);
+  expect(goingTo()).toBe(false);
+  expect(useStore.getState().view).toBe("inbox");
 });

@@ -1,14 +1,14 @@
 /**
  * The view lives in the URL, so refresh restores it and Back/Forward move between views:
  *
- *   /sent                         folder (`/` is the inbox)
+ *   /sent                         folder (`/` is the inbox); /calendar, the calendar
  *   /category/work, /label/Clients
  *   /inbox/<account>/<thread>     an open thread
  *   ?account=<id>&q=<search>      account filter and search
  */
 export type Route = { view: string; account: string | null; query: string; selected: string | null };
 
-const FOLDERS = new Set(["inbox", "needs-reply", "starred", "sent", "all", "trash", "spam"]);
+const FOLDERS = new Set(["inbox", "needs-reply", "starred", "sent", "all", "trash", "spam", "calendar"]);
 
 export function parseRoute(url: { pathname: string; search: string }): Route {
   const parts = url.pathname.split("/").filter(Boolean).map((p) => {

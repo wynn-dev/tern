@@ -6,7 +6,7 @@ import { type Account, type Action, api, threadKey, type Message, type Thread } 
 import { unreadView, useStore } from "@/lib/store";
 import { prefetchThread, staysInView, undoLast, useAccounts, useActions } from "./data";
 
-const GOTO: Record<string, string> = { i: "inbox", r: "needs-reply", s: "starred", t: "sent", a: "all", "!": "spam", "#": "trash" };
+const GOTO: Record<string, string> = { i: "inbox", r: "needs-reply", s: "starred", t: "sent", a: "all", "!": "spam", "#": "trash", c: "calendar" };
 
 export const SHORTCUTS: [string, string][] = [
   ["J / K", "Next / previous conversation"],
@@ -27,6 +27,10 @@ export const SHORTCUTS: [string, string][] = [
   ["/", "Search"],
   ["⌘ K", "Command menu"],
   ["G then I · R · S · T · A · ! · #", "Go to Inbox, Needs reply, Starred, Sent, All, Spam, Trash"],
+  ["G then C", "Go to Calendar"],
+  ["← / →", "Calendar: previous / next week"],
+  ["T · W · A", "Calendar: today, week, agenda"],
+  ["Y · M · N", "Answer an invite: yes, maybe, no"],
   [",", "Settings"],
   ["?", "This list"],
 ];
@@ -47,6 +51,10 @@ function followFocus(el: HTMLElement, key: string) {
 }
 
 type Ctx = { threads: Thread[]; act: ReturnType<typeof useActions>; accounts?: Account[]; qc: QueryClient };
+
+/** When `g` was last pressed, waiting for where to go; the calendar's own keys stand aside for it. */
+let goAt = 0;
+export const goingTo = () => Date.now() - goAt < 900;
 
 /** The global shortcut handler; `get` reads the latest list and actions at each key press. */
 export function keyHandler(get: () => Ctx) {
@@ -102,9 +110,19 @@ export function keyHandler(get: () => Ctx) {
     };
 
     if (Date.now() - pendingG < 900 && GOTO[e.key]) {
-      pendingG = 0;
+      pendingG = goAt = 0;
       s.setView(GOTO[e.key]);
       e.preventDefault();
+      return;
+    }
+
+    // the calendar has keys of its own (components/calendar.tsx); here only the ones that go anywhere
+    if (s.view === "calendar") {
+      const h = ({ g: () => (pendingG = goAt = Date.now()), ",": () => s.set({ settingsOpen: true }), "?": () => s.set({ helpOpen: true }) } as Record<string, () => void>)[e.key];
+      if (h) {
+        e.preventDefault();
+        h();
+      }
       return;
     }
 
@@ -138,7 +156,7 @@ export function keyHandler(get: () => Ctx) {
       f: () => void compose((t) => forwardDraft(t.thread, t.messages.at(-1)!)),
       c: () => s.openCompose(),
       "/": () => document.getElementById("search")?.focus(),
-      g: () => (pendingG = Date.now()),
+      g: () => (pendingG = goAt = Date.now()),
       ",": () => s.set({ settingsOpen: true }),
       "?": () => s.set({ helpOpen: true }),
     };

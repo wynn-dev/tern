@@ -126,6 +126,20 @@ export function migrateCalendar(db: Database) {
       PRIMARY KEY (account_id, message_id)
     );
   `);
+  // Events first synced with the calendar owner as "you" on other people's calendars: you're only your own address there,
+  // and your answer lives on your own calendar's copy, so a copy anywhere else has none
+  const off = db
+    .query<{ account_id: string; calendar_id: string; id: string; attendees: string; email: string }, []>(
+      `SELECT e.account_id, e.calendar_id, e.id, e.attendees, lower(a.email) AS email FROM events e
+       JOIN calendars c ON c.account_id = e.account_id AND c.id = e.calendar_id JOIN accounts a ON a.id = e.account_id
+       WHERE c.kind != 'primary' AND e.self_response IS NOT NULL`,
+    )
+    .all();
+  const fix = db.query("UPDATE events SET attendees = ?, self_response = NULL WHERE account_id = ? AND calendar_id = ? AND id = ?");
+  for (const r of off) {
+    const list: Attendee[] = (JSON.parse(r.attendees) as Attendee[]).map(({ self: _, ...a }) => (a.email === r.email ? { ...a, self: true } : a));
+    fix.run(JSON.stringify(list), r.account_id, r.calendar_id, r.id);
+  }
 }
 
 /** The calendar tables live in Tern's one database, which db.ts opens. */

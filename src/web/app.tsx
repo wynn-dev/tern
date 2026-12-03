@@ -3,6 +3,7 @@ import { Loader2Icon } from "lucide-react";
 import { motion } from "motion/react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { CalendarView } from "./components/calendar";
 import { CommandPalette } from "./components/command-palette";
 import { Composer } from "./components/composer";
 import { Reader } from "./components/reader";
@@ -59,10 +60,13 @@ function Mail() {
   // results of the Google sign-in redirect
   useEffect(() => {
     const p = new URLSearchParams(location.search);
-    if (p.get("connected")) toast.success(`Connected ${p.get("connected")}`, { description: "Pulling in your recent mail…" });
+    if (p.get("connected") && p.has("calendar") && location.pathname === "/calendar")
+      toast.success(`Calendar on for ${p.get("connected")}`, { description: "Bringing in its calendars…" });
+    else if (p.get("connected")) toast.success(`Connected ${p.get("connected")}`, { description: "Pulling in your recent mail…" });
     if (p.get("error")) toast.error(p.get("error")!);
     if (p.has("connected") || p.has("error")) {
       p.delete("connected");
+      p.delete("calendar");
       p.delete("error");
       history.replaceState(history.state, "", location.pathname + (p.size ? `?${p}` : ""));
     }
@@ -84,9 +88,11 @@ function Mail() {
   );
 }
 
-/** The list and the reader; at zero in the Unread view, the list holds the moment across both. */
+/** The list and the reader (at zero in the Unread view, the list holds the moment across both), or the calendar. */
 function Panes() {
   const zero = useZeroScreen();
+  const calendar = useStore((s) => s.view === "calendar");
+  if (calendar) return <CalendarView />;
   return (
     <>
       <ThreadList />

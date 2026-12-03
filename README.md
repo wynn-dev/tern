@@ -4,6 +4,7 @@ A fast, quiet, self-hosted mail client for all your Gmail accounts at once, with
 
 - **One inbox for every account.** Each one is color-coded and can be filtered on its own, and you send from whichever account you pick.
 - **Fast by design.** Mail syncs into a local SQLite database with full-text search, so the UI never waits on Google. Actions show up instantly and sync in the background. The list is virtualized, and threads are prefetched when you hover them.
+- **Your calendars too.** Every Google calendar of every account, including calendars you subscribe to by URL (Outlook, iCloud, …), ones people share with you, and holidays. You get a week and an agenda view, invites you can answer from the mail, and a quick way to add an event.
 - **Keyboard first.** `j`/`k`, `e` to archive, `r` to reply, `⌘K` for everything else. Built with Geist, shadcn/ui and motion.
 - **AI on your Claude subscription.** Claude sorts new mail into smart views (Important, Personal, Work, Finance, Travel, …), writes a one-line summary for each thread, flags the ones that need your reply, summarizes long threads and drafts replies in your voice. All of it runs through the Claude Agent SDK on your own Claude Code login, never through a pay-per-use API key unless you [point it at your own endpoint](#your-own-ai-endpoint).
 - **One binary.** `tern install` sets it up as a background service (launchd on macOS, systemd on Linux).
@@ -89,6 +90,10 @@ With no endpoint set, Tern removes `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` a
 New mail shows up within about 10 seconds. Tern asks Gmail for changes every 10 seconds, and also as soon as you come back to the Tern tab. Each check costs a sliver of Gmail's quota. To check less often, run `tern config sync.intervalSec 60` and then `tern restart`. `tern config sync.intervalSec 10` puts it back to the default. While Gmail is rate-limiting Tern, checks wait until Gmail allows them again, and the account says it's catching up.
 
 Tern counts what you clear in it each day: unread inbox mail you read, and mail you archive or trash. The Inbox opens on Unread, which lists only unread mail. A thread you open stays there until you move on, so reading through it empties the list. When nothing in your inbox is unread, it marks the moment with a new piece of art each day and keeps your days-at-zero streak. Press `v` (or click All in the list header) to see read Inbox mail too. Tern remembers the choice for each account.
+
+The calendar (`g c`) syncs every account's Google calendars into the same database. That covers the ones subscribed by URL and the ones shared with you, each in its own Google color, and each can be switched on or off in the sidebar. Calendars you can only view (subscribed, shared to read, free/busy, holidays) carry a lock or feed icon and say why. Quick add only offers calendars you can write to. An account added before Tern had a calendar asks once, in the calendar, for access to it. Mail keeps working whether you allow it or not. Invites in the reader show the event, anything it overlaps across your accounts, and Yes / Maybe / No. The answer goes through Google Calendar, so the organizer hears of it.
+
+Calendar keys: `←/→` weeks · `t` today · `w`/`a` week or agenda · `j/k` events · `c` new event (`⌘↵` adds it) · `y/m/n` answer the open event or invite.
 
 Keyboard: `j/k` move · `enter` open · `e` archive · `#` trash · `s` star · `u` unread · `v` unread / all · `r` reply · `a` reply all · `c` compose · `/` search · `g i` inbox · `⌘K` commands · `?` all shortcuts.
 
