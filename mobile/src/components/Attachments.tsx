@@ -9,6 +9,7 @@ import { WebView } from "react-native-webview";
 import { attachmentMenu, fetches, fitIn, keepsBeside, kindName, pageAt, placeIn, previewOf, sharing, thumbOf, type AttachmentItem } from "@/lib/attachments";
 import { attachmentKind, downloaded, fileSize, foldAttachments } from "@/lib/format";
 import { haptic } from "@/lib/haptics";
+import { sizeClass } from "@/lib/layout";
 import { drawingDocument } from "@/lib/html";
 import { useSession } from "@/lib/session";
 import { pagerOffset, useViewer } from "@/lib/viewer";
@@ -321,8 +322,11 @@ function Viewer({ account, message, items, at }: { account: string; message: str
   const [width, setWidth] = useState(0);
   const [files, setFiles] = useState<Record<string, File>>({});
   const pager = useRef<FlatList<Attachment>>(null);
-  // the sheet spans the screen: on the folded Duo its bar would run under the status strip down the side
-  const { left, right } = useSafeAreaInsets();
+  // folded, the sheet spans the screen, and its bar would run under the status strip down the side; unfolded, it's a
+  // card in the middle that the strip doesn't reach, and the insets would only leave a blank band down its edge
+  const insets = useSafeAreaInsets();
+  const spans = sizeClass(useWindowDimensions().width) === "compact";
+  const { left, right } = spans ? insets : { left: 0, right: 0 };
   const a = items[at];
   const file = files[a.id];
   const place = placeIn(at, items.length);
