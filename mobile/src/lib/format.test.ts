@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { accountSubtitle, unreadLabel, wrapsAt, answerTitle, attachmentKind, downloaded, draftEdited, foldAttachments, initials, isSvg, linkify, listDate, offersReplyAll, participantsLine, recipientsLine, replyRecipients, replySubject, withoutQuote } from "./format";
+import { accountSubtitle, unreadLabel, wrapsAt, answerTitle, attachmentKind, downloaded, draftEdited, foldAttachments, initials, isSvg, linkify, listDate, offersReplyAll, participantsLine, recipientsLine, subjectOf, textDirection, replyRecipients, replySubject, withoutQuote } from "./format";
 import type { Message } from "./types";
 
 const now = new Date(2026, 11, 2, 15, 0);
@@ -14,8 +14,19 @@ test("listDate: time today, Yesterday, weekday, then a date", () => {
 
 test("participantsLine", () => {
   expect(participantsLine({ participants: [{ name: "Ada Lovelace", email: "ada@x.dev" }] })).toBe("Ada Lovelace");
-  expect(participantsLine({ participants: [{ name: "", email: "bob@x.dev" }] })).toBe("bob");
+  // no name: the whole address, as Mail shows it, since "alerts" alone doesn't say whose
+  expect(participantsLine({ participants: [{ name: "", email: "alerts@status.northwind.io" }] })).toBe("alerts@status.northwind.io");
+  // among several, a nameless one is its address's own part, to stay short
+  expect(participantsLine({ participants: [{ name: "Ada Lovelace", email: "ada@x.dev" }, { name: " ", email: "bob@x.dev" }] })).toBe("Ada, bob");
+  expect(participantsLine({ participants: [] })).toBe("No Sender");
   expect(participantsLine({ participants: [{ name: "Ada Lovelace", email: "ada@x.dev" }, { name: "Me Self", email: "me@x.dev" }] }, "me@x.dev")).toBe("Ada, me");
+});
+
+test("subjectOf says No Subject for none, as Mail does", () => {
+  expect(subjectOf("  Plans ")).toBe("Plans");
+  expect(subjectOf("")).toBe("No Subject");
+  expect(subjectOf("   ")).toBe("No Subject");
+  expect(subjectOf(null)).toBe("No Subject");
 });
 
 test("initials", () => {
@@ -100,7 +111,7 @@ test("withoutQuote takes the attribution Gmail wraps onto two lines, and keeps a
 
 test("recipientsLine: names, me for my own addresses, Cc after To", () => {
   const a = (name: string, email: string) => ({ name, email });
-  expect(recipientsLine({ to: [a("Sam Rivera", "Sam@northwind.io"), a("", "dana@x.dev")], cc: [a("Priya N", "p@x.dev")] }, ["sam@northwind.io"])).toBe("To: me, dana  Cc: Priya N");
+  expect(recipientsLine({ to: [a("Sam Rivera", "Sam@northwind.io"), a("", "dana@x.dev")], cc: [a("Priya N", "p@x.dev")] }, ["sam@northwind.io"])).toBe("To: me, dana@x.dev  Cc: Priya N");
   expect(recipientsLine({ to: [], cc: [] })).toBe("To: undisclosed recipients");
   expect(recipientsLine({ to: [], cc: [a("Ada", "ada@x.dev")] })).toBe("Cc: Ada");
 });
@@ -178,4 +189,15 @@ test("an address or host in Settings may break after its @ and its domain's dots
 test("VoiceOver hears whether the Unread filter is on from its name", () => {
   expect(unreadLabel(true)).toBe("Unread Only, On");
   expect(unreadLabel(false)).toBe("Unread Only");
+});
+
+test("textDirection: by the first letter with a direction", () => {
+  expect(textDirection("مرحباً سام،")).toBe("rtl");
+  expect(textDirection("היי סאם, ה-deadline")).toBe("rtl");
+  // digits and punctuation first don't decide; the first letter does
+  expect(textDirection("17:00 — סיכום")).toBe("rtl");
+  expect(textDirection("Q4: סיכום הפגישה")).toBe("ltr");
+  expect(textDirection("Hello")).toBe("ltr");
+  expect(textDirection("")).toBe("ltr");
+  expect(textDirection(null)).toBe("ltr");
 });

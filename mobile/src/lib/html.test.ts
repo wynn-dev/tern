@@ -130,3 +130,9 @@ test("a designed mail's page colour is known before it draws", () => {
   expect(pageOf('<body style="margin:0;background:#f4f4f5"><p>x</p></body>')).toBe("#f4f4f5");
   expect(pageOf("<p>x</p>")).toBeUndefined();
 });
+
+test("each paragraph of written mail reads its own way; designed mail keeps the directions it sets", () => {
+  const rule = "unicode-bidi:plaintext";
+  expect(mailDocument('<div dir="ltr"><p>مرحباً سام،</p><p>Hello</p></div>', { remote: false, dark: false, designed: false })).toContain(rule);
+  expect(mailDocument("<table><tr><td>x</td></tr></table>", { remote: false, dark: false, designed: true })).not.toContain(rule);
+});

@@ -6,7 +6,7 @@ import Animated, { Easing, SlideInDown, SlideInUp } from "react-native-reanimate
 import { ActionSheetIOS, ActivityIndicator, LayoutAnimation, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ScrollViewInstance } from "react-native";
 import { ApiError } from "@/lib/api";
 import { act, queryClient, useAccounts, useThread } from "@/lib/client";
-import { answerTitle, avatarColor, displayName, fullDate, initials, linkify, messageDate, offersReplyAll, recipientsLine, subjectOf, withoutQuote } from "@/lib/format";
+import { answerTitle, avatarColor, displayName, fullDate, initials, linkify, messageDate, offersReplyAll, recipientsLine, subjectOf, textDirection, withoutQuote } from "@/lib/format";
 import { rowIn, type Page } from "@/lib/lists";
 import { foldRange, isDraft, newest, readerPlace } from "@/lib/reader";
 import { arrivedBy } from "@/lib/useNeighbours";
@@ -24,8 +24,10 @@ const EXPAND = LayoutAnimation.create(220, LayoutAnimation.Types.easeInEaseOut, 
 const TITLE_MAX = 2;
 
 function Linked({ text }: { text: string }) {
+  // Arabic or Hebrew mail reads from the right, as Mail sets it, though the app around it is left to right
+  const rtl = textDirection(text) === "rtl";
   return (
-    <Text style={styles.text} selectable>
+    <Text style={[styles.text, rtl && styles.rtl]} selectable>
       {linkify(text).map((p, i) =>
         p.href ? (
           <Text key={i} style={{ color: C.tint }} onPress={() => openLink(p.href!)} accessibilityRole="link">
@@ -464,4 +466,5 @@ const styles = StyleSheet.create({
   avatarText: { color: "white", fontWeight: "600" },
   content: { marginTop: 14 },
   text: { fontSize: 16, lineHeight: 23, color: C.label },
+  rtl: { writingDirection: "rtl", textAlign: "right" },
 });

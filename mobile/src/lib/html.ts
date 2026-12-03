@@ -139,6 +139,8 @@ export function sanitize(html: string): string {
  * `full` is the page a mail scaled to fit is read on at its own size: never scaled, its page colour edge to edge,
  * panned and pinched like a web page (`data-full`). `width`, the mail's own width there, opens it fitted to the
  * screen, as Safari opens a wide page, rather than at 100% with its right-hand side off screen.
+ * Each paragraph of a written mail reads the way its own words do, as in Mail: Arabic or Hebrew from the right, even
+ * in a mail marked left to right; a designed mail keeps the directions it sets.
  */
 export function mailDocument(html: string, opts: { remote: boolean; dark: boolean; scale?: number; designed?: boolean; full?: boolean; width?: number }): string {
   const designed = opts.designed ?? isDesigned(html);
@@ -166,6 +168,7 @@ a{color:${link};}
 img{max-width:100%;height:auto;}
 blockquote{margin:0 0 0 .5em;padding-left:.8em;border-left:2px solid ${scheme === "dark" ? "#48484a" : "#d1d1d6"};color:${scheme === "dark" ? "#aeaeb2" : "#636366"};}
 pre{white-space:pre-wrap;}
+${designed ? "" : "#tern-mail,#tern-mail :is(p,div,li,blockquote,pre,h1,h2,h3,h4,h5,h6,td){unicode-bidi:plaintext;}"}
 ${opts.full ? "" : designed ? "table{max-width:100%;}" : ".tern-wide{overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%;}"}
 </style></head><body><div id="tern-mail"${designed ? " data-designed" : ""}${scheme === "dark" ? " data-dark" : ""}${opts.full ? " data-full" : ""}>${mail.html}</div></body></html>`;
 }
