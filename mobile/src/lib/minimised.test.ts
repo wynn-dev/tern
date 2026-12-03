@@ -28,6 +28,22 @@ test("the bar holds one draft: another put away takes its place, and opening it 
   expect(useMinimised.getState().draft).toBeNull();
 });
 
+test("VoiceOver is taken to the bar once, by the first bar to show a draft just put away", () => {
+  const m = useMinimised.getState();
+  m.put(draft("d1"));
+  expect(useMinimised.getState().claim()).toBe(true);
+  // the other screens' bars, and this one drawn again, leave focus where it is
+  expect(useMinimised.getState().claim()).toBe(false);
+  // another put away: once more
+  m.put(draft("d2"));
+  // opened again before any bar showed it: nothing to take focus to
+  useMinimised.getState().take("d2");
+  expect(useMinimised.getState().claim()).toBe(false);
+  m.put(draft("d3"));
+  m.clear();
+  expect(useMinimised.getState().claim()).toBe(false);
+});
+
 test("the bar says the subject, else what kind of message it is", () => {
   expect(minimisedTitle(draft("d", { subject: "  Lunch on Friday " }))).toBe("Lunch on Friday");
   expect(minimisedTitle(draft("d"))).toBe("New Message");

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { listColumnWidth, onSizeClassChange, sizeClass } from "./layout";
+import { listColumnWidth, onSizeClassChange, pillBottom, sizeClass } from "./layout";
 
 test("size class follows the window's width, not the device", () => {
   expect(sizeClass(375)).toBe("compact");
@@ -20,4 +20,12 @@ test("an open thread survives folding and unfolding", () => {
   expect(onSizeClassChange("compact", { selected: true, threadPushed: false })).toBe("push");
   expect(onSizeClassChange("compact", { selected: false, threadPushed: false })).toBe("none");
   expect(onSizeClassChange("regular", { selected: true, threadPushed: false })).toBe("none");
+});
+
+test("the pills sit over a bottom toolbar, and low beside the Duo's rail", () => {
+  // an iPhone in portrait, and in landscape (an inset either side, the toolbar still along the bottom)
+  expect(pillBottom({ left: 0, right: 0 })).toBe(64);
+  expect(pillBottom({ left: 62, right: 62 })).toBe(64);
+  // the iPhone Duo, folded or unfolded: the rail's inset on the right
+  expect(pillBottom({ left: 0, right: 64 })).toBe(20);
 });

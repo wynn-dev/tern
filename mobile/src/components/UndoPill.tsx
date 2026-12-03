@@ -1,12 +1,14 @@
 import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect";
-import { useEffect } from "react";
-import { AccessibilityInfo, Pressable, StyleSheet, Text, View } from "react-native";
+import { useIsFocused } from "expo-router";
+import { useEffect, useRef } from "react";
+import { AccessibilityInfo, Pressable, StyleSheet, Text, View, type ViewInstance } from "react-native";
 import Animated, { FadeInDown, FadeOutDown } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView } from "expo-symbols";
 import { useToast } from "@/lib/client";
 import { openAgain } from "@/lib/drafts";
 import { haptic } from "@/lib/haptics";
+import { pillBottom } from "@/lib/layout";
 import { minimisedTitle, useMinimised } from "@/lib/minimised";
 import { C } from "./theme";
 
@@ -14,11 +16,13 @@ import { C } from "./theme";
  * "Archived · Undo", floating above the toolbar on Liquid Glass for a few seconds after an action. `column` keeps it
  * to one pane of a split view (the list's, where Undo puts the thread back), off the divider between the panes. Else it
  * keeps to the list's width too: the iPhone Duo's bars are a rail along the right edge, inside the safe area's inset.
- * A draft swiped down waits here too, over the Undo, till it's tapped to open again (lib/minimised.ts).
+ * A draft swiped down waits here too, over the Undo, till it's tapped to open again (lib/minimised.ts). It sits over a
+ * bottom toolbar, or low beside the Duo's rail (`pillBottom`), unless the screen says where.
  */
-export function UndoPill({ bottom = 64, column }: { bottom?: number; column?: { left: number; width: number } }) {
+export function UndoPill({ bottom: at, column }: { bottom?: number; column?: { left: number; width: number } }) {
   const { text, undo, id, hide } = useToast();
   const insets = useSafeAreaInsets();
+  const bottom = at ?? pillBottom(insets);
   useEffect(() => {
     if (!text) return;
     // VoiceOver says what happened, and gives you time to reach Undo before the pill goes
@@ -34,6 +38,15 @@ export function UndoPill({ bottom = 64, column }: { bottom?: number; column?: { 
     };
   }, [id, text, undo, hide]);
   const draft = useMinimised((s) => s.draft);
+  // a draft just put away: VoiceOver goes to its bar on the screen you're back on (the sheet that had focus is gone,
+  // and iOS would leave it on whatever opened the sheet), once the sheet has gone and iOS has put focus back
+  const focused = useIsFocused();
+  const bar = useRef<ViewInstance>(null);
+  useEffect(() => {
+    if (!draft || !focused || !useMinimised.getState().claim()) return;
+    const t = setTimeout(() => bar.current && AccessibilityInfo.sendAccessibilityEvent(bar.current, "focus"), 700);
+    return () => clearTimeout(t);
+  }, [draft?.id, focused]); // eslint-disable-line react-hooks/exhaustive-deps
   const glass = isLiquidGlassAvailable();
   const Body = glass ? GlassView : View;
   const glassy = glass ? { glassEffectStyle: "regular" as const, isInteractive: true } : {};
@@ -43,6 +56,7 @@ export function UndoPill({ bottom = 64, column }: { bottom?: number; column?: { 
       {draft ? (
         <Animated.View key={draft.id} entering={FadeInDown.duration(200)} exiting={FadeOutDown.duration(160)} style={styles.item}>
           <Pressable
+            ref={bar}
             onPress={() => {
               const d = useMinimised.getState().take(draft.id);
               if (!d) return;
@@ -50,7 +64,7 @@ export function UndoPill({ bottom = 64, column }: { bottom?: number; column?: { 
               openAgain(d);
             }}
             accessibilityRole="button"
-            accessibilityLabel={`Draft: ${minimisedTitle(draft)}`}
+            accessibilityLabel={`Draft kept: ${minimisedTitle(draft)}`}
             accessibilityHint="Opens the message you were writing"
           >
             {({ pressed }) => (

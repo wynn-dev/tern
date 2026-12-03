@@ -8,23 +8,36 @@ import type { ComposeDraft } from "./compose";
  */
 type Minimised = {
   draft: ComposeDraft | null;
+  /**
+   * Just put away, and no bar has said so yet: the first one on the screen you're back on takes VoiceOver there (where
+   * the draft went, and how to open it again), as the sheet that had focus is gone.
+   */
+  fresh: boolean;
   /** Put away: the sheet was swiped down with something written. */
   put: (d: ComposeDraft) => void;
   /** Opened again (from the bar, or from Drafts): it's the composer's from now on. */
   take: (id?: string) => ComposeDraft | null;
   clear: () => void;
+  /** A bar has shown it: true for the first to ask after a put, false after. */
+  claim: () => boolean;
 };
 
 export const useMinimised = create<Minimised>((set, get) => ({
   draft: null,
-  put: (draft) => set({ draft }),
+  fresh: false,
+  put: (draft) => set({ draft, fresh: true }),
   take: (id) => {
     const d = get().draft;
     if (!d || (id !== undefined && d.id !== id)) return null;
-    set({ draft: null });
+    set({ draft: null, fresh: false });
     return d;
   },
-  clear: () => set({ draft: null }),
+  clear: () => set({ draft: null, fresh: false }),
+  claim: () => {
+    if (!get().fresh || !get().draft) return false;
+    set({ fresh: false });
+    return true;
+  },
 }));
 
 /**
