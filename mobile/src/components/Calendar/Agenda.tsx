@@ -1,7 +1,7 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { ActivityIndicator, Pressable, SectionList, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
-import { agendaDays, agendaWhen, calendarOf, calName, colorOf, dayLabel, daySpan, eventKey, RESPONSE_WORD, time, title } from "@/lib/calendar";
+import { agendaDays, agendaWhen, calendarOf, calName, colorOf, dayLabel, daySpan, eventKey, RESPONSE_WORD, time, title, useCal } from "@/lib/calendar";
 import type { Account, CalEvent, Calendar } from "@/lib/types";
 import { Empty } from "../EmptyState";
 import { C } from "../theme";
@@ -39,6 +39,15 @@ export function Agenda({ from, to, events, cals, accounts, now, loading, onEvent
   const stacked = fontScale >= 1.6;
   // below them the time column grows with the text, so "10:00 AM" stays on one line beside the title
   const whenWidth = Math.round(64 * Math.min(Math.max(fontScale, 1), 1.6));
+  // Today, tapped on today: the list starts on the day you're on, so back to its top (another day gives a new list)
+  const list = useRef<SectionList<CalEvent | null, { day: number }>>(null);
+  const reveal = useCal((s) => s.reveal);
+  const revealed = useRef(reveal?.n);
+  useEffect(() => {
+    if (!reveal || reveal.n === revealed.current) return;
+    revealed.current = reveal.n;
+    if (sections.length) list.current?.scrollToLocation({ sectionIndex: 0, itemIndex: 0, viewPosition: 0, animated: true });
+  }, [reveal]);
 
   if (!sections.length && !loading) {
     return (
@@ -50,6 +59,7 @@ export function Agenda({ from, to, events, cals, accounts, now, loading, onEvent
 
   return (
     <SectionList
+      ref={list}
       sections={sections}
       keyExtractor={(e, i) => (e ? eventKey(e) : `none-${i}`)}
       stickySectionHeadersEnabled

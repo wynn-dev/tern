@@ -2,15 +2,20 @@
 // lifts a written mail's near-black colours in dark mode and paints a designed mail's page colour edge to edge
 // (`data-full`). react-native-webview only injects `injectedJavaScript` when the WebView has an `onMessage`
 // (apple/RNCWebViewImpl.m: `if(_messagingEnabled){ ... addUserScript:self.atEndScript }`), so the sheet's WebView
-// needs one. It mocks react and react-native for the whole process, so it is not a *.test file.
+// needs one. A mail address tapped there opens the composer only once the sheet has gone. It mocks react and
+// react-native for the whole process, so it is not a *.test file.
 import { expect, mock, test } from "bun:test";
 import { join } from "node:path";
 
 const WORK = join(import.meta.dir, "..");
+const Host = (name: string) => Object.assign(() => null, { displayName: name });
+const Modal = Host("Modal");
 const realReact = await import(`${WORK}/node_modules/react/index.js`);
 let slot = 0;
 const states: unknown[] = [];
+const refs: { current: unknown }[] = [];
 const hooks = {
+  useRef: (init: unknown) => (refs[slot] ??= { current: init }, refs[slot++]),
   useState: (init: unknown) => {
     const i = slot++;
     if (!(i in states)) states[i] = typeof init === "function" ? (init as () => unknown)() : init;
@@ -19,11 +24,10 @@ const hooks = {
   useMemo: (f: () => unknown) => f(),
 };
 mock.module("react", () => ({ ...realReact, ...hooks, default: { ...realReact, ...hooks } }));
-const Host = (name: string) => Object.assign(() => null, { displayName: name });
 mock.module("react-native", () => ({
   PlatformColor: (n: string) => n,
   Linking: { openURL: async () => {} },
-  Modal: Host("Modal"), Pressable: Host("Pressable"), Text: Host("Text"), View: Host("View"),
+  Modal, Pressable: Host("Pressable"), Text: Host("Text"), View: Host("View"),
   StyleSheet: { create: (s: unknown) => s, hairlineWidth: 0.5 },
   useColorScheme: () => "dark",
   useWindowDimensions: () => ({ fontScale: 1, width: 390 }),
@@ -31,7 +35,8 @@ mock.module("react-native", () => ({
 const WebView = Host("WebView");
 mock.module("react-native-webview", () => ({ WebView }));
 mock.module("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ left: 0, right: 0, top: 0, bottom: 0 }) }));
-mock.module("expo-router", () => ({ router: { push: () => {} } }));
+const pushed: unknown[] = [];
+mock.module("expo-router", () => ({ router: { push: (to: unknown) => void pushed.push(to) } }));
 mock.module("expo-symbols", () => ({ SymbolView: Host("SymbolView") }));
 mock.module("expo-web-browser", () => ({ openBrowserAsync: async () => {} }));
 
@@ -48,6 +53,14 @@ const render = (props: Record<string, unknown>) => {
   slot = 0;
   return MailBody(props);
 };
+// the sheet a mail opens at its own size, drawn on its own (its hooks from slot 200, apart from the reader's)
+function FullSizeOf(props: Record<string, unknown>, onClose: () => void) {
+  const reader = find(render(props), (e) => e.type === WebView)[0];
+  (reader.props.onMessage as (e: unknown) => void)({ nativeEvent: { data: JSON.stringify({ pinch: true }) } });
+  const sheet = find(render(props), (e) => typeof e.type === "function" && (e.type as { name?: string }).name === "FullSize")[0];
+  slot = 200;
+  return (sheet.type as (p: unknown) => unknown)({ ...sheet.props, onClose });
+}
 
 test("the full-size page runs the measuring script, as the reader's does", () => {
   // a written mail wider than the folded screen, its text near-black: scaled to fit, then pinched open
@@ -64,4 +77,22 @@ test("the full-size page runs the measuring script, as the reader's does", () =>
   expect(page.props.injectedJavaScript).toBeDefined();
   // without an onMessage, iOS never injects it: the near-black text stays near-black on the dark sheet
   expect(typeof page.props.onMessage).toBe("function");
+});
+
+test("a mail address in the full-size page closes the sheet, then opens the composer", () => {
+  // a receipt scaled to fit, opened at its own size, with its support address
+  const props = { id: "m2", html: '<table width="680"><tr><td><a href="mailto:help@x.dev">Help</a></td></tr></table>', text: "Help", title: "Receipt" };
+  slot = 200;
+  let closed = false;
+  const sheet = () => FullSizeOf(props, () => (closed = true));
+  const tap = find(sheet(), (e) => e.type === WebView)[0].props.onShouldStartLoadWithRequest as (r: unknown) => boolean;
+  expect(tap({ url: "mailto:help@x.dev", navigationType: "click", isTopFrame: true })).toBe(false);
+  // the sheet goes first: the composer, presented under it, would never show
+  const modal = find(sheet(), (e) => e.type === Modal)[0];
+  expect(modal.props.visible).toBe(false);
+  expect(pushed).toEqual([]);
+  // once it's gone, the composer, and the reader forgets the sheet
+  (modal.props.onDismiss as () => void)();
+  expect(closed).toBe(true);
+  expect(pushed).toEqual([{ pathname: "/compose", params: { mode: "new", mailto: "mailto:help@x.dev" } }]);
 });

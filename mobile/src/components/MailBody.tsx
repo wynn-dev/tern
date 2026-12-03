@@ -1,7 +1,7 @@
 import { router } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import * as WebBrowser from "expo-web-browser";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Linking, Modal, Pressable, StyleSheet, Text, useColorScheme, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewProps } from "react-native-webview";
@@ -34,16 +34,21 @@ export function QuoteToggle({ shown, onPress }: { shown: boolean; onPress: () =>
   );
 }
 
+/** A page that loads only its own mail: a link tapped in it goes to `open`, never into the page. */
+const follows =
+  (open: (url: string) => void): WebViewProps["onShouldStartLoadWithRequest"] =>
+  (r) => {
+    if (r.url === "about:blank" || r.url.startsWith("about:") || r.url.startsWith("data:")) return true;
+    if (r.navigationType === "click" || r.isTopFrame) open(r.url);
+    return false;
+  };
+
 /** A mail's links and data go to the app, never load in its page: what the reader's page and the full-size one share. */
 const PAGE: Partial<WebViewProps> = {
   originWhitelist: ["about:*", "data:*"],
   injectedJavaScript: MEASURE_SCRIPT,
   javaScriptEnabled: true,
-  onShouldStartLoadWithRequest: (r) => {
-    if (r.url === "about:blank" || r.url.startsWith("about:") || r.url.startsWith("data:")) return true;
-    if (r.navigationType === "click" || r.isTopFrame) openLink(r.url);
-    return false;
-  },
+  onShouldStartLoadWithRequest: follows(openLink),
   dataDetectorTypes: DETECT,
   allowsLinkPreview: true,
   textInteractionEnabled: true,
@@ -164,17 +169,30 @@ export function MailBody({ id, html, text, title }: { id: string; html: string; 
   );
 }
 
+const ignore = () => {};
+
 /**
  * A mail scaled to fit, at its own size: a sheet over the reader, panned and pinched like a web page, as a receipt's
  * small print needs. The reader can't zoom one message in place among the others.
  */
-const ignore = () => {};
-
 function FullSize({ title, html, designed, onClose }: { title?: string; html: string; designed: boolean; onClose: () => void }) {
   const { left, right } = useSafeAreaInsets();
   const source = useMemo(() => ({ html, baseUrl: "about:blank" }), [html]);
+  // a mail address opens the composer under this sheet, so the sheet goes first and the composer once it's gone:
+  // presented while the sheet still covers the screen, the composer never showed (web pages and calls open over it)
+  const [shown, setShown] = useState(true);
+  const next = useRef<string | null>(null);
+  const open = (url: string) => {
+    if (!/^mailto:/i.test(url)) return openLink(url);
+    next.current = url;
+    setShown(false);
+  };
+  const dismissed = () => {
+    onClose();
+    if (next.current) openLink(next.current);
+  };
   return (
-    <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+    <Modal visible={shown} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose} onDismiss={dismissed}>
       <View style={[styles.sheet, { paddingLeft: left, paddingRight: right }]}>
         <View style={styles.bar}>
           <Pressable onPress={onClose} hitSlop={10} style={styles.barButton} accessibilityRole="button" accessibilityLabel="Done">
@@ -187,6 +205,7 @@ function FullSize({ title, html, designed, onClose }: { title?: string; html: st
         </View>
         <WebView
           {...PAGE}
+          onShouldStartLoadWithRequest={follows(open)}
           source={source}
           // the page's measuring script lifts a written mail's dark colours and paints a designed one's page colour;
           // iOS only injects it into a WebView that takes messages, and the sheet has nothing to do with them
