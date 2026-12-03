@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { adding, answered, fromMailto, fromSaved, invalid, listOf, opening, pick, recipientsOf, resolve, sendInput, settle, shownAs, suggest, toSaved, typed, without, type ComposeDraft } from "./compose";
+import { adding, answered, asNew, fromMailto, fromSaved, invalid, leftNote, listOf, opening, pick, recipientsOf, resolve, sendInput, settle, shownAs, suggest, toSaved, typed, without, type ComposeDraft, type DraftFile } from "./compose";
 import type { Message } from "./types";
 
 const msg = (id: string, from: string, labels: string[], extra: Partial<Message> = {}): Message => ({
@@ -175,4 +175,16 @@ test("a reply or forward put away before its message loaded is pinned when it op
   expect(f.files?.map((x) => x.key)).toEqual(["f1", "u1"]);
   // and the files it already carries aren't added twice as it re-renders
   expect(resolve({ ...reply, mode: "forward", files: f.files }, original).files?.map((x) => x.key)).toEqual(["f1", "u1"]);
+});
+
+test("a draft carried to another Tern goes as a new message, and says which files stayed behind", () => {
+  const f = (name: string): DraftFile => ({ key: name, kind: "upload", upload: name, filename: name, size: 1, mimeType: "text/plain" });
+  const d = asNew({ id: "d1", mode: "reply", from: "a1", account: "a1", thread: "t1", to: "ada@x.dev", cc: "", bcc: "", subject: "Re: Plans", body: "Hi", quote: "m1", files: [f("plan.pdf"), f("map.png")] });
+  expect(d.mode).toBe("new");
+  expect(d.files).toBeUndefined();
+  expect(d.left).toEqual(["plan.pdf", "map.png"]);
+  expect(asNew({ ...d, files: undefined }).left).toBeUndefined();
+  expect(leftNote(["plan.pdf"])).toBe("plan.pdf stayed on the Tern this was written on. Attach it again to send it.");
+  expect(leftNote(["plan.pdf", "map.png"])).toBe("plan.pdf and map.png stayed on the Tern this was written on. Attach them again to send them.");
+  expect(leftNote(["a", "b", "c"])).toBe("3 attachments stayed on the Tern this was written on. Attach them again to send them.");
 });

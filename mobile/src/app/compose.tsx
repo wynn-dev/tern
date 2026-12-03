@@ -11,7 +11,7 @@ import { C } from "@/components/theme";
 import { pickFiles, pickPhotos, upload, type Picked } from "@/lib/attach";
 import { api, beforeSignOut, useAccounts, useThread, useToast } from "@/lib/client";
 import {
-  adding, answered, continueList, fitting, fromMailto, invalid, isDraft, listAt, listOf, newDraftId, noRecipients, opening, parseAddress, pick, recipientsOf, resolve, savedForm, settle, shownAs, suggest, toggleList, typed, without,
+  adding, answered, continueList, fitting, fromMailto, invalid, isDraft, leftNote, listAt, listOf, newDraftId, noRecipients, opening, parseAddress, pick, recipientsOf, resolve, savedForm, settle, shownAs, suggest, toggleList, typed, without,
   type ComposeDraft, type Contact, type DraftFile, type ListKind, type Mode, type Recipients, type Selection,
 } from "@/lib/compose";
 import { discardDraft, isKept, openDraft, SAVE_MS, saveDraft, takeDraft } from "@/lib/drafts";
@@ -371,6 +371,8 @@ function Composer() {
   const [pinned] = useState(() => ({ quote: restored?.quote, forward: restored?.forward, original: restored?.original }));
   // the files it carries: a forward's (once what it forwards has loaded), a draft's, and the ones attached here
   const [files, setFiles] = useState<DraftFile[] | undefined>(restored?.files);
+  // carried from another Tern without its files: said over where they'd be, till closed or sent
+  const [stayed, setStayed] = useState(restored?.left);
   // files picked here on their way to Tern, with how far each has got, or why it didn't
   const [uploads, setUploads] = useState<{ p: Picked; progress: number; error?: string; stop: AbortController }[]>([]);
   // a photo attached here shows its own picture, by its upload
@@ -853,6 +855,17 @@ function Composer() {
             scrollEnabled={false}
             textAlignVertical="top"
           />
+          {stayed?.length ? (
+            <View style={styles.left}>
+              <SymbolView name="paperclip" size={17} tintColor={C.secondary} />
+              <Text style={styles.leftText} accessibilityRole="text">
+                {leftNote(stayed)}
+              </Text>
+              <Pressable onPress={() => setStayed(undefined)} style={styles.remove} accessibilityRole="button" accessibilityLabel="Close" hitSlop={4}>
+                <SymbolView name="xmark.circle.fill" size={20} tintColor={C.tertiary} />
+              </Pressable>
+            </View>
+          ) : null}
           {/* its files: attached here, or a draft's from Gmail or the web; a forward's own show with what it forwards */}
           {shownFiles.length || uploads.length ? (
             <View
@@ -945,6 +958,8 @@ const styles = StyleSheet.create({
   barButtonOn: { backgroundColor: C.fill },
   barRule: { width: StyleSheet.hairlineWidth, height: 24, backgroundColor: C.separator, marginHorizontal: 4 },
   original: { marginHorizontal: 16, paddingTop: 4, paddingBottom: 40 },
+  left: { flexDirection: "row", alignItems: "center", gap: 10, marginHorizontal: 16, marginBottom: 16, paddingLeft: 12, borderRadius: 12, backgroundColor: C.fill },
+  leftText: { flex: 1, fontSize: 14, lineHeight: 19, color: C.secondary, paddingVertical: 10 },
   waiting: { flexDirection: "row", alignItems: "center", gap: 8, marginHorizontal: 16, paddingTop: 4, paddingBottom: 40 },
   originalHead: { fontSize: 14, lineHeight: 19, color: C.secondary, marginBottom: 6 },
   originalMeta: { fontSize: 14, lineHeight: 19, color: C.secondary, marginBottom: 8 },
