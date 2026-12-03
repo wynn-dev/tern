@@ -179,9 +179,13 @@ export const newDraftId = () =>
     return (c === "x" ? r : (r & 3) | 8).toString(16);
   });
 
-/** The draft with the message it answers or carries pinned down (and a forward's files), once that has loaded. */
+/**
+ * The draft with the message it answers or carries pinned down (and a forward's files), once that has loaded.
+ * A draft written in Gmail already has the quote in its body, so it's left as it is: quoting it again would
+ * double the quote and change the draft, which saves it, before anything's been typed.
+ */
 export function resolve(d: ComposeDraft, original: Message | undefined): ComposeDraft {
-  if (!original || d.mode === "new") return d;
+  if (!original || d.mode === "new" || d.original) return d;
   if (d.mode !== "forward") return { ...d, quote: d.quote ?? original.id };
   return {
     ...d,

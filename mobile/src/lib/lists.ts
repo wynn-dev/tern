@@ -67,6 +67,16 @@ export function withOpen(rows: Thread[], open: Thread | null): Thread[] {
   return list;
 }
 
+/**
+ * The open thread a list keeps once it has left it (see withOpen), or null. Only Unread keeps one: the thread read
+ * there (`held`, while it's still the open one), or one opened again by an Undo (`fallback`). Anywhere else a thread
+ * that leaves the list goes: a search it doesn't match, Restore from Trash, Not Spam, Unstar.
+ */
+export function heldOpen(unreadList: boolean, open: string | null, held: Thread | null, fallback: () => Thread | null): Thread | null {
+  if (!unreadList || !open) return null;
+  return held && open === `${held.account_id}:${held.thread_id}` ? held : fallback();
+}
+
 /** What the thread list showed at one render: which list (its query key), whether it had loaded, how many rows. */
 export type Shown = { list: string; loaded: boolean; count: number };
 

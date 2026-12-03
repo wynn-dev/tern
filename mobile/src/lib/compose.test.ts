@@ -90,6 +90,18 @@ test("a draft keeps in the web's shape and opens back as it was, reply all and G
   expect(sendInput({ ...gmail, body: "Hello again" })).not.toHaveProperty("html");
 });
 
+test("a reply drafted in Gmail opens as it was: its body has the quote, so nothing quotes it again or saves it unasked", () => {
+  const original = msg("m1", "ada@x.dev", ["INBOX"]);
+  const html = '<div>Sure!</div><div class="gmail_quote">On Mon, Ada wrote:<blockquote>Lunch?</blockquote></div>';
+  const opened = fromSaved({ id: "g1", accountId: "a1", mode: "reply", threadId: "t1", to: "ada@x.dev", cc: "", subject: "Re: Plans", text: "Sure!\n\n> Lunch?", original: { html, text: "Sure!\n\n> Lunch?" } });
+  const d = resolve(opened, original);
+  expect(d).toBe(opened);
+  expect(toSaved(d)).toEqual(toSaved(opened));
+  expect(sendInput(d)).toMatchObject({ threadId: "t1", html, quote: undefined });
+  // edited, it still goes in its thread, with the quote it was written with and no second one
+  expect(sendInput({ ...d, body: "Sure, at 1!\n\n> Lunch?" })).toMatchObject({ threadId: "t1", quote: undefined, text: "Sure, at 1!\n\n> Lunch?" });
+});
+
 test("a mailto: link opens as a new message, addressed, with what it carries", () => {
   expect(fromMailto("mailto:ada@x.dev,bob@x.dev?subject=Hello%20there&cc=cy@x.dev&body=Line%201%0ALine%202")).toEqual({
     to: "ada@x.dev, bob@x.dev", cc: "cy@x.dev", bcc: "", subject: "Hello there", body: "Line 1\nLine 2",
