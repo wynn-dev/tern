@@ -20,8 +20,8 @@ test("another miss while offline doesn't notify again (the reconnect loop isn't 
   expect(calls).toBe(0);
 });
 
-test("asks again after 2 s, doubling to at most 30 s", () => {
-  expect([0, 1, 2, 3, 4, 5].map(retryDelay)).toEqual([2000, 4000, 8000, 16000, 30000, 30000]);
+test("asks again after 2 s, then 4, then every 8 s", () => {
+  expect([0, 1, 2, 3, 4, 5].map(retryDelay)).toEqual([2000, 4000, 8000, 8000, 8000, 8000]);
 });
 
 test("the offline note names the Tern, the likely why, and how old the mail is", () => {

@@ -23,8 +23,12 @@ export const useConnection = create<ConnectionState>((set, get) => ({
   },
 }));
 
-/** How long to wait before asking again after the `n`th miss in a row: 2 s, doubling, at most 30 s. */
-export const retryDelay = (n: number) => Math.min(2000 * 2 ** n, 30_000);
+/**
+ * How long to wait before asking again after the `n`th miss in a row: 2 s, then 4, then every 8 s. Only asking notices
+ * the computer waking (the phone's own network doesn't change), so a longer wait is how long mail stays stale after;
+ * one small request every 8 s while the app is open costs next to nothing.
+ */
+export const retryDelay = (n: number) => Math.min(2000 * 2 ** n, 8_000);
 
 /**
  * Tern pings the live stream every 25 s, so this long without a word means the stream died quietly (the network
