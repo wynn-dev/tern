@@ -130,6 +130,11 @@ export default function Pair() {
   };
 
   const linkIsOffer = !!parseOffer(link);
+  // what went wrong was about what was in the fields: changing them clears it, as a form in Settings does
+  const edit = (set: (t: string) => void) => (t: string) => {
+    set(t);
+    setError(null);
+  };
 
   const glass = isLiquidGlassAvailable();
   const Card = glass ? GlassView : View;
@@ -206,7 +211,7 @@ export default function Pair() {
             <TextInput
               style={styles.input}
               value={link}
-              onChangeText={setLink}
+              onChangeText={edit(setLink)}
               placeholder="Pairing link or server address"
               placeholderTextColor={C.tertiary}
               autoCapitalize="none"
@@ -226,7 +231,7 @@ export default function Pair() {
               ref={codeField}
               style={styles.input}
               value={code}
-              onChangeText={setCode}
+              onChangeText={edit(setCode)}
               placeholder="Code (not needed with a link)"
               placeholderTextColor={C.tertiary}
               autoCapitalize="characters"

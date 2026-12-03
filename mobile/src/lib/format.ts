@@ -1,4 +1,4 @@
-import type { Address, Message, Thread } from "./types";
+import type { Account, Address, Message, Thread } from "./types";
 
 const DAY = 86_400_000;
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
@@ -233,3 +233,26 @@ export type Draft = { to: string; cc: string; bcc: string; subject: string; body
 export function draftEdited(now: Draft, start: Draft): boolean {
   return (Object.keys(now) as (keyof Draft)[]).some((k) => now[k].trim() !== start[k].trim());
 }
+
+/**
+ * The line under an account in Settings: its name, and what Tern has of it as iOS lists an account's Mail, Calendars
+ * (its calendar once allowed; mail works either way). Empty when there's nothing to say (no name, an older Tern), so
+ * the row shows no blank line.
+ */
+export function accountSubtitle(a: Pick<Account, "name" | "calendar">) {
+  const reach = !a.calendar ? "" : !a.calendar.granted ? "Mail · Calendar not allowed" : a.calendar.status === "error" ? "Mail · Calendar can't sync" : "Mail, Calendar";
+  return [a.name?.trim(), reach].filter(Boolean).join(" · ");
+}
+
+/**
+ * An address or host that may wrap at the large text sizes rather than end in "…": after its @ and its domain's dots,
+ * so `sam.rivera@gmail.com` reads as `sam.rivera@` and `gmail.com`, the name before the @ kept whole. iOS breaks
+ * nowhere inside one otherwise.
+ */
+export function wrapsAt(s: string) {
+  const at = s.lastIndexOf("@");
+  return s.slice(0, at + 1) + (at >= 0 ? "\u200B" : "") + s.slice(at + 1).replace(/\.(?=.)/g, ".\u200B");
+}
+
+/** The Unread filter's name to VoiceOver: a prominent button has no "Selected" of its own, so on is in its name. */
+export const unreadLabel = (on: boolean) => (on ? "Unread Only, On" : "Unread Only");

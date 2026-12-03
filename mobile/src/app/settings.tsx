@@ -1,15 +1,14 @@
 import Constants from "expo-constants";
 import { router, Stack } from "expo-router";
 import { SymbolView } from "expo-symbols";
-import { ActionSheetIOS, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActionSheetIOS, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { explainOffline } from "@/components/offline";
 import { C, GROUP_RADIUS } from "@/components/theme";
 import { signOut, useAccounts } from "@/lib/client";
 import { useConnection } from "@/lib/connection";
-import { messageDate } from "@/lib/format";
+import { accountSubtitle, messageDate, wrapsAt } from "@/lib/format";
 import { useSession } from "@/lib/session";
-import type { Account } from "@/lib/types";
 
 function Section({ title, footer, children }: { title?: string; footer?: string; children: React.ReactNode }) {
   return (
@@ -32,9 +31,6 @@ function Row({ children, last, onPress, hint }: { children: React.ReactNode; las
   );
 }
 
-/** What Tern has of an account, as iOS lists an account's Mail, Calendars: its calendar once allowed, mail only until the calendar's allowed (mail works either way); "" on an older Tern. */
-const accountReach = (a: Account) => (!a.calendar ? "" : !a.calendar.granted ? "Mail · Calendar not allowed" : a.calendar.status === "error" ? "Mail · Calendar can't sync" : "Mail, Calendar");
-
 /** `mymac.tail1234.ts.net:7420`, without the scheme. */
 const hostOf = (server: string) => server.replace(/^https?:\/\//, "");
 
@@ -42,6 +38,9 @@ const hostOf = (server: string) => server.replace(/^https?:\/\//, "");
  * phone's token can't revoke devices; Tern's Settings on the computer can). */
 export default function Settings() {
   const { left, right } = useSafeAreaInsets();
+  // at the large text sizes an address takes the lines it needs, breaking at its @ and dots, rather than "forge.tail…"
+  const { fontScale } = useWindowDimensions();
+  const lines = fontScale >= 1.6 ? 0 : 1;
   const pairing = useSession((s) => s.pairing);
   const { online, lastSeen } = useConnection();
   const accounts = useAccounts();
@@ -75,8 +74,8 @@ export default function Settings() {
           <Row last onPress={online ? undefined : explainOffline} hint="Shows why, and tries again">
             <SymbolView name={online ? "desktopcomputer" : "wifi.exclamationmark"} size={22} tintColor={online ? C.secondary : C.orange} accessibilityElementsHidden />
             <View style={{ flex: 1 }}>
-              <Text style={styles.label} numberOfLines={1}>
-                {pairing ? hostOf(pairing.server) : ""}
+              <Text style={styles.label} numberOfLines={lines}>
+                {pairing ? wrapsAt(hostOf(pairing.server)) : ""}
               </Text>
               <Text style={styles.sub}>{online ? "Connected" : lastSeen ? `Can't reach it · last connected ${messageDate(lastSeen).replace(/^Today at /, "")}` : "Can't reach it"}</Text>
             </View>
@@ -91,19 +90,19 @@ export default function Settings() {
             <Row key={a.id} last={i === list.length - 1}>
               <View style={[styles.dot, { backgroundColor: a.color }]} />
               <View style={{ flex: 1 }}>
-                <Text style={styles.label} numberOfLines={1}>
-                  {a.email}
+                <Text style={styles.label} numberOfLines={lines}>
+                  {wrapsAt(a.email)}
                 </Text>
                 {a.error ? (
                   <Text style={[styles.sub, { color: C.red }]} numberOfLines={2}>
                     {a.error}
                   </Text>
-                ) : (
-                  // what Tern has of it: mail always, its calendar once allowed on the computer
+                ) : accountSubtitle(a) ? (
+                  // its name, and what Tern has of it: mail always, its calendar once allowed on the computer
                   <Text style={styles.sub} numberOfLines={2}>
-                    {[a.name, accountReach(a)].filter(Boolean).join(" · ")}
+                    {accountSubtitle(a)}
                   </Text>
-                )}
+                ) : null}
               </View>
             </Row>
           ))}

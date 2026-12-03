@@ -124,6 +124,26 @@ export function typed(r: Recipients, text: string): Recipients {
 /** The address being typed, finished: leaving the field or pressing return makes it one like the rest. */
 export const settle = (r: Recipients): Recipients => (r.typing.trim() ? { entries: adding(r.entries, splitList(r.typing)), typing: "" } : r);
 
+/**
+ * A recipient field the cursor has left, holding names and nothing half-typed: its text field steps out of the lines
+ * of names, so a name that fills the last line leaves no empty line under it. Being typed in, it needs room to type,
+ * and starts a line of its own when the last line has too little; an empty field is all text field.
+ */
+export const resting = (active: boolean, r: Recipients) => !active && !r.typing && r.entries.length > 0;
+
+/**
+ * Where the sheet scrolls to so a part of it shows whole above the keyboard (the files just added, the subject being
+ * typed): `null` when it already shows. One taller than what shows keeps its top in view, or its end where the
+ * writing is (`keep: "end"`).
+ */
+export function scrollToShow(part: { y: number; height: number }, view: { offset: number; height: number }, margin = 8, keep: "top" | "end" = "top"): number | null {
+  if (!part.height || !view.height) return null;
+  const end = part.y + part.height + margin;
+  if (end > view.offset + view.height) return Math.max(0, keep === "end" ? end - view.height : Math.min(part.y - margin, end - view.height));
+  if (part.y < view.offset) return Math.max(0, part.y - margin);
+  return null;
+}
+
 /** A suggestion picked: it replaces what was being typed, each address once. */
 export const pick = (r: Recipients, c: Address): Recipients => ({ entries: adding(r.entries, [formatRecipient(c)]), typing: "" });
 

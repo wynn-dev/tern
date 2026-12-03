@@ -15,6 +15,7 @@ import type { PairingOffer } from "./pairing";
 import { doneMany, inBatches } from "./select";
 import { useSession } from "./session";
 import { threadKey, type Action, type SendEvent, type Thread, type TernEvent } from "./types";
+import { useMinimised } from "./minimised";
 import { useUi } from "./ui";
 
 export const queryClient = new QueryClient({
@@ -40,6 +41,8 @@ function forgetPlace() {
   useUi.getState().reset();
   useCal.getState().reset();
   useToast.getState().hide();
+  // a draft swiped down is in that Tern's Drafts: it isn't this one's to open
+  useMinimised.getState().clear();
   useConnection.setState({ online: true, lastSeen: null });
 }
 
