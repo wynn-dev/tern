@@ -85,7 +85,7 @@ export function DayGrid(p: Props) {
   // only what slides within it: an all-day title kept on screen.
   const [origin, setOrigin] = useState(() => addDays(startOfDay(anchor), -SPAN));
   const anchorI = dayIndex(origin, anchor);
-  // the first day on screen once the strip comes to rest: what VoiceOver reads and the all-day row's height go by it
+  // the first day on screen once the strip comes to rest: the all-day row's height, and which days VoiceOver reaches, go by it
   const [first, setFirst] = useState(anchorI);
   // the day the days drawn are centred on: it moves a screenful at a time while the strip scrolls (stripMoves)
   const [centre, setCentre] = useState(anchorI);
@@ -101,6 +101,7 @@ export function DayGrid(p: Props) {
   }, [anchorI, anchor, columns]);
   const { lo, hi } = stripWindow(centre, columns, TOTAL);
   const days = useMemo(() => range(lo, hi).map((i) => addDays(origin, i)), [lo, hi, origin]);
+  const statuses = useMemo(() => days.map((d) => stripStatus(d, columns)), [days, columns]);
   useEffect(() => p.onWindow(days[0], addDays(days[days.length - 1], 1)), [days]);
 
   const today = startOfDay(now);
@@ -548,8 +549,9 @@ export function DayGrid(p: Props) {
             onScroll={onScroll}
           >
             {/* what VoiceOver says the strip shows as it scrolls, not UIKit's "page 245 of 487": in the sideways strip's
-                own content, outside the hours' scroll view, so it answers for the strip */}
-            <ScrollStatus status={stripStatus(addDays(origin, first), columns)} style={styles.status} pointerEvents="none" />
+                own content, outside the hours' scroll view, so it answers for the strip. One status for each day the
+                strip can rest on among those drawn; the native view picks by where the strip is when VoiceOver asks */}
+            <ScrollStatus statuses={statuses} from={lo} step={colW} style={styles.status} pointerEvents="none" />
             {/* a long press on the days' names or the all-day row: a new all-day event, or the bar under it lifted */}
             <GestureDetector gesture={dayDragGesture}>
               <View collapsable={false}>

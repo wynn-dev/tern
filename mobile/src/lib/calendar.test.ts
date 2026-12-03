@@ -532,6 +532,20 @@ test("the days with something on: a timed event's day, every day of an all-day o
   expect(busyDays([trip], addDays(DAY0, 1), addDays(DAY0, 7)).size).toBe(1);
 });
 
+test("VoiceOver's status, picked natively from where the strip rests, covers every day it can rest on before the drawn days catch up", () => {
+  // the native view answers from statuses for the days drawn (stripWindow). The strip can be anywhere short of a
+  // re-centre (stripMoves: a day less than max(columns, 3) away) when a VoiceOver page scroll moves it a screenful more
+  // (columns, and a column for the gutter)
+  const total = 1461;
+  for (const columns of [1, 2, 3, 5, 7]) {
+    for (const centre of [columns * 3, 400, total - columns * 4]) {
+      const { lo, hi } = stripWindow(centre, columns, total);
+      const reach = Math.max(columns, 3) - 1 + columns + 1;
+      for (let i = Math.max(0, centre - reach); i <= Math.min(total - 1, centre + reach); i++) expect(i >= lo && i < hi).toBe(true);
+    }
+  }
+});
+
 test("VoiceOver hears the days the strip shows as it scrolls, not a page count", () => {
   const thu = new Date(2026, 11, 3).getTime();
   expect(stripStatus(thu, 1)).toBe(longDay(thu));

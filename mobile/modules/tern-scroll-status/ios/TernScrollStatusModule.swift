@@ -10,8 +10,14 @@ public class TernScrollStatusModule: Module {
   public func definition() -> ModuleDefinition {
     Name("TernScrollStatus")
     View(ScrollStatusView.self) {
-      Prop("status") { (view: ScrollStatusView, status: String?) in
-        view.status = status
+      Prop("statuses") { (view: ScrollStatusView, statuses: [String]) in
+        view.statuses = statuses
+      }
+      Prop("from") { (view: ScrollStatusView, from: Int) in
+        view.from = from
+      }
+      Prop("step") { (view: ScrollStatusView, step: Double) in
+        view.step = CGFloat(step)
       }
     }
   }
@@ -24,9 +30,15 @@ public class TernScrollStatusModule: Module {
  * it (RCTEnhancedScrollView's setDelegate:). A scroll listener added through the component view's addScrollListener:
  * only joins the splitter, so VoiceOver never asks it and says "page N of M". It finds that scroll view each time it's
  * put in a window: Fabric reuses views.
+ *
+ * It answers from the scroll view's own offset at the moment UIKit asks: `statuses[k]` for `from + k` steps of `step`
+ * points along. UIKit asks a fraction of a millisecond after a VoiceOver page scroll ends, long before a status sent
+ * from JavaScript on that scroll's end could arrive, so a single status prop would name the days just left.
  */
 final class ScrollStatusView: ExpoView, UIScrollViewAccessibilityDelegate {
-  var status: String?
+  var statuses: [String] = []
+  var from = 0
+  var step: CGFloat = 0
   private weak var host: UIScrollView?
 
   override func didMoveToWindow() {
@@ -45,6 +57,9 @@ final class ScrollStatusView: ExpoView, UIScrollViewAccessibilityDelegate {
   }
 
   func accessibilityScrollStatus(for scrollView: UIScrollView) -> String? {
-    status
+    guard step > 0 else { return nil }
+    let k = Int((scrollView.contentOffset.x / step).rounded()) - from
+    // past what's drawn: UIKit's page count, rather than days that aren't there
+    return statuses.indices.contains(k) ? statuses[k] : nil
   }
 }
