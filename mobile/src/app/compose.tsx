@@ -274,6 +274,8 @@ function FileRow({ name, size, mimeType, preview, progress, error, onRemove, onR
   );
 }
 
+// the body's alone: a field moving focus to another with a bar of its own swaps them under the keyboard, and the Duo's
+// rail then folds Cancel and Send away into More
 const BAR = "compose-bar";
 
 function BarButton({ icon, label, on, onPress }: { icon: SFSymbol; label: string; on?: boolean; onPress: () => void }) {
@@ -291,10 +293,10 @@ function BarButton({ icon, label, on, onPress }: { icon: SFSymbol; label: string
 }
 
 /**
- * The bar over the keyboard, as Mail's: attach a photo or a file wherever you're writing, and in the body, the one
- * kind of formatting plain text carries well (a bulleted or numbered list); then put the keyboard away.
+ * The bar over the keyboard as you write the message, as Mail's: attach a photo or a file, the one kind of formatting
+ * plain text carries well (a bulleted or numbered list), and put the keyboard away.
  */
-function ComposeBar({ inBody, list, onPhotos, onFiles, onList }: { inBody: boolean; list: ListKind | null; onPhotos: () => void; onFiles: () => void; onList: (k: ListKind) => void }) {
+function ComposeBar({ list, onPhotos, onFiles, onList }: { list: ListKind | null; onPhotos: () => void; onFiles: () => void; onList: (k: ListKind) => void }) {
   const glass = isLiquidGlassAvailable();
   const Body = glass ? GlassView : View;
   return (
@@ -303,13 +305,9 @@ function ComposeBar({ inBody, list, onPhotos, onFiles, onList }: { inBody: boole
         <Body style={[styles.barPill, !glass && styles.barFallback]} {...(glass ? { glassEffectStyle: "regular" as const, isInteractive: true } : {})}>
           <BarButton icon="photo.on.rectangle" label="Attach Photos" onPress={onPhotos} />
           <BarButton icon="paperclip" label="Attach a File" onPress={onFiles} />
-          {inBody ? (
-            <>
-              <View style={styles.barRule} />
-              <BarButton icon="list.bullet" label="Bulleted List" on={list === "bullet"} onPress={() => onList("bullet")} />
-              <BarButton icon="list.number" label="Numbered List" on={list === "number"} onPress={() => onList("number")} />
-            </>
-          ) : null}
+          <View style={styles.barRule} />
+          <BarButton icon="list.bullet" label="Bulleted List" on={list === "bullet"} onPress={() => onList("bullet")} />
+          <BarButton icon="list.number" label="Numbered List" on={list === "number"} onPress={() => onList("number")} />
           <View style={{ flex: 1 }} />
           <BarButton icon="keyboard.chevron.compact.down" label="Hide Keyboard" onPress={() => Keyboard.dismiss()} />
         </Body>
@@ -380,11 +378,11 @@ function Composer() {
   const [body, setBody] = useState(restored?.body ?? "");
   const [sending, setSending] = useState(false);
   const [focused, setFocused] = useState<Which | null>(null);
-  const [inBody, setInBody] = useState(false);
   const [choosing, setChoosing] = useState(false);
   // where the cursor is in the body, and a place to put it after the body's changed for it (a list carried on)
   const cursor = useRef<Selection>({ start: 0, end: 0 });
-  const [place, setPlace] = useState<Selection | undefined>();
+  // set once the new text is on screen: a controlled `selection` races it, and iOS's own cursor stays put
+  const place = useRef<Selection | null>(null);
   const [listHere, setListHere] = useState<ListKind | null>(null);
   const navigation = useNavigation();
   // set when the sheet may close (deleted or sent): what to do once the draft no longer holds it open
@@ -518,15 +516,25 @@ function Composer() {
     const carried = continueList(body, t, cursor.current.start);
     if (!carried) return setBody(t);
     setBody(carried.text);
-    setPlace(carried.selection);
+    place.current = carried.selection;
   };
   const onList = (kind: ListKind) => {
     void Haptics.selectionAsync();
     const r = toggleList(body, cursor.current, kind);
     setBody(r.text);
-    setPlace(r.selection);
+    place.current = r.selection;
     setListHere(listAt(r.text, r.selection.start));
+    if (r.text === body) putCursor();
   };
+  // the cursor goes where the list needs it once its new text is on screen
+  const putCursor = () => {
+    const at = place.current;
+    if (!at) return;
+    place.current = null;
+    cursor.current = at;
+    bodyRef.current?.setSelection(at.start, at.end);
+  };
+  useEffect(putCursor, [body]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Drafts: what's written is saved a moment after each change (to Gmail's Drafts too), so nothing is lost to a
   // crash, a dead battery or closing the app, and it's there on the computer. One opened and left as it was isn't saved.
@@ -754,7 +762,6 @@ function Composer() {
             onChangeText={setSubject}
             onFocus={() => setChoosing(false)}
             autoFocus={first === "subject"}
-            inputAccessoryViewID={BAR}
           />
         </Field>
         <TextInput
@@ -763,18 +770,12 @@ function Composer() {
           style={styles.body}
           value={body}
           onChangeText={onBody}
-          selection={place}
           onSelectionChange={({ nativeEvent }) => {
             cursor.current = nativeEvent.selection;
-            if (place) setPlace(undefined);
             const k = listAt(body, nativeEvent.selection.start);
             if (k !== listHere) setListHere(k);
           }}
-          onFocus={() => {
-            setInBody(true);
-            setChoosing(false);
-          }}
-          onBlur={() => setInBody(false)}
+          onFocus={() => setChoosing(false)}
           inputAccessoryViewID={BAR}
           multiline
           autoFocus={first === "body"}
@@ -805,7 +806,7 @@ function Composer() {
         {/* a draft opened again shows only what it quotes or carries; one quoted in its own body (from Gmail) shows none */}
         {original && mode !== "new" && (!restored || pinned.quote || pinned.forward) ? <Original m={original} mode={mode} /> : null}
       </ScrollView>
-      <ComposeBar inBody={inBody} list={listHere} onPhotos={() => void attach(pickPhotos)} onFiles={() => void attach(pickFiles)} onList={onList} />
+      <ComposeBar list={listHere} onPhotos={() => void attach(pickPhotos)} onFiles={() => void attach(pickFiles)} onList={onList} />
     </>
   );
 }
