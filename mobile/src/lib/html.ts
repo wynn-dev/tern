@@ -106,6 +106,24 @@ ${designed ? "table{max-width:100%;}" : ".tern-wide{overflow-x:auto;-webkit-over
 }
 
 /**
+ * The page an SVG attachment is shown on: scaled to fit and centred on a white sheet of its own size, as Quick Look
+ * shows one, pinch to zoom. In an <img> an SVG is only drawn (its own scripts and links never run); the page's one
+ * script sizes it, and it comes as a data URL, so the page needs no file access.
+ */
+export function drawingDocument(base64: string): string {
+  return `<!doctype html><html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=8">
+<style>
+html,body{margin:0;height:100%;background:transparent;}
+body{display:flex;align-items:center;justify-content:center;}
+img{display:block;max-width:calc(100% - 32px);max-height:calc(100% - 32px);object-fit:contain;background:#fff;border-radius:6px;}
+</style></head><body><img id="d" alt="" src="data:image/svg+xml;base64,${base64.replace(/[^A-Za-z0-9+/=]/g, "")}">
+<script>(function(){var d=document.getElementById('d');function f(){var w=innerWidth-32,h=innerHeight-32,nw=d.naturalWidth||w,nh=d.naturalHeight||h,r=Math.min(w/nw,h/nh);d.style.width=nw*r+'px';d.style.height=nh*r+'px';}d.onload=f;addEventListener('resize',f);if(d.complete)f();})();</script>
+</body></html>`;
+}
+
+/**
  * Injected after the page loads: tells the app the page's height as it changes, and fits mail laid out wider
  * than the phone (600 px newsletters) by scaling it down, as Mail does, rather than scrolling sideways. A written
  * mail's table too wide for the phone scrolls sideways by itself instead, so the words around it stay their size.
