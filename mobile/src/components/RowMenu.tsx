@@ -104,7 +104,7 @@ function Preview({ t, q, mine }: { t: Thread; q: ReturnType<typeof useThread>; m
               </View>
             </View>
             <View style={styles.body}>
-              {m.html ? <MailBody id={`${m.account_id}:${m.id}`} html={m.html} text={m.text} title={from ?? undefined} /> : <Text style={styles.text}>{plain}</Text>}
+              {m.html ? <MailBody id={`${m.account_id}:${m.id}`} html={m.html} text={m.text} title={from ?? undefined} chrome={false} /> : <Text style={styles.text}>{plain}</Text>}
             </View>
           </>
         ) : q.isError ? (
