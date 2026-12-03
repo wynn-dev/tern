@@ -1,7 +1,7 @@
 import type { InfiniteData } from "@tanstack/react-query";
 import { SymbolView } from "expo-symbols";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { ActivityIndicator, LayoutAnimation, Pressable, ScrollView, StyleSheet, Text, View, type ScrollViewInstance } from "react-native";
+import { ActivityIndicator, LayoutAnimation, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ScrollViewInstance } from "react-native";
 import { ApiError } from "@/lib/api";
 import { act, queryClient, useAccounts, useThread } from "@/lib/client";
 import { avatarColor, displayName, fullDate, initials, messageDate, recipientsLine, subjectOf, withoutQuote } from "@/lib/format";
@@ -83,6 +83,8 @@ function MessageView({ m, open, onToggle, last, mine }: { m: Message; open: bool
   const [showQuote, setShowQuote] = useState(false);
   const [details, setDetails] = useState(false);
   const from = displayName({ name: m.from_name, email: m.from_email });
+  // at the accessibility text sizes the name gets its own line, the date under it
+  const stacked = useWindowDimensions().fontScale >= 1.6;
   const date = messageDate(m.internal_date);
   // the newest message is always open, so its header isn't a button (and VoiceOver doesn't call it dimmed)
   const toggle = last ? undefined : onToggle;
@@ -101,11 +103,11 @@ function MessageView({ m, open, onToggle, last, mine }: { m: Message; open: bool
             accessibilityState={toggle ? { expanded: open } : undefined}
             accessibilityLabel={`${from}, ${date}${open ? "" : `, ${m.snippet}`}`}
           >
-            <View style={styles.headTop}>
-              <Text style={styles.from} numberOfLines={1}>
+            <View style={stacked ? null : styles.headTop}>
+              <Text style={[styles.from, stacked && { flex: 0 }]} numberOfLines={stacked ? 2 : 1}>
                 {from}
               </Text>
-              <Text style={styles.date} numberOfLines={1}>
+              <Text style={stacked ? styles.dateStacked : styles.date} numberOfLines={1}>
                 {date}
               </Text>
             </View>
@@ -335,6 +337,7 @@ const styles = StyleSheet.create({
   headTop: { flexDirection: "row", alignItems: "baseline", gap: 8 },
   from: { flex: 1, fontSize: 17, fontWeight: "600", color: C.label, letterSpacing: -0.4 },
   date: { flexShrink: 0, maxWidth: "55%", fontSize: 13, color: C.secondary },
+  dateStacked: { fontSize: 13, color: C.secondary, marginTop: 2 },
   snippet: { fontSize: 15, lineHeight: 20, color: C.secondary, marginTop: 2 },
   to: { fontSize: 14, color: C.secondary, marginTop: 2 },
   more: { color: C.tint },
