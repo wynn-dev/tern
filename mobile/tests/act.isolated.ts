@@ -126,3 +126,44 @@ test("when some of them don't go through, it says how many and fetches the lists
   expect(useToast.getState().text).toBe("1 of 2 didn't go through");
   expect(queryClient.getQueryState(threadsKey(useUi.getState()))?.isInvalidated).toBe(true);
 });
+
+test("Undo tapped while the archive is still on its way is sent only once the archive has answered, so Tern can't get them the wrong way round", async () => {
+  window.width = 900;
+  const asked: string[] = [];
+  let answer!: () => void;
+  globalThis.fetch = (async (url: string) => {
+    asked.push(String(url).replace(/^.*\/t1\//, ""));
+    if (String(url).endsWith("/archive")) await new Promise<void>((r) => (answer = r));
+    return ok(url);
+  }) as unknown as typeof fetch;
+  const archiving = act("a1", "t1", "archive");
+  await new Promise((r) => setTimeout(r, 0));
+  useToast.getState().undo!();
+  await new Promise((r) => setTimeout(r, 0));
+  expect(asked).toEqual(["archive"]);
+  answer();
+  await archiving;
+  await new Promise((r) => setTimeout(r, 0));
+  expect(asked).toEqual(["archive", "inbox?undo=1"]);
+  expect(listed()).toEqual(["t1", "t2", "t3"]);
+});
+
+test("Undo of several picked threads waits for each one's archive too", async () => {
+  window.width = 900;
+  const asked: string[] = [];
+  const answers: (() => void)[] = [];
+  globalThis.fetch = (async (url: string) => {
+    asked.push(String(url).replace(/^.*\/a1\//, ""));
+    if (String(url).endsWith("/archive")) await new Promise<void>((r) => answers.push(r));
+    return ok(url);
+  }) as unknown as typeof fetch;
+  const archiving = actMany([row("t1", 3), row("t3", 1)], "archive");
+  await new Promise((r) => setTimeout(r, 0));
+  useToast.getState().undo!();
+  await new Promise((r) => setTimeout(r, 0));
+  expect(asked).toEqual(["t1/archive", "t3/archive"]);
+  answers.forEach((a) => a());
+  await archiving;
+  await new Promise((r) => setTimeout(r, 10));
+  expect(asked.slice(2).sort()).toEqual(["t1/inbox?undo=1", "t3/inbox?undo=1"]);
+});

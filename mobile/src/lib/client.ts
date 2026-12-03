@@ -176,6 +176,20 @@ function patchCaches(account: string, thread: string, action: Action, was?: Map<
   return { restore, removed };
 }
 
+/**
+ * Each thread's actions reach Tern one after another, in the order they were made: an Undo tapped while the archive
+ * is still on its way goes once the archive has answered. Sent together, the two could arrive the other way round,
+ * and the thread would stay archived on Tern while the list shows it back.
+ */
+const inFlight = new Map<string, Promise<unknown>>();
+function inTurn<T>(account: string, thread: string, send: () => Promise<T>): Promise<T> {
+  const key = threadKey({ account_id: account, thread_id: thread });
+  const mine = (inFlight.get(key) ?? Promise.resolve()).catch(() => {}).then(send);
+  inFlight.set(key, mine);
+  void mine.catch(() => {}).finally(() => inFlight.get(key) === mine && inFlight.delete(key));
+  return mine;
+}
+
 const counted: Partial<Record<Action, number>> = { archive: -1, trash: -1, spam: -1 };
 /** Is the Duo folded (the list on its own, a thread pushed over it)? */
 const folded = () => sizeClass(Dimensions.get("window").width) === "compact";
@@ -210,7 +224,7 @@ export async function act(account: string, thread: string, action: Action, opts:
     });
   }
   try {
-    await api.act(account, thread, action, !!opts.undo);
+    await inTurn(account, thread, () => api.act(account, thread, action, !!opts.undo));
   } catch (e) {
     restore();
     useToast.getState().show(briefly(e, "That didn't work"));
@@ -241,7 +255,7 @@ export async function actMany(rows: Pick<Thread, "account_id" | "thread_id">[], 
       void actMany(rows, back, { undo: removed });
     });
   }
-  const failed = await inBatches(rows.map((r) => () => api.act(r.account_id, r.thread_id, action, !!opts.undo)));
+  const failed = await inBatches(rows.map((r) => () => inTurn(r.account_id, r.thread_id, () => api.act(r.account_id, r.thread_id, action, !!opts.undo))));
   if (failed) {
     // some went through and some didn't: the lists come back as Tern has them, rather than guessing which
     void queryClient.invalidateQueries({ queryKey: ["threads"] });
