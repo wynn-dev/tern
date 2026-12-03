@@ -219,6 +219,61 @@ ${pic("maps", 550, 330, "width:100%;max-width:550px;height:auto;margin:0 0 6px")
     ai.push({ account: studio.id, thread, summary: "Ana likes the moodboard; wants Offers under Stay and a spa page", category: "work", priority: 2 });
   }
 
+  // ---- a very long thread: an on-call handoff log, one short Gmail reply a day for 60 days ----
+  {
+    const thread = "demo-oncall";
+    const crew = [
+      { name: "Tomás Ortega", email: "tomas@northwind.io" },
+      { name: "Dana Kim", email: "dana@northwind.io" },
+      { name: "Priya Natarajan", email: "priya@northwind.io" },
+      me(work),
+    ];
+    const notes = [
+      "Quiet night. One page at 03:12 for shard-7 disk at 85%, cleared after compaction.",
+      "Handing over. The reindex for tenant 4412 is still running, should finish by 10:00.",
+      "Two pages, both the flaky health check on eu-west-2b. Silenced for 24h, ticket SRCH-430.",
+      "Nothing to report. p99 stayed under 180 ms all night.",
+      "Deploy of 2026.11.3 went out at 18:40, rolled back at 19:05 (query planner panic). Fix in review.",
+    ];
+    const count = 60;
+    for (let i = 0; i < count; i++) {
+      const from = crew[i % crew.length];
+      const body = `${notes[i % notes.length]}${i % 7 === 3 ? "\n\nAlso: the runbook for shard moves is updated, see https://northwind.io/runbooks/shards." : ""}`;
+      messages.push({
+        id: `${thread}-${i}`, account_id: work.id, thread_id: thread, internal_date: now - (count - i) * 24 * H - 4 * H, from_name: from.name, from_email: from.email,
+        to: crew.filter((p) => p.email !== from.email), cc: [],
+        subject: i ? "Re: On-call handoff log" : "On-call handoff log", snippet: body.replace(/\s+/g, " ").slice(0, 140), text: body,
+        html: `<div dir="ltr">${esc(body).replace(/\n/g, "<br>")}</div>`,
+        labels: ["INBOX", ...(i === count - 1 ? ["UNREAD"] : []), ...(from.email === work.email ? ["SENT"] : [])],
+        message_id: `<${thread}-${i}@demo>`, references: "", attachments: [],
+      });
+    }
+    ai.push({ account: work.id, thread, summary: "Daily on-call handoffs; reindex for tenant 4412 and the eu-west-2b health check are open", category: "work", priority: 1 });
+  }
+
+  // ---- many attachments: photos from a venue visit, a long PDF, a big video and a file Gmail can't fetch ----
+  {
+    const thread = "demo-venue";
+    const photos = ["Lobby", "Meeting room A", "Meeting room B", "River terrace", "Breakfast room", "Room 204", "Room 311", "Garden"].map((name, i) => ({
+      id: `p${i}`, filename: `Torel ${name}.jpg`, mimeType: "image/jpeg", size: 2_400_000 + i * 310_000,
+    }));
+    messages.push({
+      id: `${thread}-0`, account_id: work.id, thread_id: thread, internal_date: now - 3 * H, from_name: "Inês Carvalho", from_email: "events@torelpalace.pt",
+      to: [me(work)], cc: [{ name: "Priya Natarajan", email: "priya@northwind.io" }], subject: "Photos and contract from today's visit",
+      snippet: "Dear Sam, thank you for visiting today. As promised, the photos of the rooms we saw and the contract for 22–23 January.",
+      text: "Dear Sam,\n\nThank you for visiting today. As promised, the photos of the rooms we saw, a short video of the terrace and the contract for 22–23 January.\n\nKind regards,\nInês Carvalho\nEvents, Torel Palace Porto",
+      html: "",
+      labels: ["INBOX", "UNREAD"], message_id: `<${thread}-0@demo>`, references: "",
+      attachments: [
+        ...photos,
+        { id: "c1", filename: "Torel Palace — group contract, Northwind, 22-23 Jan 2027.pdf", mimeType: "application/pdf", size: 4_812_330 },
+        { id: "v1", filename: "Terrace at sunset.mov", mimeType: "video/quicktime", size: 148_220_412 },
+        { id: "z1", filename: "Floor plans.zip", mimeType: "application/zip", size: 18_004_221 },
+      ],
+    });
+    ai.push({ account: work.id, thread, summary: "Torel sent photos of the rooms, a terrace video and the January contract", category: "work", priority: 2 });
+  }
+
   return { messages, ai };
 }
 
@@ -226,12 +281,30 @@ ${pic("maps", 550, 330, "width:100%;max-width:550px;height:auto;margin:0 0 6px")
  * The demo's attachments, made up on the spot: a one-page PDF naming the file, or a picture for an image. Other kinds
  * have nothing behind them, as a file Gmail can't fetch, so the phone's error state shows too.
  */
-export function demoAttachment(name: string, type: string): { body: string | Uint8Array<ArrayBuffer>; type: string } | null {
-  if (type === "application/pdf") return { body: onePagePdf(name.replace(/\.pdf$/i, "")), type };
+export function demoAttachment(name: string, type: string): { body: string | Uint8Array<ArrayBuffer> | ReadableStream<Uint8Array>; type: string; length?: number } | null {
+  // a contract runs to several pages, to scroll through
+  if (type === "application/pdf") return { body: pdf(name.replace(/\.pdf$/i, ""), /contract/i.test(name) ? 6 : 1), type };
   if (type === "image/svg+xml") return { body: barsSvg(), type };
   // a real PNG: a phone opens a file by its name, so SVG text in a .png or .jpg shows as a broken image
   if (type.startsWith("image/")) return { body: gradientPng(600, 400), type: "image/png" };
+  // a big file comes slowly, as over a phone's data, so its progress shows (blank frames: it's the wait being shown)
+  if (type.startsWith("video/")) return { body: trickle(48 * 1024 * 1024, 8), type, length: 48 * 1024 * 1024 };
   return null;
+}
+
+/** `bytes` of zeros, sent a megabyte at a time over about `seconds`. */
+function trickle(bytes: number, seconds: number): ReadableStream<Uint8Array> {
+  const chunk = new Uint8Array(1024 * 1024);
+  let sent = 0;
+  return new ReadableStream({
+    async pull(c) {
+      if (sent >= bytes) return c.close();
+      await Bun.sleep((seconds * 1000 * chunk.length) / bytes);
+      const part = chunk.subarray(0, Math.min(chunk.length, bytes - sent));
+      sent += part.length;
+      c.enqueue(part);
+    },
+  });
 }
 
 /** A small bar chart, as a mailed SVG is: a drawing a native image view can't show. */
@@ -280,16 +353,19 @@ function crc32(b: Buffer): number {
   return ~c >>> 0;
 }
 
-function onePagePdf(title: string): string {
+function pdf(title: string, pages: number): string {
   const text = (s: string) => s.replace(/[\\()]/g, "\\$&").replace(/[^\x20-\x7e]/g, "-");
-  const stream = `BT /F1 28 Tf 72 720 Td (${text(title)}) Tj /F1 14 Tf 0 -40 Td (A demo attachment from Tern.) Tj ET`;
+  // objects: 1 catalog, 2 pages, 3 font, then each page and its contents
+  const kids = Array.from({ length: pages }, (_, i) => `${4 + i * 2} 0 R`).join(" ");
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
-    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
-    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+    `<< /Type /Pages /Kids [${kids}] /Count ${pages} >>`,
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
   ];
+  for (let i = 0; i < pages; i++) {
+    const stream = `BT /F1 ${i ? 18 : 28} Tf 72 720 Td (${text(i ? `Page ${i + 1}` : title)}) Tj /F1 14 Tf 0 -40 Td (A demo attachment from Tern.) Tj ET`;
+    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${5 + i * 2} 0 R /Resources << /Font << /F1 3 0 R >> >> >>`, `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
+  }
   let out = "%PDF-1.4\n";
   const offsets = objects.map((o, i) => {
     const at = out.length;
