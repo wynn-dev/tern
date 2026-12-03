@@ -514,3 +514,43 @@ export function demoBulkMail(accounts: Account[], now: number, count: number): M
   }
   return out;
 }
+
+/**
+ * Mail at the edges, for walking the phone through them (`TERN_DEMO_EDGES=1 bun run demo`): a fourth account with a
+ * long name and address, a mail with no subject, one from an address with no name, right-to-left mail in Arabic and
+ * Hebrew, and two huge mails (a long plain-text log and a long HTML newsletter). Off unless asked for, so the demo
+ * everyone sees stays as written.
+ */
+export function demoEdgeMail(accounts: Account[], now: number): Message[] {
+  const H = 3600_000;
+  const [personal, work] = accounts;
+  const long = accounts[3] ?? work;
+  const me = (a: Account) => ({ name: a.name, email: a.email });
+  const mail = (thread: string, acc: Account, ago: number, from: [string, string], subject: string, text: string, html = "", unread = true): Message => ({
+    id: `${thread}-0`, account_id: acc.id, thread_id: thread, internal_date: now - ago * H, from_name: from[0], from_email: from[1],
+    to: [me(acc)], cc: [], subject, snippet: text.replace(/\s+/g, " ").slice(0, 140), text, html,
+    labels: ["INBOX", ...(unread ? ["UNREAD"] : [])], message_id: `<${thread}-0@demo>`, references: "", attachments: [],
+  });
+  const log = Array.from({ length: 4000 }, (_, i) =>
+    `${new Date(now - (4000 - i) * 60_000).toISOString()} shard-${i % 32} p99=${(80 + ((i * 37) % 140)).toFixed(0)}ms qps=${1200 + ((i * 53) % 900)} ok`,
+  ).join("\n");
+  const story = (i: number) =>
+    `<h2 style="font-size:20px;margin:28px 0 8px">${i + 1}. A long read, part ${i + 1}</h2>` +
+    `<p style="font-size:16px;line-height:1.6">${"The archive kept growing, and every page of it was worth keeping. ".repeat(40)}</p>` +
+    `<img src="https://picsum.photos/seed/tern${i}/560/300" width="560" height="300" alt="" style="max-width:100%;height:auto">`;
+  const newsletter = `<!doctype html><html><body style="margin:0;font-family:Georgia,serif;color:#222"><div style="max-width:600px;margin:0 auto;padding:16px">` +
+    `<h1 style="font-size:28px">The Long Weekend Edition</h1>${Array.from({ length: 120 }, (_, i) => story(i)).join("")}</div></body></html>`;
+  return [
+    mail("demo-edge-nosubject", personal, 0.5, ["Jordan Lee", "jordan.lee@icloud.com"], "", "Sent from my iPhone. Did you see the photos I shared?"),
+    mail("demo-edge-noname", work, 0.7, ["", "alerts@status.northwind.io"], "Deploy finished: search-api 2026.12.03-1", "search-api 2026.12.03-1 rolled out to all regions in 14 minutes. No errors."),
+    mail("demo-edge-arabic", personal, 1.5, ["ليلى حداد", "layla.haddad@example.com"], "موعد العشاء يوم الجمعة",
+      "مرحباً سام،\n\nهل ما زلنا على موعد العشاء يوم الجمعة الساعة الثامنة؟ حجزت طاولة في المطعم الذي حدثتك عنه.\n\nإلى اللقاء،\nليلى"),
+    mail("demo-edge-hebrew", work, 2.2, ["נועה כהן", "noa.cohen@example.co.il"], "סיכום הפגישה: Q4 roadmap",
+      "היי סאם,\n\nמצרפת את הסיכום מהפגישה של היום. ה-deadline לשקפים הוא יום חמישי ב-17:00.\n\nתודה,\nנועה"),
+    mail("demo-edge-hugetext", work, 3.5, ["Monitoring", "monitoring@northwind.io"], "Nightly latency log (4,000 lines)", log),
+    mail("demo-edge-hugehtml", personal, 5, ["The Long Weekend", "hello@longweekend.example"], "The Long Weekend Edition: 120 stories", "The Long Weekend Edition: 120 stories, one very long email.", newsletter),
+    mail("demo-edge-longaccount", long, 0.9, ["Hiroshi Watanabe-Fitzgerald", "hiroshi@consultancy-partners-international.example"],
+      "Re: Statement of work for the multi-region data residency and compliance programme, phase two (revised again)",
+      "Hi Alexandra,\n\nThe revised statement of work is fine by us. Please send it over for signature.\n\nBest,\nHiroshi"),
+  ];
+}

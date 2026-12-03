@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ActionSheetIOS, Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputInstance } from "react-native";
 import { askScope } from "@/components/Calendar/askScope";
 import { Toggle } from "@/components/Toggle";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { C, GROUP_RADIUS } from "@/components/theme";
 import { calendarKey, calName, dayOf, defaultCalendar, draftOf, eventEdit, nextSlot, startOfDay, useCal, whenText, type Draft } from "@/lib/calendar";
 import { createEvent } from "@/lib/calendar-data";
@@ -22,6 +23,8 @@ const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
  * event (from its sheet's Edit): filled in, on its own calendar, saving only what changed.
  */
 export default function NewEvent() {
+  // folded, the Duo's rail runs down the right edge, over the sheet: the groups stop short of it, as Settings' do
+  const { left, right } = useSafeAreaInsets();
   const accounts = useAccounts().data?.accounts ?? [];
   const cals = useCalendars().data?.calendars ?? [];
   const writable = useMemo(() => cals.filter((c) => c.writable), [cals]);
@@ -110,7 +113,7 @@ export default function NewEvent() {
       <Stack.Toolbar placement="right">
         <Stack.Toolbar.Button icon="checkmark" variant="prominent" disabled={!canAdd} onPress={() => void add()} accessibilityLabel={editing ? "Save" : "Add"} />
       </Stack.Toolbar>
-      <ScrollView style={{ backgroundColor: C.groupedBg }} contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled" contentInsetAdjustmentBehavior="automatic">
+      <ScrollView style={{ backgroundColor: C.groupedBg }} contentContainerStyle={[styles.page, { paddingLeft: 16 + left, paddingRight: 16 + right }]} keyboardShouldPersistTaps="handled" contentInsetAdjustmentBehavior="automatic">
         <View style={styles.group}>
           <TextInput
             style={styles.titleInput}

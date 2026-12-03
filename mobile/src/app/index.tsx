@@ -51,6 +51,7 @@ export default function Mail() {
   );
   const accounts = useAccounts();
   const list = accounts.data?.accounts ?? [];
+  const noAccounts = !!accounts.data && !list.length;
   const labels = [...new Set((accounts.data?.labels ?? []).filter((l) => !ui.account || l.account_id === ui.account).map((l) => l.name))].sort();
   const actions = useThreadActions(regular ? ui.selected : null);
   const online = useConnection((s) => s.online);
@@ -303,7 +304,15 @@ export default function Mail() {
           }}
         />
         <Stack.Toolbar.SearchBarSlot hidden={picking} />
-        <Stack.Toolbar.Button hidden={picking} icon="square.and.pencil" accessibilityLabel="New Message" onPress={() => router.push({ pathname: "/compose", params: { mode: "new" } })}>
+        <Stack.Toolbar.Button
+          hidden={picking}
+          // a Tern with no account has nothing to send from: the list says to add one on the computer
+          disabled={noAccounts}
+          icon="square.and.pencil"
+          accessibilityLabel="New Message"
+          accessibilityHint={noAccounts ? "Add an account in Tern on your computer first" : undefined}
+          onPress={() => router.push({ pathname: "/compose", params: { mode: "new" } })}
+        >
           New Message
         </Stack.Toolbar.Button>
       </Stack.Toolbar>
