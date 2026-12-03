@@ -37,6 +37,11 @@ const savedAs = new Map<string, string>();
 const print = (d: ComposeDraft) => JSON.stringify(draftInput(d, d.accountId ?? ""));
 /** Holds something Tern doesn't have yet: changed since it was saved (or opened), or edited, for one never saved. */
 const unsaved = (d: ComposeDraft, edited: boolean) => (savedAs.has(d.id) ? print(d) !== savedAs.get(d.id) : edited);
+/**
+ * Saved here since the composer opened it, and whether its Gmail copy may still be waiting: the server holds one with
+ * files back from Gmail for up to a minute unless it's saved with `now`.
+ */
+const wrote = new Map<string, boolean>();
 /** Discarded here: a save still due for one isn't made. */
 const gone = new Set<string>();
 /** Sent (or held for Undo): no save till it comes back. */
@@ -91,6 +96,7 @@ async function save(d: ComposeDraft, keepalive: boolean, now: boolean) {
       if (gone.has(d.id)) return false;
       kept.add(d.id);
       savedAs.set(d.id, was);
+      wrote.set(d.id, !now && !!at.files?.length);
       setStatus(d.id, { state: "saved" });
       if (useStore.getState().compose?.id === d.id) remember(d.id);
       return true;
@@ -100,6 +106,7 @@ async function save(d: ComposeDraft, keepalive: boolean, now: boolean) {
         gone.add(d.id);
         kept.delete(d.id);
         savedAs.delete(d.id);
+        wrote.delete(d.id);
         // still open here: the composer says so, and Esc keeps what it holds as a new draft
         if (liveDraft()?.id === d.id) setStatus(d.id, { state: "gone" });
         else status.delete(d.id);
@@ -130,6 +137,7 @@ export function draftOpened(d: ComposeDraft) {
   // what the editor did as it opened isn't an edit
   stopTimer(d.id);
   savedAs.set(d.id, print(d));
+  wrote.delete(d.id);
 }
 
 /** The draft open in the composer has edits Tern doesn't have yet: closing the tab now would lose them. */
@@ -167,18 +175,27 @@ const openAgain = (d: ComposeDraft) => {
   useStore.getState().openCompose(newest(d));
 };
 
-/** Esc or X: what's written stays in Drafts, a toast says so, and Open brings it back. One unchanged is left as it is. */
+/**
+ * Esc or X: what's written stays in Drafts, a toast says so, and Open brings it back. One already saved says so too,
+ * and goes on to Gmail at once if its copy there was still waiting. One opened and left untouched is left as it is.
+ */
 export function putAway(d: ComposeDraft, edited: boolean) {
   forget(d.id);
   stopTimer(d.id);
-  if (!unsaved(d, edited)) return;
+  if (!unsaved(d, edited)) {
+    if (gone.has(d.id) || !wrote.has(d.id)) return;
+    if (!wrote.get(d.id)) return savedToast(d);
+  }
   // sent or deleted elsewhere while it was open: what it holds is kept as a new draft
   const copy = keepable(gone.has(d.id) ? { ...d, id: crypto.randomUUID() } : d);
   void saveNow(copy, false, true).then((ok) => {
-    if (ok) toast("Saved to Drafts", { id: `draft-${copy.id}`, duration: 3000, action: { label: "Open", onClick: () => openAgain(copy) } });
-    else if (!gone.has(copy.id)) toast.error(`Couldn't save the draft: ${status.get(d.id)?.error ?? "Tern didn't answer"}`, { duration: Infinity, closeButton: true, action: { label: "Open", onClick: () => openAgain(copy) } });
+    if (ok) savedToast(copy);
+    else if (!gone.has(copy.id)) toast.error(`Couldn't save the draft: ${status.get(copy.id)?.error ?? "Tern didn't answer"}`, { duration: Infinity, closeButton: true, action: { label: "Open", onClick: () => openAgain(copy) } });
   });
 }
+
+const savedToast = (d: ComposeDraft) =>
+  toast("Saved to Drafts", { id: `draft-${d.id}`, duration: 3000, action: { label: "Open", onClick: () => openAgain(d) } });
 
 /** The bin: it's deleted, in Gmail too, and Undo brings it back as it was. */
 export function discard(d: ComposeDraft, edited: boolean) {
@@ -190,6 +207,7 @@ export function discard(d: ComposeDraft, edited: boolean) {
   gone.add(d.id);
   kept.delete(d.id);
   savedAs.delete(d.id);
+  wrote.delete(d.id);
   status.delete(d.id);
   // after any save on its way, so that one doesn't bring it back
   if (was) void after(d.id, () => api.deleteDraft(d.id).catch(() => {}));
@@ -222,6 +240,7 @@ export function moved(from: ComposeDraft, to: ComposeDraft) {
   gone.add(from.id);
   kept.delete(from.id);
   savedAs.delete(from.id);
+  wrote.delete(from.id);
   void after(from.id, () => api.deleteDraft(from.id).catch(() => {}));
   void saveNow(to);
 }
@@ -287,6 +306,7 @@ export async function discardFromDrafts(accountId: string, which: DraftRef): Pro
       gone.add(id);
       kept.delete(id);
       savedAs.delete(id);
+      wrote.delete(id);
       status.delete(id);
       useStore.getState().closeCompose();
       discarded(open, "Draft deleted", "From Gmail too.");
