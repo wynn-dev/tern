@@ -6,6 +6,7 @@
  *   bun scripts/asc.ts app                        print the app record's id, or fail saying how to create it
  *   bun scripts/asc.ts next-build <at-least>      print the next build number: above every build uploaded, and at least <at-least>
  *   bun scripts/asc.ts wait-build <build-number>  wait until TestFlight has processed that build
+ *   bun scripts/asc.ts write-key <path>           write the key as a PEM file xcodebuild accepts (mode 600)
  *
  * Reads ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 (the .p8 file's text) and TERN_BUNDLE_ID (default dev.wynn.tern).
  * Never prints the key.
@@ -13,9 +14,32 @@
 
 const API = "https://api.appstoreconnect.apple.com";
 
+class AscError extends Error {}
+
+/**
+ * The key's base64 body, however the secret was pasted: with or without its BEGIN/END lines, on one line,
+ * with CRLF or literal "\n" sequences in place of newlines.
+ */
+function p8Body(p8: string): string {
+  return p8
+    .replace(/\\r|\\n/g, "\n")
+    .replace(/-----(BEGIN|END) [A-Z ]*PRIVATE KEY-----/g, "")
+    .replace(/\s+/g, "");
+}
+
+/**
+ * The key as a strict PEM document: header, base64 in 64-character lines, footer, final newline. Xcode's
+ * CryptoKit rejects anything looser (a secret pasted as one line, say) as invalidPEMDocument.
+ */
+export function p8Pem(p8: string): string {
+  const body = p8Body(p8);
+  if (!body || !/^[A-Za-z0-9+/]+={0,2}$/.test(body)) throw new AscError("ASC_KEY_P8 isn't a .p8 key: paste the whole AuthKey_….p8 file");
+  return `-----BEGIN PRIVATE KEY-----\n${body.match(/.{1,64}/g)!.join("\n")}\n-----END PRIVATE KEY-----\n`;
+}
+
 /** A JWT for the App Store Connect API (ES256, 20 minutes, the most Apple allows). */
 export async function ascToken(keyId: string, issuerId: string, p8: string, now = Math.floor(Date.now() / 1000)): Promise<string> {
-  const der = Buffer.from(p8.replace(/-----(BEGIN|END) PRIVATE KEY-----/g, "").replace(/\s+/g, ""), "base64");
+  const der = Buffer.from(p8Body(p8), "base64");
   const key = await crypto.subtle.importKey("pkcs8", der, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
   const b64 = (v: object) => Buffer.from(JSON.stringify(v)).toString("base64url");
   const input = `${b64({ alg: "ES256", kid: keyId, typ: "JWT" })}.${b64({ iss: issuerId, iat: now, exp: now + 20 * 60, aud: "appstoreconnect-v1" })}`;
@@ -32,7 +56,6 @@ export function nextBuildNumber(uploaded: string[], atLeast: number): number {
 
 type Doc<T> = { data: T; errors?: { status: string; code: string; title: string; detail?: string }[] };
 
-class AscError extends Error {}
 
 function need(name: string): string {
   const v = process.env[name];
@@ -74,6 +97,11 @@ async function needApp(): Promise<string> {
 }
 
 const commands: Record<string, (args: string[]) => Promise<void>> = {
+  async "write-key"([path]) {
+    if (!path) throw new AscError("usage: bun scripts/asc.ts write-key <path>");
+    await Bun.write(path, p8Pem(need("ASC_KEY_P8")), { mode: 0o600 });
+    console.log(`wrote the key to ${path}`);
+  },
   async "bundle-id"() {
     const id = bundleId();
     const r = await call<{ id: string }[]>("GET", `/v1/bundleIds?filter[identifier]=${encodeURIComponent(id)}&filter[platform]=IOS&limit=5`);

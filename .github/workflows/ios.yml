@@ -65,9 +65,13 @@ jobs:
           for v in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8 APPLE_TEAM_ID; do
             [ -n "${!v}" ] || { echo "::error::The $v secret isn't set on this repository"; exit 1; }
           done
+          # a secret pasted as one line, or with CRLF or literal \n, is rebuilt as the strict PEM xcodebuild wants
           key="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
-          printf '%s\n' "$ASC_KEY_P8" > "$key"
-          chmod 600 "$key"
+          bun scripts/asc.ts write-key "$key"
+          openssl pkey -in "$key" -noout 2>/dev/null || {
+            echo "::error::ASC_KEY_P8 isn't a valid private key: paste the whole AuthKey_$ASC_KEY_ID.p8 file into the secret again"
+            exit 1
+          }
           echo "ASC_KEY_PATH=$key" >> "$GITHUB_ENV"
 
       - name: App Store Connect (bundle id, app record, build number)
