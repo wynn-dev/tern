@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { patchList, rowIn, type Page } from "./lists";
+import { animatesRowChange, patchList, rowIn, type Page } from "./lists";
 import type { Thread } from "./types";
 
 const base = { account_id: "a", thread_id: "", subject: "", snippet: "", last_date: 0, participants: [], count: 1, unread: 1, starred: 0, in_inbox: 1, in_sent: 0, in_trash: 0, in_spam: 0, has_attachments: 0, labels: [], category: null, priority: null, summary: null, needs_reply: null, ai_at: null } satisfies Thread;
@@ -38,4 +38,17 @@ test("an undo doesn't put a thread in a list it no longer belongs to", () => {
   const unread = list([row("t1", 50)]);
   const was = { ...rowIn(unread, "a", "t1")!, unread: 0 };
   expect(ids(patchList(list([]), "inbox", true, "a", "t1", "untrash", was))).toEqual([[]]);
+});
+
+test("only rows coming or going in the same loaded list animate, never a switch to another list", () => {
+  const unread = (count: number, loaded = true) => ({ list: "threads|inbox||unread|", loaded, count });
+  const all = (count: number, loaded = true) => ({ list: "threads|inbox||all|", loaded, count });
+  // the thread you read collapses out of Unread
+  expect(animatesRowChange(unread(5), unread(4))).toBe(true);
+  // Unread to All and back swaps the rows at once
+  expect(animatesRowChange(all(7), unread(5))).toBe(false);
+  expect(animatesRowChange(unread(5), all(7))).toBe(false);
+  // a list's first load, after its spinner, doesn't fade its rows in
+  expect(animatesRowChange(all(0, false), all(7))).toBe(false);
+  expect(animatesRowChange(unread(5), unread(5))).toBe(false);
 });

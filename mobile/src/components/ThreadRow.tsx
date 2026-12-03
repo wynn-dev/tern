@@ -24,8 +24,10 @@ const ACTION_W = 78;
 let openRow: SwipeableMethods | null = null;
 
 function SwipeAction({ icon, label, color, progress, index, count, onPress }: { icon: SFSymbol; label: string; color: ColorValue; progress: SharedValue<number>; index: number; count: number; onPress: () => void }) {
-  // the buttons slide out from under the row, the outermost travelling furthest, as in Mail
+  // the buttons slide out from under the row, the outermost travelling furthest, as in Mail. Shut, the row hides
+  // them, and they're hidden too, so a row fading in or out of the list never shows them through it.
   const style = useAnimatedStyle(() => ({
+    opacity: progress.value > 0 ? 1 : 0,
     transform: [{ translateX: interpolate(progress.value, [0, 1], [((count - index) * ACTION_W) / (count + 1), 0]) }],
   }));
   return (

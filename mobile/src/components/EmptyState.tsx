@@ -1,0 +1,26 @@
+import { SymbolView } from "expo-symbols";
+import { StyleSheet, Text, View } from "react-native";
+import { C } from "./theme";
+
+type Props = { icon: Parameters<typeof SymbolView>[0]["name"]; title: string; line?: string; tint?: typeof C.label };
+
+/**
+ * An empty list's message, an icon over a title and a line, centred in whatever box it's given. For a list that
+ * scrolls under the header and the bars, lay it over the list in the part you can see (ThreadList does), not in the
+ * list: there it sits low, and moves when you drag.
+ */
+export function Empty({ icon, title, line, tint }: Props) {
+  return (
+    <View style={styles.center}>
+      <SymbolView name={icon} size={44} tintColor={tint ?? C.tertiary} weight="light" />
+      <Text style={styles.title}>{title}</Text>
+      {line ? <Text style={styles.line}>{line}</Text> : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  center: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 32, gap: 8 },
+  title: { fontSize: 20, fontWeight: "600", color: C.label, marginTop: 6, textAlign: "center" },
+  line: { fontSize: 15, color: C.secondary, textAlign: "center" },
+});

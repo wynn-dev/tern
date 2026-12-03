@@ -1,11 +1,13 @@
-import { SymbolView } from "expo-symbols";
 import * as Haptics from "expo-haptics";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, LayoutAnimation, RefreshControl, StyleSheet, Text, View } from "react-native";
-import { api, useAccounts, useThreads } from "@/lib/client";
+import { ActivityIndicator, FlatList, KeyboardAvoidingView, LayoutAnimation, RefreshControl, StyleSheet, View } from "react-native";
+import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
+import { api, threadsKey, useAccounts, useThreads } from "@/lib/client";
+import { animatesRowChange, type Shown } from "@/lib/lists";
 import { mailboxTitle } from "@/lib/mailboxes";
 import { threadKey, type Thread } from "@/lib/types";
 import { useUi } from "@/lib/ui";
+import { Empty } from "./EmptyState";
 import { ThreadRow } from "./ThreadRow";
 import { C } from "./theme";
 
@@ -16,6 +18,15 @@ const collapse = () => LayoutAnimation.configureNext(LayoutAnimation.create(200,
  * In Unread, the thread you opened stays listed while it's open and collapses out once you move on.
  */
 export function ThreadList({ onOpen }: { onOpen: (t: Thread) => void }) {
+  // the list's own safe area: what of it the header above and the bars below cover, as the list's scroll view sees it
+  return (
+    <SafeAreaProvider style={styles.fill}>
+      <List onOpen={onOpen} />
+    </SafeAreaProvider>
+  );
+}
+
+function List({ onOpen }: { onOpen: (t: Thread) => void }) {
   const q = useThreads();
   const accounts = useAccounts();
   const { selected, account, view, unreadOnly, query } = useUi();
@@ -37,11 +48,12 @@ export function ThreadList({ onOpen }: { onOpen: (t: Thread) => void }) {
     return list;
   }, [q.data, selected]);
 
-  const prevCount = useRef(rows.length);
+  const shown: Shown = { list: threadsKey({ view, account, unreadOnly, query }).join("\u0000"), loaded: !!q.data, count: rows.length };
+  const was = useRef(shown);
   useEffect(() => {
-    if (rows.length !== prevCount.current) collapse();
-    prevCount.current = rows.length;
-  }, [rows.length]);
+    if (animatesRowChange(was.current, shown)) collapse();
+    was.current = shown;
+  }, [shown.list, shown.loaded, shown.count]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const colors = useMemo(() => {
     const list = accounts.data?.accounts ?? [];
@@ -65,7 +77,12 @@ export function ThreadList({ onOpen }: { onOpen: (t: Thread) => void }) {
     [selKey, colors, me, onOpen],
   );
 
-  const empty = () => {
+  // The list scrolls under the see-through header and bars. An empty list's message sits over it, in the part left
+  // between them, rather than in it: centred in what you see, and still while you drag. The list under it still
+  // pulls to refresh, with nothing in it to move or to show a scroll bar for.
+  const insets = useSafeAreaInsets();
+
+  const emptyMessage = () => {
     if (q.isPending) return <View style={styles.center}><ActivityIndicator /></View>;
     if (q.isError) return <Empty icon="wifi.exclamationmark" title="Can't load mail" line={q.error.message} />;
     if (query) return <Empty icon="magnifyingglass" title="No Results" line={`Nothing matches “${query}”.`} />;
@@ -75,41 +92,38 @@ export function ThreadList({ onOpen }: { onOpen: (t: Thread) => void }) {
   };
 
   return (
-    <FlatList
-      data={rows}
-      keyExtractor={threadKey}
-      renderItem={renderItem}
-      contentInsetAdjustmentBehavior="automatic"
-      keyboardDismissMode="on-drag"
-      ItemSeparatorComponent={Separator}
-      ListEmptyComponent={empty}
-      contentContainerStyle={rows.length ? undefined : { flexGrow: 1 }}
-      onEndReachedThreshold={0.6}
-      onEndReached={() => q.hasNextPage && !q.isFetchingNextPage && void q.fetchNextPage()}
-      ListFooterComponent={q.isFetchingNextPage ? <ActivityIndicator style={{ margin: 16 }} /> : undefined}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
-      initialNumToRender={14}
-      windowSize={11}
-      style={{ backgroundColor: C.bg }}
-    />
+    <View style={styles.fill}>
+      <FlatList
+        data={rows}
+        keyExtractor={threadKey}
+        renderItem={renderItem}
+        contentInsetAdjustmentBehavior="automatic"
+        keyboardDismissMode="on-drag"
+        ItemSeparatorComponent={Separator}
+        showsVerticalScrollIndicator={rows.length > 0}
+        onEndReachedThreshold={0.6}
+        onEndReached={() => q.hasNextPage && !q.isFetchingNextPage && void q.fetchNextPage()}
+        ListFooterComponent={q.isFetchingNextPage ? <ActivityIndicator style={{ margin: 16 }} /> : undefined}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
+        initialNumToRender={14}
+        windowSize={11}
+        style={{ backgroundColor: C.bg }}
+      />
+      {/* a search's keyboard covers the bottom, with the search field just above it (about as tall as the bars). Always
+          mounted, so it has heard the keyboard come up even when the list only empties after (a search typed to no match). */}
+      <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={insets.bottom} style={[styles.over, { top: insets.top, bottom: insets.bottom }]}>
+        {rows.length === 0 ? emptyMessage() : null}
+      </KeyboardAvoidingView>
+    </View>
   );
 }
 
 const Separator = () => <View style={styles.sep} />;
 
-function Empty({ icon, title, line, tint }: { icon: Parameters<typeof SymbolView>[0]["name"]; title: string; line?: string; tint?: typeof C.label }) {
-  return (
-    <View style={styles.center}>
-      <SymbolView name={icon} size={44} tintColor={tint ?? C.tertiary} weight="light" />
-      <Text style={styles.emptyTitle}>{title}</Text>
-      {line ? <Text style={styles.emptyLine}>{line}</Text> : null}
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   sep: { height: StyleSheet.hairlineWidth, backgroundColor: C.separator, marginLeft: 28 },
-  center: { flex: 1, alignItems: "center", justifyContent: "center", padding: 32, gap: 8, minHeight: 320 },
-  emptyTitle: { fontSize: 20, fontWeight: "600", color: C.label, marginTop: 6 },
-  emptyLine: { fontSize: 15, color: C.secondary, textAlign: "center" },
+  fill: { flex: 1 },
+  // touches go through to the list, so a pull still refreshes
+  over: { position: "absolute", left: 0, right: 0, pointerEvents: "none" },
+  center: { flex: 1, alignItems: "center", justifyContent: "center" },
 });
