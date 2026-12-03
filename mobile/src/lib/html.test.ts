@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { drawingDocument, hasRemoteContent, isDesigned, mailDocument, MEASURE_SCRIPT, sanitize, splitQuote } from "./html";
+import { drawingDocument, hasRemoteContent, isDesigned, mailDocument, MEASURE_SCRIPT, sanitize, splitQuote, unwrapDocument } from "./html";
 
 test("remote content is spotted in images, CSS and background attributes", () => {
   expect(hasRemoteContent('<img src="https://t.example.com/pixel.gif">')).toBe(true);
@@ -89,4 +89,26 @@ test("nothing folds when it isn't history: no reply above it, a forward, or answ
   const inline = '<div>Answers below</div><blockquote type="cite">1. Lunch?</blockquote><div>Yes</div><blockquote type="cite">2. Where?</blockquote><div>Porto</div>';
   expect(splitQuote(inline).quote).toBe(false);
   expect(splitQuote("<p>No quote at all</p>")).toEqual({ body: "<p>No quote at all</p>", quote: false });
+});
+
+test("a mail's own <body> becomes a box in the card, so its page colour can't paint the WebView out to its square corners", () => {
+  const u = unwrapDocument('<!doctype html><html><head><style>body{margin:0} .body{x:1} tbody td{y:2} @media (max-width:600px){ body .c{z:3} }</style></head><body bgcolor="#f2f4f7" style="margin:0;padding:0" text="#333" id="x" class="mail"><p>Hi</p></body></html>');
+  expect(u.page).toBe("#f2f4f7");
+  expect(u.html).not.toMatch(/<\/?(html|head|body)\b/i);
+  expect(u.html).toContain('<div id="tern-body" class="mail" style="background-color:#f2f4f7;margin:0;padding:0;color:#333;"><p>Hi</p></div>');
+  // the stylesheet's body rules follow it; a .body class and tbody are left alone
+  expect(u.html).toContain("#tern-body{margin:0} .body{x:1} tbody td{y:2} @media (max-width:600px){ #tern-body .c{z:3} }");
+  // a page colour in the body's style; nothing that isn't a colour gets into the page
+  expect(unwrapDocument('<body style="background: #000000"><p>x</p></body>').page).toBe("#000000");
+  expect(unwrapDocument('<body bgcolor="red;}</style><script>">x</body>').page).toBeUndefined();
+  expect(unwrapDocument("<p>no body</p>")).toEqual({ html: '<div id="tern-body"><p>no body</p></div>' });
+
+  // the card takes the mail's page colour, and the reader's page stays clear whatever the mail's stylesheet says
+  const doc = mailDocument('<body bgcolor="#f2f4f7"><table width="600"><tr><td>x</td></tr></table></body>', { remote: false, dark: true });
+  expect(doc).toContain("#tern-mail{padding:0;background:#f2f4f7;border-radius:12px;");
+  expect(doc).toContain("html,body{margin:0;padding:0;background:transparent!important;");
+  expect(MEASURE_SCRIPT).toContain("root.style.backgroundColor=getComputedStyle(tb).backgroundColor");
+  // a page colour given only in a stylesheet makes it designed
+  expect(isDesigned("<style>body { background-color: #eeeeee; }</style><p>x</p>")).toBe(true);
+  expect(isDesigned("<style>.body { background: #eee }</style><p>x</p>")).toBe(false);
 });

@@ -76,7 +76,9 @@ export default function ThreadScreen() {
         <Stack.Toolbar.Button icon={actions.starred ? "star.fill" : "star"} onPress={actions.star} accessibilityLabel={actions.starred ? "Unstar" : "Star"} />
         <Stack.Toolbar.Menu icon="arrowshape.turn.up.left" accessibilityLabel="Reply">
           <Stack.Toolbar.MenuAction icon="arrowshape.turn.up.left" onPress={actions.reply}>Reply</Stack.Toolbar.MenuAction>
-          <Stack.Toolbar.MenuAction icon="arrowshape.turn.up.left.2" onPress={actions.replyAll}>Reply All</Stack.Toolbar.MenuAction>
+          {actions.canReplyAll ? (
+            <Stack.Toolbar.MenuAction icon="arrowshape.turn.up.left.2" onPress={actions.replyAll}>Reply All</Stack.Toolbar.MenuAction>
+          ) : null}
           <Stack.Toolbar.MenuAction icon="arrowshape.turn.up.right" onPress={actions.forward}>Forward</Stack.Toolbar.MenuAction>
         </Stack.Toolbar.Menu>
         <Stack.Toolbar.Button icon="square.and.pencil" onPress={() => router.push({ pathname: "/compose", params: { mode: "new" } })} accessibilityLabel="New Message" />
