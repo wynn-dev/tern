@@ -279,7 +279,7 @@ function Composer() {
   // a reply or forward goes from the thread's account: the message it quotes or carries, and its thread, are only there
   const fromLocked = mode !== "new";
   const draft = (): ComposeDraft =>
-    resolve({ id: id.current, mode, from, account: srcAccount, thread: srcThread, to: listOf(to), cc: listOf(cc), bcc: listOf(bcc), subject, body, ...pinned }, original);
+    resolve({ id: id.current, mode, from, account: srcAccount, thread: srcThread, to: listOf(to), cc: listOf(cc), bcc: listOf(bcc), subject, body, ...pinned }, original, !!restored);
   const dirty = draftEdited({ to: listOf(to), cc: listOf(cc), bcc: listOf(bcc), subject, body }, start.current);
   const anyone = !!(listOf(to) || listOf(cc) || listOf(bcc));
   // a reply or forward can't go before what it answers has loaded (a draft's own forward, from the web, has no thread)
@@ -507,8 +507,8 @@ function Composer() {
           scrollEnabled={false}
           textAlignVertical="top"
         />
-        {/* a draft from Gmail has the quote in its body already */}
-        {original && mode !== "new" && !pinned.original ? <Original m={original} mode={mode} /> : null}
+        {/* a draft opened again shows only what it quotes or carries; one quoted in its own body (from Gmail) shows none */}
+        {original && mode !== "new" && (!restored || pinned.quote || pinned.forward) ? <Original m={original} mode={mode} /> : null}
         {/* a draft from Gmail or the web brings its files: they go with it */}
         {mode !== "forward" && pinned.files?.length ? (
           <View style={[styles.files, styles.draftFiles]} accessibilityLabel={`Attached: ${pinned.files.map((f) => f.filename).join(", ")}`}>

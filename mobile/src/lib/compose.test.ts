@@ -90,16 +90,31 @@ test("a draft keeps in the web's shape and opens back as it was, reply all and G
   expect(sendInput({ ...gmail, body: "Hello again" })).not.toHaveProperty("html");
 });
 
-test("a reply drafted in Gmail opens as it was: its body has the quote, so nothing quotes it again or saves it unasked", () => {
+test("a draft opened again goes as it was saved: a reply quoted in its own body (Gmail's, or edited since) isn't quoted again", () => {
   const original = msg("m1", "ada@x.dev", ["INBOX"]);
   const html = '<div>Sure!</div><div class="gmail_quote">On Mon, Ada wrote:<blockquote>Lunch?</blockquote></div>';
   const opened = fromSaved({ id: "g1", accountId: "a1", mode: "reply", threadId: "t1", to: "ada@x.dev", cc: "", subject: "Re: Plans", text: "Sure!\n\n> Lunch?", original: { html, text: "Sure!\n\n> Lunch?" } });
-  const d = resolve(opened, original);
+  const d = resolve(opened, original, true);
   expect(d).toBe(opened);
   expect(toSaved(d)).toEqual(toSaved(opened));
   expect(sendInput(d)).toMatchObject({ threadId: "t1", html, quote: undefined });
   // edited, it still goes in its thread, with the quote it was written with and no second one
   expect(sendInput({ ...d, body: "Sure, at 1!\n\n> Lunch?" })).toMatchObject({ threadId: "t1", quote: undefined, text: "Sure, at 1!\n\n> Lunch?" });
+  // one edited on the web drops Gmail's body there; opened here it stays unquoted, and unchanged, so nothing saves unasked
+  const web = fromSaved({ id: "g1", accountId: "a1", mode: "reply", threadId: "t1", to: "ada@x.dev", cc: "", subject: "Re: Plans", text: "Edited\n\n> Lunch?" });
+  expect(resolve(web, original, true)).toBe(web);
+  // one saved by Tern keeps the message it quotes; a new reply pins it
+  expect(resolve({ ...web, quote: "m0" }, original, true).quote).toBe("m0");
+  expect(resolve({ ...web, original: undefined }, original).quote).toBe("m1");
+});
+
+test("Gmail's own body is saved only while it's untouched: once edited, the typed body is the draft, on the web too", () => {
+  const html = "<div>Old Gmail body</div>";
+  const d = fromSaved({ id: "g1", accountId: "a1", mode: "new", to: "ada@x.dev", cc: "", subject: "Plans", text: "Old Gmail body", original: { html, text: "Old Gmail body" } });
+  expect(toSaved(d).original).toEqual({ html, text: "Old Gmail body" });
+  const edited = toSaved({ ...d, body: "New text written on iPhone" });
+  expect(edited.original).toBeUndefined();
+  expect(edited.text).toBe("New text written on iPhone");
 });
 
 test("a mailto: link opens as a new message, addressed, with what it carries", () => {
