@@ -1,7 +1,7 @@
 import type { Account, Address, Message, Thread } from "./types";
 
 const DAY = 86_400_000;
-const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+export const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 
 /** A list row's date, as Mail shows it: a time today, "Yesterday", a weekday this week, then a date. */
 export function listDate(ms: number, now = new Date()): string {

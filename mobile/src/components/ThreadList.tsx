@@ -13,6 +13,7 @@ import { threadKey, type Thread } from "@/lib/types";
 import { useShallow } from "zustand/react/shallow";
 import { useUi } from "@/lib/ui";
 import { useDensity } from "@/lib/useDensity";
+import { useToday } from "@/lib/useToday";
 import { Empty } from "./EmptyState";
 import { useListGestures } from "./listGestures";
 import { ThreadRow } from "./ThreadRow";
@@ -126,6 +127,8 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
   const selKey = selected ? `${selected.account}:${selected.thread}` : null;
   const { width, fontScale } = useWindowDimensions();
   const pushes = sizeClass(width) === "compact";
+  // back after a night away, yesterday's mail says "Yesterday", not the time it came
+  const today = useToday();
   const renderItem = useCallback(
     ({ item }: { item: Thread }) => {
       const a = colors?.get(item.account_id);
@@ -146,10 +149,11 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
           mine={mine}
           picking={picking}
           picked={!!picked?.has(threadKey(item))}
+          today={today}
         />
       );
     },
-    [selKey, colors, me, places, pushes, fontScale, onOpen, lines, mine, picking, picked],
+    [selKey, colors, me, places, pushes, fontScale, onOpen, lines, mine, picking, picked, today],
   );
 
   const gestures = useListGestures(rows);
