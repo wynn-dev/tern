@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { addDays, agendaWhen, atClock, canChange, chipAt, defaultCalendar, draftOf, dragged, eventEdit, firstShown, linkParts, nearestColumns, pinchedColumns, pinchedHour, rowsShown, scrollYFor, slotAt, startOfWeek, guestTally, hourLabel, inviteEvent, isoDay, layoutAllDay, layoutDay, newEvent, nextSlot, overlapsText, plain, withResponse } from "./calendar";
+import { addDays, agendaWhen, atClock, canChange, chipAt, defaultCalendar, draftOf, dragged, eventEdit, firstShown, hoursScrollMax, linkParts, nearestColumns, pinchedColumns, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, slotAt, startOfWeek, guestTally, hourLabel, inviteEvent, isoDay, layoutAllDay, layoutDay, newEvent, nextSlot, overlapsText, plain, withResponse } from "./calendar";
 import type { CalEvent, Calendar } from "./types";
 
 const DAY0 = new Date(2026, 11, 2).getTime(); // a Wednesday
@@ -26,6 +26,25 @@ test("a pinch up and down sizes an hour in steps, between a smallest and a large
   expect(pinchedHour(52, 1.5)).toBe(80);
   expect(pinchedHour(52, 10)).toBe(128);
   expect(pinchedHour(52, 0.1)).toBe(32);
+});
+
+test("a pinch up and down keeps the time under the fingers under them, and stays within the day", () => {
+  // 14:00 under the fingers, 200pt down the view, scrolled to 14 * 52 - 200
+  const from = { y: 14 * 52 - 200, focal: 200, hour: 52 };
+  const max = hoursScrollMax(80, 0, 600);
+  expect(pinchedScrollY(from, 80, max)).toBe(14 * 80 - 200);
+  // opened on 08:00 and pinched before any scroll: 10:00, under the fingers, stays there, rather than midnight
+  expect(pinchedScrollY({ y: 8 * 52, focal: 104, hour: 52 }, 80, max)).toBe(10 * 80 - 104);
+  // near the evening, shorter hours never scroll past the last hour's foot
+  const late = { y: hoursScrollMax(80, 30, 600), focal: 500, hour: 80 };
+  expect(pinchedScrollY(late, 40, hoursScrollMax(40, 30, 600))).toBe(24 * 40 + 24 + 30 - 600);
+  // and never above midnight
+  expect(pinchedScrollY({ y: 0, focal: 50, hour: 52 }, 32, max)).toBe(0);
+});
+
+test("the hours scroll no further down than the last hour's foot, and not at all when they all fit", () => {
+  expect(hoursScrollMax(52, 34, 700)).toBe(24 * 52 + 24 + 34 - 700);
+  expect(hoursScrollMax(32, 0, 2000)).toBe(0);
 });
 
 test("a jump to a day keeps the grid where it is when the day's on screen, else starts on it (a week on its Monday)", () => {
