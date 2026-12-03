@@ -27,6 +27,7 @@ export function PairLinkPrompt() {
       return;
     }
     const go = async () => {
+      useIncomingPair.getState().ask(false);
       useToast.getState().show(`Pairing with ${host(offer.urls[0]!)}…`);
       try {
         const server = await switchPairing(offer, Device.deviceName ?? Device.modelName ?? "iPhone");
@@ -40,12 +41,13 @@ export function PairLinkPrompt() {
         Alert.alert("Couldn't Switch", `${e instanceof Error ? e.message : String(e)}\n\nThis iPhone is still paired with ${host(current)}.`);
       }
     };
+    useIncomingPair.getState().ask(true);
     // a link can come from anywhere (a web page, a message): say where it pairs before it does, as the Pair screen does
     Alert.alert(
       "Switch to Another Tern?",
       `This iPhone is paired with ${host(current)}. Pair it with this Tern instead?\n\n${offer.urls.map(host).join("\n")}\n\nPair only with a Tern you run: it gets the mail you read and write in this app.`,
       [
-        { text: "Cancel", style: "cancel" },
+        { text: "Cancel", style: "cancel", onPress: () => useIncomingPair.getState().ask(false) },
         { text: "Switch", isPreferred: true, onPress: () => void go() },
       ],
     );
