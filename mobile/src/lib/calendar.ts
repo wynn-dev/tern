@@ -343,6 +343,15 @@ export function layoutAllDay(days: number[], events: CalEvent[], maxRows = 2) {
   return { bars, rows: maxRows, more };
 }
 
+/**
+ * How many of an all-day layout's rows the days from index a to b (not b) use: the grid lays out the days either side
+ * of the screen too, and a bar only there shouldn't leave an empty row over the days you see.
+ */
+export function rowsShown(l: ReturnType<typeof layoutAllDay>, a: number, b: number) {
+  if (l.more.some((m) => m.index >= a && m.index < b)) return l.rows;
+  return l.bars.reduce((n, x) => (x.a < b && x.b > a ? Math.max(n, x.row + 1) : n), 0);
+}
+
 /** Events in time order: by day, all-day ones first, then by start. */
 export const byTime = (a: CalEvent, b: CalEvent) =>
   daySpan(a)[0] - daySpan(b)[0] || b.all_day - a.all_day || a.start - b.start || a.end - b.end || a.summary.localeCompare(b.summary);

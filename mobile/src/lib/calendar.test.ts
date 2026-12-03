@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { addDays, agendaWhen, atClock, canChange, chipAt, defaultCalendar, draftOf, dragged, eventEdit, firstShown, linkParts, nearestColumns, pinchedColumns, pinchedHour, scrollYFor, slotAt, startOfWeek, guestTally, hourLabel, inviteEvent, isoDay, layoutAllDay, layoutDay, newEvent, nextSlot, overlapsText, plain, withResponse } from "./calendar";
+import { addDays, agendaWhen, atClock, canChange, chipAt, defaultCalendar, draftOf, dragged, eventEdit, firstShown, linkParts, nearestColumns, pinchedColumns, pinchedHour, rowsShown, scrollYFor, slotAt, startOfWeek, guestTally, hourLabel, inviteEvent, isoDay, layoutAllDay, layoutDay, newEvent, nextSlot, overlapsText, plain, withResponse } from "./calendar";
 import type { CalEvent, Calendar } from "./types";
 
 const DAY0 = new Date(2026, 11, 2).getTime(); // a Wednesday
@@ -143,6 +143,13 @@ test("all-day events pack into rows, and past the rows a +N says how many more e
   const tight = layoutAllDay(days, events, 2);
   expect(tight.bars.map((b) => b.e.id)).toEqual(["week"]);
   expect(tight.more.map((m) => [isoDay(m.day), m.count])).toEqual([["2026-12-02", 2], ["2026-12-03", 1]]);
+  // the rows the days on screen use: none empty over them for a bar drawn off to the side
+  expect(rowsShown(fits, 0, 2)).toBe(1);
+  expect(rowsShown(fits, 3, 4)).toBe(2);
+  expect(rowsShown(fits, 0, 5)).toBe(3);
+  expect(rowsShown(tight, 3, 4)).toBe(2);
+  expect(rowsShown(tight, 4, 5)).toBe(1);
+  expect(rowsShown(layoutAllDay(days, [allDay("sat", "2026-12-04", "2026-12-05")], 3), 0, 3)).toBe(0);
 });
 
 test("quick add sends an all-day event's days with the last one included, and an end past midnight on the next day", () => {

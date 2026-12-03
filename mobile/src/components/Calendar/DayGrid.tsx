@@ -5,7 +5,7 @@ import Animated, { useAnimatedRef, useAnimatedScrollHandler, useAnimatedStyle, u
 import { scheduleOnRN } from "react-native-worklets";
 import {
   addDays, atClock, calendarOf, chipAt, clockHours, colorOf, dayIndex, dayLabel, dragged, eventKey, hourLabel, layoutAllDay, layoutDay,
-  pinchedColumns, pinchedHour, scrollYFor, slotAt, startOfDay, time, title, useCal, daySpan, type DragKind, type Placed,
+  pinchedColumns, pinchedHour, rowsShown, scrollYFor, slotAt, startOfDay, time, title, useCal, daySpan, type DragKind, type Placed,
 } from "@/lib/calendar";
 import { haptic } from "@/lib/haptics";
 import type { CalEvent, Calendar } from "@/lib/types";
@@ -166,7 +166,9 @@ export function DayGrid(p: Props) {
   const maxCols = Math.max(2, Math.floor(colW / MIN_COLUMN));
   const placed = useMemo(() => days.map((d) => layoutDay(d, events, { hour: HOUR, minHeight: 26, maxCols })), [days, events, maxCols, HOUR]);
   const allDay = useMemo(() => layoutAllDay(days, events, multi ? 3 : 4), [days, events, multi]);
-  const allDayH = allDay.rows ? allDay.rows * ALL_DAY_ROW + 6 : 0;
+  // as tall as the days on screen need: a bar on a day drawn off to the side leaves no empty row
+  const allDayRows = rowsShown(allDay, first - lo, first - lo + columns);
+  const allDayH = allDayRows ? allDayRows * ALL_DAY_ROW + 6 : 0;
   const top = (multi ? HEAD : 0) + allDayH;
 
   // ---------- pinching ----------
@@ -305,7 +307,7 @@ export function DayGrid(p: Props) {
             </Animated.View>
           </View>
         ) : null}
-        {allDay.rows ? (
+        {allDayRows ? (
           <View style={[styles.allDay, { height: allDayH }]}>
             <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={styles.allDayLabel} numberOfLines={1} adjustsFontSizeToFit>
               all-day
@@ -320,7 +322,8 @@ export function DayGrid(p: Props) {
                     past={daySpan(e)[1] <= today}
                     lines={1}
                     onPress={() => onEvent(e)}
-                    style={{ top: 3 + row * ALL_DAY_ROW, height: ALL_DAY_ROW - 3, left: (lo + a) * colW + 2, width: (b - a) * colW - 4, paddingVertical: 2 }}
+                    // begun on a day off to the left: its title waits at the first day on screen, as Calendar's does
+                    style={{ top: 3 + row * ALL_DAY_ROW, height: ALL_DAY_ROW - 3, left: (lo + a) * colW + 2, width: (b - a) * colW - 4, paddingVertical: 2, paddingLeft: 8 + Math.max(0, Math.min(first, lo + b - 1) - (lo + a)) * colW }}
                   />
                 ))}
                 {allDay.more.map((m) => (
