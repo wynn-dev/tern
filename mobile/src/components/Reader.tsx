@@ -7,6 +7,7 @@ import { ActionSheetIOS, ActivityIndicator, LayoutAnimation, Pressable, ScrollVi
 import { ApiError } from "@/lib/api";
 import { act, queryClient, useAccounts, useThread } from "@/lib/client";
 import { answerTitle, avatarColor, displayName, fullDate, initials, linkify, messageDate, offersReplyAll, recipientsLine, subjectOf, textBlocks, textDirection, withoutQuote } from "@/lib/format";
+import { subjectClear } from "@/lib/layout";
 import { rowIn, type Page } from "@/lib/lists";
 import { foldRange, isDraft, newest, readerPlace } from "@/lib/reader";
 import { arrivedBy } from "@/lib/useNeighbours";
@@ -241,9 +242,9 @@ function listedRow(account: string, thread: string): Thread | undefined {
 }
 
 /** A conversation, as the reader pane beside the list or as its own screen when folded. Opening it marks it read. */
-export function Reader({ account, thread, room = 0 }: { account: string; thread: string; room?: number }) {
+export function Reader({ account, thread, room }: { account: string; thread: string; room?: Room }) {
   // each thread is its own reader: nothing (expanded messages, a WebView's height) carries over to the next.
-  // `room`: how far from the right edge something floats over the subject (the pane's arrows), to wrap it short of
+  // `room`: what floats over the subject in the pane's top corner (its arrows) and the pane's width, to keep clear of
   return <Arriving key={`${account}:${thread}`} id={`${account}:${thread}`}><ThreadReader account={account} thread={thread} room={room} /></Arriving>;
 }
 
@@ -261,8 +262,11 @@ function Arriving({ id, children }: { id: string; children: React.ReactNode }) {
   );
 }
 
-function ThreadReader({ account, thread, room }: { account: string; thread: string; room: number }) {
-  const clear = room ? { paddingRight: Math.max(0, room - PAGE_SIDE + 8) } : null;
+/** The pane's arrows over the subject: how far they reach from its right edge, and down from under the bar; its width. */
+type Room = { right: number; below: number; pane: number };
+
+function ThreadReader({ account, thread, room }: { account: string; thread: string; room?: Room }) {
+  const clear = room ? subjectClear(room.right, room.below - PAGE_TOP, room.pane, PAGE_SIDE) : null;
   const q = useThread(account, thread);
   const accounts = useAccounts();
   const acc = accounts.data?.accounts.find((a) => a.id === account);
@@ -432,9 +436,10 @@ function ThreadReader({ account, thread, room }: { account: string; thread: stri
 }
 
 const PAGE_SIDE = 18;
+const PAGE_TOP = 8;
 
 const styles = StyleSheet.create({
-  page: { paddingHorizontal: PAGE_SIDE, paddingTop: 8, paddingBottom: 120 },
+  page: { paddingHorizontal: PAGE_SIDE, paddingTop: PAGE_TOP, paddingBottom: 120 },
   state: { alignItems: "center", gap: 8, paddingTop: 72, paddingHorizontal: 24 },
   stateTitle: { fontSize: 17, fontWeight: "600", color: C.label, textAlign: "center", marginTop: 4 },
   stateText: { fontSize: 15, lineHeight: 20, color: C.secondary, textAlign: "center" },
@@ -451,9 +456,10 @@ const styles = StyleSheet.create({
   draftIcon: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: C.fill },
   messageSep: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
   head: { flexDirection: "row", gap: 12, alignItems: "center" },
-  headTop: { flexDirection: "row", alignItems: "baseline", gap: 8 },
-  from: { flex: 1, fontSize: 17, fontWeight: "600", color: C.label, letterSpacing: -0.4 },
-  date: { flexShrink: 0, maxWidth: "55%", fontSize: 13, color: C.secondary },
+  // the date goes under the name when both don't fit (a narrow pane beside the list), rather than cutting the name
+  headTop: { flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: 8, rowGap: 2 },
+  from: { flexGrow: 1, flexShrink: 1, fontSize: 17, fontWeight: "600", color: C.label, letterSpacing: -0.4 },
+  date: { flexShrink: 1, fontSize: 13, color: C.secondary },
   dateStacked: { fontSize: 13, color: C.secondary, marginTop: 2 },
   snippet: { fontSize: 15, lineHeight: 20, color: C.secondary, marginTop: 2 },
   toRow: { flexDirection: "row", gap: 8, marginTop: 2 },

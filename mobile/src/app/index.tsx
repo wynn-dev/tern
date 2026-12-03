@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef } from "react";
 import { Dimensions, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { SearchBarCommands } from "react-native-screens";
-import { PANE_ARROWS_ROOM, PaneArrows } from "@/components/PaneArrows";
+import { PANE_ARROWS_FOOT, PANE_ARROWS_ROOM, PaneArrows } from "@/components/PaneArrows";
 import { Reader } from "@/components/Reader";
 import { ThreadList } from "@/components/ThreadList";
 import { animatePicking } from "@/components/listGestures";
@@ -17,7 +17,7 @@ import { actMany, queryClient, threadsKey, useAccounts, useThreads } from "@/lib
 import { orderFor, type Page } from "@/lib/lists";
 import { useConnection } from "@/lib/connection";
 import { openDraft } from "@/lib/drafts";
-import { listColumnWidth, onSizeClassChange, sizeClass as sizeClassOf } from "@/lib/layout";
+import { listColumnWidth, onSizeClassChange, readerPaneWidth, sizeClass as sizeClassOf } from "@/lib/layout";
 import { unreadLabel } from "@/lib/format";
 import { MAILBOXES, mailboxCount, mailboxTitle } from "@/lib/mailboxes";
 import { useSession } from "@/lib/session";
@@ -257,7 +257,7 @@ export default function Mail() {
               </View>
             ) : ui.selected ? (
               <>
-                <Reader account={ui.selected.account} thread={ui.selected.thread} room={PANE_ARROWS_ROOM} />
+                <Reader account={ui.selected.account} thread={ui.selected.thread} room={{ right: PANE_ARROWS_ROOM, below: PANE_ARROWS_FOOT, pane: readerPaneWidth(width, { left, right }) }} />
                 {/* up and down in the reader's own corner, as iPad Mail has them: the rail is full */}
                 <PaneArrows sel={ui.selected} />
               </>
