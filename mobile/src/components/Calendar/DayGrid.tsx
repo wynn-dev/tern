@@ -510,6 +510,9 @@ export function DayGrid(p: Props) {
   const gutterTop = useAnimatedStyle(() => ({ top: headH + allDayHeight.value }));
   // the hour labels go up and down with the hours: the one thing that follows a scroll from outside it, on the UI thread
   const gutterFollow = useAnimatedStyle(() => ({ transform: [{ translateY: -scrollY.value }] }));
+  // the strip runs on under the hours' gutter, so a drag there scrolls the hours as on the days: this keeps the gutter's
+  // column of the strip, wherever it has scrolled to, from passing a tap or a long press to a day hidden under it
+  const gutterShield = useAnimatedStyle(() => ({ transform: [{ translateX: scrollX.value - GUTTER }] }));
 
   return (
     <GestureDetector gesture={pinchGesture}>
@@ -532,7 +535,8 @@ export function DayGrid(p: Props) {
             horizontal
             style={styles.strip}
             contentOffset={startX}
-            contentContainerStyle={{ width: TOTAL * colW, height, flexDirection: "column" }}
+            // the days start a gutter's width in: a day's offset on the strip is still its index times the day width
+            contentContainerStyle={{ width: GUTTER + TOTAL * colW, height, flexDirection: "column", paddingLeft: GUTTER }}
             snapToInterval={colW}
             decelerationRate="fast"
             // one day on screen: a swipe is a day, as paging is
@@ -682,6 +686,7 @@ export function DayGrid(p: Props) {
                   ) : null}
                 </View>
               </GestureDetector>
+              <Animated.View style={[styles.gutterShield, { height: contentHeight }, gutterShield]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
             </Animated.ScrollView>
           </Animated.ScrollView>
         ) : null}
@@ -700,7 +705,9 @@ export function DayGrid(p: Props) {
             ) : null}
           </Animated.View>
         </Animated.View>
-        <Animated.View pointerEvents="none" style={[styles.allDayGutter, { top: headH }, allDayStyle]}>
+        {/* the corner and the all-day label cover the strip's days under them, and take a press there as main did: nowhere */}
+        {multi ? <View style={styles.corner} /> : null}
+        <Animated.View style={[styles.allDayGutter, { top: headH }, allDayStyle]}>
           <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={styles.allDayLabel} numberOfLines={1} adjustsFontSizeToFit accessibilityElementsHidden>
             all-day
           </Text>
@@ -881,8 +888,9 @@ function Chip({ pl, slop, colW, cals, now, onEvent, lifted, canDrag, onMove, scr
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: C.bg },
-  // the strip right of the hours' gutter, top to bottom: the days' names, the all-day row, the days
-  strip: { position: "absolute", left: GUTTER, right: 0, top: 0, bottom: 0 },
+  // the whole grid, top to bottom: the days' names, the all-day row, the days. It runs on under the hours' gutter, which
+  // covers it, so a drag that starts on the hour labels scrolls the hours
+  strip: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0 },
   headRow: { height: HEAD, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
   head: { position: "absolute", top: 0, height: HEAD, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5 },
   headDay: { fontSize: 13, color: C.secondary, fontWeight: "500", flexShrink: 1 },
@@ -893,9 +901,11 @@ const styles = StyleSheet.create({
   headNum: { minWidth: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center", paddingHorizontal: 4 },
   headNumText: { fontSize: 16, fontWeight: "600", color: C.label, fontVariant: ["tabular-nums"] },
   allDay: { overflow: "hidden", borderBottomColor: C.separator },
-  allDayGutter: { position: "absolute", left: 0, width: GUTTER, overflow: "hidden", borderBottomColor: C.separator },
+  corner: { position: "absolute", left: 0, top: 0, width: GUTTER, height: HEAD, backgroundColor: C.bg },
+  allDayGutter: { position: "absolute", left: 0, width: GUTTER, overflow: "hidden", borderBottomColor: C.separator, backgroundColor: C.bg },
   allDayLabel: { position: "absolute", left: 2, width: GUTTER - 8, top: 6, textAlign: "right", fontSize: 10.5, color: C.secondary },
-  gutterClip: { position: "absolute", left: 0, width: GUTTER, bottom: 0, overflow: "hidden" },
+  gutterClip: { position: "absolute", left: 0, width: GUTTER, bottom: 0, overflow: "hidden", backgroundColor: C.bg },
+  gutterShield: { position: "absolute", left: 0, top: 0, width: GUTTER },
   gutter: { position: "absolute", left: 0, top: 0, width: GUTTER },
   hourLabel: { position: "absolute", left: 0, width: GUTTER - 6, textAlign: "right", fontSize: 10.5, lineHeight: 14, color: C.secondary, fontVariant: ["tabular-nums"] },
   rules: { position: "absolute", top: 0, bottom: 0 },
