@@ -19,3 +19,9 @@ export const C = {
   red: PlatformColor("systemRed"),
   gray: PlatformColor("systemGray"),
 };
+
+/**
+ * An inset grouped list's corner, as iOS 26 rounds them (Settings, Calendar's event sheets): one-row groups read as
+ * capsules. Every grouped screen uses it, so Settings, the calendars list and the event sheets match.
+ */
+export const GROUP_RADIUS = 26;

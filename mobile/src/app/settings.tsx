@@ -4,7 +4,7 @@ import { SymbolView } from "expo-symbols";
 import { ActionSheetIOS, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { explainOffline } from "@/components/offline";
-import { C } from "@/components/theme";
+import { C, GROUP_RADIUS } from "@/components/theme";
 import { signOut, useAccounts } from "@/lib/client";
 import { useConnection } from "@/lib/connection";
 import { messageDate } from "@/lib/format";
@@ -128,7 +128,7 @@ const styles = StyleSheet.create({
   page: { paddingVertical: 12, paddingHorizontal: 16, gap: 6, maxWidth: 680, width: "100%", alignSelf: "center" },
   section: { marginBottom: 22 },
   sectionTitle: { fontSize: 13, color: C.secondary, textTransform: "uppercase", marginLeft: 16, marginBottom: 7 },
-  group: { backgroundColor: C.cell, borderRadius: 26, overflow: "hidden", borderCurve: "continuous" },
+  group: { backgroundColor: C.cell, borderRadius: GROUP_RADIUS, overflow: "hidden", borderCurve: "continuous" },
   footer: { fontSize: 13, color: C.secondary, marginHorizontal: 16, marginTop: 7, lineHeight: 18 },
   row: { paddingLeft: 16 },
   rowInner: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 52, paddingRight: 16, paddingVertical: 10 },

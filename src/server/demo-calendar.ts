@@ -100,9 +100,16 @@ export function seedDemoCalendar(accounts: Account[], inviteMessageId: string | 
 
   // ---------- personal ----------
   const dentist = { start: plan.start + 0.5 * H, end: plan.start + 1.25 * H };
+  // a series of your own (Monday and Wednesday mornings): edit or delete this time, or this one and every later one
+  const yoga: GEvent[] = [];
+  for (let w = -1; w <= 3; w++)
+    for (const i of [0, 2])
+      yoga.push({
+        id: `yoga_${iso(addDays(W, w * 7 + i)).replace(/-/g, "")}`, recurringEventId: "yoga", iCalUID: "yoga@google.com", summary: "Yoga",
+        location: "De Nieuwe Yogaschool", start: at(w * 7 + i, 7, 30), end: at(w * 7 + i, 8, 30),
+      });
   cal(personal, { id: personal.email, name: personal.email, color: "#9a9cff", access: "owner", kind: "primary", position: 0 }, [
-    { id: "yoga1", summary: "Yoga", location: "De Nieuwe Yogaschool", start: at(0, 7, 30), end: at(0, 8, 30) },
-    { id: "yoga2", summary: "Yoga", location: "De Nieuwe Yogaschool", start: at(2, 7, 30), end: at(2, 8, 30) },
+    ...yoga,
     { id: "dentist", summary: "Dentist", location: "Tandartspraktijk Jordaan", start: { dateTime: new Date(dentist.start).toISOString() }, end: { dateTime: new Date(dentist.end).toISOString() } },
     { id: "dinner", summary: "Dinner at Ana's", location: "Ana's place", start: at(4, 19, 30), end: at(4, 22) },
     { id: "run", summary: "Run club", location: "Vondelpark", start: at(5, 8, 30), end: at(5, 9, 30) },

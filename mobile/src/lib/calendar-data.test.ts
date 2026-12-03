@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import { createApi } from "./api";
 import { atClock, dayOf, startOfDay } from "./calendar";
-import { calendarKeys, createEvent, respondToEvent, respondToInvite } from "./calendar-data";
+import { calendarKeys, createEvent, deleteEvent, respondToEvent, respondToInvite, updateEvent } from "./calendar-data";
 import type { CalEvent, Invite } from "./types";
 
 // the phone's real API client over a fake server, and a real query cache: what the screens show is what's cached
@@ -141,4 +141,75 @@ test("after quick add of an all-day event west of UTC, the calendar lands on its
   } finally {
     process.env.TZ = tz;
   }
+});
+
+const WEEK = 7 * 86400_000;
+
+test("an event dragged into next week moves there at once, Tern hears only what changed, and a refusal puts it back", async () => {
+  const qc = new QueryClient();
+  const e = ev("e1");
+  qc.setQueryData(calendarKeys.events(day, day + WEEK), { events: [e, ev("other")] });
+  qc.setQueryData(calendarKeys.events(day + WEEK, day + 2 * WEEK), { events: [] });
+  // a day into next week (whatever time zone an earlier test left the clock in)
+  const next = { ...e, start: e.start + WEEK + 86400_000, end: e.end + WEEK + 86400_000 };
+  let answer!: (r: Response) => void;
+  const { calls, api } = server(() => new Promise((r) => (answer = r)));
+  const done = updateEvent(qc, api, e, next, { start: next.start, end: next.end }, "one");
+  while (!calls.length) await new Promise((r) => setTimeout(r, 1));
+  expect(cached(qc, day, day + WEEK).map((x) => x.id)).toEqual(["other"]);
+  expect(cached(qc, day + WEEK, day + 2 * WEEK)).toEqual([next]);
+  expect(calls[0]).toEqual({ method: "PATCH", url: "http://tern/api/calendar/events/a1/me%40example.com/e1", body: { start: next.start, end: next.end, scope: "one" } });
+  answer(json({ error: "Calendar is view-only: you can see its events but not change them." }, 400));
+  expect(((await done.catch((x: Error) => x)) as Error).message).toContain("view-only");
+  expect(cached(qc, day, day + WEEK).map((x) => x.id)).toEqual(["e1", "other"]);
+  expect(cached(qc, day + WEEK, day + 2 * WEEK)).toEqual([]);
+});
+
+test("a change to this and later times of a series moves every later one shown, not the earlier ones", async () => {
+  const qc = new QueryClient();
+  const series = [0, 1, 2].map((i) => ev(`yoga_${i}`, { recurring_id: "yoga", start: atClock(day + i * 86400_000, 600), end: atClock(day + i * 86400_000, 660) }));
+  qc.setQueryData(calendarKeys.events(day, day + WEEK), { events: series });
+  const { calls, api } = server(() => json({ event: series[1] }));
+  const next = { ...series[1], start: series[1].start + 3600_000, end: series[1].end + 3600_000, summary: "Yoga (late)" };
+  await updateEvent(qc, api, series[1], next, { start: next.start, end: next.end, summary: next.summary }, "following");
+  expect(calls[0].body).toMatchObject({ scope: "following" });
+  // the cache is refetched after; what was shown meanwhile:
+  expect(qc.getQueryState(calendarKeys.events(day, day + WEEK))?.isInvalidated).toBe(true);
+  expect(cached(qc, day, day + WEEK).map((x) => [x.id, x.start - series[0].start, x.summary])).toEqual([
+    ["yoga_0", 0, "yoga_0"], ["yoga_1", 86400_000 + 3600_000, "Yoga (late)"], ["yoga_2", 2 * 86400_000 + 3600_000, "Yoga (late)"],
+  ]);
+});
+
+test("a deleted event goes at once, is deleted on Tern only once the Undo has passed, and Undo puts it back unsent", async () => {
+  const qc = new QueryClient();
+  qc.setQueryData(calendarKeys.events(day, day + WEEK), { events: [ev("e1"), ev("e2")] });
+  const { calls, api } = server();
+  let go!: (v: boolean) => void;
+  const done = deleteEvent(qc, api, ev("e1"), "one", new Promise((r) => (go = r)));
+  await new Promise((r) => setTimeout(r, 5));
+  expect(cached(qc, day, day + WEEK).map((x) => x.id)).toEqual(["e2"]);
+  expect(calls).toEqual([]);
+  go(true);
+  expect(await done).toBe(true);
+  expect(calls).toEqual([{ method: "DELETE", url: "http://tern/api/calendar/events/a1/me%40example.com/e1?scope=one", body: undefined }]);
+
+  const qc2 = new QueryClient();
+  qc2.setQueryData(calendarKeys.events(day, day + WEEK), { events: [ev("e1"), ev("e2")] });
+  const s2 = server();
+  expect(await deleteEvent(qc2, s2.api, ev("e1"), "one", Promise.resolve(false))).toBe(false);
+  expect(cached(qc2, day, day + WEEK).map((x) => x.id)).toEqual(["e1", "e2"]);
+  expect(s2.calls).toEqual([]);
+});
+
+test("deleting this and later times of a series takes the later ones off too; a refusal brings them all back", async () => {
+  const qc = new QueryClient();
+  const series = [0, 1, 2].map((i) => ev(`yoga_${i}`, { recurring_id: "yoga", start: atClock(day + i * 86400_000, 600), end: atClock(day + i * 86400_000, 660) }));
+  qc.setQueryData(calendarKeys.events(day, day + WEEK), { events: series });
+  const { api } = server(() => json({ error: "nope" }, 500));
+  const err = await deleteEvent(qc, api, series[1], "following").catch((x: Error) => x);
+  expect(err).toBeInstanceOf(Error);
+  expect(cached(qc, day, day + WEEK).map((x) => x.id)).toEqual(["yoga_0", "yoga_1", "yoga_2"]);
+  const ok = server();
+  await deleteEvent(qc, ok.api, series[1], "following");
+  expect(cached(qc, day, day + WEEK).map((x) => x.id)).toEqual(["yoga_0"]);
 });

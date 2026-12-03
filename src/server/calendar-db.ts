@@ -243,6 +243,11 @@ export function eventsByUid(accountId: string, uid: string): CalEvent[] {
     WHERE e.account_id = ? AND e.ical_uid = ? ORDER BY c.kind = 'primary' DESC, e.start`).all(accountId, uid) as EventRow[]).map(toEvent);
 }
 
+/** The times of a repeating event Tern has, by its series' id, in order. */
+export function eventsBySeries(accountId: string, calendarId: string, seriesId: string): CalEvent[] {
+  return (q("SELECT * FROM events WHERE account_id = ? AND calendar_id = ? AND recurring_id = ? ORDER BY start").all(accountId, calendarId, seriesId) as EventRow[]).map(toEvent);
+}
+
 const INSERT = `INSERT INTO events (account_id, calendar_id, id, ical_uid, recurring_id, summary, description, location, start, end, all_day,
     start_date, end_date, status, busy, organizer, self_response, attendees, link, meet, color, updated)
   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
