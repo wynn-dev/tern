@@ -1,6 +1,6 @@
 import { listAccounts, replaceLabels, setThreadAi, upsertAccount, upsertMessages, type Message } from "./db";
-import { demoInviteTime, seedDemoCalendar } from "./demo-calendar";
-import { demoReadingMail } from "./demo-mail";
+import { demoInviteTime, demoInviteWords, seedDemoCalendar } from "./demo-calendar";
+import { demoBulkMail, demoReadingMail } from "./demo-mail";
 import { textToHtml } from "./mime";
 
 /** Seed three fake accounts with a believable inbox, for `tern serve --demo`. */
@@ -19,8 +19,7 @@ export function seedDemo() {
   const H = 3600_000;
   // the invite is for the next working day, so it's in the week the calendar opens on
   const plan = demoInviteTime(now);
-  const when = (f: "short" | "long") =>
-    `${new Date(plan.start).toLocaleDateString("en-GB", f === "short" ? { weekday: "short", day: "numeric", month: "short" } : { weekday: "long", day: "numeric", month: "long" })} 10:00${f === "long" ? " – 11:00" : ""}`;
+  const when = (f: "short" | "long" | "summary") => demoInviteWords(plan, f);
   type Seed = {
     acc: number; from: [string, string]; subject: string; body: string; ago: number; unread?: boolean; starred?: boolean;
     category: string; priority: number; summary: string; reply?: boolean; replies?: { from: [string, string] | "me"; body: string; ago: number }[];
@@ -72,7 +71,7 @@ export function seedDemo() {
       body: "Hi! Love how it turned out. Two small things: can we swap the photos on the Haus am See project (use the ones in the shared folder), and change the contact address to studio@fischer-arch.de?\n\nThank you!\nElena",
       replies: [{ from: "me", body: "Hi Elena, of course. I'll get both done tomorrow morning.", ago: 29 }, { from: ["Elena Fischer", "elena@fischer-arch.de"], body: "Perfect, thanks so much!", ago: 28 }] },
     { acc: 1, from: ["Google Calendar", "calendar-notification@google.com"], labels: ["Search infra"], subject: `Invitation: Search infra planning @ ${when("short")}`, ago: 33, category: "work", priority: 2,
-      summary: `Planning meeting ${when("long")}, invited by Priya`,
+      summary: `Planning meeting ${when("summary")}, invited by Priya`,
       body: `Search infra planning\n${when("long")}\nOrganizer: Priya Natarajan\nJoin with Google Meet` },
     { acc: 0, from: ["Strava", "no-reply@strava.com"], subject: "Jordan gave you kudos", ago: 40, category: "social", priority: 0,
       summary: "Jordan gave kudos on your Sunday long run",
@@ -136,6 +135,9 @@ export function seedDemo() {
   );
   const reading = demoReadingMail(accounts, now);
   upsertMessages([...msgs, ...reading.messages]);
+  // a big mailbox, only when asked for (TERN_DEMO_BULK=600): for measuring the phone's list with hundreds of threads
+  const bulk = Number(process.env.TERN_DEMO_BULK) || 0;
+  if (bulk > 0) upsertMessages(demoBulkMail(accounts, now, bulk));
   for (const [a, t, s] of ai) setThreadAi(a, t, { category: s.category, priority: s.priority, summary: s.summary, needs_reply: !!s.reply });
   for (const r of reading.ai) setThreadAi(r.account, r.thread, { ...r, needs_reply: false });
   const invite = seeds.findIndex((s) => s.subject.startsWith("Invitation:"));

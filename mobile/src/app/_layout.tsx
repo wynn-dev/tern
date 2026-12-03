@@ -4,6 +4,7 @@ import * as SplashScreen from "expo-splash-screen";
 import { useEffect } from "react";
 import { AppState, useColorScheme } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { ViewerHost } from "@/components/Attachments";
 import { navigationTheme } from "@/components/navigationTheme";
 import { PairLinkPrompt } from "@/components/PairLinkPrompt";
 import { queryClient, useLiveEvents } from "@/lib/client";
@@ -78,11 +79,15 @@ export default function RootLayout() {
               <Stack.Screen name="event" options={{ presentation: "formSheet", headerShown: false, sheetGrabberVisible: true, sheetAllowedDetents: [0.6, 1], sheetCornerRadius: 20 }} />
               <Stack.Screen name="new-event" options={{ presentation: "modal", headerTransparent: false }} />
               <Stack.Screen name="calendars" options={{ presentation: "modal", headerTransparent: false }} />
+              {/* going to a date, from the calendar's title: a month, as tall as it is */}
+              <Stack.Screen name="go-to" options={{ presentation: "formSheet", headerShown: false, sheetGrabberVisible: true, sheetAllowedDetents: "fitToContents", sheetCornerRadius: 20 }} />
             </Stack.Protected>
             <Stack.Protected guard={!paired}>
               <Stack.Screen name="pair" options={{ headerShown: false }} />
             </Stack.Protected>
           </Stack>
+          {/* an attachment open in the viewer stays open across a fold, which swaps the reader under it */}
+          {paired ? <ViewerHost /> : null}
         </ThemeProvider>
       </QueryClientProvider>
     </GestureHandlerRootView>

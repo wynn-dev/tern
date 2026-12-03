@@ -23,3 +23,10 @@ export function onSizeClassChange(to: SizeClass, state: { selected: boolean; thr
   if (to === "compact" && state.selected && !state.threadPushed) return "push";
   return "none";
 }
+
+/**
+ * How far above the screen's foot (over its safe area) the floating pills sit (the Undo, a draft put away): over the
+ * toolbar where it runs along the bottom, as on any iPhone; the iPhone Duo, folded or not, keeps its bars in a rail
+ * down the right edge (its inset there, with none on the left), so there they sit low, with nothing under them.
+ */
+export const pillBottom = (insets: { left: number; right: number }) => (insets.right > insets.left ? 20 : 64);

@@ -151,6 +151,120 @@ export function chipAt<T extends { top: number; height: number; x: number; w: nu
   return null;
 }
 
+/** A finger's height: what a short event's chip answers to above and below it, while it looks no taller. */
+export const HIT_TARGET = 44;
+/** How far past its top and bottom a chip of this height answers a tap, to make it a finger's height. */
+export const chipSlop = (height: number) => Math.max(0, Math.ceil((HIT_TARGET - height) / 2));
+
+/**
+ * Each of a day's chips' tap slop above and below (see chipSlop), as far as it can go without taking taps from the
+ * chip over or under it: back-to-back half hours share the gap between them, so a tap on the foot of the first
+ * still opens the first. `boxes` are a day's placed events and "+N"s, in points; each chip draws 1 pt inside its box.
+ */
+export function tapSlops(boxes: { top: number; height: number; x: number; w: number }[]): { top: number; bottom: number }[] {
+  const across = (a: { x: number; w: number }, b: { x: number; w: number }) => a.x < b.x + b.w - 1e-6 && b.x < a.x + a.w - 1e-6;
+  return boxes.map((b) => {
+    let top = chipSlop(b.height - 2);
+    let bottom = top;
+    for (const o of boxes) {
+      if (o === b || !across(o, b)) continue;
+      // half the free space between the two chips each, the 1 pt each draws inside its box counted
+      if (o.top + o.height <= b.top) top = Math.min(top, Math.floor((b.top - (o.top + o.height) + 2) / 2));
+      else if (b.top + b.height <= o.top) bottom = Math.min(bottom, Math.floor((o.top - (b.top + b.height) + 2) / 2));
+    }
+    return { top, bottom };
+  });
+}
+
+/**
+ * How far a timed event's text moves down its chip, so it stays on screen while its start is scrolled above the
+ * view, as Calendar's does: to the top of the view (`scrolled`, in the hours' points), and never past the chip's
+ * foot (`content`: the text's own height).
+ */
+export function stickyShift(scrolled: number, top: number, height: number, content: number) {
+  "worklet";
+  return Math.max(0, Math.min(scrolled - top, height - content));
+}
+
+/**
+ * The hour VoiceOver's double-tap on an empty day starts a new event at: the first whole hour on screen, as the hours
+ * are scrolled (where a sighted tap would most likely land), and no later than 11 PM.
+ */
+export const focusHour = (scrolled: number, hour: number) => Math.min(23, Math.max(0, Math.ceil(scrolled / hour - 0.05)));
+
+/** A day's index in the grid's strip, and whether it's among the days on screen (VoiceOver reads only those). */
+export const onScreen = (index: number, first: number, columns: number) => index >= first && index < first + columns;
+
+/**
+ * A new all-day event pressed out on the all-day row (or a day's name): the day pressed, and as many days on or back as
+ * the finger went, either way. `end` is the day after the last, as an all-day event's end is.
+ */
+export function allDaySpan(day: number, days: number) {
+  const a = Math.min(day, addDays(day, days)), b = Math.max(day, addDays(day, days));
+  return { start: a, end: addDays(b, 1) };
+}
+
+// ---------- a title in a narrow chip ----------
+
+/** About how wide a glyph of SF's semibold text is, in ems: close enough to tell whether a word fits a chip. */
+// SF's semibold widths, a little generous: an estimate a little wide costs a slightly smaller title, one a little
+// narrow a word broken across lines
+const glyphEm = (ch: string) => (/[iljI.,:;'!|() ]/.test(ch) ? 0.32 : /[ftr]/.test(ch) ? 0.4 : /[mwMW@]/.test(ch) ? 0.9 : /[A-Z0-9&]/.test(ch) ? 0.72 : 0.59);
+export const textWidth = (s: string, size: number) => [...s].reduce((w, ch) => w + glyphEm(ch) * size, 0);
+
+/**
+ * How a title fits a chip `room` points wide, in up to `max` lines: at its own size when its longest word fits a line;
+ * else as whole words a line at a time, each line cut short with an ellipsis where it has to be, rather than words
+ * broken letter by letter down the chip ("Boul/deri/ng"), a little smaller (down to 80%) when that's enough for the
+ * longest word to fit whole, so "Busy" reads whole rather than "Bus" over "y". `lines`: those lines, when it's that.
+ * Lines laid out here, not by the text's own wrapping: an estimate a hair narrow then costs an ellipsis, not a word.
+ */
+export function titleFit(title: string, room: number, size: number, scale = 1, max = 99): { size: number; lines?: string[] } {
+  const words = title.split(/\s+/).filter(Boolean);
+  const longest = Math.max(0, ...words.map((w) => textWidth(w, size * scale)));
+  if (longest <= room) return { size };
+  const shrunk = Math.floor(size * (room / longest) * 2) / 2;
+  const small = shrunk >= size * 0.8 ? shrunk : Math.round(size * 0.8 * 2) / 2;
+  // greedy, a word at a time; the last line takes what's left, to be cut at its end
+  const lines: string[] = [];
+  for (const w of words) {
+    const last = lines.at(-1);
+    if (last !== undefined && (lines.length >= max || textWidth(`${last} ${w}`, small * scale) <= room)) lines[lines.length - 1] = `${last} ${w}`;
+    else lines.push(w);
+  }
+  return { size: small, lines };
+}
+
+/** Whether a line of text fits `room` points whole (lib/calendar.ts textWidth): a chip's time that wouldn't is left out. */
+export const fitsLine = (s: string, room: number, size: number, scale = 1) => textWidth(s, size * scale) <= room;
+
+// ---------- going to a date ----------
+
+/** A month as the picker draws it: whole weeks, Monday first, from the week of the 1st to the week of the last day. */
+export function monthWeeks(month: number): number[][] {
+  const first = new Date(month);
+  const m1 = new Date(first.getFullYear(), first.getMonth(), 1).getTime();
+  const next = new Date(first.getFullYear(), first.getMonth() + 1, 1).getTime();
+  const weeks: number[][] = [];
+  for (let w = startOfWeek(m1); w < next; w = addDays(w, 7)) weeks.push(Array.from({ length: 7 }, (_, i) => addDays(w, i)));
+  return weeks;
+}
+/** The 1st of the month so many months on (or back). */
+export const addMonths = (ms: number, n: number) => {
+  const d = new Date(ms);
+  return new Date(d.getFullYear(), d.getMonth() + n, 1).getTime();
+};
+/** The days from `from` to `to` (not `to`) that have something on: a dot under each, in the week strip and the picker. */
+export function busyDays(events: Pick<CalEvent, "all_day" | "start_date" | "end_date" | "start" | "end">[], from: number, to: number) {
+  const s = new Set<number>();
+  for (const e of events) {
+    const [a, b] = daySpan(e);
+    for (let d = Math.max(a, from); d < Math.min(b, to); d = addDays(d, 1)) s.add(d);
+  }
+  return s;
+}
+export const sameMonth = (a: number, b: number) => new Date(a).getFullYear() === new Date(b).getFullYear() && new Date(a).getMonth() === new Date(b).getMonth();
+
 /**
  * Whether you can change or delete an event: on a calendar you can write to, and yours to change (no organizer, you,
  * or the calendar itself). A guest's copy belongs to its organizer. The server checks the same (cantChange).

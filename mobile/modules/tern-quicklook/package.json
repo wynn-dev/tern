@@ -1,0 +1,10 @@
+{
+  "name": "tern-quicklook",
+  "version": "1.0.0",
+  "description": "Quick Look for Tern's attachments: thumbnails of PDFs and documents, Save to Files, and Copy for a photo",
+  "private": true,
+  "main": "index.ts",
+  "license": "UNLICENSED",
+  "author": "Tern",
+  "homepage": "https://github.com/wynn-dev/tern"
+}

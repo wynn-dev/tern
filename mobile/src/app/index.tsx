@@ -1,3 +1,4 @@
+import type { InfiniteData } from "@tanstack/react-query";
 import { router, Stack, useNavigation } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { haptic } from "@/lib/haptics";
@@ -5,13 +6,15 @@ import { useCallback, useEffect, useMemo, useRef } from "react";
 import { Dimensions, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { SearchBarCommands } from "react-native-screens";
+import { PANE_ARROWS_ROOM, PaneArrows } from "@/components/PaneArrows";
 import { Reader } from "@/components/Reader";
 import { ThreadList } from "@/components/ThreadList";
 import { animatePicking } from "@/components/listGestures";
 import { UndoPill } from "@/components/UndoPill";
 import { explainOffline } from "@/components/offline";
 import { C } from "@/components/theme";
-import { actMany, useAccounts, useThreads } from "@/lib/client";
+import { actMany, queryClient, threadsKey, useAccounts, useThreads } from "@/lib/client";
+import { orderOf, type Page } from "@/lib/lists";
 import { useConnection } from "@/lib/connection";
 import { openDraft } from "@/lib/drafts";
 import { listColumnWidth, onSizeClassChange, sizeClass as sizeClassOf } from "@/lib/layout";
@@ -23,6 +26,7 @@ import { bulkOffer, pickTitle } from "@/lib/select";
 import { threadKey, type Action, type Thread } from "@/lib/types";
 import { useSizeClass } from "@/lib/useSizeClass";
 import { useThreadActions } from "@/lib/useThreadActions";
+import { useShallow } from "zustand/react/shallow";
 import { useUi } from "@/lib/ui";
 
 const SEARCH_PAUSE_MS = 250;
@@ -37,7 +41,14 @@ export default function Mail() {
   const { sizeClass, width } = useSizeClass();
   const navigation = useNavigation();
   const regular = sizeClass === "regular";
-  const ui = useUi();
+  // what Mail shows from the store, and the open thread only beside the list: opening one folded, or a pick, doesn't
+  // draw the toolbars again
+  const ui = useUi(
+    useShallow((s) => ({
+      view: s.view, account: s.account, query: s.query, unreadOnly: s.unreadOnly, picked: s.picked, selected: regular ? s.selected : null,
+      setView: s.setView, setAccount: s.setAccount, setUnreadOnly: s.setUnreadOnly,
+    })),
+  );
   const accounts = useAccounts();
   const list = accounts.data?.accounts ?? [];
   const labels = [...new Set((accounts.data?.labels ?? []).filter((l) => !ui.account || l.account_id === ui.account).map((l) => l.name))].sort();
@@ -47,7 +58,8 @@ export default function Mail() {
 
   // Select: the picked threads, as the list has them, and what they offer done to all of them at once
   const picking = !!ui.picked;
-  const threads = useThreads();
+  // the list's pages matter here only while picking: otherwise each page or live change would draw Mail again
+  const threads = useThreads({ subscribed: picking });
   const pickedRows = useMemo(() => {
     if (!ui.picked) return [];
     const seen = new Set<string>();
@@ -67,6 +79,7 @@ export default function Mail() {
     endPicking();
   };
 
+  const searchBar = useRef<SearchBarCommands>(null);
   const openThread = useCallback((t: Thread) => {
     // a draft in Drafts opens to be finished, as on the computer; beside the list, its conversation shows under it
     if (useUi.getState().view === "drafts") {
@@ -74,7 +87,12 @@ export default function Mail() {
       void openDraft(t.account_id, { threadId: t.thread_id });
       return;
     }
-    useUi.getState().select({ account: t.account_id, thread: t.thread_id });
+    // the chevrons step through the list as it shows now, as Mail's, while this thread's reader is open
+    const ui = useUi.getState();
+    ui.openFrom({ account: t.account_id, thread: t.thread_id }, { list: threadsKey(ui).join("\u0000"), rows: orderOf(queryClient.getQueryData<InfiniteData<Page>>(threadsKey(ui)), t) });
+    // a search's result opened beside the list: the keyboard goes, as Mail's, so it isn't over half the message (the
+    // query and its results stay)
+    searchBar.current?.blur();
     if (useUi.getState().threadPushed) return;
     if (sizeClassOf(Dimensions.get("window").width) === "compact") {
       useUi.getState().setThreadPushed(true);
@@ -111,7 +129,6 @@ export default function Mail() {
   useEffect(() => () => void (typing.current && clearTimeout(typing.current)), []);
   // switching Tern starts the list afresh (its Inbox, no query): the field's text goes too, with a search still waiting
   // on its pause, rather than standing over a list it no longer filters
-  const searchBar = useRef<SearchBarCommands>(null);
   const token = useSession((s) => s.pairing?.token);
   const paired = useRef(token);
   useEffect(() => {
@@ -238,7 +255,11 @@ export default function Mail() {
                 <Text style={styles.noneText}>{pickedRows.length ? `${pickedRows.length} Selected` : "Select Messages"}</Text>
               </View>
             ) : ui.selected ? (
-              <Reader account={ui.selected.account} thread={ui.selected.thread} />
+              <>
+                <Reader account={ui.selected.account} thread={ui.selected.thread} room={PANE_ARROWS_ROOM} />
+                {/* up and down in the reader's own corner, as iPad Mail has them: the rail is full */}
+                <PaneArrows sel={ui.selected} />
+              </>
             ) : (
               <View style={styles.none}>
                 <SymbolView name="envelope" size={48} weight="light" tintColor={C.quaternary} />

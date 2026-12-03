@@ -32,7 +32,9 @@ export default function NewEvent() {
     if (editing) return draftOf(editing);
     const { draft: from, anchor } = useCal.getState();
     const slot = from ?? nextSlot(anchor);
-    return { summary: "", allDay: !!from?.allDay, start: slot.start, end: slot.end, lastDay: startOfDay(slot.start), accountId: "", calendarId: "" };
+    // an all-day draft pressed out over several days ends on the last of them (its end is the day after)
+    const lastDay = startOfDay(from?.allDay ? Math.max(slot.start, slot.end - 1) : slot.start);
+    return { summary: "", allDay: !!from?.allDay, start: slot.start, end: slot.end, lastDay, accountId: "", calendarId: "" };
   });
   const [saving, setSaving] = useState(false);
   const where = useRef<TextInputInstance>(null);

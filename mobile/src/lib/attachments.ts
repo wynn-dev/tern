@@ -1,3 +1,4 @@
+import type { SFSymbol } from "expo-symbols";
 import { attachmentKind, isSvg } from "./format";
 
 type Named = { filename: string; mimeType: string; size: number };
@@ -33,15 +34,44 @@ export function keepsBeside(a: Named): boolean {
 /** Past this, an attachment's row keeps its icon: a thumbnail isn't worth a big download over a phone's data. */
 export const THUMB_MAX = 10 * 1024 * 1024;
 
+/** Kinds Quick Look draws a thumbnail of: a document's first page, a sheet, a slide, a video's frame, a drawing. */
+const PAGES = new Set(["pdf", "document", "spreadsheet", "presentation", "video"]);
+
 /**
- * What an attachment's row shows in place of its kind's icon, as Mail's do: a photo's picture. A PDF keeps its icon:
- * a web view drawing its first page as a picture paints nothing at a row's size, so its page waits for a native
- * thumbnail (Quick Look's).
+ * What an attachment's row shows in place of its kind's icon, as Mail's and Files' do: a photo's picture, or a page
+ * (a PDF's or a document's first page, a video's frame) as Quick Look draws it. A file too big to fetch for that,
+ * and kinds with nothing to draw (a zip, an invite, a song), keep the icon.
  */
-export function thumbOf(a: Named): "photo" | null {
+export function thumbOf(a: Named): "photo" | "page" | null {
   if (a.size > THUMB_MAX) return null;
-  if (isSvg(a)) return null;
-  return attachmentKind(a) === "image" ? "photo" : null;
+  const kind = attachmentKind(a);
+  if (kind === "image") return isSvg(a) ? "page" : "photo";
+  return PAGES.has(kind) ? "page" : null;
+}
+
+/**
+ * A page's thumbnail fitted in a square `box` points wide at its own shape, as Files draws a document: a portrait page
+ * stands in it at full height, a slide lies across it at full width. Unknown sizes fill the box.
+ */
+export function fitIn(width: number, height: number, box: number): { width: number; height: number } {
+  if (!(width > 0 && height > 0)) return { width: box, height: box };
+  const k = box / Math.max(width, height);
+  return { width: Math.round(width * k), height: Math.round(height * k) };
+}
+
+export type AttachmentItem = { id: "look" | "share" | "save" | "copy"; title: string; icon: SFSymbol };
+
+/**
+ * An attachment row's long-press menu, as Mail's: Quick Look, then what to do with the file. Save to Files and Copy
+ * need the app's own Quick Look module (`native`); without it, Share's sheet has both. Copy is for a picture only.
+ */
+export function attachmentMenu(a: Named, native: boolean): AttachmentItem[] {
+  return [
+    { id: "look", title: "Quick Look", icon: "eye" },
+    { id: "share", title: "Share", icon: "square.and.arrow.up" },
+    ...(native ? [{ id: "save", title: "Save to Files", icon: "folder" } as const] : []),
+    ...(native && attachmentKind(a) === "image" && !isSvg(a) ? [{ id: "copy", title: "Copy", icon: "doc.on.doc" } as const] : []),
+  ];
 }
 
 /**

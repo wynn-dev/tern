@@ -232,9 +232,10 @@ function listedRow(account: string, thread: string): Thread | undefined {
 }
 
 /** A conversation, as the reader pane beside the list or as its own screen when folded. Opening it marks it read. */
-export function Reader({ account, thread }: { account: string; thread: string }) {
-  // each thread is its own reader: nothing (expanded messages, a WebView's height) carries over to the next
-  return <Arriving key={`${account}:${thread}`} id={`${account}:${thread}`}><ThreadReader account={account} thread={thread} /></Arriving>;
+export function Reader({ account, thread, room = 0 }: { account: string; thread: string; room?: number }) {
+  // each thread is its own reader: nothing (expanded messages, a WebView's height) carries over to the next.
+  // `room`: how far from the right edge something floats over the subject (the pane's arrows), to wrap it short of
+  return <Arriving key={`${account}:${thread}`} id={`${account}:${thread}`}><ThreadReader account={account} thread={thread} room={room} /></Arriving>;
 }
 
 /**
@@ -251,7 +252,8 @@ function Arriving({ id, children }: { id: string; children: React.ReactNode }) {
   );
 }
 
-function ThreadReader({ account, thread }: { account: string; thread: string }) {
+function ThreadReader({ account, thread, room }: { account: string; thread: string; room: number }) {
+  const clear = room ? { paddingRight: Math.max(0, room - PAGE_SIDE + 8) } : null;
   const q = useThread(account, thread);
   const accounts = useAccounts();
   const acc = accounts.data?.accounts.find((a) => a.id === account);
@@ -290,7 +292,7 @@ function ThreadReader({ account, thread }: { account: string; thread: string }) 
     return (
       <ScrollView style={{ backgroundColor: C.bg }} contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.page}>
         {row ? (
-          <Text style={styles.subject} maxFontSizeMultiplier={TITLE_MAX}>
+          <Text style={[styles.subject, clear]} maxFontSizeMultiplier={TITLE_MAX}>
             {subjectOf(row.subject)}
           </Text>
         ) : null}
@@ -344,7 +346,7 @@ function ThreadReader({ account, thread }: { account: string; thread: string }) 
       }}
       onScrollBeginDrag={() => (restoring.current = null)}
     >
-      <Text style={styles.subject} maxFontSizeMultiplier={TITLE_MAX} selectable accessibilityRole="header">
+      <Text style={[styles.subject, clear]} maxFontSizeMultiplier={TITLE_MAX} selectable accessibilityRole="header">
         {subjectOf(t.subject)}
       </Text>
       <View style={styles.chips}>
@@ -420,8 +422,10 @@ function ThreadReader({ account, thread }: { account: string; thread: string }) 
   );
 }
 
+const PAGE_SIDE = 18;
+
 const styles = StyleSheet.create({
-  page: { paddingHorizontal: 18, paddingTop: 8, paddingBottom: 120 },
+  page: { paddingHorizontal: PAGE_SIDE, paddingTop: 8, paddingBottom: 120 },
   state: { alignItems: "center", gap: 8, paddingTop: 72, paddingHorizontal: 24 },
   stateTitle: { fontSize: 17, fontWeight: "600", color: C.label, textAlign: "center", marginTop: 4 },
   stateText: { fontSize: 15, lineHeight: 20, color: C.secondary, textAlign: "center" },

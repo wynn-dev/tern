@@ -184,6 +184,40 @@ export function moved(fields: Fields, which: keyof Fields, next: Recipients): Fi
 }
 
 /**
+ * A recipient taken from one line to another (dragged, or moved from its menu or VoiceOver's actions): it goes to the
+ * end of that line, and leaves its own.
+ */
+export function moveEntry(fields: Fields, from: keyof Fields, i: number, to: keyof Fields): Fields {
+  const entry = fields[from].entries[i];
+  if (entry === undefined || from === to) return fields;
+  const left = moved(fields, from, { ...fields[from], entries: fields[from].entries.filter((_, j) => j !== i) });
+  return moved(left, to, { ...left[to], entries: adding(left[to].entries, [entry]) });
+}
+
+/** The other lines a recipient on `which` can move to, in the order the sheet shows them. */
+export const otherLines = (which: keyof Fields) => (["to", "cc", "bcc"] as const).filter((w) => w !== which);
+
+/**
+ * Which line a recipient dragged to window height `y` lands on: the one under it, else the nearest within `reach`
+ * (a finger over the hairline between two lines, or just past the last), else none.
+ */
+export function dropLine<K extends string>(lines: { which: K; y: number; height: number }[], y: number, reach = 12): K | null {
+  let best: { which: K; d: number } | null = null;
+  for (const l of lines) {
+    const d = y < l.y ? l.y - y : y > l.y + l.height ? y - (l.y + l.height) : 0;
+    if (d <= reach && (!best || d < best.d)) best = { which: l.which, d };
+  }
+  return best?.which ?? null;
+}
+
+/**
+ * How tall each line of a recipient field's names is, the line being typed on too: a name's 22 pt line (scaled with the
+ * text size, as far as the fields grow) and 5 pt above and below it, so the lines are even and the first one's text
+ * sits on the label's line in the field's 44 pt row.
+ */
+export const chipLine = (fontScale: number, most = 2) => 22 * Math.min(fontScale, most) + 10;
+
+/**
  * How a recipient's name or address breaks when it's too long for the line: an address may break after its @, so a
  * long one reads as its name and its domain on two lines rather than ending in "…".
  */

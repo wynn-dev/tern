@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View, type ScrollViewInstance, type ViewInstance } from "react-native";
+import { Pressable, StyleSheet, Text, View, type ViewInstance } from "react-native";
 import { GestureDetector, usePanGesture, usePinchGesture } from "react-native-gesture-handler";
 import Animated, { useAnimatedRef, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import {
   addDays, allDayAt, atClock, calendarOf, edgeSpeed, chipAt, clockHours, colorOf, dayIndex, dayLabel, dragged, eventKey, hourLabel, layoutAllDay, layoutDay,
-  hoursScrollMax, pinchedColumns, pinchedFirst, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, slotAt, startOfDay, time, title, useCal, daySpan, titleShift, type DragKind, type Placed,
+  hoursScrollMax, allDaySpan, tapSlops, fitsLine, focusHour, onScreen, stickyShift, pinchedColumns, pinchedFirst, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, slotAt, startOfDay, time, title, useCal, daySpan, titleShift, type DragKind, type Placed, type More,
 } from "@/lib/calendar";
 import { eventSteps, stepDays, stepped } from "@/lib/a11y";
 import { haptic } from "@/lib/haptics";
@@ -51,6 +51,8 @@ type Props = {
   canDrag: (e: CalEvent) => boolean;
   /** A long press on an empty slot, dragged to a length: a new event for that time. */
   onCreate: (start: number, end: number) => void;
+  /** A long press on the all-day row or a day's name, dragged over more days: a new all-day event on them. */
+  onCreateAllDay: (start: number, end: number) => void;
   /** An event dragged to new times. */
   onMove: (e: CalEvent, start: number, end: number) => void;
   /** An all-day event dragged so many days on. */
@@ -145,16 +147,32 @@ export function DayGrid(p: Props) {
   const headStyle = useAnimatedStyle(() => ({ transform: [{ translateX: -scrollX.value }] }));
 
   // ---------- the hours ----------
-  const scroll = useRef<ScrollViewInstance>(null);
+  const scroll = useAnimatedRef<Animated.ScrollView>();
   // opens on now when today's on screen, else on the morning; from then on it keeps the hour you scrolled to
   const [startY] = useState(() => kept.current ?? (showsToday ? scrollYFor(now, HOUR) : 7.5 * HOUR));
   // where the hours are scrolled to, from the start: the opening offset sends no scroll event, so a pinch before any
   // scroll would otherwise anchor on midnight
   const y = useRef(startY);
+  // the same, on the UI thread: a long event's title keeps to the top of the view as the hours scroll under it
+  const scrollY = useSharedValue(startY);
+  // the first whole hour on screen, once the hours come to rest: where VoiceOver's double-tap on an empty day starts
+  const [restH, setRestH] = useState(() => focusHour(startY, HOUR));
   const keep = (v: number) => {
     kept.current = v;
     y.current = v;
+    scrollY.value = v;
   };
+  const rest = () => setRestH(focusHour(y.current, live.current.HOUR));
+  const onHoursScroll = useAnimatedScrollHandler({
+    onScroll: (e) => {
+      scrollY.value = e.contentOffset.y;
+      scheduleOnRN(keep, e.contentOffset.y);
+    },
+    onMomentumEnd: () => scheduleOnRN(rest),
+    onEndDrag: (e) => {
+      if (Math.abs(e.velocity?.y ?? 0) < 0.01) scheduleOnRN(rest);
+    },
+  });
   const contentHeight = 24 * HOUR + 24 + bottomInset;
   const viewHeight = useRef(0);
   const reveal = useCal((s) => s.reveal);
@@ -166,14 +184,25 @@ export function DayGrid(p: Props) {
     const to = Math.min(scrollYFor(reveal.at, HOUR), hoursScrollMax(HOUR, bottomInset, viewHeight.current));
     scroll.current?.scrollTo({ y: to, animated: true });
     keep(to);
+    setRestH(focusHour(to, HOUR));
   }, [reveal]);
 
   // ---------- what's on the days ----------
+  // an all-day event being dragged to other days (below), or a new one pressed out: e is the event lifted, or none
+  const [dayDrag, setDayDrag] = useState<{ e: CalEvent | null; col0: number; days: number } | null>(null);
   const maxCols = Math.max(2, Math.floor(colW / MIN_COLUMN));
-  const placed = useMemo(() => days.map((d) => layoutDay(d, events, { hour: HOUR, minHeight: 26, maxCols })), [days, events, maxCols, HOUR]);
+  const placed = useMemo(
+    () =>
+      days.map((d) => {
+        const l = layoutDay(d, events, { hour: HOUR, minHeight: 26, maxCols });
+        // each chip's tap slop, the events then the "+N"s, short of the chips over and under it
+        return { ...l, slop: tapSlops([...l.placed, ...l.more]) };
+      }),
+    [days, events, maxCols, HOUR],
+  );
   const allDay = useMemo(() => layoutAllDay(days, events, multi ? 3 : 4), [days, events, multi]);
   // as tall as the days on screen need: a bar on a day drawn off to the side leaves no empty row
-  const allDayRows = rowsShown(allDay, first - lo, first - lo + columns);
+  const allDayRows = Math.max(rowsShown(allDay, first - lo, first - lo + columns), dayDrag && !dayDrag.e ? 1 : 0);
   const allDayH = allDayRows ? allDayRows * ALL_DAY_ROW + 6 : 0;
   const top = (multi ? HEAD : 0) + allDayH;
 
@@ -186,6 +215,7 @@ export function DayGrid(p: Props) {
     if (pendingY.current === null) return;
     scroll.current?.scrollTo({ y: pendingY.current, animated: false });
     keep(pendingY.current);
+    setRestH(focusHour(pendingY.current, HOUR));
     pendingY.current = null;
   }, [HOUR]);
   const pinchGesture = usePinchGesture({
@@ -338,8 +368,7 @@ export function DayGrid(p: Props) {
     },
   });
 
-  // ---------- dragging an all-day event to other days ----------
-  const [dayDrag, setDayDrag] = useState<{ e: CalEvent; col0: number; days: number } | null>(null);
+  // ---------- dragging an all-day event to other days, or a new one out over them ----------
   const dayDragRef = useRef<typeof dayDrag>(null);
   const setDayDragBoth = (d: typeof dayDrag) => {
     dayDragRef.current = d;
@@ -352,13 +381,21 @@ export function DayGrid(p: Props) {
     activateAfterLongPress: 300,
     maxPointers: 1,
     onActivate: (e) => {
-      const { colW: w, p: props } = live.current;
-      if (!w) return;
+      const { colW: w, p: props, columns: n } = live.current;
+      // the days' names and the all-day row, under the hours' gutter: none of the days
+      if (!w || e.x < GUTTER) return;
       // the row scrolls with the days: where the press is on the strip
-      const col = Math.floor((e.x + scrollX.value) / w);
+      const col = Math.floor((e.x - GUTTER + scrollX.value) / w);
       const { allDay: l, lo: from } = allDayRef.current;
-      const hit = allDayAt(l.bars, col - from, Math.floor((e.y - 3) / ALL_DAY_ROW));
-      if (!hit) return;
+      const inRow = e.y - (n > 1 ? HEAD : 0);
+      const hit = inRow >= 0 ? allDayAt(l.bars, col - from, Math.floor((inRow - 3) / ALL_DAY_ROW)) : null;
+      if (!hit) {
+        // over a "+N": that's a list, not a free day
+        if (inRow >= 0 && l.more.some((m) => m.index === col - from && Math.floor((inRow - 3) / ALL_DAY_ROW) === l.rows - 1)) return;
+        setDayDragBoth({ e: null, col0: col, days: 0 });
+        haptic.lifted();
+        return;
+      }
       if (!props.canDrag(hit.e)) {
         haptic.warning();
         return;
@@ -370,7 +407,7 @@ export function DayGrid(p: Props) {
       const d = dayDragRef.current;
       const w = live.current.colW;
       if (!d || !w) return;
-      const days = Math.floor((e.x + scrollX.value) / w) - d.col0;
+      const days = Math.floor((e.x - GUTTER + scrollX.value) / w) - d.col0;
       if (days === d.days) return;
       haptic.select();
       setDayDragBoth({ ...d, days });
@@ -378,15 +415,23 @@ export function DayGrid(p: Props) {
     onDeactivate: (e) => {
       const d = dayDragRef.current;
       setDayDragBoth(null);
-      if (d && !e.canceled && d.days) live.current.p.onMoveDays(d.e, d.days);
+      if (!d || e.canceled) return;
+      if (!d.e) {
+        const { start, end } = allDaySpan(addDays(live.current.origin, d.col0), d.days);
+        live.current.p.onCreateAllDay(start, end);
+      } else if (d.days) live.current.p.onMoveDays(d.e, d.days);
     },
     onFinalize: () => {
       if (dayDragRef.current) setDayDragBoth(null);
     },
   });
-  const lifted = dayDrag ? allDay.bars.find((x) => eventKey(x.e) === eventKey(dayDrag.e)) : undefined;
+  const lifted = dayDrag?.e ? allDay.bars.find((x) => eventKey(x.e) === eventKey(dayDrag.e!)) : undefined;
+  // a new all-day event being pressed out: its days, as indexes on the strip
+  const newDays = dayDrag && !dayDrag.e ? { a: Math.min(dayDrag.col0, dayDrag.col0 + dayDrag.days), b: Math.max(dayDrag.col0, dayDrag.col0 + dayDrag.days) + 1 } : null;
 
   const still = pinching || !!drag || !!dayDrag;
+  // too narrow for "Thu 3" on one line (a week folded): the letter over the date, as Calendar's week has it
+  const stacked = colW < 64;
 
   // where a drag would put it: its day's column, its new times
   const ghost = drag && colW ? (() => {
@@ -400,17 +445,30 @@ export function DayGrid(p: Props) {
   return (
     <GestureDetector gesture={pinchGesture}>
       <View ref={rootRef} style={styles.root} onLayout={(ev) => setWidth(ev.nativeEvent.layout.width)} collapsable={false}>
+        {/* a long press on the days' names or the all-day row: a new all-day event, or the bar under it lifted */}
+        <GestureDetector gesture={dayDragGesture}>
+        <View collapsable={false}>
         {multi ? (
           <View style={styles.headRow}>
             {/* as wide as the days: with no width, iOS left the day names and all-day bars out of what VoiceOver reads */}
             <Animated.View style={[styles.strip, { width: TOTAL * colW }, headStyle]}>
               {days.map((d, k) => {
                 const isToday = d === today;
+                // VoiceOver reads the days on screen, not those drawn off to either side
+                const off = !onScreen(lo + k, first, columns);
                 return (
-                  <View key={d} style={[styles.head, { left: (lo + k) * colW, width: colW }]} accessible accessibilityRole="header" accessibilityLabel={dayLabel(d, { weekday: "long", day: "numeric", month: "long" })}>
-                    <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={styles.headDay} numberOfLines={1}>{dayLabel(d, { weekday: colW < 56 ? "narrow" : "short" })}</Text>
-                    <View style={[styles.headNum, isToday && { backgroundColor: C.red }]}>
-                      <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={[styles.headNumText, isToday && { color: "white" }, d < today && { color: C.secondary }]}>{new Date(d).getDate()}</Text>
+                  <View
+                    key={d}
+                    style={[styles.head, { left: (lo + k) * colW, width: colW }, stacked && styles.headStacked]}
+                    accessible={!off}
+                    accessibilityElementsHidden={off}
+                    importantForAccessibility={off ? "no-hide-descendants" : "yes"}
+                    accessibilityRole="header"
+                    accessibilityLabel={dayLabel(d, { weekday: "long", day: "numeric", month: "long" })}
+                  >
+                    <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={[styles.headDay, stacked && styles.headDayStacked]} numberOfLines={1}>{dayLabel(d, { weekday: stacked ? "narrow" : "short" })}</Text>
+                    <View style={[styles.headNum, stacked && styles.headNumStacked, isToday && { backgroundColor: C.red }]}>
+                      <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={[styles.headNumText, stacked && styles.headNumTextStacked, isToday && { color: "white" }, d < today && { color: C.secondary }]}>{new Date(d).getDate()}</Text>
                     </View>
                   </View>
                 );
@@ -423,12 +481,12 @@ export function DayGrid(p: Props) {
             <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={styles.allDayLabel} numberOfLines={1} adjustsFontSizeToFit accessibilityElementsHidden>
               all-day
             </Text>
-            <GestureDetector gesture={dayDragGesture}>
             <View style={styles.allDayDays} collapsable={false}>
               <Animated.View style={[styles.strip, { width: TOTAL * colW }, headStyle]}>
                 {allDay.bars.map(({ e, a, b, row }) => (
                   <AllDayBar
                     key={eventKey(e)}
+                    off={lo + b <= first || lo + a >= first + columns}
                     e={e}
                     cals={cals}
                     past={daySpan(e)[1] <= today}
@@ -438,7 +496,7 @@ export function DayGrid(p: Props) {
                     top={row * ALL_DAY_ROW}
                     colW={colW}
                     scrollX={scrollX}
-                    faded={!!dayDrag && eventKey(dayDrag.e) === eventKey(e)}
+                    faded={!!dayDrag?.e && eventKey(dayDrag.e) === eventKey(e)}
                     canDrag={p.canDrag}
                     onMoveDays={p.onMoveDays}
                   />
@@ -446,6 +504,7 @@ export function DayGrid(p: Props) {
                 {allDay.more.map((m) => (
                   <Pressable
                     key={m.day}
+                    accessibilityElementsHidden={!onScreen(lo + m.index, first, columns)}
                     onPress={() => onMore(m.events)}
                     accessibilityRole="button"
                     accessibilityLabel={`${m.count} more all-day on ${dayLabel(m.day, { weekday: "long" })}`}
@@ -462,12 +521,19 @@ export function DayGrid(p: Props) {
                     <AllDayBar e={lifted.e} cals={cals} past={false} onPress={() => {}} left={(lo + lifted.a + dayDrag.days) * colW} width={(lifted.b - lifted.a) * colW} top={lifted.row * ALL_DAY_ROW} colW={colW} scrollX={scrollX} />
                   </View>
                 ) : null}
+                {newDays ? (
+                  // a new all-day event, over the days pressed out so far
+                  <View pointerEvents="none" style={[styles.ghost, styles.newGhost, styles.newAllDay, { left: newDays.a * colW + 2, width: (newDays.b - newDays.a) * colW - 4, top: 3, height: ALL_DAY_ROW - 3 }]}>
+                    <Text style={styles.newGhostTitle} numberOfLines={1}>New Event</Text>
+                  </View>
+                ) : null}
               </Animated.View>
             </View>
-            </GestureDetector>
           </View>
         ) : null}
-        <ScrollView
+        </View>
+        </GestureDetector>
+        <Animated.ScrollView
           ref={scroll}
           style={{ flex: 1 }}
           scrollEnabled={!still}
@@ -483,8 +549,8 @@ export function DayGrid(p: Props) {
           }}
           contentContainerStyle={{ height: contentHeight }}
           showsVerticalScrollIndicator={false}
-          scrollEventThrottle={32}
-          onScroll={(ev) => keep(ev.nativeEvent.contentOffset.y)}
+          scrollEventThrottle={16}
+          onScroll={onHoursScroll}
         >
           {/* the hours are the grid's ruler: VoiceOver reads each event's own times instead, as Calendar's does */}
           <View style={[styles.gutter, { height: 24 * HOUR }]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
@@ -525,51 +591,40 @@ export function DayGrid(p: Props) {
                       <View key={h} style={[styles.rule, { top: h * HOUR }]} />
                     ))}
                   </View>
-                  {days.map((d, k) => (
-                    <View key={d} style={[styles.column, { left: (lo + k) * colW, width: colW, height: 24 * HOUR }, k + lo > 0 && styles.columnSep]}>
-                      {/* an empty half hour: quick add from there */}
+                  {days.map((d, k) => {
+                    // VoiceOver reads the days on screen, not those drawn off to either side
+                    const off = !onScreen(lo + k, first, columns);
+                    return (
+                    <View
+                      key={d}
+                      style={[styles.column, { left: (lo + k) * colW, width: colW, height: 24 * HOUR }, k + lo > 0 && styles.columnSep]}
+                      accessibilityElementsHidden={off}
+                      importantForAccessibility={off ? "no-hide-descendants" : "auto"}
+                    >
+                      {/* an empty half hour: quick add from there; VoiceOver's double-tap, which taps the middle of the day
+                          (noon), starts at the first hour on screen instead, and says so */}
                       <Pressable
                         style={StyleSheet.absoluteFill}
                         onPress={(ev) => onEmpty(atClock(d, Math.min(47, Math.floor(ev.nativeEvent.locationY / (HOUR / 2))) * 30))}
                         accessibilityRole="button"
-                        accessibilityLabel={`New event on ${dayLabel(d, { weekday: "long", day: "numeric", month: "long" })}`}
+                        accessibilityLabel={`New event on ${dayLabel(d, { weekday: "long", day: "numeric", month: "long" })}, ${time(atClock(d, restH * 60))}`}
+                        accessibilityActions={[{ name: "activate" }]}
+                        onAccessibilityAction={(ev) => ev.nativeEvent.actionName === "activate" && onEmpty(atClock(d, restH * 60))}
                       />
-                      {placed[k].placed.map((pl) => (
-                        <Chip key={eventKey(pl.e)} pl={pl} colW={colW} cals={cals} now={now} onEvent={onEvent} lifted={drag?.e ? eventKey(drag.e) === eventKey(pl.e) : false} canDrag={p.canDrag} onMove={p.onMove} />
+                      {placed[k].placed.map((pl, i) => (
+                        <Chip key={eventKey(pl.e)} pl={pl} slop={placed[k].slop[i]} colW={colW} cals={cals} now={now} onEvent={onEvent} lifted={drag?.e ? eventKey(drag.e) === eventKey(pl.e) : false} canDrag={p.canDrag} onMove={p.onMove} scrollY={scrollY} />
                       ))}
-                      {placed[k].more.map((m) => {
-                        const w = colW - 4;
-                        // as many of the titles as the time they take has room for, under the count
-                        const fit = Math.max(0, Math.floor((m.height - 6 - 15) / 14.5));
-                        return (
-                          <Pressable
-                            key={`more-${m.top}`}
-                            onPress={() => onMore(m.all)}
-                            accessibilityRole="button"
-                            accessibilityLabel={`${m.events.length} more: ${m.events.map(title).join(", ")}`}
-                            style={({ pressed }) => [styles.moreTimed, { top: m.top + 1, height: m.height - 2, left: 2 + m.x * w + 1, width: m.w * w - 1 }, pressed && { opacity: 0.4 }]}
-                          >
-                            <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={styles.moreTimedText} numberOfLines={1}>
-                              +{m.events.length}{colW > 70 ? " more" : ""}
-                            </Text>
-                            {m.events.slice(0, fit).map((e) => (
-                              <View key={eventKey(e)} style={styles.moreLine}>
-                                <View style={[styles.moreDot, { backgroundColor: colorOf(e, calendarOf(cals, e)) }]} />
-                                <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={styles.moreTitle} numberOfLines={1}>
-                                  {title(e)}
-                                </Text>
-                              </View>
-                            ))}
-                          </Pressable>
-                        );
-                      })}
+                      {placed[k].more.map((m, i) => (
+                        <MoreTimed key={`more-${m.top}`} m={m} slop={placed[k].slop[placed[k].placed.length + i]} colW={colW} cals={cals} onMore={onMore} scrollY={scrollY} />
+                      ))}
                       {d === today ? (
                         <View pointerEvents="none" style={[styles.now, { top: clockHours(now, d) * HOUR }]}>
                           <View style={styles.nowDot} />
                         </View>
                       ) : null}
                     </View>
-                  ))}
+                    );
+                  })}
                   {drag && ghost ? (
                     <View pointerEvents="none" style={[styles.ghost, { left: ghost.i * colW + 2, width: colW - 4, top: ghost.top + 1, height: ghost.height - 2 }]}>
                       {drag.e ? (
@@ -590,7 +645,7 @@ export function DayGrid(p: Props) {
               </GestureDetector>
             </Animated.ScrollView>
           ) : null}
-        </ScrollView>
+        </Animated.ScrollView>
       </View>
     </GestureDetector>
   );
@@ -600,8 +655,10 @@ export function DayGrid(p: Props) {
  * A bar in the all-day row. Its title keeps to the days on screen: one that began on a day off to the left slides along
  * as the days scroll, as Calendar's does, rather than jumping from day to day.
  */
-function AllDayBar({ e, cals, past, onPress, left, width, top, colW, scrollX, faded, canDrag, onMoveDays }: {
+function AllDayBar({ e, cals, past, onPress, left, width, top, colW, scrollX, faded, off, canDrag, onMoveDays }: {
   e: CalEvent; cals: Map<string, Calendar>; past: boolean; onPress: () => void; left: number; width: number; top: number; colW: number; scrollX: SharedValue<number>; faded?: boolean;
+  /** On days drawn off to either side only: VoiceOver leaves it out. */
+  off?: boolean;
   /** For VoiceOver's actions rotor: a bar that can be dragged moves a day at a time from it. */
   canDrag?: (e: CalEvent) => boolean; onMoveDays?: (e: CalEvent, days: number) => void;
 }) {
@@ -624,16 +681,67 @@ function AllDayBar({ e, cals, past, onPress, left, width, top, colW, scrollX, fa
         const days = stepDays(name);
         if (days) onMoveDays?.(e, days);
       }}
+      hidden={off}
       style={{ top: 3 + top, height: ALL_DAY_ROW - 3, left: left + 2, width: width - 4, paddingVertical: 2, paddingLeft: 8, ...(faded && { opacity: 0.3 }) }}
     />
   );
 }
 
-function Chip({ pl, colW, cals, now, onEvent, lifted, canDrag, onMove }: {
-  pl: Placed; colW: number; cals: Map<string, Calendar>; now: number; onEvent: (e: CalEvent) => void; lifted: boolean;
-  canDrag: (e: CalEvent) => boolean; onMove: (e: CalEvent, start: number, end: number) => void;
+/** A chip's tap slop above and below it (lib/calendar.ts tapSlops). */
+type Slop = { top: number; bottom: number };
+
+/** Events too many for their time, as one block: the count and as many titles as it has room for, kept on screen as a long chip's are. */
+function MoreTimed({ m, slop, colW, cals, onMore, scrollY }: {
+  m: More; slop: Slop; colW: number; cals: Map<string, Calendar>; onMore: (all: CalEvent[]) => void; scrollY: SharedValue<number>;
 }) {
   const w = colW - 4;
+  const top = m.top + 1;
+  const height = m.height - 2;
+  const width = m.w * w - 1;
+  // a sliver of a week's column has room for the count alone, centred, rather than "+.." over dots cut in half
+  const slim = !fitsLine("● Lunch", width - 12, 12);
+  // as many of the titles as the time they take has room for, under the count
+  const fit = slim ? 0 : Math.max(0, Math.floor((m.height - 6 - 15) / 14.5));
+  const content = useSharedValue(height);
+  const sticky = useAnimatedStyle(() => ({ transform: [{ translateY: stickyShift(scrollY.value, top, height, content.value) }] }), [top, height]);
+  return (
+    <Pressable
+      onPress={() => onMore(m.all)}
+      accessibilityRole="button"
+      accessibilityLabel={`${m.events.length} more: ${m.events.map(title).join(", ")}`}
+      hitSlop={slop}
+      style={({ pressed }) => [styles.moreTimed, { top, height, left: 2 + m.x * w + 1, width }, slim && styles.moreSlim, pressed && { opacity: 0.4 }]}
+    >
+      <Animated.View style={sticky} onLayout={(ev) => (content.value = ev.nativeEvent.layout.height + 6)}>
+        <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={[styles.moreTimedText, slim && { textAlign: "center" }]} numberOfLines={1}>
+          +{m.events.length}{colW > 70 ? " more" : ""}
+        </Text>
+        {m.events.slice(0, fit).map((e) => (
+          <View key={eventKey(e)} style={styles.moreLine}>
+            <View style={[styles.moreDot, { backgroundColor: colorOf(e, calendarOf(cals, e)) }]} />
+            <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={styles.moreTitle} numberOfLines={1}>
+              {title(e)}
+            </Text>
+          </View>
+        ))}
+      </Animated.View>
+    </Pressable>
+  );
+}
+
+function Chip({ pl, slop, colW, cals, now, onEvent, lifted, canDrag, onMove, scrollY }: {
+  pl: Placed; slop: Slop; colW: number; cals: Map<string, Calendar>; now: number; onEvent: (e: CalEvent) => void; lifted: boolean;
+  canDrag: (e: CalEvent) => boolean; onMove: (e: CalEvent, start: number, end: number) => void;
+  /** How far the hours are scrolled: a long event's text stays at the top of the view while its start is above it. */
+  scrollY: SharedValue<number>;
+}) {
+  const w = colW - 4;
+  const width = pl.w * w - (pl.col ? 1 : 0) - (pl.col + pl.span < pl.cols ? 1 : 0);
+  const height = pl.height - 2;
+  // the text's own height, padding included, once it's laid out
+  const content = useSharedValue(height);
+  const top = pl.top + 1;
+  const sticky = useAnimatedStyle(() => ({ transform: [{ translateY: stickyShift(scrollY.value, top, height, content.value) }] }), [top, height]);
   // what a drag does, for VoiceOver: one that can be dragged can be stepped from the actions rotor
   const steps = canDrag(pl.e) ? eventSteps(pl.e) : [];
   return (
@@ -643,12 +751,17 @@ function Chip({ pl, colW, cals, now, onEvent, lifted, canDrag, onMove }: {
       past={pl.e.end <= now}
       lines={Math.max(1, Math.floor((pl.height - 6) / 14.5))}
       onPress={() => onEvent(pl.e)}
+      width={width}
+      // a short event answers a finger's height of taps, and looks no taller
+      hitSlop={slop}
+      titleStyle={sticky}
+      onTextLayout={(ev) => (content.value = ev.nativeEvent.layout.height + 6)}
       actions={steps}
       onAction={(name) => {
         const to = stepped(pl.e, name);
         if (to) onMove(pl.e, to.start, to.end);
       }}
-      style={{ top: pl.top + 1, height: pl.height - 2, left: 2 + pl.x * w + (pl.col ? 1 : 0), width: pl.w * w - (pl.col ? 1 : 0) - (pl.col + pl.span < pl.cols ? 1 : 0), ...(lifted && { opacity: 0.3 }) }}
+      style={{ top, height, left: 2 + pl.x * w + (pl.col ? 1 : 0), width, ...(lifted && { opacity: 0.3 }) }}
     />
   );
 }
@@ -659,6 +772,10 @@ const styles = StyleSheet.create({
   strip: { position: "absolute", top: 0, bottom: 0, left: 0 },
   head: { position: "absolute", top: 0, height: HEAD, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5 },
   headDay: { fontSize: 13, color: C.secondary, fontWeight: "500", flexShrink: 1 },
+  headStacked: { flexDirection: "column", gap: 0 },
+  headDayStacked: { fontSize: 10.5, lineHeight: 12, fontWeight: "600" },
+  headNumStacked: { minWidth: 25, height: 25, borderRadius: 12.5, paddingHorizontal: 2 },
+  headNumTextStacked: { fontSize: 15 },
   headNum: { minWidth: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center", paddingHorizontal: 4 },
   headNumText: { fontSize: 16, fontWeight: "600", color: C.label, fontVariant: ["tabular-nums"] },
   allDay: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
@@ -678,6 +795,7 @@ const styles = StyleSheet.create({
   moreText: { fontSize: 12, fontWeight: "600", color: C.secondary },
   // the same shape as an event, in a quiet grey with the count in the tint: a chip like the others that opens a list
   moreTimed: { position: "absolute", overflow: "hidden", borderRadius: 6, backgroundColor: C.fill, paddingLeft: 7, paddingRight: 5, paddingVertical: 3, borderCurve: "continuous" },
+  moreSlim: { paddingLeft: 0, paddingRight: 0 },
   moreTimedText: { fontSize: 12.5, lineHeight: 15, fontWeight: "600", color: C.tint },
   moreLine: { flexDirection: "row", alignItems: "center", gap: 4, height: 14.5 },
   moreDot: { width: 6, height: 6, borderRadius: 3 },
@@ -685,6 +803,7 @@ const styles = StyleSheet.create({
   // lifted off the grid: a shadow under it, its new times on a tag
   ghost: { position: "absolute", zIndex: 100, borderRadius: 6, shadowColor: "#000", shadowOpacity: 0.25, shadowRadius: 10, shadowOffset: { width: 0, height: 4 } },
   newGhost: { borderRadius: 6, backgroundColor: C.tint, paddingHorizontal: 7, paddingVertical: 3, borderCurve: "continuous" },
+  newAllDay: { justifyContent: "center", paddingVertical: 2, paddingLeft: 8 },
   newGhostTitle: { fontSize: 12.5, lineHeight: 15, fontWeight: "600", color: "white" },
   ghostTime: { position: "absolute", left: 0, top: -20, backgroundColor: C.label, borderRadius: 5, paddingHorizontal: 5, paddingVertical: 1 },
   ghostTimeText: { fontSize: 11, fontWeight: "600", color: C.bg, fontVariant: ["tabular-nums"] },

@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { AppState, Dimensions } from "react-native";
 import EventSource from "react-native-sse";
 import { create } from "zustand";
+import { useShallow } from "zustand/react/shallow";
 import { applyToThread, DONE, UNDO } from "./actions";
 import { ApiError, briefly, createApi, pair, type Connection } from "./api";
 import { useCal } from "./calendar";
@@ -120,8 +121,10 @@ const threadsQuery = (p: { view: string; account: string | null; unreadOnly: boo
   getNextPageParam: (last: Page) => last.next ?? undefined,
 });
 
-export function useThreads() {
-  const { view, account, unreadOnly, query } = useUi();
+/** The mail list the store's mailbox, account, filter and search name; `subscribed: false` reads it without drawing again as it changes. */
+export function useThreads({ subscribed = true }: { subscribed?: boolean } = {}) {
+  // only what names the list: the open thread or a pick changing doesn't draw its users again
+  const { view, account, unreadOnly, query } = useUi(useShallow((s) => ({ view: s.view, account: s.account, unreadOnly: s.unreadOnly, query: s.query })));
   // the Inbox's Unread and All are a tap apart (the filter button): load the other one too, so the tap swaps the
   // rows at once rather than showing a spinner first
   const twin = view === "inbox" && !query;
@@ -130,6 +133,7 @@ export function useThreads() {
   }, [twin, view, account, unreadOnly, query]);
   return useInfiniteQuery({
     ...threadsQuery({ view, account, unreadOnly, query }),
+    subscribed,
     // typing a search keeps the last results up until the next ones come, rather than a spinner per pause
     placeholderData: (prev, prevQuery) => (query && prevQuery?.queryKey[3] === "search" ? prev : undefined),
   });

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { adding, resting, scrollToShow, firstField, noRecipients, parseAddress, breakable, moved, oneLine, answered, asNew, fromMailto, fromSaved, invalid, leftNote, listOf, opening, pick, recipientsOf, resolve, sendInput, settle, shownAs, suggest, toSaved, typed, without, type ComposeDraft, type DraftFile } from "./compose";
+import { adding, resting, scrollToShow, firstField, noRecipients, parseAddress, breakable, moved, moveEntry, otherLines, dropLine, chipLine, oneLine, answered, asNew, fromMailto, fromSaved, invalid, leftNote, listOf, opening, pick, recipientsOf, resolve, sendInput, settle, shownAs, suggest, toSaved, typed, without, type ComposeDraft, type DraftFile } from "./compose";
 import type { Message } from "./types";
 
 const msg = (id: string, from: string, labels: string[], extra: Partial<Message> = {}): Message => ({
@@ -205,6 +205,47 @@ test("someone added to one line leaves the others, as in Mail", () => {
   expect(c.cc).toBe(f.cc);
   const d = moved(f, "cc", typed(f.cc, "bob@x"));
   expect(d.to).toBe(f.to);
+});
+
+test("a recipient dragged or moved to another line goes to its end and leaves its own", () => {
+  const f = { to: recipientsOf("Ada <ada@x.com>, bob@x.com"), cc: { entries: ["cy@x.com"], typing: "half" }, bcc: recipientsOf("") };
+  const a = moveEntry(f, "to", 0, "cc");
+  expect(a.to.entries).toEqual(["bob@x.com"]);
+  expect(a.cc).toEqual({ entries: ["cy@x.com", "Ada <ada@x.com>"], typing: "half" });
+  expect(a.bcc).toBe(f.bcc);
+  // and back again, to Bcc this time
+  const b = moveEntry(a, "cc", 1, "bcc");
+  expect(b.cc.entries).toEqual(["cy@x.com"]);
+  expect(b.bcc.entries).toEqual(["Ada <ada@x.com>"]);
+  // dropped on its own line, or from a place that's gone (removed while dragging): nothing changes
+  expect(moveEntry(f, "to", 1, "to")).toBe(f);
+  expect(moveEntry(f, "to", 5, "cc")).toBe(f);
+  expect(otherLines("cc")).toEqual(["to", "bcc"]);
+});
+
+test("a dragged recipient lands on the line under the finger, or the nearest close by", () => {
+  const lines = [
+    { which: "to" as const, y: 100, height: 44 },
+    { which: "cc" as const, y: 144, height: 88 },
+    { which: "bcc" as const, y: 232, height: 44 },
+  ];
+  expect(dropLine(lines, 120)).toBe("to");
+  expect(dropLine(lines, 200)).toBe("cc");
+  expect(dropLine(lines, 250)).toBe("bcc");
+  // just past the last line, or above the first: still them; far off: none
+  expect(dropLine(lines, 284)).toBe("bcc");
+  expect(dropLine(lines, 92)).toBe("to");
+  expect(dropLine(lines, 400)).toBeNull();
+  expect(dropLine(lines, 20)).toBeNull();
+});
+
+test("every line of names is as tall as the label's line, as the text grows", () => {
+  // 6 pt above and below the first line make the field's 44 pt row
+  expect(chipLine(1)).toBe(32);
+  expect(chipLine(1.3)).toBeCloseTo(38.6);
+  // the fields grow no further than twice their size, and shrink with the smaller sizes as the names' lines do
+  expect(chipLine(3.1)).toBe(54);
+  expect(chipLine(0.8)).toBeCloseTo(27.6);
 });
 
 test("a long address may break after its @", () => {
