@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { drawingDocument, hasRemoteContent, isDesigned, mailDocument, MEASURE_SCRIPT, pageOf, sanitize, splitQuote, unwrapDocument } from "./html";
+import { bringsOwnDark, drawingDocument, hasRemoteContent, isDesigned, mailDocument, MEASURE_SCRIPT, pageOf, sanitize, splitQuote, unwrapDocument } from "./html";
 
 test("remote content is spotted in images, CSS and background attributes", () => {
   expect(hasRemoteContent('<img src="https://t.example.com/pixel.gif">')).toBe(true);
@@ -135,4 +135,45 @@ test("each paragraph of written mail reads its own way; designed mail keeps the 
   const rule = "unicode-bidi:plaintext";
   expect(mailDocument('<div dir="ltr"><p>مرحباً سام،</p><p>Hello</p></div>', { remote: false, dark: false, designed: false })).toContain(rule);
   expect(mailDocument("<table><tr><td>x</td></tr></table>", { remote: false, dark: false, designed: true })).not.toContain(rule);
+});
+
+// A newsletter with its own dark mode: WebKit applies its `prefers-color-scheme: dark` styles whenever the phone is
+// dark, whatever the page says, so on Tern's light card its paragraphs were Tern's near-black on the mail's own dark
+// page. Such a mail is shown dark, in its own colours, as Mail shows it; in light mode nothing changes.
+const OWN_DARK = `<html><head><style>body{background:#f4f4f5}@media (prefers-color-scheme: dark){body{background:#111827!important}}</style></head><body bgcolor="#f4f4f5"><table width="560"><tr><td><p>Hi</p></td></tr></table></body></html>`;
+
+test("a mail that brings its own dark mode says so: a dark media query, or a colour scheme naming dark", () => {
+  expect(bringsOwnDark(OWN_DARK)).toBe(true);
+  expect(bringsOwnDark('<meta name="color-scheme" content="light dark"><table width="600"></table>')).toBe(true);
+  expect(bringsOwnDark('<meta content="light dark" name="supported-color-schemes"><table width="600"></table>')).toBe(true);
+  expect(bringsOwnDark("<style>:root{color-scheme: light dark;}</style>")).toBe(true);
+  expect(bringsOwnDark('<meta name="color-scheme" content="light"><style>:root{color-scheme:light}</style>')).toBe(false);
+  expect(bringsOwnDark('<p>We sell dark chocolate. Our colour scheme: navy.</p>')).toBe(false);
+  expect(bringsOwnDark('<table width="600" bgcolor="#fff"><tr><td>Sale</td></tr></table>')).toBe(false);
+});
+
+test("in dark mode a designed mail with its own dark mode is dark, its page its own; without one it keeps its light card", () => {
+  const dark = mailDocument(OWN_DARK, { remote: false, dark: true });
+  expect(dark).toContain('content="dark"');
+  expect(dark).toContain("data-own-dark");
+  expect(dark).toContain("data-dark");
+  // its page colour is read once its dark styles apply: the light bgcolor would flash white first
+  expect(dark).toContain("background:transparent;border-radius:12px");
+  expect(dark).not.toContain("background:#f4f4f5;border-radius");
+  expect(dark).toContain("color:#f2f2f7");
+  const light = mailDocument(OWN_DARK, { remote: false, dark: false });
+  expect(light).toContain('content="light"');
+  expect(light).not.toContain("data-own-dark");
+  expect(light).toContain("background:#f4f4f5;border-radius");
+  const plain = mailDocument('<table width="600" bgcolor="#ffffff"><tr><td>Sale</td></tr></table>', { remote: false, dark: true });
+  expect(plain).toContain('content="light"');
+  expect(plain).not.toContain("data-own-dark");
+  // the reader decides on the whole mail, so the quote's being shown or not can't change it
+  expect(mailDocument("<table width=600></table>", { remote: false, dark: true, ownDark: true })).toContain("data-own-dark");
+});
+
+test("a mail whose dark styles leave its page light gets dark ink on it; else its dark text is lifted", () => {
+  // the script reads the page colour first, then either inks a light page or lifts near-black text on a dark one
+  expect(MEASURE_SCRIPT).toContain("hasAttribute('data-own-dark')&&p&&p[3]>0.5&&lum(p)>0.4");
+  expect(MEASURE_SCRIPT.indexOf("var page=")).toBeLessThan(MEASURE_SCRIPT.indexOf("adapt(root,false)"));
 });

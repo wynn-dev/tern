@@ -7,7 +7,7 @@ import { ActivityIndicator, Linking, Modal, Pressable, StyleSheet, Text, useColo
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent, type WebViewProps } from "react-native-webview";
 import { textDirection, withoutQuote } from "@/lib/format";
-import { hasRemoteContent, isDesigned, mailDocument, MEASURE_SCRIPT, pageOf, splitQuote } from "@/lib/html";
+import { bringsOwnDark, hasRemoteContent, isDesigned, mailDocument, MEASURE_SCRIPT, pageOf, splitQuote } from "@/lib/html";
 import { drawn, firstPage, HANDOFF_MS, stacked, want } from "@/lib/pages";
 import { C } from "./theme";
 
@@ -102,12 +102,15 @@ export function MailBody({ id, html, text, title, chrome = true }: { id: string;
   const split = useMemo(() => splitQuote(html), [html]);
   // decided on the whole mail, so showing the quote doesn't turn the page light or dark
   const designed = useMemo(() => isDesigned(html), [html]);
+  // a designed mail with a dark mode of its own shows in it, dark, rather than on a light card
+  const ownDark = useMemo(() => bringsOwnDark(html), [html]);
+  const light = designed && !(dark && ownDark);
   const shown = showQuote ? html : split.body;
   // a written mail's plain text reads nearly as it will draw; a designed one's doesn't, so it gets a sketch of a mail
   const stand = useMemo(() => (designed || !text?.trim() ? null : showQuote ? text.trim() : withoutQuote(text).body), [designed, text, showQuote]);
   const page = useMemo<Shown>(
-    () => ({ key, source: { html: mailDocument(shown, { remote, dark, scale: fontScale, designed }), baseUrl: "about:blank" } }),
-    [key, shown, remote, dark, fontScale, designed],
+    () => ({ key, source: { html: mailDocument(shown, { remote, dark, scale: fontScale, designed, ownDark }), baseUrl: "about:blank" } }),
+    [key, shown, remote, dark, fontScale, designed, ownDark],
   );
   const [pages, setPages] = useState(() => firstPage(page));
   useEffect(() => setPages((p) => want(p, page)), [page]);
@@ -159,7 +162,7 @@ export function MailBody({ id, html, text, title, chrome = true }: { id: string;
           {stand}
         </Text>
       ) : (
-        <Sketch height={height || sketchHeight(width)} page={designed ? (pageOf(html) ?? "#fff") : undefined} dark={dark} />
+        <Sketch height={height || sketchHeight(width)} page={light ? (pageOf(html) ?? "#fff") : undefined} dark={dark} />
       )}
       <View onLayout={(e) => setBox(e.nativeEvent.layout.width)} style={pages.live && pages.next ? styles.clip : null}>
         {stacked(pages).map(({ page: p, as }) => {
@@ -209,7 +212,7 @@ export function MailBody({ id, html, text, title, chrome = true }: { id: string;
         <FullSize
           title={title}
           html={shown}
-          opts={{ remote, dark, scale: fontScale, designed, full: true, width: zoom < 0.98 && box ? box / zoom : undefined }}
+          opts={{ remote, dark, scale: fontScale, designed, ownDark, full: true, width: zoom < 0.98 && box ? box / zoom : undefined }}
           onClose={() => setFull(false)}
         />
       ) : null}
@@ -265,7 +268,7 @@ function FullSize({ title, html, opts, onClose }: { title?: string; html: string
   const screen = useWindowDimensions().width - left - right;
   // fitted only when the mail is wider than the sheet: a narrower one would open zoomed in
   const width = opts.width && opts.width > screen ? opts.width : undefined;
-  const source = useMemo(() => ({ html: mailDocument(html, { ...opts, width }), baseUrl: "about:blank" }), [html, opts.remote, opts.dark, opts.scale, opts.designed, width]);
+  const source = useMemo(() => ({ html: mailDocument(html, { ...opts, width }), baseUrl: "about:blank" }), [html, opts.remote, opts.dark, opts.scale, opts.designed, opts.ownDark, width]);
   // a mail address opens the composer under this sheet, so the sheet goes first and the composer once it's gone:
   // presented while the sheet still covers the screen, the composer never showed (web pages and calls open over it)
   const [shown, setShown] = useState(true);
@@ -298,7 +301,7 @@ function FullSize({ title, html, opts, onClose }: { title?: string; html: string
           // the page's measuring script lifts a written mail's dark colours and paints a designed one's page colour;
           // iOS only injects it into a WebView that takes messages, and the sheet has nothing to do with them
           onMessage={ignore}
-          style={{ flex: 1, backgroundColor: opts.designed ? "#fff" : C.bg }}
+          style={{ flex: 1, backgroundColor: opts.designed && !(opts.dark && opts.ownDark) ? "#fff" : C.bg }}
           // WebKit takes a moment to start in a new sheet: a spinner, not a blank page
           startInLoadingState
           renderLoading={() => <ActivityIndicator style={StyleSheet.absoluteFill} />}

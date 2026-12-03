@@ -22,6 +22,20 @@ export function isDesigned(html: string): boolean {
   );
 }
 
+/**
+ * Does the mail bring its own dark mode: a `prefers-color-scheme: dark` style, or a colour scheme (its `color-scheme`
+ * meta or property) that names dark? WebKit applies a mail's dark styles whenever the phone is dark, whatever the page
+ * says, so a designed mail with them kept on Tern's light card had its own light text on white, or Tern's dark text on
+ * its own dark page. Such a mail is shown dark, in its own colours, as Mail shows it.
+ */
+export function bringsOwnDark(html: string): boolean {
+  return (
+    /prefers-color-scheme\s*:\s*dark/i.test(html) ||
+    /<meta\b(?=[^>]*\bname\s*=\s*["']?(?:supported-)?color-schemes?\b)[^>]*\bcontent\s*=\s*["'][^"']*\bdark/i.test(html) ||
+    /(?:^|[\s;{"'])(?:supported-)?color-schemes?\s*:\s*[^;}"'<]*\bdark/i.test(html)
+  );
+}
+
 /** Where a reply's quoted history starts, as each client marks it: Gmail, Apple Mail and Thunderbird, Outlook, Yahoo, Proton. */
 const QUOTE_START = [
   /<div\b[^>]*\bclass\s*=\s*["']?[^"'>]*\bgmail_quote\b/i,
@@ -135,21 +149,25 @@ export function sanitize(html: string): string {
 /**
  * The page a mail is shown in. `scale` is Dynamic Type's (the mail's own sizes stay as written, as in Mail).
  * Written mail is dark in dark mode, its near-black inline colours lifted by the script (`data-dark`); designed mail
- * keeps its light page and is scaled to fit (`data-designed`), where a written mail's wide table scrolls on its own.
+ * keeps its light page and is scaled to fit (`data-designed`), where a written mail's wide table scrolls on its own;
+ * one with a dark mode of its own goes dark in it (`data-own-dark`).
  * `full` is the page a mail scaled to fit is read on at its own size: never scaled, its page colour edge to edge,
  * panned and pinched like a web page (`data-full`). `width`, the mail's own width there, opens it fitted to the
  * screen, as Safari opens a wide page, rather than at 100% with its right-hand side off screen.
  * Each paragraph of a written mail reads the way its own words do, as in Mail: Arabic or Hebrew from the right, even
  * in a mail marked left to right; a designed mail keeps the directions it sets.
  */
-export function mailDocument(html: string, opts: { remote: boolean; dark: boolean; scale?: number; designed?: boolean; full?: boolean; width?: number }): string {
+export function mailDocument(html: string, opts: { remote: boolean; dark: boolean; scale?: number; designed?: boolean; ownDark?: boolean; full?: boolean; width?: number }): string {
   const designed = opts.designed ?? isDesigned(html);
-  const scheme = designed ? "light" : opts.dark ? "dark" : "light";
+  // a designed mail with a dark mode of its own is shown in it (bringsOwnDark): dark, its page its own dark colour,
+  // which the script reads once its styles apply (light until then would flash)
+  const ownDark = designed && opts.dark && (opts.ownDark ?? bringsOwnDark(html));
+  const scheme = designed && !ownDark ? "light" : opts.dark ? "dark" : "light";
   const fg = scheme === "dark" ? "#f2f2f7" : "#1c1c1e";
   const link = scheme === "dark" ? "#64a8ff" : "#0a66d8";
   const size = Math.round(16 * Math.min(Math.max(opts.scale ?? 1, 0.8), 3.2) * 10) / 10;
   const mail = unwrapDocument(sanitize(html));
-  const page = designed ? (mail.page ?? "#fff") : "transparent";
+  const page = designed && !ownDark ? (mail.page ?? "#fff") : "transparent";
   const pad = designed ? 12 : 16;
   const card = opts.full
     ? `padding:${pad}px;`
@@ -170,7 +188,7 @@ blockquote{margin:0 0 0 .5em;padding-left:.8em;border-left:2px solid ${scheme ==
 pre{white-space:pre-wrap;}
 ${designed ? "" : "#tern-mail,#tern-mail :is(p,div,li,blockquote,pre,h1,h2,h3,h4,h5,h6,td){unicode-bidi:plaintext;}"}
 ${opts.full ? "" : designed ? "table{max-width:100%;}" : ".tern-wide{overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%;}"}
-</style></head><body><div id="tern-mail"${designed ? " data-designed" : ""}${scheme === "dark" ? " data-dark" : ""}${opts.full ? " data-full" : ""}>${mail.html}</div></body></html>`;
+</style></head><body><div id="tern-mail"${designed ? " data-designed" : ""}${scheme === "dark" ? " data-dark" : ""}${ownDark ? " data-own-dark" : ""}${opts.full ? " data-full" : ""}>${mail.html}</div></body></html>`;
 }
 
 /**
@@ -214,7 +232,6 @@ export const MEASURE_SCRIPT = `(function(){
     if(!painted){var c=rgb(cs.color);if(c&&lum(c)<0.18)el.style.setProperty('color',lifted(c),'important');}
     for(var k=el.firstElementChild;k;k=k.nextElementSibling)adapt(k,painted);
   }
-  if(root.hasAttribute('data-dark'))adapt(root,false);
   // a designed mail's page colour is its card's: the body's, or that of the box that wraps the whole mail (a
   // newsletter's outer 100% table), else the mail's grey page sat square-cornered inside the white rounded card
   var full=root.hasAttribute('data-full');
@@ -236,6 +253,11 @@ export const MEASURE_SCRIPT = `(function(){
     if(full)document.documentElement.style.setProperty('background',page,'important');
     else root.style.backgroundColor=page;
   }
+  // a mail whose dark styles left its page light (they only swap a logo): dark ink on it, as on a light card; else
+  // near-black text on the dark page is lifted
+  var p=page&&rgb(page);
+  if(root.hasAttribute('data-own-dark')&&p&&p[3]>0.5&&lum(p)>0.4)root.style.setProperty('color','#1c1c1e');
+  else if(root.hasAttribute('data-dark'))adapt(root,false);
   function widen(){
     var w=document.documentElement.clientWidth;
     Array.prototype.forEach.call(root.querySelectorAll('table'),function(t){
