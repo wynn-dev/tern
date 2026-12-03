@@ -78,6 +78,8 @@ export default function RootLayout() {
               <Stack.Screen name="event" options={{ presentation: "formSheet", headerShown: false, sheetGrabberVisible: true, sheetAllowedDetents: [0.6, 1], sheetCornerRadius: 20 }} />
               <Stack.Screen name="new-event" options={{ presentation: "modal", headerTransparent: false }} />
               <Stack.Screen name="calendars" options={{ presentation: "modal", headerTransparent: false }} />
+              {/* going to a date, from the calendar's title: a month, as tall as it is */}
+              <Stack.Screen name="go-to" options={{ presentation: "formSheet", headerShown: false, sheetGrabberVisible: true, sheetAllowedDetents: "fitToContents", sheetCornerRadius: 20 }} />
             </Stack.Protected>
             <Stack.Protected guard={!paired}>
               <Stack.Screen name="pair" options={{ headerShown: false }} />

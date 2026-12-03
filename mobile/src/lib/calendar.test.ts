@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { addDays, dayLabel, time, allDayAt, agendaWhen, changedText, edgeSpeed, movedAllDay, pinchedFirst, shiftedDays, timesOf, undoEdit, weeksOf, titleShift, atClock, canChange, chipAt, defaultCalendar, draftOf, dragged, eventEdit, firstShown, hoursScrollMax, linkParts, nearestColumns, pinchedColumns, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, slotAt, startOfWeek, guestTally, hourLabel, inviteEvent, isoDay, layoutAllDay, layoutDay, newEvent, nextSlot, overlapsText, plain, withResponse } from "./calendar";
+import { addDays, addMonths, busyDays, allDaySpan, chipSlop, fitsLine, focusHour, monthWeeks, onScreen, sameMonth, stickyShift, textWidth, titleFit, dayLabel, time, allDayAt, agendaWhen, changedText, edgeSpeed, movedAllDay, pinchedFirst, shiftedDays, timesOf, undoEdit, weeksOf, titleShift, atClock, canChange, chipAt, defaultCalendar, draftOf, dragged, eventEdit, firstShown, hoursScrollMax, linkParts, nearestColumns, pinchedColumns, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, slotAt, startOfWeek, guestTally, hourLabel, inviteEvent, isoDay, layoutAllDay, layoutDay, newEvent, nextSlot, overlapsText, plain, withResponse } from "./calendar";
 import type { CalEvent, Calendar } from "./types";
 
 const DAY0 = new Date(2026, 11, 2).getTime(); // a Wednesday
@@ -397,4 +397,97 @@ test("the weeks the grid's days fall in, and none when no days are asked (the ag
   expect(weeksOf(0, 0)).toEqual([]);
   expect(weeksOf(DAY0, addDays(DAY0, 3))).toEqual([startOfWeek(DAY0)]);
   expect(weeksOf(DAY0, addDays(DAY0, 10))).toEqual([startOfWeek(DAY0), addDays(startOfWeek(DAY0), 7)]);
+});
+
+test("a short event answers a finger's height of taps, without looking taller; a tall one needs none", () => {
+  expect(chipSlop(24)).toBe(10);
+  expect(24 + 2 * chipSlop(24)).toBeGreaterThanOrEqual(44);
+  expect(chipSlop(25)).toBe(10);
+  expect(chipSlop(44)).toBe(0);
+  expect(chipSlop(120)).toBe(0);
+});
+
+test("an event whose start is scrolled above the view keeps its title at the view's top, and never past its foot", () => {
+  // the chip from 100 to 400, its text 40 tall
+  expect(stickyShift(0, 100, 300, 40)).toBe(0); // its start on screen: where it is
+  expect(stickyShift(100, 100, 300, 40)).toBe(0);
+  expect(stickyShift(250, 100, 300, 40)).toBe(150); // its start 150 above the top: the text follows down
+  expect(stickyShift(380, 100, 300, 40)).toBe(260); // near its end: the text rests on its foot
+  expect(stickyShift(900, 100, 300, 40)).toBe(260);
+  expect(stickyShift(250, 100, 30, 40)).toBe(0); // too short to move in
+});
+
+test("VoiceOver's double-tap on an empty day starts at the first whole hour on screen", () => {
+  expect(focusHour(0, 52)).toBe(0);
+  expect(focusHour(7.5 * 52, 52)).toBe(8);
+  expect(focusHour(8 * 52, 52)).toBe(8);
+  expect(focusHour(8 * 52 + 1, 52)).toBe(8); // a point past the hour's line is still that hour
+  expect(focusHour(8 * 52 + 10, 52)).toBe(9);
+  expect(focusHour(24 * 52, 52)).toBe(23);
+  expect(onScreen(5, 5, 3)).toBe(true);
+  expect(onScreen(7, 5, 3)).toBe(true);
+  expect(onScreen(8, 5, 3)).toBe(false);
+  expect(onScreen(4, 5, 3)).toBe(false);
+});
+
+test("a title fits a narrow chip whole: smaller when that's enough, else a whole word a line, never a word broken", () => {
+  expect(titleFit("Design review", 200, 12.5)).toEqual({ size: 12.5 });
+  // "Busy" just too wide for the chip: a little smaller, laid out a whole word a line
+  const busy = textWidth("Busy", 12.5);
+  const fit = titleFit("Busy", busy * 0.9, 12.5);
+  expect(fit.lines).toEqual(["Busy"]);
+  expect(fit.size).toBeLessThan(12.5);
+  expect(fit.size).toBeGreaterThanOrEqual(10);
+  expect(textWidth("Busy", fit.size)).toBeLessThanOrEqual(busy * 0.9);
+  // far too narrow: a word a line, each cut at its end where it must be, never broken onto the next
+  expect(titleFit("Bouldering", 29, 12.5)).toEqual({ size: 10, lines: ["Bouldering"] });
+  expect(titleFit("Dinner at Ana's", 29, 12.5, 1, 4)).toEqual({ size: 10, lines: ["Dinner", "at", "Ana's"] });
+  expect(titleFit("Search infra: index sharding", 29, 12.5, 1, 2)).toEqual({ size: 10, lines: ["Search", "infra: index sharding"] });
+  // short words that fit together share a line
+  expect(titleFit("Q4 is on at Northwind", 40, 12.5).lines).toEqual(["Q4 is", "on at", "Northwind"]);
+  // a word only just too wide (a week's 42 pt column): its own line, cut at its end if the estimate's a hair narrow,
+  // never wrapped by the text itself into "Offsit" over "e pr..."
+  const offsite = titleFit("Offsite product review", 29, 12.5, 1, 2);
+  expect(offsite.lines?.[0]).toBe("Offsite");
+  expect(offsite.lines).toHaveLength(2);
+  // the longest word decides, and a larger text size counts
+  expect(titleFit("1:1 Priyanka", 50, 12.5).size).toBeLessThan(12.5);
+  expect(titleFit("Lunch", 40, 12.5).size).toBe(12.5);
+  expect(titleFit("Lunch", 40, 12.5, 1.3).size).toBeLessThan(12.5);
+});
+
+test("a narrow chip leaves out a start time it can't show whole", () => {
+  expect(fitsLine("20:30", 29, 11)).toBe(false); // a week's column: "20:..." said nothing
+  expect(fitsLine("20:30", 100, 11)).toBe(true);
+  expect(fitsLine("9:30", 31, 11)).toBe(true);
+  expect(fitsLine("9:30", 31, 11, 1.3)).toBe(false); // larger text counts
+});
+
+test("the go-to picker's month: whole weeks from Monday, the 1st's week to the last day's", () => {
+  const dec = monthWeeks(new Date(2026, 11, 17).getTime()); // December 2026 starts on a Tuesday, ends on a Thursday
+  expect(dec.length).toBe(5);
+  expect(dec[0][0]).toBe(new Date(2026, 10, 30).getTime());
+  expect(dec[0][1]).toBe(new Date(2026, 11, 1).getTime());
+  expect(dec.at(-1)!.at(-1)).toBe(new Date(2027, 0, 3).getTime());
+  expect(dec.every((w) => w.length === 7 && new Date(w[0]).getDay() === 1)).toBe(true);
+  const feb = monthWeeks(new Date(2027, 1, 1).getTime()); // February 2027: Monday the 1st to Sunday the 28th
+  expect(feb.length).toBe(4);
+  expect(addMonths(new Date(2026, 11, 31).getTime(), 1)).toBe(new Date(2027, 0, 1).getTime());
+  expect(addMonths(new Date(2026, 0, 31).getTime(), -1)).toBe(new Date(2025, 11, 1).getTime());
+  expect(sameMonth(new Date(2026, 11, 1).getTime(), new Date(2026, 11, 31, 23).getTime())).toBe(true);
+  expect(sameMonth(new Date(2026, 11, 1).getTime(), new Date(2025, 11, 1).getTime())).toBe(false);
+});
+
+test("an all-day event pressed out on the all-day row covers the days the finger went over, either way", () => {
+  expect(allDaySpan(DAY0, 0)).toEqual({ start: DAY0, end: addDays(DAY0, 1) });
+  expect(allDaySpan(DAY0, 2)).toEqual({ start: DAY0, end: addDays(DAY0, 3) });
+  expect(allDaySpan(DAY0, -2)).toEqual({ start: addDays(DAY0, -2), end: addDays(DAY0, 1) });
+});
+
+test("the days with something on: a timed event's day, every day of an all-day one, none outside the range", () => {
+  const trip = allDay("trip", "2026-12-01", "2026-12-04"); // the 1st to the 3rd
+  const lunch = ev("lunch", [12, 0], [13, 0]); // the 2nd
+  const days = busyDays([trip, lunch], addDays(DAY0, -1), addDays(DAY0, 7));
+  expect([...days].sort()).toEqual([addDays(DAY0, -1), DAY0, addDays(DAY0, 1)]);
+  expect(busyDays([trip], addDays(DAY0, 1), addDays(DAY0, 7)).size).toBe(1);
 });

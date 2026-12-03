@@ -1,6 +1,7 @@
 import SegmentedControlClass, { type SegmentedControlProps } from "@react-native-segmented-control/segmented-control";
 import { haptic } from "@/lib/haptics";
 import { router, Stack } from "expo-router";
+import { SymbolView } from "expo-symbols";
 import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Directions, GestureDetector, useFlingGesture } from "react-native-gesture-handler";
@@ -13,7 +14,7 @@ import { WeekStrip } from "@/components/Calendar/WeekStrip";
 import { Empty } from "@/components/EmptyState";
 import { C } from "@/components/theme";
 import { UndoPill } from "@/components/UndoPill";
-import { addDays, calendarOf, canChange, COLUMN_CHOICES, daySpan, movedAllDay, retimed, startOfDay, startOfWeek, useCal } from "@/lib/calendar";
+import { addDays, busyDays, calendarOf, canChange, COLUMN_CHOICES, movedAllDay, retimed, startOfDay, startOfWeek, useCal } from "@/lib/calendar";
 import { api, useAccounts } from "@/lib/client";
 import type { CalEvent } from "@/lib/types";
 import { changeEvent, useCalendarMap, useEvents, useNow, useWeeks } from "@/lib/useCalendar";
@@ -33,6 +34,28 @@ export const openEvents = (events: CalEvent[]) => {
   useCal.getState().setSheet(events);
   router.push("/event");
 };
+
+/** The calendar's title, a button: the month picker (app/go-to.tsx). */
+function MonthButton({ title }: { title: string }) {
+  return (
+    <Pressable
+      onPress={() => {
+        haptic.select();
+        router.push("/go-to");
+      }}
+      hitSlop={8}
+      style={({ pressed }) => [styles.month, pressed && { opacity: 0.5 }]}
+      accessibilityRole="button"
+      accessibilityLabel={title}
+      accessibilityHint="Goes to a date"
+    >
+      <Text style={styles.monthText} numberOfLines={1} maxFontSizeMultiplier={1.4}>
+        {title}
+      </Text>
+      <SymbolView name="chevron.down" size={11} weight="bold" tintColor={C.secondary} />
+    </Pressable>
+  );
+}
 
 const daysWord = (n: number) => (n === 1 ? "Day" : n === 7 ? "Week" : `${n} Days`);
 
@@ -76,14 +99,7 @@ export default function CalendarScreen() {
   const events = useMemo(() => q.events ?? [], [q.events]);
   const weekFrom = startOfWeek(anchor);
   const weekTo = addDays(weekFrom, 7);
-  const busy = useMemo(() => {
-    const s = new Set<number>();
-    for (const e of events) {
-      const [a, b] = daySpan(e);
-      for (let d = Math.max(a, weekFrom); d < Math.min(b, weekTo); d = addDays(d, 1)) s.add(d);
-    }
-    return s;
-  }, [events, weekFrom, weekTo]);
+  const busy = useMemo(() => busyDays(events, weekFrom, weekTo), [events, weekFrom, weekTo]);
 
   // opening the calendar looks for changes now, rather than at the next minute's sync
   useEffect(() => void api.syncCalendars().catch(() => {}), []);
@@ -120,6 +136,11 @@ export default function CalendarScreen() {
     useCal.getState().setDraft({ start, end });
     router.push("/new-event");
   };
+  // a new all-day event pressed out on the all-day row (or a day's name): quick add, all day, on those days
+  const onCreateAllDay = (start: number, end: number) => {
+    useCal.getState().setDraft({ start, end, allDay: true });
+    router.push("/new-event");
+  };
   // an event dragged to new times (a repeating one asks which times), with Undo in the pill
   const onMove = (e: CalEvent, start: number, end: number) =>
     askScope(e, "Save", (scope) => void changeEvent(e, retimed(e, start, end), { start, end, allDay: false, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }, scope));
@@ -137,7 +158,16 @@ export default function CalendarScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: mode === "agenda" ? "Calendar" : monthTitle(anchor, addDays(anchor, columns - 1)), headerLargeTitle: false, headerTransparent: false, headerBackTitle: "Inbox" }} />
+      <Stack.Screen
+        options={{
+          title: mode === "agenda" ? "Calendar" : monthTitle(anchor, addDays(anchor, columns - 1)),
+          // the month's name goes to a date, as Calendar's month does: a month to pick a day from
+          headerTitle: ({ children }) => <MonthButton title={children} />,
+          headerLargeTitle: false,
+          headerTransparent: false,
+          headerBackTitle: "Inbox",
+        }}
+      />
       <Stack.Toolbar placement="right">
         {/* how many days side by side: right on the calendar, as Fantastical has it; a pinch on the grid does the same */}
         <Stack.Toolbar.Menu icon="rectangle.split.3x1" accessibilityLabel="Days Shown">
@@ -221,6 +251,11 @@ export default function CalendarScreen() {
                 accessibilityValue={{ text: new Date(anchor).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }) }}
                 accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
                 onAccessibilityAction={(e) => go(e.nativeEvent.actionName === "increment" ? 1 : -1)}
+                // one day, folded, has no all-day row to press until it has an all-day event: its name does the same
+                onLongPress={() => {
+                  haptic.lifted();
+                  onCreateAllDay(anchor, addDays(anchor, 1));
+                }}
               >
                 {new Date(anchor).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}
               </Text>
@@ -241,6 +276,7 @@ export default function CalendarScreen() {
               onHour={(h) => useCal.getState().setHour(posture, h)}
               canDrag={canDrag}
               onCreate={onCreate}
+              onCreateAllDay={onCreateAllDay}
               onMove={onMove}
               onMoveDays={onMoveDays}
               bottomInset={bottom + 64}
@@ -258,5 +294,7 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: C.bg },
   center: { flex: 1, alignItems: "center", justifyContent: "center", gap: 4, padding: 32 },
   retry: { fontSize: 17, color: C.tint },
+  month: { flexDirection: "row", alignItems: "center", gap: 5, minHeight: 44 },
+  monthText: { fontSize: 17, fontWeight: "600", color: C.label },
   dayTitle: { fontSize: 15, fontWeight: "600", color: C.label, paddingHorizontal: 16, paddingVertical: 8 },
 });
