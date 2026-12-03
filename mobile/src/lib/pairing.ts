@@ -52,3 +52,28 @@ export function isLoopback(url: string): boolean {
     return false;
   }
 }
+
+/**
+ * A pairing link as the system hands it to the router: the whole `tern://pair?…` link, or its path (`/pair?…`,
+ * `pair?…`). Null for anything else (a mailto:, a thread).
+ */
+export function offerFromPath(path: string): PairingOffer | null {
+  const s = path.trim();
+  return parseOffer(/^tern:/i.test(s) ? s : `tern://${s.replace(/^\/+/, "")}`);
+}
+
+/** Is `server` one of the offer's addresses: the computer this phone is already paired with? */
+export const offersServer = (offer: PairingOffer, server: string) => offer.urls.includes(serverUrl(server) ?? server);
+
+/**
+ * What a pairing link does when it arrives. Unpaired, it opens the Pair screen (which asks before pairing). Paired,
+ * the Pair screen is out of reach, so the link is held for the app to ask whether to switch computers, and the
+ * screen you're on stays put. At launch the pairing isn't read from the Keychain yet: the link is held and still
+ * routed, and the app drops what it held once it knows it isn't paired.
+ */
+export function routePairLink(path: string, at: { initial: boolean; paired: boolean }): { path: string | null; hold: PairingOffer | null } {
+  const offer = offerFromPath(path);
+  if (!offer) return { path, hold: null };
+  if (at.initial) return { path, hold: offer };
+  return at.paired ? { path: null, hold: offer } : { path, hold: null };
+}

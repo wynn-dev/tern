@@ -5,7 +5,9 @@ import { useEffect } from "react";
 import { useColorScheme } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { navigationTheme } from "@/components/navigationTheme";
+import { PairLinkPrompt } from "@/components/PairLinkPrompt";
 import { queryClient, useLiveEvents } from "@/lib/client";
+import { useIncomingPair } from "@/lib/incoming";
 import { useSession } from "@/lib/session";
 import { useAppUpdates } from "@/lib/updates";
 
@@ -23,14 +25,19 @@ export default function RootLayout() {
   useEffect(() => {
     void load().finally(() => SplashScreen.hide());
   }, [load]);
-  if (!loaded) return null;
   const paired = !!pairing;
+  // a pairing link held at launch is the Pair screen's to ask about when there's no pairing to switch from
+  useEffect(() => {
+    if (loaded && !paired) useIncomingPair.getState().drop();
+  }, [loaded, paired]);
+  if (!loaded) return null;
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <QueryClientProvider client={queryClient}>
         <ThemeProvider value={navigationTheme(scheme === "dark")}>
           {paired ? <Live /> : null}
+          {paired ? <PairLinkPrompt /> : null}
           {/* a soft edge under the bars, as Mail's: the hard one drew a line across the list that stopped short of
               the Duo's rail */}
           <Stack screenOptions={{ headerTransparent: true, headerLargeTitleShadowVisible: false, headerShadowVisible: false, scrollEdgeEffects: { top: "soft", bottom: "soft" } }}>

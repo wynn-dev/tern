@@ -5,11 +5,12 @@ import { AppState } from "react-native";
 import EventSource from "react-native-sse";
 import { create } from "zustand";
 import { applyToThread, DONE, UNDO } from "./actions";
-import { ApiError, createApi } from "./api";
+import { ApiError, createApi, pair } from "./api";
 import { useCal } from "./calendar";
 import { quietWatch, retryDelay, STREAM_QUIET_MS, useConnection } from "./connection";
 import { nextAfter, patchList, rowIn, type Page } from "./lists";
 import { searchScope } from "./mailboxes";
+import type { PairingOffer } from "./pairing";
 import { useSession } from "./session";
 import type { Action, SendEvent, Thread, TernEvent } from "./types";
 import { useUi } from "./ui";
@@ -24,14 +25,32 @@ export const queryClient = new QueryClient({
   },
 });
 
-/** Ends this phone's pairing: forgets the token and everything shown with it, back to the pairing screen. */
-export async function signOut(why?: string) {
-  queryClient.clear();
+/** Forgets where you were with the paired computer: the open thread and the list's place, the calendar's place. */
+function forgetPlace() {
   useUi.getState().reset();
   useCal.getState().reset();
   useToast.getState().hide();
   useConnection.setState({ online: true, lastSeen: null });
+}
+
+/** Ends this phone's pairing: forgets the token and everything shown with it, back to the pairing screen. */
+export async function signOut(why?: string) {
+  queryClient.clear();
+  forgetPlace();
   await useSession.getState().forget(why);
+}
+
+/**
+ * Pairs with another computer in place of this one. The new pairing is made first, so a code that fails (expired,
+ * computer asleep) leaves the phone as it was. Then the old computer's mail goes, and what's on screen asks the new
+ * one: clearing alone would leave the list showing the old mail, as a list on screen doesn't ask again by itself.
+ */
+export async function switchPairing(offer: PairingOffer, name: string) {
+  const r = await pair(offer, name);
+  await useSession.getState().save({ server: r.server, token: r.token, deviceId: r.deviceId });
+  forgetPlace();
+  void queryClient.resetQueries();
+  return r.server;
 }
 
 const REVOKED = "This iPhone was unpaired from Tern on the computer. Scan a new code to pair it again.";
