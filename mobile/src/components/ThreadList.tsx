@@ -1,11 +1,12 @@
 import * as Haptics from "expo-haptics";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, KeyboardAvoidingView, LayoutAnimation, RefreshControl, StyleSheet, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, FlatList, KeyboardAvoidingView, LayoutAnimation, Pressable, RefreshControl, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import { api, queryClient, threadsKey, useAccounts, useThreads, useToast } from "@/lib/client";
 import { sizeClass } from "@/lib/layout";
-import { animatesRowChange, heldOpen, refreshFailure, withOpen, type Shown } from "@/lib/lists";
-import { emptyCopy, mailboxTitle, searchScope, stillListed } from "@/lib/mailboxes";
+import { useConnection } from "@/lib/connection";
+import { animatesRowChange, heldOpen, refreshFailure, refreshWait, withOpen, type Shown } from "@/lib/lists";
+import { emptyCopy, mailboxTitle, placeOf, searchScope, stillListed } from "@/lib/mailboxes";
 import { threadKey, type Thread } from "@/lib/types";
 import { useUi } from "@/lib/ui";
 import { Empty } from "./EmptyState";
@@ -69,13 +70,22 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
     return list.length > 1 && !account ? new Map(list.map((a) => [a.id, a])) : null;
   }, [accounts.data, account]);
   const me = useMemo(() => (accounts.data?.accounts.length === 1 ? accounts.data.accounts[0].email : undefined), [accounts.data]);
+  const scoped = accounts.data?.accounts.find((a) => a.id === account);
+
+  // a search through all your mail says where each result is (Inbox, Archived, Trash, a label), as Mail's does
+  const places = useMemo(() => {
+    if (!query || searchScope(view) !== "all") return null;
+    const names = new Map((accounts.data?.labels ?? []).map((l) => [`${l.account_id}:${l.id}`, l.name]));
+    return (t: Thread) => placeOf(t, (id) => names.get(`${t.account_id}:${id}`));
+  }, [query, view, accounts.data]);
 
   // a pull that can't reach Tern says so, rather than spinning and putting back the same list as if it were current
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     void Haptics.selectionAsync();
+    // Tern answers this ask at once: one that doesn't answer in a few seconds means it's out of reach, said at once
     const failed = await refreshFailure(
-      () => api.syncAll(),
+      () => api.syncAll(refreshWait(useConnection.getState().online)),
       async () => {
         const [list] = await Promise.all([q.refetch(), accounts.refetch()]);
         if (list.isError) throw list.error;
@@ -94,9 +104,23 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
   const renderItem = useCallback(
     ({ item }: { item: Thread }) => {
       const a = colors?.get(item.account_id);
-      return <ThreadRow thread={item} selected={threadKey(item) === selKey} accountColor={a?.color ?? null} accountEmail={a?.email} me={me} pushes={pushes} fontScale={fontScale} onPress={onOpen} />;
+      const place = places?.(item);
+      return (
+        <ThreadRow
+          thread={item}
+          selected={threadKey(item) === selKey}
+          accountColor={a?.color ?? null}
+          accountEmail={a?.email}
+          me={me}
+          place={place?.text}
+          placeIcon={place?.icon}
+          pushes={pushes}
+          fontScale={fontScale}
+          onPress={onOpen}
+        />
+      );
     },
-    [selKey, colors, me, pushes, fontScale, onOpen],
+    [selKey, colors, me, places, pushes, fontScale, onOpen],
   );
 
   // The list scrolls under the see-through header and bars. An empty list's message sits over it, in the part left
@@ -124,8 +148,29 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
         ItemSeparatorComponent={Separator}
         showsVerticalScrollIndicator={rows.length > 0}
         onEndReachedThreshold={0.6}
-        onEndReached={() => q.hasNextPage && !q.isFetchingNextPage && void q.fetchNextPage()}
-        ListFooterComponent={q.isFetchingNextPage ? <ActivityIndicator style={{ margin: 16 }} /> : undefined}
+        // a page that failed waits for Try Again, rather than asking again each time the end comes into view
+        onEndReached={() => q.hasNextPage && !q.isFetchingNextPage && !q.isFetchNextPageError && void q.fetchNextPage()}
+        ListHeaderComponent={
+          scoped ? (
+            <Text style={styles.scope} numberOfLines={1}>
+              <Text style={{ color: scoped.color }}>● </Text>
+              {scoped.email}
+            </Text>
+          ) : undefined
+        }
+        ListFooterComponent={
+          q.isFetchingNextPage ? (
+            <ActivityIndicator style={styles.more} />
+          ) : q.isFetchNextPageError && rows.length ? (
+            // the next page didn't come: say so where you're looking, with a way to ask again
+            <View style={styles.more} accessibilityRole="alert">
+              <Text style={styles.moreText}>Couldn't load more mail.</Text>
+              <Pressable onPress={() => void q.fetchNextPage()} hitSlop={12} accessibilityRole="button" style={({ pressed }) => pressed && { opacity: 0.4 }}>
+                <Text style={styles.retry}>Try Again</Text>
+              </Pressable>
+            </View>
+          ) : undefined
+        }
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
         initialNumToRender={14}
         windowSize={11}
@@ -148,4 +193,8 @@ const styles = StyleSheet.create({
   // touches go through to the list, so a pull still refreshes
   over: { position: "absolute", left: 0, right: 0, pointerEvents: "none" },
   center: { flex: 1, alignItems: "center", justifyContent: "center" },
+  scope: { fontSize: 13, color: C.secondary, paddingHorizontal: 28, paddingTop: 2, paddingBottom: 6 },
+  more: { alignItems: "center", gap: 6, paddingVertical: 20, paddingHorizontal: 28 },
+  moreText: { fontSize: 15, color: C.secondary, textAlign: "center" },
+  retry: { fontSize: 15, fontWeight: "600", color: C.tint },
 });

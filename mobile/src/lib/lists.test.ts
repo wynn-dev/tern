@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { ApiError } from "./api";
-import { animatesRowChange, heldOpen, nextAfter, patchList, refreshFailure, rowIn, withOpen, type Page } from "./lists";
+import { animatesRowChange, heldOpen, nextAfter, patchList, refreshFailure, refreshWait, rowIn, withOpen, type Page } from "./lists";
 import type { Thread } from "./types";
 
 const base = { account_id: "a", thread_id: "", subject: "", snippet: "", last_date: 0, participants: [], count: 1, unread: 1, starred: 0, in_inbox: 1, in_sent: 0, in_trash: 0, in_spam: 0, has_attachments: 0, labels: [], category: null, priority: null, summary: null, needs_reply: null, ai_at: null } satisfies Thread;
@@ -65,6 +65,11 @@ test("a pull to refresh says why it didn't work, without waiting on a second req
   expect(reloaded).toBe(1);
   expect(await refreshFailure(async () => {}, async () => { throw new ApiError(500, "Tern answered 500"); })).toBe("Tern answered 500");
   expect(await refreshFailure(async () => {}, reload)).toBeNull();
+});
+
+test("a pull to refresh gives up within seconds when Tern is out of reach, sooner when it's known to be", () => {
+  expect(refreshWait(true)).toBeLessThanOrEqual(5_000);
+  expect(refreshWait(false)).toBeLessThan(refreshWait(true));
 });
 
 test("archiving the open thread beside the list opens the one below it, or above it at the end", () => {

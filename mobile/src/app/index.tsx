@@ -11,6 +11,7 @@ import { explainOffline } from "@/components/offline";
 import { C } from "@/components/theme";
 import { useAccounts } from "@/lib/client";
 import { useConnection } from "@/lib/connection";
+import { openDraft } from "@/lib/drafts";
 import { listColumnWidth, onSizeClassChange, sizeClass as sizeClassOf } from "@/lib/layout";
 import { MAILBOXES, mailboxCount, mailboxTitle } from "@/lib/mailboxes";
 import { covered, withRouteAbove } from "@/lib/stack";
@@ -34,12 +35,17 @@ export default function Mail() {
   const ui = useUi();
   const accounts = useAccounts();
   const list = accounts.data?.accounts ?? [];
-  const account = list.find((a) => a.id === ui.account);
   const labels = [...new Set((accounts.data?.labels ?? []).filter((l) => !ui.account || l.account_id === ui.account).map((l) => l.name))].sort();
   const actions = useThreadActions(regular ? ui.selected : null);
   const online = useConnection((s) => s.online);
 
   const openThread = useCallback((t: Thread) => {
+    // a draft in Drafts opens to be finished, as on the computer; beside the list, its conversation shows under it
+    if (useUi.getState().view === "drafts") {
+      if (sizeClassOf(Dimensions.get("window").width) === "regular") useUi.getState().select({ account: t.account_id, thread: t.thread_id });
+      void openDraft(t.account_id, { threadId: t.thread_id });
+      return;
+    }
     useUi.getState().select({ account: t.account_id, thread: t.thread_id });
     if (useUi.getState().threadPushed) return;
     if (sizeClassOf(Dimensions.get("window").width) === "compact") {
@@ -144,30 +150,11 @@ export default function Mail() {
         <Stack.Toolbar.Button hidden={online} icon="wifi.exclamationmark" tintColor={C.orange} onPress={explainOffline} accessibilityLabel="Can't reach Tern" accessibilityHint="Shows why, and tries again" />
         <Stack.Toolbar.Button icon="gearshape" onPress={() => router.push("/settings")} accessibilityLabel="Settings" />
       </Stack.Toolbar>
-      <Stack.Toolbar>
-        <Stack.Toolbar.Button
-          icon={ui.unreadOnly && unreadFilter ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle"}
-          selected={ui.unreadOnly && unreadFilter}
-          disabled={!unreadFilter}
-          accessibilityLabel={ui.unreadOnly ? "Showing Unread. Show all mail" : "Showing all mail. Show Unread"}
-          onPress={() => {
-            void Haptics.selectionAsync();
-            ui.setUnreadOnly(!ui.unreadOnly);
-          }}
-        />
-        <Stack.Toolbar.SearchBarSlot />
-        <Stack.Toolbar.Button icon="square.and.pencil" accessibilityLabel="New Message" onPress={() => router.push({ pathname: "/compose", params: { mode: "new" } })} />
-      </Stack.Toolbar>
 
-      {/* the iPhone Duo keeps its bars in a rail along the right edge: keep the mail out from under it */}
+      {/* the list is the first view on the screen, all the way down, so the large title collapses as it scrolls.
+          The iPhone Duo keeps its bars in a rail along the right edge: keep the mail out from under it */}
       <View style={[styles.root, regular && styles.split, { paddingLeft: left, paddingRight: right }]} collapsable={false}>
         <View style={regular ? { width: listColumnWidth(width) } : styles.fill} collapsable={false}>
-          {account ? (
-            <Text style={[styles.scope, regular && { paddingTop: 4 }]} numberOfLines={1}>
-              <Text style={{ color: account.color }}>● </Text>
-              {account.email}
-            </Text>
-          ) : null}
           <ThreadList onOpen={openThread} />
         </View>
         {regular ? (
@@ -183,6 +170,22 @@ export default function Mail() {
           </View>
         ) : null}
       </View>
+      {/* the bottom bar goes after the list: it renders a view of its own, and UIKit looks for the list along each
+          first subview to collapse the large title as it scrolls */}
+      <Stack.Toolbar>
+        <Stack.Toolbar.Button
+          icon={ui.unreadOnly && unreadFilter ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle"}
+          selected={ui.unreadOnly && unreadFilter}
+          disabled={!unreadFilter}
+          accessibilityLabel={ui.unreadOnly ? "Showing Unread. Show all mail" : "Showing all mail. Show Unread"}
+          onPress={() => {
+            void Haptics.selectionAsync();
+            ui.setUnreadOnly(!ui.unreadOnly);
+          }}
+        />
+        <Stack.Toolbar.SearchBarSlot />
+        <Stack.Toolbar.Button icon="square.and.pencil" accessibilityLabel="New Message" onPress={() => router.push({ pathname: "/compose", params: { mode: "new" } })} />
+      </Stack.Toolbar>
       <UndoPill />
     </>
   );
@@ -195,5 +198,4 @@ const styles = StyleSheet.create({
   reader: { flex: 1, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: C.separator },
   none: { flex: 1, alignItems: "center", justifyContent: "center", gap: 10, backgroundColor: C.bg },
   noneText: { fontSize: 17, color: C.tertiary, fontWeight: "500" },
-  scope: { fontSize: 13, color: C.secondary, paddingHorizontal: 28, paddingBottom: 4 },
 });

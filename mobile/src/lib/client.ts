@@ -19,7 +19,9 @@ export const queryClient = new QueryClient({
     queries: {
       staleTime: 15_000,
       gcTime: 30 * 60_000,
-      retry: (n, e) => !(e instanceof ApiError && (e.status === 401 || e.status === 404)) && n < 2,
+      // no answer at all isn't asked again here: the connection's own probe does, and refreshes everything once Tern
+      // answers, so a list or its next page offline says so after one wait, not three
+      retry: (n, e) => !(e instanceof ApiError && (e.status === 0 || e.status === 401 || e.status === 404)) && n < 2,
     },
   },
 });
