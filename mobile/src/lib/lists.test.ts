@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { ApiError } from "./api";
-import { animatesRowChange, footOf, heldOpen, neighbours, nextAfter, patchList, refreshFailure, refreshWait, rowIn, withOpen, type Page } from "./lists";
+import { animatesRowChange, footOf, heldOpen, leave, neighbours, nextAfter, patchList, refreshFailure, refreshWait, rowIn, trailFor, withOpen, type Page } from "./lists";
 import type { Thread } from "./types";
 
 const base = { account_id: "a", thread_id: "", subject: "", snippet: "", last_date: 0, participants: [], count: 1, unread: 1, starred: 0, in_inbox: 1, in_sent: 0, in_trash: 0, in_spam: 0, has_attachments: 0, labels: [], category: null, priority: null, summary: null, needs_reply: null, ai_at: null } satisfies Thread;
@@ -155,4 +155,32 @@ test("in Unread, the thread just read (gone from the server's list) still has it
   // a thread with no place in the list (another account's, the list not loaded) has none
   expect(neighbours(unread, null, "a", "t9")).toEqual({ prev: null, next: null, last: false });
   expect(neighbours(undefined, row("t2", 40), "a", "t2")).toEqual({ prev: null, next: null, last: true });
+});
+
+test("in Unread, up after down comes back to the thread just read, which the server's list has dropped", () => {
+  // t1 read and left by the down chevron: the list comes back without it
+  leave("unread", { ...row("t1", 50), unread: 0 });
+  const after = list([row("t0", 60), row("t2", 40), row("t3", 30)]);
+  const n = neighbours(after, row("t2", 40), "a", "t2", trailFor("unread", true));
+  expect([n.prev?.thread_id, n.next?.thread_id]).toEqual(["t1", "t3"]);
+  // further down, and back up through both
+  leave("unread", row("t2", 40));
+  const later = list([row("t0", 60), row("t3", 30)]);
+  expect(neighbours(later, row("t3", 30), "a", "t3", trailFor("unread", true)).prev?.thread_id).toBe("t2");
+  expect(neighbours(later, { ...row("t2", 40), unread: 0 }, "a", "t2", trailFor("unread", true)).prev?.thread_id).toBe("t1");
+  // without the trail, up skipped to t0
+  expect(neighbours(after, row("t2", 40), "a", "t2").prev?.thread_id).toBe("t0");
+});
+
+test("the trail is the list's own: archived since, another list, or not Unread, it keeps nothing", () => {
+  leave("unread", row("t1", 50));
+  const after = list([row("t0", 60), row("t2", 40)]);
+  // archived from the reader since: gone for good
+  const archived = trailFor("unread", true, (t) => ({ ...t, in_inbox: 0 }));
+  expect(neighbours(after, row("t2", 40), "a", "t2", archived).prev?.thread_id).toBe("t0");
+  expect(trailFor("all", true)).toEqual([]);
+  expect(trailFor("unread", false)).toEqual([]);
+  // a new list starts a new trail
+  leave("other", row("t9", 10));
+  expect(trailFor("unread", true)).toEqual([]);
 });

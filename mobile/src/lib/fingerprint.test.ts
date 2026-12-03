@@ -30,3 +30,8 @@ test("app.config.ts has no inline config plugins: the fingerprint can't see a fu
     expect(typeof name).toBe("string");
   }
 });
+
+test("the app's own native modules are part of the fingerprint, so a change to one ships in a TestFlight build", async () => {
+  const hashed = (await fingerprint).sources.flatMap((s) => (s.type === "dir" || s.type === "file" ? [s.filePath] : []));
+  for (const m of readdirSync(join(root, "modules"))) expect(hashed.some((p) => p === `modules/${m}` || p.startsWith(`modules/${m}/`))).toBe(true);
+}, 60_000);

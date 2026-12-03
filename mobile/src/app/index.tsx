@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef } from "react";
 import { Dimensions, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { SearchBarCommands } from "react-native-screens";
+import { PANE_ARROWS_ROOM, PaneArrows } from "@/components/PaneArrows";
 import { Reader } from "@/components/Reader";
 import { ThreadList } from "@/components/ThreadList";
 import { animatePicking } from "@/components/listGestures";
@@ -67,6 +68,7 @@ export default function Mail() {
     endPicking();
   };
 
+  const searchBar = useRef<SearchBarCommands>(null);
   const openThread = useCallback((t: Thread) => {
     // a draft in Drafts opens to be finished, as on the computer; beside the list, its conversation shows under it
     if (useUi.getState().view === "drafts") {
@@ -75,6 +77,9 @@ export default function Mail() {
       return;
     }
     useUi.getState().select({ account: t.account_id, thread: t.thread_id });
+    // a search's result opened beside the list: the keyboard goes, as Mail's, so it isn't over half the message (the
+    // query and its results stay)
+    searchBar.current?.blur();
     if (useUi.getState().threadPushed) return;
     if (sizeClassOf(Dimensions.get("window").width) === "compact") {
       useUi.getState().setThreadPushed(true);
@@ -111,7 +116,6 @@ export default function Mail() {
   useEffect(() => () => void (typing.current && clearTimeout(typing.current)), []);
   // switching Tern starts the list afresh (its Inbox, no query): the field's text goes too, with a search still waiting
   // on its pause, rather than standing over a list it no longer filters
-  const searchBar = useRef<SearchBarCommands>(null);
   const token = useSession((s) => s.pairing?.token);
   const paired = useRef(token);
   useEffect(() => {
@@ -238,7 +242,11 @@ export default function Mail() {
                 <Text style={styles.noneText}>{pickedRows.length ? `${pickedRows.length} Selected` : "Select Messages"}</Text>
               </View>
             ) : ui.selected ? (
-              <Reader account={ui.selected.account} thread={ui.selected.thread} />
+              <>
+                <Reader account={ui.selected.account} thread={ui.selected.thread} room={PANE_ARROWS_ROOM} />
+                {/* up and down in the reader's own corner, as iPad Mail has them: the rail is full */}
+                <PaneArrows sel={ui.selected} />
+              </>
             ) : (
               <View style={styles.none}>
                 <SymbolView name="envelope" size={48} weight="light" tintColor={C.quaternary} />
