@@ -409,6 +409,7 @@ function Composer() {
   const scroller = useRef<ScrollViewInstance>(null);
   const view = useRef({ offset: 0, height: 0 });
   const filesAt = useRef({ y: 0, height: 0 });
+  const bodyAt = useRef({ y: 0, height: 0 });
   const reveal = useRef(0);
   // where the cursor is in the body, and a place to put it after the body's changed for it (a list carried on)
   const cursor = useRef<Selection>({ start: 0, end: 0 });
@@ -579,19 +580,22 @@ function Composer() {
     bodyRef.current?.setSelection(at.start, at.end);
   };
   useEffect(putCursor, [body]); // eslint-disable-line react-hooks/exhaustive-deps
-  // the text size changed while writing (Control Centre's slider): everything above the cursor grew or shrank, so
-  // the cursor is put back once the new sizes are laid out, which scrolls it into view again
+  // the text size changed while writing (Control Centre's slider): everything above the cursor grew or shrank, and
+  // the body doesn't scroll itself (the sheet does), so once the new sizes are laid out the sheet brings the cursor's
+  // line back into view: where it is in the text says how far down the body it is
   const scale = useRef(fontScale);
   useEffect(() => {
     if (scale.current === fontScale) return;
     scale.current = fontScale;
     if (!bodyRef.current?.isFocused()) return;
     const t = setTimeout(() => {
-      const { start, end } = cursor.current;
-      bodyRef.current?.setSelection(start, end);
+      const v = view.current;
+      const b = bodyAt.current;
+      const at = b.y + 12 + (b.height - 24) * (body.length ? cursor.current.end / body.length : 0);
+      if (at < v.offset + 40 || at > v.offset + v.height - 40) scroller.current?.scrollTo({ y: Math.max(0, at - v.height * 0.6), animated: true });
     }, 300);
     return () => clearTimeout(t);
-  }, [fontScale]);
+  }, [fontScale]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Drafts: what's written is saved a moment after each change (to Gmail's Drafts too), so nothing is lost to a
   // crash, a dead battery or closing the app, and it's there on the computer. One opened and left as it was isn't saved.
@@ -836,6 +840,7 @@ function Composer() {
           </Big>
           <TextInput
             ref={bodyRef}
+            onLayout={({ nativeEvent }) => void (bodyAt.current = { y: nativeEvent.layout.y, height: nativeEvent.layout.height })}
             accessibilityLabel="Message"
             style={styles.body}
             value={body}
