@@ -5,7 +5,7 @@ import Animated, { useAnimatedRef, useAnimatedScrollHandler, useAnimatedStyle, u
 import { scheduleOnRN } from "react-native-worklets";
 import {
   addDays, atClock, calendarOf, chipAt, clockHours, colorOf, dayIndex, dayLabel, dragged, eventKey, hourLabel, layoutAllDay, layoutDay,
-  pinchedColumns, pinchedHour, rowsShown, scrollYFor, slotAt, startOfDay, time, title, useCal, daySpan, type DragKind, type Placed,
+  hoursScrollMax, pinchedColumns, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, slotAt, startOfDay, time, title, useCal, daySpan, type DragKind, type Placed,
 } from "@/lib/calendar";
 import { haptic } from "@/lib/haptics";
 import type { CalEvent, Calendar } from "@/lib/types";
@@ -142,9 +142,11 @@ export function DayGrid(p: Props) {
 
   // ---------- the hours ----------
   const scroll = useRef<ScrollViewInstance>(null);
-  const y = useRef(0);
   // opens on now when today's on screen, else on the morning; from then on it keeps the hour you scrolled to
   const [startY] = useState(() => kept.current ?? (showsToday ? scrollYFor(now, HOUR) : 7.5 * HOUR));
+  // where the hours are scrolled to, from the start: the opening offset sends no scroll event, so a pinch before any
+  // scroll would otherwise anchor on midnight
+  const y = useRef(startY);
   const keep = (v: number) => {
     kept.current = v;
     y.current = v;
@@ -157,7 +159,7 @@ export function DayGrid(p: Props) {
     if (!reveal || reveal.n === revealed.current) return;
     revealed.current = reveal.n;
     // no further than the last hour at the bottom: iOS would leave a gap under it until the next drag
-    const to = Math.min(scrollYFor(reveal.at, HOUR), Math.max(0, contentHeight - viewHeight.current));
+    const to = Math.min(scrollYFor(reveal.at, HOUR), hoursScrollMax(HOUR, bottomInset, viewHeight.current));
     scroll.current?.scrollTo({ y: to, animated: true });
     keep(to);
   }, [reveal]);
@@ -206,9 +208,8 @@ export function DayGrid(p: Props) {
         const h = pinchedHour(s.hour, e.scale);
         if (h === s.at) return;
         s.at = h;
-        // the time under the fingers stays under them
-        const t = (s.y + s.focal) / s.hour;
-        pendingY.current = Math.max(0, t * h - s.focal);
+        // the time under the fingers stays under them, and the last hour's foot no higher than the view's bottom
+        pendingY.current = pinchedScrollY(s, h, hoursScrollMax(h, bottomInset, viewHeight.current));
         live.current.p.onHour(h);
       }
     },
@@ -351,7 +352,7 @@ export function DayGrid(p: Props) {
           onLayout={(ev) => {
             viewHeight.current = ev.nativeEvent.layout.height;
             // late in the evening, now sits under the last hour's bottom: rest at the bottom instead
-            const max = Math.max(0, contentHeight - viewHeight.current);
+            const max = hoursScrollMax(HOUR, bottomInset, viewHeight.current);
             if ((kept.current ?? startY) > max) {
               scroll.current?.scrollTo({ y: max, animated: false });
               keep(max);

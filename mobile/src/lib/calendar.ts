@@ -65,6 +65,18 @@ export const pinchedColumns = (from: number, scale: number) => nearestColumns(fr
 /** An hour's height after an up-and-down pinch, in steps of 4 points, so a pinch redraws the grid only as it steps. */
 export const pinchedHour = (from: number, scale: number) => Math.min(HOUR_MAX, Math.max(HOUR_MIN, Math.round((from * scale) / 4) * 4));
 
+/** How far down the hours scroll: to where the last hour's foot (and the room under it) meets the view's bottom. */
+export const hoursScrollMax = (hour: number, bottomInset: number, viewHeight: number) => Math.max(0, 24 * hour + 24 + bottomInset - viewHeight);
+
+/**
+ * Where the hours scroll as an up-and-down pinch changes an hour's height from `from.hour` to `hour`: the time under the
+ * fingers (`focal` down the view, with the hours scrolled to `from.y`) stays under them, within the day's top and `max`.
+ */
+export function pinchedScrollY(from: { y: number; focal: number; hour: number }, hour: number, max: number) {
+  const t = (from.y + from.focal) / from.hour;
+  return Math.min(max, Math.max(0, t * hour - from.focal));
+}
+
 /** A day's place on the grid's long strip of days, counted from its first. Whole days, whatever the clocks did. */
 export const dayIndex = (first: number, day: number) => Math.round((startOfDay(day) - first) / DAY);
 
