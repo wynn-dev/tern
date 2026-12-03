@@ -88,3 +88,18 @@ const FOLD_MIN = 3;
 export function foldRange(firstOpen: number, unfolded: boolean): { from: number; to: number } | null {
   return !unfolded && firstOpen - 2 >= FOLD_MIN ? { from: 1, to: firstOpen - 1 } : null;
 }
+
+/**
+ * How many lines a line of text capped at `base` may take as the text grows: the cap grows with it, so the same words
+ * fit at every size (at the largest, two lines of an invite's title held only a word or three of a meeting's name).
+ */
+export const linesAt = (base: number, fontScale: number) => Math.max(base, Math.ceil(base * fontScale));
+
+/** An invite's title: two lines at the usual size, more as the text grows. */
+export const inviteTitleLines = (fontScale: number) => linesAt(2, fontScale);
+
+/**
+ * Is the text at one of the accessibility sizes (AX1, about 1.65, and up; the largest of the usual sizes is about
+ * 1.35)? There, things set side by side go one above the other, as Mail's and Calendar's do, rather than breaking words.
+ */
+export const accessibilitySize = (fontScale: number) => fontScale > 1.4;

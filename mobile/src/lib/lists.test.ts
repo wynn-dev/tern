@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { ApiError } from "./api";
-import { animatesRowChange, footOf, heldOpen, nextAfter, patchList, refreshFailure, refreshWait, rowIn, withOpen, type Page } from "./lists";
+import { animatesRowChange, footOf, heldOpen, neighbours, nextAfter, patchList, refreshFailure, refreshWait, rowIn, withOpen, type Page } from "./lists";
 import type { Thread } from "./types";
 
 const base = { account_id: "a", thread_id: "", subject: "", snippet: "", last_date: 0, participants: [], count: 1, unread: 1, starred: 0, in_inbox: 1, in_sent: 0, in_trash: 0, in_spam: 0, has_attachments: 0, labels: [], category: null, priority: null, summary: null, needs_reply: null, ai_at: null } satisfies Thread;
@@ -134,4 +134,25 @@ test("a page that didn't load keeps its place at the foot of the list until the 
   expect(footOf({ ...at, failed: true }, 2)).toEqual({ foot: "failed", stuck: 2, fetchNext: false });
   // the reloaded list has no more pages
   expect(footOf({ ...at, hasNext: false }, 2).foot).toBe("none");
+});
+
+test("the reader's up and down go to the rows above and below, across pages, each thread once", () => {
+  const inbox = list([row("t1", 50), row("t2", 40)], [row("t2", 40), row("t3", 30), row("t4", 20)]);
+  const at = (t: string) => {
+    const n = neighbours(inbox, rowIn(inbox, "a", t)!, "a", t);
+    return [n.prev?.thread_id ?? null, n.next?.thread_id ?? null, n.last];
+  };
+  expect(at("t1")).toEqual([null, "t2", false]);
+  // the page boundary repeats t2: down from it is t3, not t2 again
+  expect(at("t2")).toEqual(["t1", "t3", false]);
+  expect(at("t4")).toEqual(["t3", null, true]);
+});
+
+test("in Unread, the thread just read (gone from the server's list) still has its neighbours by date", () => {
+  const unread = list([row("t1", 50), row("t3", 30)]);
+  const n = neighbours(unread, { ...row("t2", 40), unread: 0 }, "a", "t2");
+  expect([n.prev?.thread_id, n.next?.thread_id]).toEqual(["t1", "t3"]);
+  // a thread with no place in the list (another account's, the list not loaded) has none
+  expect(neighbours(unread, null, "a", "t9")).toEqual({ prev: null, next: null, last: false });
+  expect(neighbours(undefined, row("t2", 40), "a", "t2")).toEqual({ prev: null, next: null, last: true });
 });
