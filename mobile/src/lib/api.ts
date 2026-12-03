@@ -1,5 +1,6 @@
 import type { AccountsResponse, Address, Action, CalEvent, Calendar, Invite, Message, NewEvent, Response as Answer, SendInput, Session, Stats, Thread } from "./types";
 import type { PairingOffer } from "./pairing";
+import type { OutboxSend } from "./sends";
 
 export class ApiError extends Error {
   constructor(
@@ -99,15 +100,16 @@ const SEND_TIMEOUT = 30_000;
 
 /**
  * Tern's HTTP API, as the web app uses it, with this phone's token. `onUnauthorized`: the token it sent was refused
- * (revoked). `onReachable`: whether Tern answered at all, after every request.
+ * (revoked). `onReachable`: whether Tern answered at all, after every request, with the token it was asked with, so an
+ * answer that comes back after unpairing or pairing again can be told apart.
  */
 export function createApi(
   conn: () => Connection,
-  opts: { fetch?: Fetch; onUnauthorized?: (token: string | null) => void; onReachable?: (ok: boolean) => void } = {},
+  opts: { fetch?: Fetch; onUnauthorized?: (token: string | null) => void; onReachable?: (ok: boolean, token: string | null) => void } = {},
 ) {
   const f = opts.fetch ?? ((url, init) => fetch(url, init));
 
-  async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
+  async function req<T>(method: string, path: string, body?: unknown, timeoutMs?: number): Promise<T> {
     const { server, token } = conn();
     let res: Response;
     try {
@@ -119,12 +121,12 @@ export function createApi(
           ...(body !== undefined && { "content-type": "application/json" }),
         },
         body: body === undefined ? undefined : JSON.stringify(body),
-      }, method === "GET" ? GET_TIMEOUT : SEND_TIMEOUT);
+      }, timeoutMs ?? (method === "GET" ? GET_TIMEOUT : SEND_TIMEOUT));
     } catch {
-      opts.onReachable?.(false);
+      opts.onReachable?.(false, token);
       throw new ApiError(0, UNREACHABLE);
     }
-    opts.onReachable?.(true);
+    opts.onReachable?.(true, token);
     if (res.status === 401) {
       opts.onUnauthorized?.(token);
       throw await errorOf(res);
@@ -147,10 +149,15 @@ export function createApi(
     act: (account: string, thread: string, action: Action, undo = false) => req<{ ok: true }>("POST", `/api/threads/${account}/${thread}/${action}${undo ? "?undo=1" : ""}`),
     /** `draft`: the composer's copy, which leaves Drafts once it's sent and is kept with a send that fails. */
     send: (m: SendInput, draft?: unknown) => req<{ id: string; threadId?: string; sendAt?: number }>("POST", "/api/send", { ...m, draft }),
-    syncAll: () => req("POST", "/api/sync"),
+    /** Ask Tern to check every account now. It answers at once (the checking goes on after), so `timeoutMs` can be short. */
+    syncAll: (timeoutMs?: number) => req("POST", "/api/sync", undefined, timeoutMs),
     stats: (account: string | null) => req<Stats>("GET", `/api/stats${account ? `?account=${encodeURIComponent(account)}` : ""}`),
     /** Take back a send still held for Undo; refused (409) once it has gone. */
     cancelSend: (id: string) => req<{ ok: true }>("DELETE", `/api/send/${encodeURIComponent(id)}`),
+    /** Held sends, and how the last ones went: for when the app wasn't listening as they settled. */
+    outbox: () => req<{ sends: OutboxSend[] }>("GET", "/api/outbox").then((r) => r.sends),
+    /** A failed send that's been dealt with (its draft opened, or closed): Tern stops keeping it. */
+    dismissSend: (id: string) => req<{ ok: true }>("DELETE", `/api/outbox/${encodeURIComponent(id)}`),
     contacts: () => req<{ contacts: (Address & { score: number })[] }>("GET", "/api/contacts"),
     /** Keep the composer's draft in Drafts, copied on to Gmail's (`now`: at once). 409 once it's been sent or deleted. */
     saveDraft: (id: string, m: SendInput, draft: unknown, now = false) => req<{ ok: true }>("PUT", `/api/drafts/${encodeURIComponent(id)}${now ? "?now=1" : ""}`, { ...m, draft }),

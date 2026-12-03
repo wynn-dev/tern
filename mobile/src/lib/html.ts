@@ -96,13 +96,31 @@ export function mailDocument(html: string, opts: { remote: boolean; dark: boolea
 <style>
 html,body{margin:0;padding:0;background:transparent;-webkit-text-size-adjust:100%;}
 body{font:${size}px/1.45 -apple-system,system-ui,sans-serif;color:${fg};overflow-wrap:break-word;word-break:normal;}
-#tern-mail{padding:0;${designed ? "background:#fff;border-radius:12px;padding:8px 0;" : ""}}
+#tern-mail{padding:0;${designed ? `background:#fff;border-radius:12px;padding:${opts.dark ? "12px" : "8px 0"};` : ""}}
 a{color:${link};}
 img{max-width:100%;height:auto;}
 blockquote{margin:0 0 0 .5em;padding-left:.8em;border-left:2px solid ${scheme === "dark" ? "#48484a" : "#d1d1d6"};color:${scheme === "dark" ? "#aeaeb2" : "#636366"};}
 pre{white-space:pre-wrap;}
 ${designed ? "table{max-width:100%;}" : ".tern-wide{overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%;}"}
 </style></head><body><div id="tern-mail"${designed ? " data-designed" : ""}${scheme === "dark" ? " data-dark" : ""}>${sanitize(html)}</div></body></html>`;
+}
+
+/**
+ * The page an SVG attachment is shown on: scaled to fit and centred on a white sheet of its own size, as Quick Look
+ * shows one, pinch to zoom. In an <img> an SVG is only drawn (its own scripts and links never run); the page's one
+ * script sizes it, and it comes as a data URL, so the page needs no file access.
+ */
+export function drawingDocument(base64: string): string {
+  return `<!doctype html><html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=8">
+<style>
+html,body{margin:0;height:100%;background:transparent;}
+body{display:flex;align-items:center;justify-content:center;}
+img{display:block;max-width:calc(100% - 32px);max-height:calc(100% - 32px);object-fit:contain;background:#fff;border-radius:6px;}
+</style></head><body><img id="d" alt="" src="data:image/svg+xml;base64,${base64.replace(/[^A-Za-z0-9+/=]/g, "")}">
+<script>(function(){var d=document.getElementById('d');function f(){var w=innerWidth-32,h=innerHeight-32,nw=d.naturalWidth||w,nh=d.naturalHeight||h,r=Math.min(w/nw,h/nh);d.style.width=nw*r+'px';d.style.height=nh*r+'px';}d.onload=f;addEventListener('resize',f);if(d.complete)f();})();</script>
+</body></html>`;
 }
 
 /**
@@ -140,15 +158,20 @@ export const MEASURE_SCRIPT = `(function(){
     if(!root.hasAttribute('data-designed'))widen();
     root.style.zoom='';
     var w=document.documentElement.clientWidth, sw=root.scrollWidth;
+    // WebKit's scrollWidth leaves out the right padding of a box its content overflows: without it, a wide
+    // newsletter zoomed to fit ran up against the card's right edge
+    if(sw>root.clientWidth)sw+=parseFloat(getComputedStyle(root).paddingRight)||0;
     if(sw>w+2){root.style.zoom=String(w/sw);}
   }
+  // the body holds the mail at the size it shows, zoomed or not (WebKit's own rect for the zoomed mail is zoomed
+  // already: scaling it again cut a fitted newsletter off at half its height)
   function post(){
-    var h=Math.ceil(root.getBoundingClientRect().height*(parseFloat(root.style.zoom)||1));
+    var h=Math.ceil(document.body.getBoundingClientRect().height);
     window.ReactNativeWebView.postMessage(JSON.stringify({height:h}));
   }
   function update(){fit();post();}
   update();
-  new ResizeObserver(post).observe(root);
+  var ro=new ResizeObserver(post);ro.observe(root);ro.observe(document.body);
   Array.prototype.forEach.call(document.images,function(i){i.addEventListener('load',update);i.addEventListener('error',post);});
   window.addEventListener('resize',update);
 })(); true;`;

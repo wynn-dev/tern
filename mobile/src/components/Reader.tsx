@@ -2,10 +2,10 @@ import type { InfiniteData } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { ActivityIndicator, LayoutAnimation, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ScrollViewInstance } from "react-native";
+import { ActionSheetIOS, ActivityIndicator, LayoutAnimation, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ScrollViewInstance } from "react-native";
 import { ApiError } from "@/lib/api";
 import { act, queryClient, useAccounts, useThread } from "@/lib/client";
-import { avatarColor, displayName, fullDate, initials, linkify, messageDate, recipientsLine, subjectOf, withoutQuote } from "@/lib/format";
+import { avatarColor, displayName, fullDate, initials, linkify, messageDate, recipientsLine, replyRecipients, subjectOf, withoutQuote } from "@/lib/format";
 import { rowIn, type Page } from "@/lib/lists";
 import { foldRange, isDraft, newest, readerPlace } from "@/lib/reader";
 import type { Address, Message, Thread } from "@/lib/types";
@@ -80,6 +80,18 @@ function Details({ m }: { m: Message }) {
   );
 }
 
+/** Answers one message of the thread, not only the newest: Mail's reply button on each message, as a sheet of choices. */
+function answer(m: Message, mine: string[]) {
+  // Reply All only when it would reach someone Reply doesn't
+  const all = !!replyRecipients([m], mine, true).cc;
+  const modes: ("reply" | "replyAll" | "forward")[] = ["reply", ...(all ? (["replyAll"] as const) : []), "forward"];
+  const labels = { reply: "Reply", replyAll: "Reply All", forward: "Forward" } as const;
+  ActionSheetIOS.showActionSheetWithOptions({ options: [...modes.map((x) => labels[x]), "Cancel"], cancelButtonIndex: modes.length }, (i) => {
+    const mode = modes[i];
+    if (mode) router.push({ pathname: "/compose", params: { mode, account: m.account_id, thread: m.thread_id, message: m.id } });
+  });
+}
+
 function MessageView({ m, open, onToggle, last, sep, mine }: { m: Message; open: boolean; onToggle: () => void; last: boolean; sep: boolean; mine: string[] }) {
   const recipients = useMemo(() => recipientsLine(m, mine), [m, mine]);
   const plain = useMemo(() => (m.html ? null : withoutQuote(m.text)), [m.html, m.text]);
@@ -137,12 +149,23 @@ function MessageView({ m, open, onToggle, last, sep, mine }: { m: Message; open:
             </Pressable>
           ) : null}
         </View>
+        {open ? (
+          <Pressable
+            onPress={() => answer(m, mine)}
+            style={({ pressed }) => [styles.answer, pressed && { opacity: 0.4 }]}
+            accessibilityRole="button"
+            accessibilityLabel={`Reply to ${from}`}
+            accessibilityHint="Reply, reply all or forward this message"
+          >
+            <SymbolView name="arrowshape.turn.up.left" size={18} weight="medium" tintColor={C.tint} />
+          </Pressable>
+        ) : null}
       </View>
       {open ? (
         <View style={styles.content}>
           {details ? <Details m={m} /> : null}
           {m.html ? (
-            <MailBody html={m.html} />
+            <MailBody id={`${m.account_id}:${m.id}`} html={m.html} />
           ) : (
             <>
               <Linked text={showQuote ? m.text.trim() : plain!.body} />
@@ -406,6 +429,8 @@ const styles = StyleSheet.create({
   foldCount: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: C.fill },
   foldCountText: { fontSize: 15, fontWeight: "600", color: C.secondary, fontVariant: ["tabular-nums"] },
   foldText: { fontSize: 15, fontWeight: "500", color: C.tint },
+  // a full 44 pt target, its icon in line with the date above the edge
+  answer: { width: 44, height: 44, marginRight: -12, alignItems: "center", justifyContent: "center" },
   avatar: { alignItems: "center", justifyContent: "center" },
   avatarText: { color: "white", fontWeight: "600" },
   content: { marginTop: 14 },

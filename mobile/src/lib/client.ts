@@ -1,15 +1,17 @@
 import { hashKey, QueryClient, useInfiniteQuery, useQuery, type InfiniteData } from "@tanstack/react-query";
-import * as Haptics from "expo-haptics";
 import { useEffect } from "react";
-import { AppState } from "react-native";
+import { AppState, Dimensions } from "react-native";
 import EventSource from "react-native-sse";
 import { create } from "zustand";
 import { applyToThread, DONE, UNDO } from "./actions";
-import { ApiError, createApi } from "./api";
+import { ApiError, createApi, pair } from "./api";
 import { useCal } from "./calendar";
-import { retryDelay, useConnection } from "./connection";
+import { quietWatch, retryDelay, STREAM_QUIET_MS, useConnection } from "./connection";
+import { haptic } from "./haptics";
+import { sizeClass } from "./layout";
 import { nextAfter, patchList, rowIn, type Page } from "./lists";
 import { searchScope } from "./mailboxes";
+import type { PairingOffer } from "./pairing";
 import { useSession } from "./session";
 import type { Action, SendEvent, Thread, TernEvent } from "./types";
 import { useUi } from "./ui";
@@ -19,19 +21,53 @@ export const queryClient = new QueryClient({
     queries: {
       staleTime: 15_000,
       gcTime: 30 * 60_000,
-      retry: (n, e) => !(e instanceof ApiError && (e.status === 401 || e.status === 404)) && n < 2,
+      // no answer at all isn't asked again here: the connection's own probe does, and refreshes everything once Tern
+      // answers, so a list or its next page offline says so after one wait, not three
+      retry: (n, e) => !(e instanceof ApiError && (e.status === 0 || e.status === 401 || e.status === 404)) && n < 2,
     },
   },
 });
 
-/** Ends this phone's pairing: forgets the token and everything shown with it, back to the pairing screen. */
-export async function signOut(why?: string) {
-  queryClient.clear();
+/** What has to be kept before the pairing ends: an open composer keeps its draft on the phone (lib/kept.ts). */
+export const beforeSignOut = new Set<() => void>();
+
+/** Forgets where you were with the paired computer: the open thread and the list's place, the calendar's place. */
+function forgetPlace() {
   useUi.getState().reset();
   useCal.getState().reset();
   useToast.getState().hide();
   useConnection.setState({ online: true, lastSeen: null });
+}
+
+/** What's open and written (a composer's draft) is kept on the phone, for the Tern paired now, before the pairing ends. */
+async function keepOpen() {
+  for (const keep of beforeSignOut) keep();
+  // a composer that kept its draft lets its sheet go (it no longer asks to save) before the screens are taken down
+  if (beforeSignOut.size) await new Promise((r) => setTimeout(r, 0));
+}
+
+/** Ends this phone's pairing: forgets the token and everything shown with it, back to the pairing screen. */
+export async function signOut(why?: string) {
+  await keepOpen();
+  queryClient.clear();
+  forgetPlace();
   await useSession.getState().forget(why);
+}
+
+/**
+ * Pairs with another computer in place of this one. The new pairing is made first, so a code that fails (expired,
+ * computer asleep) leaves the phone as it was. Then the old computer's mail goes, and what's on screen asks the new
+ * one: clearing alone would leave the list showing the old mail, as a list on screen doesn't ask again by itself.
+ */
+export async function switchPairing(offer: PairingOffer, name: string) {
+  const r = await pair(offer, name);
+  // this pairing ends as surely as signing out: an open draft is kept for this Tern, and opens again as a new message
+  // on the new one, rather than asking Delete / Save / Cancel against a Tern it wasn't written on
+  await keepOpen();
+  await useSession.getState().save({ server: r.server, token: r.token, deviceId: r.deviceId });
+  forgetPlace();
+  void queryClient.resetQueries();
+  return r.server;
 }
 
 const REVOKED = "This iPhone was unpaired from Tern on the computer. Scan a new code to pair it again.";
@@ -45,7 +81,14 @@ export const api = createApi(
     const p = useSession.getState().pairing;
     return { server: p?.server ?? "", token: p?.token ?? null };
   },
-  { onUnauthorized: refused, onReachable: (ok) => useConnection.getState().report(ok) },
+  {
+    onUnauthorized: refused,
+    // an answer (or none) for a pairing that's gone says nothing about this one: a check still under way when the
+    // phone unpaired would otherwise mark the next pairing offline before it asked anything
+    onReachable: (ok, token) => {
+      if (useSession.getState().pairing?.token === token) useConnection.getState().report(ok);
+    },
+  },
 );
 
 export const threadsKey = (p: { view: string; account: string | null; unreadOnly: boolean; query: string }) =>
@@ -120,6 +163,8 @@ function patchCaches(account: string, thread: string, action: Action, was?: Map<
 }
 
 const counted: Partial<Record<Action, number>> = { archive: -1, trash: -1, spam: -1 };
+/** Is the Duo folded (the list on its own, a thread pushed over it)? */
+const folded = () => sizeClass(Dimensions.get("window").width) === "compact";
 
 /** Does an action on a thread: optimistic everywhere at once, with a haptic, and an Undo for the ones that remove it. */
 export async function act(account: string, thread: string, action: Action, opts: { undo?: Map<string, Thread>; quiet?: boolean; reopen?: boolean } = {}) {
@@ -127,20 +172,22 @@ export async function act(account: string, thread: string, action: Action, opts:
   if (opts.undo) await queryClient.cancelQueries({ queryKey: ["threads"] });
   const ui = useUi.getState();
   const open = ui.selected?.account === account && ui.selected.thread === thread;
-  // beside the list, the next thread opens in the reader, as in Mail, so triage goes on without a tap per thread;
-  // a pushed thread goes back to the list instead (the thread screen). Found before the action takes the row out.
+  // the next thread opens in its place, as in Mail, so triage goes on without a tap per thread: in the reader beside
+  // the list, or on the thread screen when folded (which goes back to the list after the last one). Found before the
+  // action takes the row out.
   const next =
-    counted[action] && open && !ui.threadPushed
+    counted[action] && open
       ? nextAfter(queryClient.getQueryData<InfiniteData<Page>>(threadsKey(ui)), account, thread, queryClient.getQueryData<{ thread: Thread }>(["thread", account, thread])?.thread.last_date)
       : null;
   const { restore, removed } = patchCaches(account, thread, action, opts.undo);
   if (!opts.quiet) {
-    if (counted[action]) void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    else void Haptics.selectionAsync();
+    if (counted[action]) haptic.removed();
+    else haptic.select();
   }
   if (counted[action] && open) ui.select(next && { account: next.account_id, thread: next.thread_id });
-  // undoing what you did to the open thread opens it again beside the list, once it's back in it
-  if (opts.reopen && !ui.threadPushed) ui.select({ account, thread });
+  // undoing what you did to the open thread opens it again where it was: beside the list, or on the thread screen if
+  // that's still showing (the one after it, now); back on the folded list, it stays there
+  if (opts.reopen && (ui.threadPushed || !folded())) ui.select({ account, thread });
   const back = UNDO[action];
   if (back && DONE[action] && !opts.undo) {
     useToast.getState().show(DONE[action]!, () => {
@@ -153,7 +200,7 @@ export async function act(account: string, thread: string, action: Action, opts:
   } catch (e) {
     restore();
     useToast.getState().show(e instanceof Error ? e.message : "That didn't work");
-    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+    haptic.error();
   } finally {
     void queryClient.invalidateQueries({ queryKey: ["accounts"] });
   }
@@ -161,6 +208,8 @@ export async function act(account: string, thread: string, action: Action, opts:
 
 /** Who hears how a send held for Undo went (lib/outbox.ts), kept here so the two modules don't import each other. */
 export const sendListeners = new Set<(e: SendEvent) => void>();
+/** Who hears that the stream came back after a gap, when its events (a send settling) may have been missed. */
+export const reopenListeners = new Set<() => void>();
 
 /**
  * Tern's live events (one SSE stream), batched for 250 ms and turned into cache invalidations, as the web app does,
@@ -172,7 +221,7 @@ export function useLiveEvents() {
   const pairing = useSession((s) => s.pairing);
   useEffect(() => {
     if (!pairing) return;
-    let es: EventSource | null = null;
+    let es: EventSource<"ping"> | null = null;
     let pending: TernEvent[] = [];
     let timer: ReturnType<typeof setTimeout> | null = null;
     let retry: ReturnType<typeof setTimeout> | null = null;
@@ -181,6 +230,16 @@ export function useLiveEvents() {
     // Tern went unanswered since the stream last opened (or before it ever did): what's on screen is stale or a failure
     let missed = !useConnection.getState().online;
     let live = false;
+    let ended = false;
+    // a stream that goes quiet without an error is asked about: Tern answering gets a fresh stream (and a refresh,
+    // as it reopens), no answer turns the phone offline and the probe takes over
+    const quiet = quietWatch(STREAM_QUIET_MS, () => {
+      es?.close();
+      live = false;
+      void api.session().catch(() => {}).then(() => {
+        if (!ended && !live && useConnection.getState().online && AppState.currentState === "active") open();
+      });
+    });
     const flush = () => {
       timer = null;
       const batch = pending;
@@ -206,11 +265,11 @@ export function useLiveEvents() {
     };
     // while Tern doesn't answer, ask it again, less often each time; an answer flips `online` and reopens below
     const probe = () => {
-      if (retry || AppState.currentState !== "active") return;
+      if (ended || retry || AppState.currentState !== "active") return;
       retry = setTimeout(async () => {
         await api.session().catch(() => {});
         retry = null;
-        if (useConnection.getState().online) return;
+        if (ended || useConnection.getState().online) return;
         misses++;
         probe();
       }, retryDelay(misses));
@@ -218,12 +277,18 @@ export function useLiveEvents() {
     const open = () => {
       es?.close();
       live = false;
-      es = new EventSource(`${pairing.server}/api/events`, {
+      es = new EventSource<"ping">(`${pairing.server}/api/events`, {
         headers: pairing.token ? { Authorization: `Bearer ${pairing.token}` } : {},
         pollingInterval: 3000,
         timeoutBeforeConnection: 0,
+        // Tern writes "\n": said up front, as the stream otherwise guesses from the first answer and, when that's
+        // empty (a stream that ends before its first ping), warns about it in development
+        lineEndingCharacter: "\n",
       });
+      quiet.heard();
+      es.addEventListener("ping", quiet.heard);
       es.addEventListener("message", (m) => {
+        quiet.heard();
         if (!m.data) return;
         try {
           pending.push(JSON.parse(m.data) as TernEvent);
@@ -233,12 +298,16 @@ export function useLiveEvents() {
         timer ??= setTimeout(flush, 250);
       });
       es.addEventListener("open", () => {
+        quiet.heard();
         live = true;
         useConnection.getState().report(true);
         // the stream reopened, or opened only once Tern answered again: whatever happened meanwhile was missed (a
-        // first load included), so refresh what's on screen; a first open on launch refreshes only what failed
-        if (opened || missed) void queryClient.invalidateQueries();
-        else void queryClient.invalidateQueries({ predicate: (q) => q.state.status === "error" });
+        // first load included, a send settling), so refresh what's on screen; a first open on launch refreshes only
+        // what failed
+        if (opened || missed) {
+          void queryClient.invalidateQueries();
+          for (const l of reopenListeners) l();
+        } else void queryClient.invalidateQueries({ predicate: (q) => q.state.status === "error" });
         opened = true;
         missed = false;
       });
@@ -248,6 +317,7 @@ export function useLiveEvents() {
         // no answer at all: the stream doesn't try again by itself after that, so the probe takes over
         if (!e.xhrStatus) {
           es?.close();
+          quiet.stop();
           live = false;
           useConnection.getState().report(false);
         }
@@ -274,15 +344,18 @@ export function useLiveEvents() {
         if (!useConnection.getState().online) probe();
       } else if (s === "background") {
         es?.close();
+        quiet.stop();
         live = false;
         if (retry) clearTimeout(retry);
         retry = null;
       }
     });
     return () => {
+      ended = true;
       sub.remove();
       offline();
       es?.close();
+      quiet.stop();
       if (timer) clearTimeout(timer);
       if (retry) clearTimeout(retry);
     };

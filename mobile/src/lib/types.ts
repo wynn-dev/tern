@@ -11,6 +11,8 @@ export type Thread = {
   count: number; unread: number; starred: number; in_inbox: number; in_sent: number; in_trash: number; in_spam: number;
   has_attachments: number; labels: string[]; category: string | null; priority: number | null; summary: string | null;
   needs_reply: number | null; ai_at: number | null;
+  /** In Drafts: the newest draft in it, as its row shows it (who it's to, how it starts, when it was saved). */
+  draft?: { to: Address[]; snippet: string; date: number };
 };
 export type Message = {
   id: string; account_id: string; thread_id: string; internal_date: number; from_name: string; from_email: string;
@@ -18,7 +20,7 @@ export type Message = {
   message_id: string; references: string; attachments: Attachment[];
 };
 export type Counts = {
-  accounts: Record<string, { inbox: number; inboxUnread: number; needsReply: number; categories: Record<string, number> }>;
+  accounts: Record<string, { inbox: number; inboxUnread: number; needsReply: number; drafts?: number; categories: Record<string, number> }>;
   categories: Record<string, number>;
 };
 export type AccountsResponse = { accounts: Account[]; counts: Counts; labels: { account_id: string; id: string; name: string }[] };

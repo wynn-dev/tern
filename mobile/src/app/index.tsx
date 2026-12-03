@@ -1,6 +1,6 @@
 import { router, Stack, useNavigation } from "expo-router";
 import { SymbolView } from "expo-symbols";
-import * as Haptics from "expo-haptics";
+import { haptic } from "@/lib/haptics";
 import { useCallback, useEffect, useRef } from "react";
 import { Dimensions, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -11,6 +11,7 @@ import { explainOffline } from "@/components/offline";
 import { C } from "@/components/theme";
 import { useAccounts } from "@/lib/client";
 import { useConnection } from "@/lib/connection";
+import { openDraft } from "@/lib/drafts";
 import { listColumnWidth, onSizeClassChange, sizeClass as sizeClassOf } from "@/lib/layout";
 import { MAILBOXES, mailboxCount, mailboxTitle } from "@/lib/mailboxes";
 import { covered, withRouteAbove } from "@/lib/stack";
@@ -34,12 +35,17 @@ export default function Mail() {
   const ui = useUi();
   const accounts = useAccounts();
   const list = accounts.data?.accounts ?? [];
-  const account = list.find((a) => a.id === ui.account);
   const labels = [...new Set((accounts.data?.labels ?? []).filter((l) => !ui.account || l.account_id === ui.account).map((l) => l.name))].sort();
   const actions = useThreadActions(regular ? ui.selected : null);
   const online = useConnection((s) => s.online);
 
   const openThread = useCallback((t: Thread) => {
+    // a draft in Drafts opens to be finished, as on the computer; beside the list, its conversation shows under it
+    if (useUi.getState().view === "drafts") {
+      if (sizeClassOf(Dimensions.get("window").width) === "regular") useUi.getState().select({ account: t.account_id, thread: t.thread_id });
+      void openDraft(t.account_id, { threadId: t.thread_id });
+      return;
+    }
     useUi.getState().select({ account: t.account_id, thread: t.thread_id });
     if (useUi.getState().threadPushed) return;
     if (sizeClassOf(Dimensions.get("window").width) === "compact") {
@@ -79,6 +85,7 @@ export default function Mail() {
   const unreadFilter = ui.view === "inbox" && !ui.query;
   const title = mailboxTitle(ui.view);
   const showActions = regular && actions.ready;
+  const openSettings = () => router.push("/settings");
 
   return (
     <>
@@ -126,11 +133,15 @@ export default function Mail() {
         {/* the open thread's actions, in the bar while the reader is beside the list (the toolbar takes no fragments) */}
         <Stack.Toolbar.Button hidden={!showActions} icon={actions.inInbox ? "archivebox" : "tray.and.arrow.down"} onPress={actions.archive} accessibilityLabel={actions.inInbox ? "Archive" : "Move to Inbox"} />
         <Stack.Toolbar.Button hidden={!showActions} icon={actions.inTrash ? "trash.slash" : "trash"} onPress={actions.trash} accessibilityLabel={actions.inTrash ? "Restore from Trash" : "Trash"} />
-        <Stack.Toolbar.Button hidden={!showActions} icon={actions.starred ? "star.fill" : "star"} onPress={actions.star} accessibilityLabel={actions.starred ? "Unstar" : "Star"} />
+        {/* Star sits in the Reply menu, as Flag does in Mail's: with it in the rail as well, the rail ran out of room and
+            hid Search and New Message under "•••" */}
         <Stack.Toolbar.Menu hidden={!showActions} icon="arrowshape.turn.up.left" accessibilityLabel="Reply">
           <Stack.Toolbar.MenuAction icon="arrowshape.turn.up.left" onPress={actions.reply}>Reply</Stack.Toolbar.MenuAction>
           <Stack.Toolbar.MenuAction icon="arrowshape.turn.up.left.2" onPress={actions.replyAll}>Reply All</Stack.Toolbar.MenuAction>
           <Stack.Toolbar.MenuAction icon="arrowshape.turn.up.right" onPress={actions.forward}>Forward</Stack.Toolbar.MenuAction>
+          <Stack.Toolbar.MenuAction icon={actions.starred ? "star.slash" : "star"} onPress={actions.star}>
+            {actions.starred ? "Unstar" : "Star"}
+          </Stack.Toolbar.MenuAction>
           <Stack.Toolbar.MenuAction icon={actions.unread ? "envelope.open" : "envelope.badge"} onPress={actions.unreadToggle}>
             {actions.unread ? "Mark as Read" : "Mark as Unread"}
           </Stack.Toolbar.MenuAction>
@@ -141,33 +152,24 @@ export default function Mail() {
           )}
         </Stack.Toolbar.Menu>
         <Stack.Toolbar.Button icon="calendar" onPress={() => router.push("/calendar")} accessibilityLabel="Calendar" />
-        <Stack.Toolbar.Button hidden={online} icon="wifi.exclamationmark" tintColor={C.orange} onPress={explainOffline} accessibilityLabel="Can't reach Tern" accessibilityHint="Shows why, and tries again" />
-        <Stack.Toolbar.Button icon="gearshape" onPress={() => router.push("/settings")} accessibilityLabel="Settings" />
-      </Stack.Toolbar>
-      <Stack.Toolbar>
+        {/* the rail holds nine buttons: offline beside an open thread, the offline button takes Settings' place and its
+            alert leads there, as that's where to go when the computer is gone for good (else Search and New Message
+            would drop into an overflow menu) */}
         <Stack.Toolbar.Button
-          icon={ui.unreadOnly && unreadFilter ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle"}
-          selected={ui.unreadOnly && unreadFilter}
-          disabled={!unreadFilter}
-          accessibilityLabel={ui.unreadOnly ? "Showing Unread. Show all mail" : "Showing all mail. Show Unread"}
-          onPress={() => {
-            void Haptics.selectionAsync();
-            ui.setUnreadOnly(!ui.unreadOnly);
-          }}
+          hidden={online}
+          icon="wifi.exclamationmark"
+          tintColor={C.orange}
+          onPress={() => explainOffline({ settings: showActions ? openSettings : undefined })}
+          accessibilityLabel="Can't reach Tern"
+          accessibilityHint="Shows why, and tries again"
         />
-        <Stack.Toolbar.SearchBarSlot />
-        <Stack.Toolbar.Button icon="square.and.pencil" accessibilityLabel="New Message" onPress={() => router.push({ pathname: "/compose", params: { mode: "new" } })} />
+        <Stack.Toolbar.Button hidden={showActions && !online} icon="gearshape" onPress={openSettings} accessibilityLabel="Settings" />
       </Stack.Toolbar>
 
-      {/* the iPhone Duo keeps its bars in a rail along the right edge: keep the mail out from under it */}
+      {/* the list is the first view on the screen, all the way down, so the large title collapses as it scrolls.
+          The iPhone Duo keeps its bars in a rail along the right edge: keep the mail out from under it */}
       <View style={[styles.root, regular && styles.split, { paddingLeft: left, paddingRight: right }]} collapsable={false}>
         <View style={regular ? { width: listColumnWidth(width) } : styles.fill} collapsable={false}>
-          {account ? (
-            <Text style={[styles.scope, regular && { paddingTop: 4 }]} numberOfLines={1}>
-              <Text style={{ color: account.color }}>● </Text>
-              {account.email}
-            </Text>
-          ) : null}
           <ThreadList onOpen={openThread} />
         </View>
         {regular ? (
@@ -183,7 +185,26 @@ export default function Mail() {
           </View>
         ) : null}
       </View>
-      <UndoPill />
+      {/* the bottom bar goes after the list: it renders a view of its own, and UIKit looks for the list along each
+          first subview to collapse the large title as it scrolls */}
+      <Stack.Toolbar>
+        <Stack.Toolbar.Button
+          icon={ui.unreadOnly && unreadFilter ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle"}
+          selected={ui.unreadOnly && unreadFilter}
+          disabled={!unreadFilter}
+          accessibilityLabel={ui.unreadOnly ? "Showing Unread. Show all mail" : "Showing all mail. Show Unread"}
+          onPress={() => {
+            haptic.select();
+            ui.setUnreadOnly(!ui.unreadOnly);
+          }}
+        />
+        <Stack.Toolbar.SearchBarSlot />
+        <Stack.Toolbar.Button icon="square.and.pencil" accessibilityLabel="New Message" onPress={() => router.push({ pathname: "/compose", params: { mode: "new" } })}>
+          New Message
+        </Stack.Toolbar.Button>
+      </Stack.Toolbar>
+      {/* unfolded, the bars are in the rail: the pill sits low in the list's column, not across the divider */}
+      <UndoPill {...(regular ? { bottom: 20, column: { left, width: listColumnWidth(width) } } : {})} />
     </>
   );
 }
@@ -195,5 +216,4 @@ const styles = StyleSheet.create({
   reader: { flex: 1, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: C.separator },
   none: { flex: 1, alignItems: "center", justifyContent: "center", gap: 10, backgroundColor: C.bg },
   noneText: { fontSize: 17, color: C.tertiary, fontWeight: "500" },
-  scope: { fontSize: 13, color: C.secondary, paddingHorizontal: 28, paddingBottom: 4 },
 });

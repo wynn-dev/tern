@@ -89,6 +89,13 @@ export type Shown = { list: string; loaded: boolean; count: number };
 export const animatesRowChange = (was: Shown, now: Shown) => was.list === now.list && was.loaded && now.loaded && was.count !== now.count;
 
 /**
+ * How long a pull to refresh waits for Tern to answer its first ask. Tern answers it at once, so an ask that hasn't
+ * answered in a few seconds won't: with Tern already known to be out of reach, sooner still, rather than spinning
+ * through the 30 s a send gets.
+ */
+export const refreshWait = (online: boolean) => (online ? 5_000 : 2_500);
+
+/**
  * A pull to refresh: asks Tern to check every account for new mail, then loads the list again. Returns what to tell
  * you when it didn't work, or null. Tern out of reach stops at the first step rather than waiting on the second too;
  * an account Tern couldn't check (Gmail down, a sign-in expired) still loads the list, which shows that account's state.

@@ -55,6 +55,9 @@ const config: ExpoConfig = {
     "expo-secure-store",
     "expo-web-browser",
     ["expo-camera", { cameraPermission: "Tern scans the pairing code that Tern's Settings shows.", recordAudioAndroid: false }],
+    // photos to attach come through the system's picker, which needs no access to the library; the camera's wording
+    // stays the pairing code's, and there's no recording
+    ["expo-image-picker", { photosPermission: "Tern attaches the photos you choose to the mail you write.", cameraPermission: "Tern scans the pairing code that Tern's Settings shows.", microphonePermission: false }],
     // the launch screen is the app's own white or black (systemBackground), so its fade into the inbox shows no step
     [
       "expo-splash-screen",

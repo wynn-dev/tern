@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import { ActivityIndicator, Image, Modal, Pressable, ScrollView, Share, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
-import { attachmentKind, fileSize } from "@/lib/format";
+import { attachmentKind, fileSize, isSvg } from "@/lib/format";
+import { drawingDocument } from "@/lib/html";
 import { useSession } from "@/lib/session";
 import type { Attachment } from "@/lib/types";
 import { openLink } from "./MailBody";
@@ -112,14 +113,16 @@ function Viewer({ target, onClose }: { target: Target; onClose: () => void }) {
             <SymbolView name="square.and.arrow.up" size={20} tintColor={C.tint} />
           </Pressable>
         </View>
-        {file && attachmentKind(target.a) === "image" ? (
+        {file && isSvg(target.a) ? (
+          <Drawing file={file} />
+        ) : file && attachmentKind(target.a) === "image" ? (
           <Photo uri={file.uri} />
         ) : file ? (
           <WebView
             source={{ uri: file.uri }}
             allowingReadAccessToURL={file.parentDirectory.uri}
             originWhitelist={["file://*"]}
-            // a mailed HTML or SVG file is only looked at, never run
+            // a mailed HTML file is only looked at, never run
             javaScriptEnabled={false}
             style={{ flex: 1, backgroundColor: C.groupedBg }}
             onShouldStartLoadWithRequest={(r) => {
@@ -151,6 +154,33 @@ function Viewer({ target, onClose }: { target: Target; onClose: () => void }) {
         )}
       </View>
     </Modal>
+  );
+}
+
+/** An SVG, fitted and centred like a photo: the image view can't draw one, and a web view given the file pins it small to the top. */
+function Drawing({ file }: { file: File }) {
+  const [html, setHtml] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    file.base64().then(
+      (b) => live && setHtml(drawingDocument(b)),
+      () => live && setHtml(drawingDocument("")),
+    );
+    return () => {
+      live = false;
+    };
+  }, [file]);
+  if (!html) return <ActivityIndicator style={{ flex: 1 }} />;
+  return (
+    <WebView
+      source={{ html }}
+      originWhitelist={["about:*", "data:*"]}
+      style={{ flex: 1, backgroundColor: "transparent" }}
+      opaque={false}
+      bounces={false}
+      onShouldStartLoadWithRequest={(r) => r.url.startsWith("about:") || r.url.startsWith("data:")}
+      accessibilityLabel={file.name}
+    />
   );
 }
 

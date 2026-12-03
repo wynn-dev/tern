@@ -1,19 +1,25 @@
 import { useQuery } from "@tanstack/react-query";
 import { router, Stack, useLocalSearchParams, useNavigation, usePreventRemove } from "expo-router";
-import * as Haptics from "expo-haptics";
+import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect";
+import { SymbolView, type SFSymbol } from "expo-symbols";
+import { haptic } from "@/lib/haptics";
 import { forwardRef, useEffect, useMemo, useRef, useState } from "react";
-import { ActionSheetIOS, ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputInstance } from "react-native";
+import { ActionSheetIOS, ActivityIndicator, Alert, Image, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputInstance } from "react-native";
+import Animated, { useAnimatedKeyboard, useAnimatedStyle } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { C } from "@/components/theme";
-import { api, useAccounts, useThread, useToast } from "@/lib/client";
+import { pickFiles, pickPhotos, upload, type Picked } from "@/lib/attach";
+import { api, beforeSignOut, useAccounts, useThread, useToast } from "@/lib/client";
 import {
-  answered, fromMailto, invalid, listOf, newDraftId, noRecipients, opening, parseAddress, pick, recipientsOf, resolve, savedForm, settle, shownAs, suggest, typed, without,
-  type ComposeDraft, type Contact, type Mode, type Recipients,
+  answered, continueList, fitting, fromMailto, invalid, isDraft, listAt, listOf, newDraftId, noRecipients, opening, parseAddress, pick, recipientsOf, resolve, savedForm, settle, shownAs, suggest, toggleList, typed, without,
+  type ComposeDraft, type Contact, type DraftFile, type ListKind, type Mode, type Recipients, type Selection,
 } from "@/lib/compose";
 import { discardDraft, isKept, openDraft, SAVE_MS, saveDraft, takeDraft } from "@/lib/drafts";
-import { displayName, draftEdited, fileSize, messageDate, withoutQuote } from "@/lib/format";
+import { attachmentKind, displayName, draftEdited, fileSize, messageDate, withoutQuote } from "@/lib/format";
+import { keepOpenDraft } from "@/lib/kept";
 import { send as sendHeld } from "@/lib/outbox";
-import type { Message } from "@/lib/types";
+import { useSession } from "@/lib/session";
+import type { Account, Message } from "@/lib/types";
 import { useUi } from "@/lib/ui";
 
 type Which = "to" | "cc" | "bcc";
@@ -189,6 +195,134 @@ function Original({ m, mode }: { m: Message; mode: Mode }) {
   );
 }
 
+/** Send from: every account, the one it goes from ticked, opened under the From field as Mail's picker is. */
+function FromChoice({ list, from, onPick }: { list: Account[]; from: string | null; onPick: (id: string) => void }) {
+  return (
+    <View>
+      {list.map((a) => {
+        const on = a.id === from;
+        return (
+          <Pressable
+            key={a.id}
+            onPress={() => onPick(a.id)}
+            style={({ pressed }) => [styles.choice, pressed && { backgroundColor: C.selected }]}
+            accessibilityRole="button"
+            accessibilityState={{ selected: on }}
+            accessibilityLabel={a.name ? `${a.name}, ${a.email}` : a.email}
+          >
+            <View style={[styles.dot, { backgroundColor: a.color }]} />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={[styles.choiceEmail, on && { color: C.tint }]} numberOfLines={1}>
+                {a.email}
+              </Text>
+              {a.name ? (
+                <Text style={styles.suggestionEmail} numberOfLines={1}>
+                  {a.name}
+                </Text>
+              ) : null}
+            </View>
+            {on ? <SymbolView name="checkmark" size={16} weight="semibold" tintColor={C.tint} /> : null}
+          </Pressable>
+        );
+      })}
+      <View style={styles.suggestionsEnd} />
+    </View>
+  );
+}
+
+const ICON: Record<ReturnType<typeof attachmentKind>, SFSymbol> = {
+  image: "photo", pdf: "doc.richtext", spreadsheet: "tablecells", presentation: "rectangle.on.rectangle", document: "doc.text",
+  archive: "doc.zipper", calendar: "calendar", audio: "waveform", video: "film", file: "doc",
+};
+
+/** An attached file, or one on its way to Tern: a photo's own picture, else its kind's icon; its size, or how far it's got. */
+function FileRow({ name, size, mimeType, preview, progress, error, onRemove, onRetry }: {
+  name: string; size: number; mimeType: string; preview?: string; progress?: number; error?: string; onRemove: () => void; onRetry?: () => void;
+}) {
+  const busy = progress !== undefined && !error;
+  const status = error ? "Couldn't attach. Tap to try again." : busy ? `Attaching… ${Math.round(progress * 100)}%` : fileSize(size);
+  return (
+    <View style={styles.fileRow}>
+      <Pressable
+        style={styles.fileMain}
+        onPress={error ? onRetry : undefined}
+        disabled={!error}
+        accessibilityRole={error ? "button" : undefined}
+        accessibilityLabel={`${name}, ${error ? "couldn't attach" : busy ? `attaching, ${Math.round(progress * 100)} percent` : fileSize(size)}`}
+        accessibilityHint={error ? error : undefined}
+      >
+        <View style={styles.fileIcon}>
+          {preview ? <Image source={{ uri: preview }} style={styles.thumb} /> : <SymbolView name={ICON[attachmentKind({ filename: name, mimeType })]} size={20} tintColor={C.tint} />}
+        </View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={styles.fileName} numberOfLines={1} ellipsizeMode="middle">
+            {name}
+          </Text>
+          <Text style={[styles.fileMeta, error && { color: C.red }]} numberOfLines={2}>
+            {status}
+          </Text>
+          {busy ? (
+            <View style={styles.track}>
+              <View style={[styles.bar, { width: `${Math.max(4, progress * 100)}%` }]} />
+            </View>
+          ) : null}
+        </View>
+      </Pressable>
+      <Pressable onPress={onRemove} hitSlop={8} style={styles.remove} accessibilityRole="button" accessibilityLabel={`Remove ${name}`}>
+        <SymbolView name="xmark.circle.fill" size={20} tintColor={C.tertiary} />
+      </Pressable>
+    </View>
+  );
+}
+
+function BarButton({ icon, label, on, onPress }: { icon: SFSymbol; label: string; on?: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [styles.barButton, on && styles.barButtonOn, pressed && { opacity: 0.5 }]}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={on === undefined ? undefined : { selected: on }}
+    >
+      <SymbolView name={icon} size={20} tintColor={on ? C.tint : C.label} />
+    </Pressable>
+  );
+}
+
+/**
+ * The bar over the keyboard as you write the message, as Mail's: attach a photo or a file, the one kind of formatting
+ * plain text carries well (a bulleted or numbered list), and put the keyboard away. It's the sheet's, not the
+ * keyboard's (an input accessory): a keyboard that much taller leaves the Duo's rail too little room, and it folds
+ * Cancel and Send away into More.
+ */
+function ComposeBar({ list, inset, onPhotos, onFiles, onList }: { list: ListKind | null; inset: { left: number; right: number }; onPhotos: () => void; onFiles: () => void; onList: (k: ListKind) => void }) {
+  const glass = isLiquidGlassAvailable();
+  const Body = glass ? GlassView : View;
+  return (
+    <View style={[styles.barWrap, { paddingLeft: 8 + inset.left, paddingRight: 8 + inset.right }]}>
+      <Body style={[styles.barPill, !glass && styles.barFallback]} {...(glass ? { glassEffectStyle: "regular" as const, isInteractive: true } : {})}>
+        <BarButton icon="photo.on.rectangle" label="Attach Photos" onPress={onPhotos} />
+        <BarButton icon="paperclip" label="Attach a File" onPress={onFiles} />
+        <View style={styles.barRule} />
+        <BarButton icon="list.bullet" label="Bulleted List" on={list === "bullet"} onPress={() => onList("bullet")} />
+        <BarButton icon="list.number" label="Numbered List" on={list === "number"} onPress={() => onList("number")} />
+        <View style={{ flex: 1 }} />
+        <BarButton icon="keyboard.chevron.compact.down" label="Hide Keyboard" onPress={() => Keyboard.dismiss()} />
+      </Body>
+    </View>
+  );
+}
+
+/**
+ * Room for the keyboard under the sheet's content, as it moves (dragged away too). The sheet reaches the screen's
+ * bottom on the Duo, folded or unfolded, so that's the keyboard's whole height; measuring the sheet to check isn't
+ * possible, as React Native's measures leave out how far the sheet sits from the top.
+ */
+function useKeyboardRoom() {
+  const keyboard = useAnimatedKeyboard();
+  return useAnimatedStyle(() => ({ height: keyboard.height.value }));
+}
+
 /**
  * New mail, reply, reply all and forward, from any account: a sheet like Mail's. A draft in Drafts opens by its message
  * (`draft`) or its thread (`draftThread`) with `account`, as a list or a thread links to it.
@@ -214,25 +348,32 @@ function OpenDraft({ account, which }: { account: string; which: { messageId: st
 
 function Composer() {
   const { left, right } = useSafeAreaInsets();
-  const p = useLocalSearchParams<{ mode?: Mode; account?: string; thread?: string; restore?: string; mailto?: string }>();
+  const p = useLocalSearchParams<{ mode?: Mode; account?: string; thread?: string; message?: string; restore?: string; mailto?: string }>();
   // a draft opened again (from Drafts, after Undo, or a send Gmail refused) is as it was, reply or not
   // so is a mailto: link tapped in a message, as a new one addressed from it
   const [restored] = useState<ComposeDraft | undefined>(() => takeDraft(p.restore) ?? (p.mailto ? { id: newDraftId(), mode: "new", from: null, ...fromMailto(p.mailto) } : undefined));
   // its id in Drafts, and what it carries beyond the fields (the message it answers, its files, Gmail's own body)
   const id = useRef(restored?.id ?? newDraftId());
-  const [pinned] = useState(() => ({ quote: restored?.quote, forward: restored?.forward, files: restored?.files, original: restored?.original }));
+  const [pinned] = useState(() => ({ quote: restored?.quote, forward: restored?.forward, original: restored?.original }));
+  // the files it carries: a forward's (once what it forwards has loaded), a draft's, and the ones attached here
+  const [files, setFiles] = useState<DraftFile[] | undefined>(restored?.files);
+  // files picked here on their way to Tern, with how far each has got, or why it didn't
+  const [uploads, setUploads] = useState<{ p: Picked; progress: number; error?: string; stop: AbortController }[]>([]);
+  // a photo attached here shows its own picture, by its upload
+  const previews = useRef(new Map<string, string>());
   const mode: Mode = restored?.mode ?? p.mode ?? "new";
   const srcAccount = restored ? restored.account : p.account;
   const srcThread = restored ? restored.thread : p.thread;
   const accounts = useAccounts();
   const list = accounts.data?.accounts ?? [];
   const source = useThread(mode === "new" ? undefined : srcAccount, mode === "new" ? undefined : srcThread);
-  // a reopened draft answers the message it did, even if the thread has moved on since
+  // a reopened draft answers the message it did, even if the thread has moved on since; a reply begun on one message
+  // of the thread (the reader's Reply on it) answers that one rather than the newest
+  const at = pinned.quote ?? pinned.forward ?? (restored ? undefined : p.message);
   const original = useMemo(() => {
     const ms = source.data?.messages;
-    const at = pinned.quote ?? pinned.forward;
-    return ms && ((at && ms.find((m) => m.id === at)) || answered(ms));
-  }, [source.data, pinned]);
+    return ms && ((at && ms.find((m) => m.id === at && !isDraft(m))) || answered(ms));
+  }, [source.data, at]);
   const contacts = useQuery({ queryKey: ["contacts"], queryFn: () => api.contacts(), staleTime: 5 * 60_000 });
 
   // a new message goes from the account the list is showing, if it's showing one
@@ -245,6 +386,14 @@ function Composer() {
   const [body, setBody] = useState(restored?.body ?? "");
   const [sending, setSending] = useState(false);
   const [focused, setFocused] = useState<Which | null>(null);
+  const [choosing, setChoosing] = useState(false);
+  const [inBody, setInBody] = useState(false);
+  const room = useKeyboardRoom();
+  // where the cursor is in the body, and a place to put it after the body's changed for it (a list carried on)
+  const cursor = useRef<Selection>({ start: 0, end: 0 });
+  // set once the new text is on screen: a controlled `selection` races it, and iOS's own cursor stays put
+  const place = useRef<Selection | null>(null);
+  const [listHere, setListHere] = useState<ListKind | null>(null);
   const navigation = useNavigation();
   // set when the sheet may close (deleted or sent): what to do once the draft no longer holds it open
   const [leaving, setLeaving] = useState<null | (() => void)>(null);
@@ -267,24 +416,26 @@ function Composer() {
   useEffect(() => {
     if (filled.current || mode === "new" || !source.data || !list.length) return;
     filled.current = true;
-    const o = opening(mode, source.data.thread.subject, source.data.messages, list.map((a) => a.email));
+    const o = opening(mode, source.data.thread.subject, source.data.messages, list.map((a) => a.email), at);
     start.current = { to: o.to, cc: o.cc, bcc: "", subject: o.subject, body: "" };
     setTo(recipientsOf(o.to));
     setCc(recipientsOf(o.cc));
     if (o.cc) setShowCc(true);
     setSubject(o.subject);
-  }, [mode, source.data, list]);
+  }, [mode, source.data, list, at]);
 
   const account = list.find((a) => a.id === from);
   // a reply or forward goes from the thread's account: the message it quotes or carries, and its thread, are only there
   const fromLocked = mode !== "new";
   const draft = (): ComposeDraft =>
-    resolve({ id: id.current, mode, from, account: srcAccount, thread: srcThread, to: listOf(to), cc: listOf(cc), bcc: listOf(bcc), subject, body, ...pinned }, original, !!restored);
-  const dirty = draftEdited({ to: listOf(to), cc: listOf(cc), bcc: listOf(bcc), subject, body }, start.current);
+    resolve({ id: id.current, mode, from, account: srcAccount, thread: srcThread, to: listOf(to), cc: listOf(cc), bcc: listOf(bcc), subject, body, files, ...pinned }, original, !!restored);
+  // a file attached counts as much as a word written: the draft is kept, and closing it asks first
+  const dirty = draftEdited({ to: listOf(to), cc: listOf(cc), bcc: listOf(bcc), subject, body }, start.current) || uploads.length > 0 || (files !== restored?.files && !!files?.some((f) => f.kind === "upload"));
   const anyone = !!(listOf(to) || listOf(cc) || listOf(bcc));
   // a reply or forward can't go before what it answers has loaded (a draft's own forward, from the web, has no thread)
   const ready = mode === "new" || !srcAccount || !srcThread || !!source.data || source.isError;
   const canSend = !!account && anyone && ready && !sending;
+  const attaching = uploads.some((u) => !u.error);
   const title = subject.trim() || ({ new: "New Message", reply: "Reply", replyAll: "Reply All", forward: "Forward" } as const)[mode];
 
   const names = useMemo(() => new Map((contacts.data?.contacts ?? []).filter((c) => c.name).map((c) => [c.email, c.name])), [contacts.data]);
@@ -298,13 +449,102 @@ function Composer() {
 
   const pickFrom = () => {
     if (list.length < 2 || fromLocked) return;
-    ActionSheetIOS.showActionSheetWithOptions({ title: "Send from", options: [...list.map((a) => a.email), "Cancel"], cancelButtonIndex: list.length }, (i) => {
-      if (i < list.length) {
-        void Haptics.selectionAsync();
-        setFrom(list[i].id);
-      }
+    Keyboard.dismiss();
+    setChoosing((c) => !c);
+  };
+  const chooseFrom = (accountId: string) => {
+    haptic.select();
+    setFrom(accountId);
+    setChoosing(false);
+  };
+
+  // ---------- attachments ----------
+  const startUpload = (p: Picked) => {
+    const stop = new AbortController();
+    setUploads((u) => [...u.filter((x) => x.p.key !== p.key), { p, progress: 0, stop }]);
+    let shown = 0;
+    upload(
+      p,
+      (f) => {
+        // a re-render per percent at most
+        if (f - shown < 0.01 && f < 1) return;
+        shown = f;
+        setUploads((u) => u.map((x) => (x.p.key === p.key ? { ...x, progress: f } : x)));
+      },
+      stop.signal,
+    ).then(
+      (f) => {
+        if (stop.signal.aborted) return;
+        if (p.image) previews.current.set(f.key, p.uri);
+        setUploads((u) => u.filter((x) => x.p.key !== p.key));
+        setFiles((fs) => [...(fs ?? latest.current.files ?? []), f]);
+      },
+      (e) => {
+        if (stop.signal.aborted) return;
+        setUploads((u) => u.map((x) => (x.p.key === p.key ? { ...x, error: e instanceof Error ? e.message : String(e) } : x)));
+      },
+    );
+  };
+  const attach = async (pick: () => Promise<Picked[]>) => {
+    let picked: Picked[];
+    try {
+      picked = await pick();
+    } catch (e) {
+      Alert.alert("Couldn't open that", e instanceof Error ? e.message : String(e));
+      return;
+    }
+    if (!picked.length) return;
+    // Gmail takes 25 MB a message, every file together
+    const have = (latest.current.files ?? []).reduce((n, f) => n + f.size, 0) + uploads.reduce((n, u) => n + (u.error ? 0 : u.p.size), 0);
+    const { fit, over } = fitting(have, picked);
+    if (over.length) {
+      haptic.warning();
+      Alert.alert(
+        over.length > 1 ? "Too large to attach" : `“${over[0].filename}” is too large`,
+        `${over.length > 1 ? `${over.map((f) => `“${f.filename}”`).join(", ")} would` : "It would"} take this message over 25 MB, the most Gmail sends.`,
+      );
+    }
+    fit.forEach(startUpload);
+  };
+  const removeFile = (key: string) => {
+    haptic.select();
+    setFiles((fs) => (fs ?? latest.current.files ?? []).filter((f) => f.key !== key));
+  };
+  const cancelUpload = (key: string) => {
+    setUploads((u) => {
+      u.find((x) => x.p.key === key)?.stop.abort();
+      return u.filter((x) => x.p.key !== key);
     });
   };
+  // a file still on its way when the sheet closes isn't wanted any more
+  const live = useRef(uploads);
+  live.current = uploads;
+  useEffect(() => () => live.current.forEach((u) => u.stop.abort()), []);
+
+  // ---------- lists in the body ----------
+  const onBody = (t: string) => {
+    const carried = continueList(body, t, cursor.current.start);
+    if (!carried) return setBody(t);
+    setBody(carried.text);
+    place.current = carried.selection;
+  };
+  const onList = (kind: ListKind) => {
+    haptic.select();
+    const r = toggleList(body, cursor.current, kind);
+    setBody(r.text);
+    place.current = r.selection;
+    setListHere(listAt(r.text, r.selection.start));
+    if (r.text === body) putCursor();
+  };
+  // the cursor goes where the list needs it once its new text is on screen
+  const putCursor = () => {
+    const at = place.current;
+    if (!at) return;
+    place.current = null;
+    cursor.current = at;
+    bodyRef.current?.setSelection(at.start, at.end);
+  };
+  useEffect(putCursor, [body]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Drafts: what's written is saved a moment after each change (to Gmail's Drafts too), so nothing is lost to a
   // crash, a dead battery or closing the app, and it's there on the computer. One opened and left as it was isn't saved.
@@ -316,6 +556,21 @@ function Composer() {
   const [inDrafts, setInDrafts] = useState(saved.current !== null);
   // sent or deleted: nothing more is saved, and a save refused for it doesn't start a new draft
   const done = useRef(false);
+  // the pairing ending (unpaired, or Tern forgot this phone) takes the screens away: what's written is kept on the
+  // phone and comes back in the composer once it's paired again
+  const holds = useRef(false);
+  holds.current = dirty || inDrafts;
+  useEffect(() => {
+    const keep = () => {
+      const server = useSession.getState().pairing?.server;
+      if (done.current || !holds.current || !server) return;
+      done.current = true;
+      keepOpenDraft(server, latest.current);
+      setLeaving(() => () => {});
+    };
+    beforeSignOut.add(keep);
+    return () => void beforeSignOut.delete(keep);
+  }, []);
   const save = async (now = false, again = false): Promise<string | null> => {
     const d = latest.current;
     // accounts still loading: there's nowhere to keep it yet
@@ -358,7 +613,7 @@ function Composer() {
         useToast.getState().show("Saved to Drafts");
         return leave();
       }
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      haptic.error();
       Alert.alert("Couldn't save the draft", why, [
         { text: "Keep Editing", style: "cancel", isPreferred: true },
         { text: "Delete Draft", style: "destructive", onPress: discard },
@@ -380,20 +635,26 @@ function Composer() {
     } catch (e) {
       done.current = false;
       setSending(false);
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      haptic.error();
       Alert.alert("Couldn't send", e instanceof Error ? e.message : String(e));
     }
   };
 
   const trySend = () => {
     if (!canSend) return;
+    if (uploads.length) {
+      const failed = uploads.filter((u) => u.error);
+      haptic.warning();
+      if (attaching) return Alert.alert("Still attaching", "This message can go once its files have reached Tern.");
+      return Alert.alert(failed.length > 1 ? "Some files weren't attached" : `“${failed[0].p.filename}” wasn't attached`, "Try it again, or remove it to send without it.");
+    }
     // the address being typed counts: settle every field so what's sent is what's shown
     setTo(settle(to));
     setCc(settle(cc));
     setBcc(settle(bcc));
     const bad = invalid(to, cc, bcc);
     if (bad.length) {
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+      haptic.warning();
       Alert.alert(bad.length > 1 ? "Some addresses aren't right" : "An address isn't right", `${bad.map((b) => `“${b}”`).join(", ")} ${bad.length > 1 ? "aren't email addresses" : "isn't an email address"}.`);
       return;
     }
@@ -427,7 +688,7 @@ function Composer() {
           <Suggestions
             list={suggestions}
             onPick={(c) => {
-              void Haptics.selectionAsync();
+              haptic.select();
               set((r) => pick(r, c));
             }}
           />
@@ -437,6 +698,7 @@ function Composer() {
   };
 
   const fromLabel = account?.email ?? "";
+  const shownFiles = (draft().files ?? []).filter((f) => mode !== "forward" || f.kind === "upload");
   return (
     <>
       <Stack.Screen options={{ title, headerLargeTitle: false }} />
@@ -452,74 +714,114 @@ function Composer() {
           <Stack.Toolbar.Button icon="arrow.up" variant="prominent" disabled={!canSend} onPress={trySend} accessibilityLabel="Send" />
         )}
       </Stack.Toolbar>
-      <ScrollView
-        style={{ flex: 1, backgroundColor: C.bg }}
-        contentContainerStyle={{ flexGrow: 1, paddingLeft: left, paddingRight: right }}
-        keyboardShouldPersistTaps="handled"
-        // the sheet's content ends above the keyboard, and the caret is scrolled into view as you write
-        automaticallyAdjustKeyboardInsets
-        keyboardDismissMode="interactive"
-      >
-        {/* as in Mail, tapping a field's label puts the cursor in it, and return moves to the next field */}
-        {recipient("to", "To", () => (showCc ? refs.cc : subjectRef).current?.focus(), first === "to")}
-        {showCc ? (
-          <>
-            {recipient("cc", "Cc", () => refs.bcc.current?.focus())}
-            {recipient("bcc", "Bcc", () => subjectRef.current?.focus())}
+      {/* the content ends above the keyboard (and the bar), so the caret is scrolled into view as you write */}
+      <View style={{ flex: 1, backgroundColor: C.bg }}>
+        <ScrollView
+          style={{ flex: 1 }}
+          contentContainerStyle={{ flexGrow: 1, paddingLeft: left, paddingRight: right }}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="interactive"
+        >
+          {/* as in Mail, tapping a field's label puts the cursor in it, and return moves to the next field */}
+          {recipient("to", "To", () => (showCc ? refs.cc : subjectRef).current?.focus(), first === "to")}
+          {showCc ? (
+            <>
+              {recipient("cc", "Cc", () => refs.bcc.current?.focus())}
+              {recipient("bcc", "Bcc", () => subjectRef.current?.focus())}
+              <Field
+                label="From:"
+                onPress={!fromLocked && list.length > 1 ? pickFrom : undefined}
+                a11y={{
+                  label: `From ${fromLabel}`,
+                  hint: !fromLocked && list.length > 1 ? (choosing ? "Double tap to close the list of accounts" : "Double tap to send from another account") : undefined,
+                }}
+              >
+                <View style={styles.fromRow}>
+                  {account ? <View style={[styles.dot, { backgroundColor: account.color }]} /> : null}
+                  <Text style={[styles.value, { flexShrink: 1 }]} numberOfLines={1}>
+                    {fromLabel}
+                  </Text>
+                  {!fromLocked && list.length > 1 ? <SymbolView name={choosing ? "chevron.up" : "chevron.down"} size={12} weight="semibold" tintColor={C.tertiary} /> : null}
+                </View>
+              </Field>
+              {choosing ? <FromChoice list={list} from={from} onPick={chooseFrom} /> : null}
+            </>
+          ) : (
             <Field
-              label="From:"
-              onPress={!fromLocked && list.length > 1 ? pickFrom : undefined}
-              a11y={{ label: `From ${fromLabel}`, hint: !fromLocked && list.length > 1 ? "Double tap to send from another account" : undefined }}
+              label="Cc/Bcc, From:"
+              onPress={() => {
+                setShowCc(true);
+                setTimeout(() => refs.cc.current?.focus(), 0);
+              }}
+              a11y={{ label: `Cc, Bcc, From ${fromLabel}`, hint: "Double tap to add Cc or Bcc" }}
             >
-              <View style={styles.fromRow}>
-                {account ? <View style={[styles.dot, { backgroundColor: account.color }]} /> : null}
-                <Text style={styles.value} numberOfLines={1}>
-                  {fromLabel}
-                </Text>
-              </View>
-            </Field>
-          </>
-        ) : (
-          <Field
-            label="Cc/Bcc, From:"
-            onPress={() => {
-              setShowCc(true);
-              setTimeout(() => refs.cc.current?.focus(), 0);
-            }}
-            a11y={{ label: `Cc, Bcc, From ${fromLabel}`, hint: "Double tap to add Cc or Bcc" }}
-          >
-            <Text style={styles.value} numberOfLines={1}>
-              {fromLabel}
-            </Text>
-          </Field>
-        )}
-        <Field label="Subject:" onPress={() => subjectRef.current?.focus()}>
-          <TextInput ref={subjectRef} accessibilityLabel="Subject" returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => bodyRef.current?.focus()} style={styles.input} value={subject} onChangeText={setSubject} autoFocus={first === "subject"} />
-        </Field>
-        <TextInput
-          ref={bodyRef}
-          accessibilityLabel="Message"
-          style={styles.body}
-          value={body}
-          onChangeText={setBody}
-          multiline
-          autoFocus={first === "body"}
-          scrollEnabled={false}
-          textAlignVertical="top"
-        />
-        {/* a draft opened again shows only what it quotes or carries; one quoted in its own body (from Gmail) shows none */}
-        {original && mode !== "new" && (!restored || pinned.quote || pinned.forward) ? <Original m={original} mode={mode} /> : null}
-        {/* a draft from Gmail or the web brings its files: they go with it */}
-        {mode !== "forward" && pinned.files?.length ? (
-          <View style={[styles.files, styles.draftFiles]} accessibilityLabel={`Attached: ${pinned.files.map((f) => f.filename).join(", ")}`}>
-            {pinned.files.map((f) => (
-              <Text key={f.key} style={styles.file} numberOfLines={1}>
-                {`${f.filename}  ·  ${fileSize(f.size)}`}
+              <Text style={styles.value} numberOfLines={1}>
+                {fromLabel}
               </Text>
-            ))}
-          </View>
-        ) : null}
-      </ScrollView>
+            </Field>
+          )}
+          <Field label="Subject:" onPress={() => subjectRef.current?.focus()}>
+            <TextInput
+              ref={subjectRef}
+              accessibilityLabel="Subject"
+              returnKeyType="next"
+              submitBehavior="submit"
+              onSubmitEditing={() => bodyRef.current?.focus()}
+              style={styles.input}
+              value={subject}
+              onChangeText={setSubject}
+              onFocus={() => setChoosing(false)}
+              autoFocus={first === "subject"}
+            />
+          </Field>
+          <TextInput
+            ref={bodyRef}
+            accessibilityLabel="Message"
+            style={styles.body}
+            value={body}
+            onChangeText={onBody}
+            onSelectionChange={({ nativeEvent }) => {
+              cursor.current = nativeEvent.selection;
+              const k = listAt(body, nativeEvent.selection.start);
+              if (k !== listHere) setListHere(k);
+            }}
+            onFocus={() => {
+              setInBody(true);
+              setChoosing(false);
+            }}
+            onBlur={() => setInBody(false)}
+            multiline
+            autoFocus={first === "body"}
+            scrollEnabled={false}
+            textAlignVertical="top"
+          />
+          {/* its files: attached here, or a draft's from Gmail or the web; a forward's own show with what it forwards */}
+          {shownFiles.length || uploads.length ? (
+            <View style={styles.attached} accessibilityRole="list" accessibilityLabel="Attachments">
+              {shownFiles.map((f) => (
+                <FileRow key={f.key} name={f.filename} size={f.size} mimeType={f.mimeType} preview={previews.current.get(f.key)} onRemove={() => removeFile(f.key)} />
+              ))}
+              {uploads.map((u) => (
+                <FileRow
+                  key={u.p.key}
+                  name={u.p.filename}
+                  size={u.p.size}
+                  mimeType={u.p.mimeType}
+                  preview={u.p.image ? u.p.uri : undefined}
+                  progress={u.progress}
+                  error={u.error}
+                  onRetry={() => startUpload(u.p)}
+                  onRemove={() => cancelUpload(u.p.key)}
+                />
+              ))}
+            </View>
+          ) : null}
+          {/* a draft opened again shows only what it quotes or carries; one quoted in its own body (from Gmail) shows none */}
+          {original && mode !== "new" && (!restored || pinned.quote || pinned.forward) ? <Original m={original} mode={mode} /> : null}
+        </ScrollView>
+        {inBody ? <ComposeBar list={listHere} inset={{ left, right }} onPhotos={() => void attach(pickPhotos)} onFiles={() => void attach(pickFiles)} onList={onList} /> : null}
+        <Animated.View style={room} />
+      </View>
     </>
   );
 }
@@ -545,7 +847,24 @@ const styles = StyleSheet.create({
   suggestionName: { fontSize: 16, lineHeight: 21, color: C.label, fontWeight: "500" },
   suggestionEmail: { fontSize: 14, lineHeight: 19, color: C.secondary },
   body: { minHeight: 200, fontSize: 16, lineHeight: 22, color: C.label, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 12 },
-  draftFiles: { marginHorizontal: 16, paddingBottom: 40 },
+  attached: { marginHorizontal: 16, marginBottom: 16, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: C.separator, overflow: "hidden" },
+  fileRow: { flexDirection: "row", alignItems: "center", minHeight: 56, paddingRight: 4 },
+  fileMain: { flex: 1, flexDirection: "row", alignItems: "center", gap: 12, paddingLeft: 10, paddingVertical: 8 },
+  fileIcon: { width: 40, height: 40, borderRadius: 8, backgroundColor: C.fill, alignItems: "center", justifyContent: "center", overflow: "hidden" },
+  thumb: { width: 40, height: 40 },
+  fileName: { fontSize: 15, lineHeight: 20, color: C.label },
+  fileMeta: { fontSize: 13, lineHeight: 18, color: C.secondary },
+  track: { height: 3, borderRadius: 1.5, backgroundColor: C.fill, marginTop: 4, overflow: "hidden" },
+  bar: { height: 3, borderRadius: 1.5, backgroundColor: C.tint },
+  remove: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  choice: { flexDirection: "row", alignItems: "center", gap: 10, paddingLeft: 16, paddingRight: 16, paddingVertical: 9, minHeight: 52 },
+  choiceEmail: { fontSize: 16, lineHeight: 21, color: C.label },
+  barWrap: { paddingHorizontal: 8, paddingBottom: 6, paddingTop: 2 },
+  barPill: { flexDirection: "row", alignItems: "center", height: 48, borderRadius: 24, paddingHorizontal: 4 },
+  barFallback: { backgroundColor: C.cell, shadowColor: "#000", shadowOpacity: 0.12, shadowRadius: 10, shadowOffset: { width: 0, height: 2 } },
+  barButton: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
+  barButtonOn: { backgroundColor: C.fill },
+  barRule: { width: StyleSheet.hairlineWidth, height: 24, backgroundColor: C.separator, marginHorizontal: 4 },
   original: { marginHorizontal: 16, paddingTop: 4, paddingBottom: 40 },
   originalHead: { fontSize: 14, lineHeight: 19, color: C.secondary, marginBottom: 6 },
   originalMeta: { fontSize: 14, lineHeight: 19, color: C.secondary, marginBottom: 8 },

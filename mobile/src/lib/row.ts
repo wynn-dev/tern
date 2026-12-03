@@ -1,25 +1,49 @@
-import { listDate, participantsLine, subjectOf } from "./format";
+import { displayName, firstName, listDate, participantsLine, subjectOf } from "./format";
 import type { Action, Thread } from "./types";
+
+/** Who a draft in Drafts is to, as Gmail's rows say it: the one name, or first names; nobody yet when it's empty. */
+export function draftTo(d: NonNullable<Thread["draft"]>): string {
+  if (!d.to.length) return "no one yet";
+  return d.to.length === 1 ? displayName(d.to[0]) : d.to.slice(0, 3).map(firstName).join(", ") + (d.to.length > 3 ? ` +${d.to.length - 3}` : "");
+}
 
 /**
  * What VoiceOver reads for a list row, in the order Mail reads its own: what's special about it first (unread,
- * starred), then who, what and when, then what the row's small marks say (messages, an attachment, the account),
- * then the preview.
+ * starred), then who, what and when, then what the row's small marks say (messages, an attachment, the account,
+ * where a search result lives), then the preview. A draft in Drafts reads as the row shows it: who it's to.
  */
-export function rowLabel(t: Thread, me?: string, account?: string, now = new Date()): string {
+export function rowLabel(t: Thread, o: { me?: string; account?: string; place?: string; now?: Date } = {}): string {
+  const d = t.draft;
   return [
-    t.unread ? "Unread" : null,
+    t.unread && !d ? "Unread" : null,
     t.starred ? "Starred" : null,
-    participantsLine(t, me),
+    d ? `Draft to ${draftTo(d)}` : participantsLine(t, o.me),
     subjectOf(t.subject),
-    listDate(t.last_date, now),
+    listDate(d?.date ?? t.last_date, o.now),
     t.count > 1 ? `${t.count} messages` : null,
     t.has_attachments ? "Attachment" : null,
-    account ? `In ${account}` : null,
-    (t.summary || t.snippet)?.trim() || null,
+    o.account ? `In ${o.account}` : null,
+    o.place ? `In ${o.place}` : null,
+    (d ? d.snippet || "Nothing written yet" : t.summary || t.snippet)?.trim() || null,
   ]
     .filter(Boolean)
     .join(", ");
+}
+
+/**
+ * At the accessibility text sizes (the Larger Text slider's top five), the date goes under the sender instead of
+ * beside it, as in Mail: beside it, a date as wide as the name leaves the sender a few letters.
+ */
+export const stacksDate = (fontScale: number) => fontScale >= 1.6;
+
+/**
+ * How far a row has to travel for a full swipe, which archives (or moves to the Inbox) without a tap, as in Mail:
+ * past the three buttons, and over half the row, so a swipe to show the buttons doesn't set it off, and a folded
+ * row needs about two thirds of its width, a thumb's reach.
+ */
+export function fullSwipeAt(rowWidth: number, buttons: number) {
+  "worklet"; // read on the UI thread, as the row is dragged
+  return Math.max(buttons + 16, rowWidth * 0.6);
 }
 
 /**

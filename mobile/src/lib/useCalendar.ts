@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import * as Haptics from "expo-haptics";
+import { haptic } from "./haptics";
 import { useEffect, useMemo, useState } from "react";
 import { Alert } from "react-native";
 import { answeredText, calendarKey, eventKey } from "./calendar";
@@ -45,7 +45,7 @@ export function useCalendarAccounts() {
 
 // an alert, not the toast: the event sheet, quick add and the calendars list sit over the screen the toast is on
 const failed = (what: string, e: unknown) => {
-  void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+  haptic.error();
   Alert.alert(what, e instanceof Error ? e.message : String(e));
 };
 
@@ -57,7 +57,7 @@ export function useAnswer({ inSheet = false } = {}) {
   const [pending, setPending] = useState(false);
   const run = async (send: () => Promise<void>, r: Response, who?: string) => {
     setPending(true);
-    void Haptics.selectionAsync();
+    haptic.select();
     try {
       await send();
       if (!inSheet) useToast.getState().show(who ? `${answeredText(r)}. ${who} will see it.` : answeredText(r));
@@ -77,7 +77,6 @@ export function useAnswer({ inSheet = false } = {}) {
 
 /** Show or hide a calendar: at once here, kept on Tern (the web app shows the same choice). */
 export async function setShown(cal: Calendar, shown: boolean) {
-  void Haptics.selectionAsync();
   await queryClient.cancelQueries({ queryKey: calendarKeys.calendars });
   const mark = (on: boolean) =>
     queryClient.setQueryData<{ calendars: Calendar[] }>(calendarKeys.calendars, (d) =>

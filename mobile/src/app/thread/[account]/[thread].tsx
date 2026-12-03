@@ -5,7 +5,6 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Reader } from "@/components/Reader";
 import { C } from "@/components/theme";
 import { UndoPill } from "@/components/UndoPill";
-import { act, useThread } from "@/lib/client";
 import { onSizeClassChange } from "@/lib/layout";
 import { withoutRoute } from "@/lib/stack";
 import { useUi } from "@/lib/ui";
@@ -22,8 +21,6 @@ export default function ThreadScreen() {
   const selected = useUi((s) => s.selected);
   const sel = selected ?? { account, thread };
   const actions = useThreadActions(sel);
-  // a thread opened from Spam offers to take it back out
-  const inSpam = !!useThread(sel.account, sel.thread).data?.thread.in_spam;
   const unfolding = useRef(false);
 
   useEffect(() => {
@@ -44,7 +41,8 @@ export default function ThreadScreen() {
     if (state) navigation.reset(withoutRoute(state, route.key) as Parameters<typeof navigation.reset>[0]);
   }, [sizeClass, navigation, route.key]);
 
-  // archiving or deleting from here goes back to the list, as in Mail
+  // archiving or deleting from here opens the next thread in its place (lib/client's act), as in Mail; after the
+  // last one there's none, and it goes back to the list
   const wasOpen = useRef(false);
   useEffect(() => {
     if (selected) wasOpen.current = true;
@@ -59,8 +57,9 @@ export default function ThreadScreen() {
           <Stack.Toolbar.MenuAction icon={actions.unread ? "envelope.open" : "envelope.badge"} onPress={actions.unreadToggle}>
             {actions.unread ? "Mark as Read" : "Mark as Unread"}
           </Stack.Toolbar.MenuAction>
-          {inSpam ? (
-            <Stack.Toolbar.MenuAction icon="checkmark.shield" onPress={() => void act(sel.account, sel.thread, "notspam")}>
+          {/* a thread opened from Spam offers to take it back out */}
+          {actions.inSpam ? (
+            <Stack.Toolbar.MenuAction icon="checkmark.shield" onPress={actions.spam}>
               Not Spam
             </Stack.Toolbar.MenuAction>
           ) : (

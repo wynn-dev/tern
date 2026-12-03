@@ -1,5 +1,5 @@
 import type { SFSymbol } from "sf-symbols-typescript";
-import type { Counts } from "./types";
+import type { Counts, Thread } from "./types";
 
 /** Tern's views (the server's `view` values), in the order the web app's sidebar lists them. */
 export type Mailbox = { view: string; title: string; icon: SFSymbol };
@@ -9,6 +9,7 @@ export const MAILBOXES: Mailbox[] = [
   { view: "needs-reply", title: "Needs Reply", icon: "arrowshape.turn.up.left" },
   { view: "starred", title: "Starred", icon: "star" },
   { view: "sent", title: "Sent", icon: "paperplane" },
+  { view: "drafts", title: "Drafts", icon: "doc" },
   { view: "all", title: "All Mail", icon: "tray.2" },
   { view: "spam", title: "Spam", icon: "xmark.bin" },
   { view: "trash", title: "Trash", icon: "trash" },
@@ -33,7 +34,7 @@ export function stillListed(view: string, t: { in_inbox: number; in_trash: numbe
   if (view === "starred" && (!t.starred || t.in_trash || t.in_spam)) return false;
   if (view === "trash" && !t.in_trash) return false;
   if (view === "spam" && !t.in_spam) return false;
-  if ((view === "all" || view === "sent" || view.startsWith("label:") || view.startsWith("category:")) && (t.in_trash || t.in_spam)) return false;
+  if ((view === "all" || view === "sent" || view === "drafts" || view.startsWith("label:") || view.startsWith("category:")) && (t.in_trash || t.in_spam)) return false;
   if (unreadOnly && view === "inbox" && !t.unread) return false;
   return true;
 }
@@ -48,6 +49,7 @@ export function emptyCopy(view: string): { icon: SFSymbol; title: string; line: 
   if (view === "needs-reply") return { icon, title: "Nothing needs a reply", line: "Threads waiting on an answer from you show up here." };
   if (view === "starred") return { icon, title: "No starred mail", line: "Swipe left on a thread and tap Star to keep it here." };
   if (view === "sent") return { icon, title: "Nothing sent yet", line: "Mail you send shows up here." };
+  if (view === "drafts") return { icon, title: "No drafts", line: "Mail you start and don't send is kept here, and in Gmail." };
   if (view === "all") return { icon, title: "No mail yet", line: "Your mail shows up here as it syncs." };
   if (view === "spam") return { icon, title: "No spam", line: "Mail Gmail flags as spam lands here." };
   if (view === "trash") return { icon, title: "Trash is empty", line: "Mail you trash shows up here." };
@@ -56,12 +58,43 @@ export function emptyCopy(view: string): { icon: SFSymbol; title: string; line: 
 }
 
 /**
- * The count the Mailboxes menu shows under a mailbox, as Mail does beside it: the Inbox's unread and what needs a
- * reply, for the account you're looking at or all of them. Nothing when there's none to show.
+ * The count the Mailboxes menu shows under a mailbox, as Mail does beside it: the Inbox's unread, what needs a reply
+ * and the drafts, for the account you're looking at or all of them. Nothing when there's none to show.
  */
 export function mailboxCount(view: string, counts: Counts | undefined, account: string | null): string | undefined {
   const scoped = Object.entries(counts?.accounts ?? {}).filter(([id]) => !account || id === account).map(([, c]) => c);
-  const n = view === "inbox" ? scoped.reduce((s, c) => s + c.inboxUnread, 0) : view === "needs-reply" ? scoped.reduce((s, c) => s + c.needsReply, 0) : 0;
+  const sum = (f: (c: (typeof scoped)[number]) => number | undefined) => scoped.reduce((s, c) => s + (f(c) ?? 0), 0);
+  const n = view === "inbox" ? sum((c) => c.inboxUnread) : view === "needs-reply" ? sum((c) => c.needsReply) : view === "drafts" ? sum((c) => c.drafts) : 0;
   if (!n) return undefined;
-  return view === "inbox" ? `${n} unread` : `${n} ${n === 1 ? "thread" : "threads"}`;
+  if (view === "inbox") return `${n} unread`;
+  if (view === "drafts") return `${n} ${n === 1 ? "draft" : "drafts"}`;
+  return `${n} ${n === 1 ? "thread" : "threads"}`;
+}
+
+/**
+ * Where a search result lives, as Mail names each result's mailbox: Inbox, Trash, Spam, Drafts, Sent, or Archived
+ * (out of the Inbox), then its labels. `labelName` gives a user label's name by its id, or nothing for Gmail's own.
+ */
+export function placeOf(
+  t: Pick<Thread, "in_inbox" | "in_sent" | "in_trash" | "in_spam" | "labels">,
+  labelName: (id: string) => string | undefined,
+): { icon: SFSymbol; text: string } {
+  const labels = [...new Set(t.labels.flatMap((id) => labelName(id) ?? []))];
+  const shown = labels.slice(0, 2).join(", ") + (labels.length > 2 ? ` +${labels.length - 2}` : "");
+  const box: { icon: SFSymbol; title: string } | null = t.in_trash
+    ? { icon: "trash", title: "Trash" }
+    : t.in_spam
+      ? { icon: "xmark.bin", title: "Spam" }
+      : t.in_inbox
+        ? { icon: "tray", title: "Inbox" }
+        : // archived with a label: the label is where it's kept
+          labels.length
+          ? null
+          : t.labels.includes("DRAFT") && !t.in_sent
+            ? { icon: "doc", title: "Drafts" }
+            : t.in_sent
+              ? { icon: "paperplane", title: "Sent" }
+              : { icon: "archivebox", title: "Archived" };
+  if (!box) return { icon: "tag", text: shown };
+  return { icon: box.icon, text: shown ? `${box.title} · ${shown}` : box.title };
 }

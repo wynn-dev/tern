@@ -17,6 +17,22 @@ test("a reply, reply all or forward is about the last message that was sent, nev
   expect(answered([msg("d1", "me@x.dev", ["DRAFT"])])).toBeUndefined();
 });
 
+test("a reply or forward begun on an earlier message answers that one, not the newest", () => {
+  const ms = [
+    msg("m1", "ada@x.dev", ["INBOX"], { to: [{ name: "", email: "me@x.dev" }], cc: [{ name: "", email: "cy@x.dev" }] }),
+    msg("m2", "bob@x.dev", ["INBOX"]),
+    msg("m3", "me@x.dev", ["SENT"], { to: [{ name: "", email: "bob@x.dev" }] }),
+  ];
+  expect(opening("reply", "Plans", ms, ["me@x.dev"], "m1")).toMatchObject({ to: "ada@x.dev", cc: "", original: { id: "m1" } });
+  expect(opening("replyAll", "Plans", ms, ["me@x.dev"], "m1")).toMatchObject({ to: "ada@x.dev", cc: "cy@x.dev" });
+  expect(opening("forward", "Plans", ms, ["me@x.dev"], "m1").original?.id).toBe("m1");
+  // one of your own goes back to the people it went to
+  expect(opening("reply", "Plans", ms, ["me@x.dev"], "m3")).toMatchObject({ to: "bob@x.dev", original: { id: "m3" } });
+  // a message no longer in the thread, or a draft, answers the newest sent one as before
+  expect(opening("reply", "Plans", ms, ["me@x.dev"], "gone")).toMatchObject({ to: "bob@x.dev", original: { id: "m3" } });
+  expect(opening("reply", "Plans", [...ms, msg("d1", "me@x.dev", ["DRAFT"])], ["me@x.dev"], "d1").original?.id).toBe("m3");
+});
+
 test("typing recipients: a comma or a space after a whole address finishes it; a name with spaces stays typing", () => {
   let r = typed({ entries: [], typing: "" }, "ada@x.dev,");
   expect(r).toEqual({ entries: ["ada@x.dev"], typing: "" });
