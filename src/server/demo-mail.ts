@@ -463,3 +463,54 @@ function pdf(title: string, pages: number): string {
   out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}`;
   return `${out}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
 }
+
+/**
+ * A big mailbox for measuring the phone's list (`TERN_DEMO_BULK=600 bun run demo`): this many more threads across the
+ * three accounts, older than the rest of the demo's mail and spread over the months before it, two in three unread,
+ * some with a reply, an attachment or a star. Off unless asked for, so the demo everyone sees stays as written.
+ */
+export function demoBulkMail(accounts: Account[], now: number, count: number): Message[] {
+  const H = 3600_000;
+  const senders: [string, string][] = [
+    ["Ana Lima", "ana@lumenhotels.com"], ["Ben Okoro", "ben@okoro.studio"], ["Clara Nguyen", "clara@northwind.io"],
+    ["David Reyes", "david@fieldnotes.co"], ["Elif Demir", "elif@paperplane.dev"], ["Felix Braun", "felix@braun-design.de"],
+    ["GitHub", "notifications@github.com"], ["Linear", "notifications@linear.app"], ["Figma", "no-reply@figma.com"],
+    ["Hana Sato", "hana@kitsune.jp"], ["Isaac Cohen", "isaac@cohenlaw.com"], ["Júlia Costa", "julia@porto.design"],
+  ];
+  const topics = [
+    ["Quick question about the invoice", "Could you check whether the October invoice went out with the new VAT number? Finance is asking."],
+    ["Notes from today's call", "Thanks for the time today. Summary: we keep the current scope, push the launch a week, and revisit pricing in January."],
+    ["[tern] Pull request merged", "The change to the sync loop was merged into main. 3 files changed, 48 insertions, 12 deletions."],
+    ["Design review: settings screen", "Left a few comments on the frame. The spacing under the section headers feels tight at the larger text sizes."],
+    ["Lunch next week?", "I'm around Tuesday and Thursday, anywhere near the office works. Let me know what suits you."],
+    ["Contract draft v3", "Attached is the third draft with the changes from legal marked up. The liability clause is the only open point."],
+    ["Your weekly summary", "You closed 14 issues this week and opened 9. Two are overdue: SRCH-412 and SRCH-430."],
+    ["Re: Photos from the shoot", "These came out really well. Could we get the full-resolution files for the hero and the two team shots?"],
+  ];
+  const out: Message[] = [];
+  for (let i = 0; i < count; i++) {
+    const acc = accounts[i % accounts.length];
+    const [name, email] = senders[(i * 7) % senders.length];
+    const [subject, body] = topics[i % topics.length];
+    const thread = `demo-bulk-${i}`;
+    // the rest of the demo is the last few days; these fill the months before it, a few hours apart
+    const at = now - (96 + i * 5.5) * H;
+    const unread = i % 3 !== 2;
+    const labels = ["INBOX", ...(i % 11 === 4 ? ["STARRED"] : [])];
+    const first: Message = {
+      id: `${thread}-0`, account_id: acc.id, thread_id: thread, internal_date: at, from_name: name, from_email: email,
+      to: [{ name: acc.name, email: acc.email }], cc: [], subject: `${subject} #${count - i}`, snippet: body.slice(0, 140), text: body, html: "",
+      labels: [...labels, ...(unread ? ["UNREAD"] : [])], message_id: `<${thread}-0@demo>`, references: "",
+      attachments: i % 5 === 1 ? [{ id: "a1", filename: `Document ${i}.pdf`, mimeType: "application/pdf", size: 120_000 + i * 97 }] : [],
+    };
+    out.push(first);
+    if (i % 4 === 0) {
+      out.push({
+        ...first, id: `${thread}-1`, internal_date: at + 2 * H, from_name: acc.name, from_email: acc.email, to: [{ name, email }],
+        subject: `Re: ${first.subject}`, snippet: "Thanks, I'll take a look and get back to you tomorrow.", text: "Thanks, I'll take a look and get back to you tomorrow.",
+        labels: ["SENT", "INBOX"], message_id: `<${thread}-1@demo>`, attachments: [],
+      });
+    }
+  }
+  return out;
+}
