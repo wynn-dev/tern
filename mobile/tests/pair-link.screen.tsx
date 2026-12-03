@@ -58,19 +58,22 @@ const { useLocalSearchParams } = require(`${WORK}/node_modules/expo-router/build
 const alerts: { title: string; buttons: { text: string; onPress?: () => void }[] }[] = [];
 mock.module("expo-router", () => ({ useLocalSearchParams }));
 mock.module("expo-camera", () => ({ CameraView: () => null, useCameraPermissions: () => [{ granted: false, canAskAgain: true }, () => {}] }));
+// the mark's image, as Metro hands it over: an asset id
+mock.module(`${WORK}/assets/icon.png`, () => ({ default: 1 }));
 mock.module("expo-device", () => ({ deviceName: "Test iPhone", modelName: "iPhone" }));
 mock.module("expo-glass-effect", () => ({ GlassView: () => null, isLiquidGlassAvailable: () => false }));
 mock.module("expo-haptics", () => ({ notificationAsync: async () => {}, impactAsync: async () => {}, NotificationFeedbackType: { Success: 0, Error: 1 }, ImpactFeedbackStyle: { Medium: 1 } }));
 mock.module("expo-symbols", () => ({ SymbolView: () => null }));
 mock.module("expo-secure-store", () => ({ AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 0, getItemAsync: async () => null, setItemAsync: async () => {}, deleteItemAsync: async () => {} }));
 mock.module("expo-updates", () => ({ isEnabled: false }));
-mock.module("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ left: 0, right: 0 }) }));
+mock.module("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, left: 0, right: 0 }) }));
 mock.module("react-native", () => ({
   AccessibilityInfo: { announceForAccessibility: () => {} },
   ActivityIndicator: () => null,
   AppState: { addEventListener: () => ({ remove: () => {} }) },
   Alert: { alert: (title: string, _msg: string, buttons: { text: string; onPress?: () => void }[]) => alerts.push({ title, buttons }) },
-  Keyboard: { dismiss: () => {} },
+  Image: () => null,
+  Keyboard: { dismiss: () => {}, addListener: () => ({ remove: () => {} }) },
   KeyboardAvoidingView: ({ children }: { children: unknown }) => children,
   Linking: { openSettings: async () => {} },
   PlatformColor: (n: string) => n,

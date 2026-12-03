@@ -2,7 +2,7 @@ import { router, Stack, useNavigation } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { haptic } from "@/lib/haptics";
 import { useCallback, useEffect, useRef } from "react";
-import { Dimensions, StyleSheet, Text, View } from "react-native";
+import { Dimensions, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Reader } from "@/components/Reader";
 import { ThreadList } from "@/components/ThreadList";
@@ -38,6 +38,7 @@ export default function Mail() {
   const labels = [...new Set((accounts.data?.labels ?? []).filter((l) => !ui.account || l.account_id === ui.account).map((l) => l.name))].sort();
   const actions = useThreadActions(regular ? ui.selected : null);
   const online = useConnection((s) => s.online);
+  const { fontScale } = useWindowDimensions();
 
   const openThread = useCallback((t: Thread) => {
     // a draft in Drafts opens to be finished, as on the computer; beside the list, its conversation shows under it
@@ -89,7 +90,16 @@ export default function Mail() {
 
   return (
     <>
-      <Stack.Screen options={{ headerLargeTitle: !regular, title, headerBackTitle: title }} />
+      {/* unfolded, a large title would push the reader pane down with it and jump as the list scrolls: the bar's own
+          title instead, at a heading's size (Title 2), following the text size to where the bar still holds it */}
+      <Stack.Screen
+        options={{
+          headerLargeTitle: !regular,
+          headerTitleStyle: regular ? { fontSize: Math.round(22 * Math.min(fontScale, 1.5)), fontWeight: "700" } : undefined,
+          title,
+          headerBackTitle: title,
+        }}
+      />
       <Stack.SearchBar
         placeholder="Search"
         placement="integrated"
@@ -192,7 +202,9 @@ export default function Mail() {
           icon={ui.unreadOnly && unreadFilter ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle"}
           selected={ui.unreadOnly && unreadFilter}
           disabled={!unreadFilter}
-          accessibilityLabel={ui.unreadOnly ? "Showing Unread. Show all mail" : "Showing all mail. Show Unread"}
+          // a name, as Mail's Filter: VoiceOver says "Selected" itself while it's on, so the label needn't say so too
+          accessibilityLabel="Unread Only"
+          accessibilityHint={!unreadFilter ? "Only in the Inbox" : ui.unreadOnly ? "Shows all mail" : "Shows only unread mail"}
           onPress={() => {
             haptic.select();
             ui.setUnreadOnly(!ui.unreadOnly);
