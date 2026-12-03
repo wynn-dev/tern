@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { hasRemoteContent, isDesigned, mailDocument, MEASURE_SCRIPT, sanitize, splitQuote } from "./html";
+import { drawingDocument, hasRemoteContent, isDesigned, mailDocument, MEASURE_SCRIPT, sanitize, splitQuote } from "./html";
 
 test("remote content is spotted in images, CSS and background attributes", () => {
   expect(hasRemoteContent('<img src="https://t.example.com/pixel.gif">')).toBe(true);
@@ -43,6 +43,14 @@ test("the height told to the app is the body's, which holds the mail at its zoom
 
 test("a newsletter zoomed to fit keeps the card's right padding, which WebKit's scrollWidth leaves out", () => {
   expect(MEASURE_SCRIPT).toContain("if(sw>root.clientWidth)sw+=parseFloat(getComputedStyle(root).paddingRight)");
+});
+
+test("an SVG attachment is drawn from a data URL in an img, on a page that loads nothing else", () => {
+  const page = drawingDocument(btoa('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"/>'));
+  expect(page).toContain('<img id="d" alt="" src="data:image/svg+xml;base64,PHN2Zy');
+  expect(page).toContain("default-src 'none'; img-src data:;");
+  // nothing but base64 gets into the attribute
+  expect(drawingDocument('AAAA"><script>alert(1)</script>')).toContain('base64,AAAAscriptalert1/script">');
 });
 
 test("a written mail with a coloured table cell stays dark; a page colour or a 600 px layout is designed", () => {
