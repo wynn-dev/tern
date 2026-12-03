@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { addDays, addMonths, busyDays, allDaySpan, chipSlop, fitsLine, focusHour, monthWeeks, onScreen, sameMonth, stickyShift, tapSlops, textWidth, titleFit, dayLabel, time, allDayAt, agendaWhen, changedText, edgeSpeed, movedAllDay, pinchedFirst, shiftedDays, timesOf, undoEdit, weeksOf, titleShift, atClock, canChange, chipAt, defaultCalendar, draftOf, dragged, eventEdit, firstShown, hoursScrollMax, linkParts, nearestColumns, pinchedColumns, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, slotAt, startOfWeek, guestTally, hourLabel, inviteEvent, isoDay, layoutAllDay, layoutDay, newEvent, nextSlot, overlapsText, plain, withResponse } from "./calendar";
+import { addDays, addMonths, busyDays, allDaySpan, chipSlop, fitsLine, focusHour, monthWeeks, onScreen, sameMonth, stickyShift, tapSlops, textWidth, titleFit, dayLabel, time, allDayAt, agendaWhen, changedText, edgeSpeed, movedAllDay, pinchedFirst, shiftedDays, timesOf, undoEdit, weeksOf, titleShift, atClock, canChange, chipAt, defaultCalendar, draftOf, dragged, eventEdit, firstShown, hoursScrollMax, linkParts, nearestColumns, pinchedColumns, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, stripMoves, stripWindow, slotAt, startOfWeek, guestTally, hourLabel, inviteEvent, isoDay, layoutAllDay, layoutDay, newEvent, nextSlot, overlapsText, plain, withResponse } from "./calendar";
 import type { CalEvent, Calendar } from "./types";
 
 const DAY0 = new Date(2026, 11, 2).getTime(); // a Wednesday
@@ -190,6 +190,27 @@ test("all-day events pack into rows, and past the rows a +N says how many more e
   expect(rowsShown(tight, 3, 4)).toBe(2);
   expect(rowsShown(tight, 4, 5)).toBe(1);
   expect(rowsShown(layoutAllDay(days, [allDay("sat", "2026-12-04", "2026-12-05")], 3), 0, 3)).toBe(0);
+});
+
+test("a swipe draws the strip's days again once a screenful (three days at least) from where they were centred, never at every day", () => {
+  for (const columns of [1, 2, 3, 5, 7]) {
+    const reach = Math.max(columns, 3);
+    expect(stripMoves(100, 100, columns)).toBe(false);
+    expect(stripMoves(100 + reach - 1, 100, columns)).toBe(false);
+    expect(stripMoves(100 - reach + 1, 100, columns)).toBe(false);
+    expect(stripMoves(100 + reach, 100, columns)).toBe(true);
+    expect(stripMoves(100 - reach, 100, columns)).toBe(true);
+    // wherever a swipe is short of drawing again, the days drawn reach a whole screenful past those on screen either
+    // side, so a fling under way has days to land on
+    const { lo, hi } = stripWindow(100, columns, 1461);
+    for (let at = 100 - reach + 1; at < 100 + reach; at++) {
+      expect(lo).toBeLessThanOrEqual(at - columns);
+      expect(hi).toBeGreaterThanOrEqual(at + columns * 2);
+    }
+  }
+  // the strip's ends: nothing drawn past them
+  expect(stripWindow(2, 7, 1461)).toEqual({ lo: 0, hi: 23 });
+  expect(stripWindow(1458, 7, 1461)).toEqual({ lo: 1444, hi: 1461 });
 });
 
 test("an all-day event dragged to other days moves by its dates, and sends its days with the last one included", () => {
