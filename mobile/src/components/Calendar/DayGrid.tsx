@@ -401,7 +401,8 @@ export function DayGrid(p: Props) {
       <View ref={rootRef} style={styles.root} onLayout={(ev) => setWidth(ev.nativeEvent.layout.width)} collapsable={false}>
         {multi ? (
           <View style={styles.headRow}>
-            <Animated.View style={[styles.strip, headStyle]}>
+            {/* as wide as the days: with no width, iOS left the day names and all-day bars out of what VoiceOver reads */}
+            <Animated.View style={[styles.strip, { width: TOTAL * colW }, headStyle]}>
               {days.map((d, k) => {
                 const isToday = d === today;
                 return (
@@ -423,7 +424,7 @@ export function DayGrid(p: Props) {
             </Text>
             <GestureDetector gesture={dayDragGesture}>
             <View style={styles.allDayDays} collapsable={false}>
-              <Animated.View style={[styles.strip, headStyle]}>
+              <Animated.View style={[styles.strip, { width: TOTAL * colW }, headStyle]}>
                 {allDay.bars.map(({ e, a, b, row }) => (
                   <AllDayBar
                     key={eventKey(e)}
