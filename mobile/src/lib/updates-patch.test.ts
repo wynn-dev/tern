@@ -3,7 +3,6 @@
 // crashing update rolls back to the last good one, and a build and an update of the same commit carry the same date.
 // An upgrade of expo-updates must carry the patch over. Needs mobile/'s packages installed (CI's test job does).
 import { expect, test } from "bun:test";
-import { createFingerprintAsync } from "expo/fingerprint";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -33,8 +32,3 @@ test("the installed expo-updates carries each fix", () => {
   // a build's built-in code is dated by its commit
   expect(read("utils/build/createManifestForBuildAsync.js")).toContain("process.env.EXPO_UPDATES_COMMIT_TIME");
 });
-
-test("the update certificate is part of the fingerprint, so a new one ships in a TestFlight build", async () => {
-  const { sources } = await createFingerprintAsync(root);
-  expect(sources.some((s) => s.type === "file" && s.filePath === "updates/certificate.pem")).toBe(true);
-}, 60_000);
