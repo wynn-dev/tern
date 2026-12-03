@@ -34,6 +34,15 @@ export function keepsBeside(a: Named): boolean {
 /** Past this, an attachment's row keeps its icon: a thumbnail isn't worth a big download over a phone's data. */
 export const THUMB_MAX = 10 * 1024 * 1024;
 
+/**
+ * While data is dear (cellular, a hotspot, Low Data Mode), a row fetches a file for its thumbnail only this small, as
+ * Mail leaves a big attachment for a tap there. A picture already on the phone shows whatever the size.
+ */
+export const THUMB_DEAR_MAX = 1024 * 1024;
+
+/** May a row (or the viewer, ahead of a swipe) fetch this file without being asked to: up to 10 MB on Wi-Fi, 1 MB while data is dear. */
+export const fetchesUnasked = (a: Named, dear: boolean) => a.size <= (dear ? THUMB_DEAR_MAX : THUMB_MAX);
+
 /** Kinds Quick Look draws a thumbnail of: a document's first page, a sheet, a slide, a video's frame, a drawing. */
 const PAGES = new Set(["pdf", "document", "spreadsheet", "presentation", "video"]);
 
@@ -76,9 +85,10 @@ export function attachmentMenu(a: Named, native: boolean): AttachmentItem[] {
 
 /**
  * Does the viewer's page `i` fetch its file while `at` is showing? The one showing always does; the ones either side
- * do when they're small, so a swipe through photos lands on a photo, not a spinner. A big file waits to be looked at.
+ * do when they're small, so a swipe through photos lands on a photo, not a spinner. A big file waits to be looked at,
+ * and while data is (`dear`), so does any but a small one.
  */
-export const fetches = (i: number, at: number, a: Named) => i === at || (Math.abs(i - at) === 1 && a.size <= THUMB_MAX);
+export const fetches = (i: number, at: number, a: Named, dear = false) => i === at || (Math.abs(i - at) === 1 && fetchesUnasked(a, dear));
 
 /** The viewer's place in a mail's attachments, as Photos says it: "3 of 11"; nothing for one alone. */
 export const placeIn = (i: number, n: number) => (n > 1 ? `${i + 1} of ${n}` : "");

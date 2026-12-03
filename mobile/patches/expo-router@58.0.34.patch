@@ -1,6 +1,52 @@
 diff --git a/node_modules/expo-router/.bun-tag-10e0a51f5ff32a51 b/.bun-tag-10e0a51f5ff32a51
 new file mode 100644
 index 0000000000000000000000000000000000000000..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+diff --git a/ios/LinkPreview/LinkPreviewNativeView.swift b/ios/LinkPreview/LinkPreviewNativeView.swift
+index 766f317ffa2c08b081ceeac6d3ce8ad8b9b524b7..3fbf5f10d57c96614e9d2a3de0848ae3dfa0be37 100644
+--- a/ios/LinkPreview/LinkPreviewNativeView.swift
++++ b/ios/LinkPreview/LinkPreviewNativeView.swift
+@@ -13,6 +13,8 @@ class NativeLinkPreviewView: DisplayContentsView, UIContextMenuInteractionDelega
+     }
+   }
+   private var actions: [LinkPreviewNativeActionView] = []
++  // Tern: a menu asked for before its actions are mounted (a list's rows mount them only once pressed) waits for them
++  private var waitingForActions: (([UIMenuElement]) -> Void)?
+ 
+   private lazy var linkPreviewNativeNavigation: LinkPreviewNativeNavigation = {
+     return LinkPreviewNativeNavigation(logger: logger)
+@@ -56,6 +58,8 @@ class NativeLinkPreviewView: DisplayContentsView, UIContextMenuInteractionDelega
+     } else if let actionView = childComponentView as? LinkPreviewNativeActionView {
+       actionView.parentMenuUpdatable = self
+       actions.append(actionView)
++      // Tern: once the rest of this mount is in (the group's own items), the waiting menu gets them all
++      DispatchQueue.main.async { [weak self] in self?.fillWaitingMenu() }
+     } else {
+       if directChild != nil {
+         logger?.warn(
+@@ -240,7 +244,23 @@ class NativeLinkPreviewView: DisplayContentsView, UIContextMenuInteractionDelega
+     }
+   }
+ 
++  private func fillWaitingMenu() {
++    guard let done = waitingForActions, !actions.isEmpty else { return }
++    waitingForActions = nil
++    done(actions.map { $0.uiAction })
++  }
++
+   private func createContextMenu() -> UIMenu {
++    // Tern: no actions yet: they mount as the menu opens, and UIKit shows its loading row for the moment until then
++    // (a preview that never gets any drops the row after a second)
++    if actions.isEmpty {
++      return UIMenu(title: "", children: [UIDeferredMenuElement.uncached { [weak self] done in
++        var once: (([UIMenuElement]) -> Void)? = done
++        let fill: ([UIMenuElement]) -> Void = { once?($0); once = nil }
++        self?.waitingForActions = fill
++        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { fill([]) }
++      }])
++    }
+     if actions.count == 1, let menu = actions[0].uiAction as? UIMenu {
+       return menu
+     }
 diff --git a/ios/Toolbar/RouterToolbarHostView.swift b/ios/Toolbar/RouterToolbarHostView.swift
 index b10810d4207786561e53aa93e77cfa0adb2d8d3f..816de642173b4e40b3d5591ed60927be9592c685 100644
 --- a/ios/Toolbar/RouterToolbarHostView.swift

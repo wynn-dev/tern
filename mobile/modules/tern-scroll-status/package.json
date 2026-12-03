@@ -1,0 +1,10 @@
+{
+  "name": "tern-scroll-status",
+  "version": "1.0.0",
+  "description": "What VoiceOver says a scroll view shows, in place of UIKit's page count",
+  "private": true,
+  "main": "index.ts",
+  "license": "UNLICENSED",
+  "author": "Tern",
+  "homepage": "https://github.com/wynn-dev/tern"
+}

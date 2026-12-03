@@ -48,3 +48,13 @@ test("the native views still take every prop and event RowMenu sets", () => {
   for (const p of props) expect(swift).toContain(`Prop("${p}")`);
   for (const e of ["onWillPreviewOpen", "onPreviewDidClose", "onPreviewTapped", "onSelected"]) expect(swift).toContain(`"${e}"`);
 });
+
+// RowMenu mounts a row's actions only once its menu opens; the router's view, as patched (patches/expo-router@…),
+// makes the menu UIKit asks for before then wait for them. Without the patch the menu would open empty.
+test("the router's preview view still waits for actions that mount as its menu opens", () => {
+  const swift = read("ios/LinkPreview/LinkPreviewNativeView.swift");
+  expect(swift).toContain("UIDeferredMenuElement.uncached");
+  expect(swift).toContain("fillWaitingMenu()");
+  const menu = readFileSync(join(root, "src/components/RowMenu.tsx"), "utf8");
+  expect(menu).toContain("(open ? groups : [])");
+});

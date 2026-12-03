@@ -5,13 +5,14 @@ import Animated, { Easing, useAnimatedRef, useAnimatedScrollHandler, useAnimated
 import { scheduleOnRN } from "react-native-worklets";
 import {
   addDays, allDayAt, atClock, calendarOf, edgeSpeed, chipAt, clockHours, colorOf, dayIndex, dayLabel, dragged, eventKey, hourLabel, layoutAllDay, layoutDay,
-  hoursScrollMax, allDaySpan, tapSlops, fitsLine, focusHour, onScreen, stickyShift, pinchedColumns, pinchedFirst, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, slotAt, stripMoves, stripWindow, startOfDay, time, title, useCal, daySpan, titleShift, type DragKind, type Placed, type More,
+  hoursScrollMax, allDaySpan, tapSlops, fitsLine, focusHour, onScreen, stickyShift, pinchedColumns, pinchedFirst, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, slotAt, stripMoves, stripWindow, startOfDay, stripStatus, time, title, useCal, daySpan, titleShift, type DragKind, type Placed, type More,
 } from "@/lib/calendar";
 import { eventSteps, stepDays, stepped } from "@/lib/a11y";
 import { haptic } from "@/lib/haptics";
 import type { CalEvent, Calendar } from "@/lib/types";
 import { C } from "../theme";
 import { EventChip, GRID_TEXT_MAX } from "./EventChip";
+import { ScrollStatus } from "../../../modules/tern-scroll-status";
 
 const GUTTER = 50;
 const HEAD = 40;
@@ -546,6 +547,9 @@ export function DayGrid(p: Props) {
             scrollEventThrottle={16}
             onScroll={onScroll}
           >
+            {/* what VoiceOver says the strip shows as it scrolls, not UIKit's "page 245 of 487": in the sideways strip's
+                own content, outside the hours' scroll view, so it answers for the strip */}
+            <ScrollStatus status={stripStatus(addDays(origin, first), columns)} style={styles.status} pointerEvents="none" />
             {/* a long press on the days' names or the all-day row: a new all-day event, or the bar under it lifted */}
             <GestureDetector gesture={dayDragGesture}>
               <View collapsable={false}>
@@ -887,6 +891,8 @@ function Chip({ pl, slop, colW, cals, now, onEvent, lifted, canDrag, onMove, scr
 }
 
 const styles = StyleSheet.create({
+  // VoiceOver's word for where the strip is: nothing to see or touch
+  status: { position: "absolute", width: 0, height: 0 },
   root: { flex: 1, backgroundColor: C.bg },
   // the whole grid, top to bottom: the days' names, the all-day row, the days. It runs on under the hours' gutter, which
   // covers it, so a drag that starts on the hour labels scrolls the hours

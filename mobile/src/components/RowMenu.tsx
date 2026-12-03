@@ -52,7 +52,9 @@ export function RowMenu({ thread: t, mine, onOpen, children }: { thread: Thread;
     >
       {children}
       <NativeLinkPreviewContent preferredContentSize={size}>{open ? <Preview t={t} q={q} mine={mine} /> : null}</NativeLinkPreviewContent>
-      {groups.map((g, gi) => (
+      {/* the actions mount as the menu opens, not with every row: a row's dozen native menu items cost a frame now
+          and then as the list scrolls. The router's view (patched) has UIKit wait the moment for them. */}
+      {(open ? groups : []).map((g, gi) => (
         <NativeLinkPreviewAction key={gi} identifier={`${threadKey(t)}:g${gi}`} title="" displayInline onSelected={() => {}}>
           {g.map((item) => (
             <NativeLinkPreviewAction
