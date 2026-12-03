@@ -10,7 +10,7 @@ import {
   answered, fromMailto, invalid, listOf, newDraftId, noRecipients, opening, parseAddress, pick, recipientsOf, resolve, savedForm, settle, shownAs, suggest, typed, without,
   type ComposeDraft, type Contact, type Mode, type Recipients,
 } from "@/lib/compose";
-import { discardDraft, isKept, SAVE_MS, saveDraft, takeDraft } from "@/lib/drafts";
+import { discardDraft, isKept, openDraft, SAVE_MS, saveDraft, takeDraft } from "@/lib/drafts";
 import { displayName, draftEdited, fileSize, messageDate, withoutQuote } from "@/lib/format";
 import { send as sendHeld } from "@/lib/outbox";
 import type { Message } from "@/lib/types";
@@ -187,8 +187,30 @@ function Original({ m, mode }: { m: Message; mode: Mode }) {
   );
 }
 
-/** New mail, reply, reply all and forward, from any account: a sheet like Mail's. */
+/**
+ * New mail, reply, reply all and forward, from any account: a sheet like Mail's. A draft in Drafts opens by its message
+ * (`draft`) or its thread (`draftThread`) with `account`, as a list or a thread links to it.
+ */
 export default function Compose() {
+  const p = useLocalSearchParams<{ draft?: string; draftThread?: string; account?: string }>();
+  if (p.account && (p.draft || p.draftThread)) return <OpenDraft account={p.account} which={p.draft ? { messageId: p.draft } : { threadId: p.draftThread! }} />;
+  return <Composer />;
+}
+
+/** A draft on its way from Tern: the sheet opens at once and becomes the composer as it comes. */
+function OpenDraft({ account, which }: { account: string; which: { messageId: string } | { threadId: string } }) {
+  useEffect(() => {
+    void openDraft(account, which, true).then((ok) => !ok && router.back());
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <View style={{ flex: 1, backgroundColor: C.bg, alignItems: "center", justifyContent: "center" }}>
+      <Stack.Screen options={{ title: "Draft", headerLargeTitle: false }} />
+      <ActivityIndicator accessibilityLabel="Opening the draft" />
+    </View>
+  );
+}
+
+function Composer() {
   const { left, right } = useSafeAreaInsets();
   const p = useLocalSearchParams<{ mode?: Mode; account?: string; thread?: string; restore?: string; mailto?: string }>();
   // a draft opened again (from Drafts, after Undo, or a send Gmail refused) is as it was, reply or not

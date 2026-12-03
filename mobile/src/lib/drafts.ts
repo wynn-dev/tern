@@ -16,11 +16,11 @@ export const SAVE_MS = 1_500;
 const reopen = new Map<string, ComposeDraft>();
 let next = 0;
 
-/** The composer as it was: after an Undo, a send Gmail refused, a draft opened from Drafts. */
-export function openAgain(draft: ComposeDraft) {
+/** The composer as it was: after an Undo, a send Gmail refused, a draft opened from Drafts (`replace`: in this sheet). */
+export function openAgain(draft: ComposeDraft, replace = false) {
   const key = String(++next);
   reopen.set(key, draft);
-  router.push({ pathname: "/compose", params: { restore: key, mode: draft.mode } });
+  router[replace ? "replace" : "push"]({ pathname: "/compose", params: { restore: key, mode: draft.mode } });
 }
 
 /** The draft a reopened composer starts from (once: it's the composer's from then on). */
@@ -88,14 +88,19 @@ export function discardDraft(d: ComposeDraft) {
   });
 }
 
-/** Open a draft from Drafts, by its message or the newest in a thread: Tern's as it was, Gmail's cut down to text. */
-export async function openDraft(accountId: string, which: { messageId: string } | { threadId: string }) {
+/**
+ * Open a draft from Drafts, by its message or the newest in a thread: Tern's as it was, Gmail's cut down to text.
+ * `replace`: the sheet already showing (/compose?draft=) becomes it. False when it couldn't be opened, which it says.
+ */
+export async function openDraft(accountId: string, which: { messageId: string } | { threadId: string }, replace = false) {
   try {
     const d = fromSaved((await api.openDraft(accountId, which)) as SavedDraft);
     kept.add(d.id);
     away.delete(d.id);
-    openAgain(d);
+    openAgain(d, replace);
+    return true;
   } catch (e) {
     useToast.getState().show(`Couldn't open the draft: ${e instanceof Error ? e.message : String(e)}`);
+    return false;
   }
 }

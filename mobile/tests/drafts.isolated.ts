@@ -14,7 +14,7 @@ const gate = { open: Promise.resolve() };
 const toast = { text: null as string | null, undo: null as null | (() => void), show(text: string, undo?: () => void) { toast.text = text; toast.undo = undo ?? null; }, hide() { toast.text = null; } };
 const pushed: unknown[] = [];
 
-mock.module("expo-router", () => ({ router: { push: (r: unknown) => pushed.push(r) } }));
+mock.module("expo-router", () => ({ router: { push: (r: unknown) => pushed.push(r), replace: (r: unknown) => pushed.push(r) } }));
 mock.module(`${WORK}/src/lib/client.ts`, () => ({
   useToast: { getState: () => toast },
   api: {
