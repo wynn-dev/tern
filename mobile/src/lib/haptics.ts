@@ -39,6 +39,8 @@ export function createHaptics(p: { select: Play; light: Play; medium: Play; succ
     released: () => {
       quietUntil = -Infinity;
     },
+    /** Something picked up to drag: an event on the grid, or a new one's time. Its steps then tick with `select`. */
+    lifted: () => play(p.medium, { loud: true }),
     /** A pull went far enough to refresh. */
     pulled: () => play(p.light),
     /** A thread left the list (archived, trashed, spam): light, since triage does it dozens of times in a row. */

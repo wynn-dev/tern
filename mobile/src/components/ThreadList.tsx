@@ -1,15 +1,19 @@
 import { haptic } from "@/lib/haptics";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, KeyboardAvoidingView, LayoutAnimation, Pressable, RefreshControl, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, KeyboardAvoidingView, LayoutAnimation, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+// Gesture Handler's list, so its scroll waits for two fingers to be a pick or not (see listGestures)
+import { FlatList, GestureDetector, RefreshControl } from "react-native-gesture-handler";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import { api, queryClient, threadsKey, useAccounts, useThreads, useToast } from "@/lib/client";
 import { sizeClass } from "@/lib/layout";
 import { useConnection } from "@/lib/connection";
-import { animatesRowChange, heldOpen, refreshFailure, refreshWait, withOpen, type Shown } from "@/lib/lists";
+import { animatesRowChange, footOf, heldOpen, refreshFailure, refreshWait, TRYING_MS, withOpen, type Shown } from "@/lib/lists";
 import { emptyCopy, mailboxTitle, placeOf, searchScope, stillListed } from "@/lib/mailboxes";
 import { threadKey, type Thread } from "@/lib/types";
 import { useUi } from "@/lib/ui";
+import { useDensity } from "@/lib/useDensity";
 import { Empty } from "./EmptyState";
+import { useListGestures } from "./listGestures";
 import { ThreadRow } from "./ThreadRow";
 import { C } from "./theme";
 
@@ -37,7 +41,9 @@ export function ThreadList({ onOpen }: { onOpen: (t: Thread) => void }) {
 function List({ onOpen }: { onOpen: (t: Thread) => void }) {
   const q = useThreads();
   const accounts = useAccounts();
-  const { selected, account, view, unreadOnly, query } = useUi();
+  const { selected, account, view, unreadOnly, query, picked } = useUi();
+  const picking = !!picked;
+  const lines = useDensity((s) => s.lines);
   const [refreshing, setRefreshing] = useState(false);
 
   // the open thread, held so the Unread view keeps showing it after it's read
@@ -65,10 +71,29 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
     was.current = shown;
   }, [shown.list, shown.loaded, shown.count]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // the foot of the list: a page that didn't load keeps its row's place until the next one lands (lib/lists footOf)
+  const stuck = useRef<{ list: string; pages: number } | null>(null);
+  const [trying, setTrying] = useState(false);
+  const foot = footOf(
+    { pages: q.data?.pages.length ?? 0, hasNext: q.hasNextPage, fetchingNext: q.isFetchingNextPage, nextFailed: q.isFetchNextPageError, failed: q.isError, fetching: q.isFetching, trying },
+    stuck.current?.list === shown.list ? stuck.current.pages : null,
+  );
+  stuck.current = foot.stuck === null ? null : { list: shown.list, pages: foot.stuck };
+  useEffect(() => {
+    if (foot.fetchNext) void q.fetchNextPage();
+  }, [foot.fetchNext]); // eslint-disable-line react-hooks/exhaustive-deps
+  const tryAgain = useCallback(async () => {
+    setTrying(true);
+    const [r] = await Promise.all([q.fetchNextPage(), new Promise((done) => setTimeout(done, TRYING_MS))]);
+    setTrying(false);
+    if (r.isError) haptic.error();
+  }, [q]);
+
   const colors = useMemo(() => {
     const list = accounts.data?.accounts ?? [];
     return list.length > 1 && !account ? new Map(list.map((a) => [a.id, a])) : null;
   }, [accounts.data, account]);
+  const mine = useMemo(() => accounts.data?.accounts.map((a) => a.email) ?? [], [accounts.data]);
   const me = useMemo(() => (accounts.data?.accounts.length === 1 ? accounts.data.accounts[0].email : undefined), [accounts.data]);
   const scoped = accounts.data?.accounts.find((a) => a.id === account);
 
@@ -117,11 +142,17 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
           pushes={pushes}
           fontScale={fontScale}
           onPress={onOpen}
+          lines={lines}
+          mine={mine}
+          picking={picking}
+          picked={!!picked?.has(threadKey(item))}
         />
       );
     },
-    [selKey, colors, me, places, pushes, fontScale, onOpen],
+    [selKey, colors, me, places, pushes, fontScale, onOpen, lines, mine, picking, picked],
   );
+
+  const gestures = useListGestures(rows);
 
   // The list scrolls under the see-through header and bars. An empty list's message sits over it, in the part left
   // between them, rather than in it: centred in what you see, and still while you drag. The list under it still
@@ -139,8 +170,22 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
 
   return (
     <View style={styles.fill}>
+      <GestureDetector gesture={gestures.gesture}>
+      {/* the detector's own view is display: contents, which takes the rows out of the accessibility tree (VoiceOver
+          reaches no mail); a real view between keeps them in it */}
+      <View style={styles.fill} collapsable={false}>
       <FlatList
+        ref={gestures.listRef}
         data={rows}
+        // picking (two fingers dragging down the rows) and pinching hold the list still under the fingers
+        scrollEnabled={gestures.scrollEnabled}
+        requireToFail={gestures.pick}
+        onScroll={gestures.onScroll}
+        onContentSizeChange={gestures.onContentSizeChange}
+        // the gestures' jumps are bounded by the list's real ends, under the bars (see useListGestures)
+        scrollToOverflowEnabled
+        scrollEventThrottle={16}
+        CellRendererComponent={gestures.Cell}
         keyExtractor={threadKey}
         renderItem={renderItem}
         contentInsetAdjustmentBehavior="automatic"
@@ -166,15 +211,19 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
           ) : undefined
         }
         ListFooterComponent={
-          q.isFetchingNextPage ? (
+          foot.foot === "loading" ? (
             <ActivityIndicator style={styles.more} />
-          ) : q.isFetchNextPageError && rows.length ? (
-            // the next page didn't come: say so where you're looking, with a way to ask again
-            <View style={styles.more} accessibilityRole="alert">
-              <Text style={styles.moreText}>Couldn't load more mail.</Text>
-              <Pressable onPress={() => void q.fetchNextPage()} hitSlop={12} accessibilityRole="button" style={({ pressed }) => pressed && { opacity: 0.4 }}>
-                <Text style={styles.retry}>Try Again</Text>
-              </Pressable>
+          ) : foot.foot !== "none" && rows.length ? (
+            // the next page didn't come: say so where you're looking, with a way to ask again; asking again (or Tern
+            // answering again) shows the spinner in the row's place, so nothing above it moves
+            <View style={styles.more} accessibilityRole={foot.foot === "failed" ? "alert" : undefined}>
+              <View style={[styles.moreBody, foot.foot === "held" && styles.gone]} importantForAccessibility={foot.foot === "held" ? "no-hide-descendants" : "auto"} accessibilityElementsHidden={foot.foot === "held"}>
+                <Text style={styles.moreText}>Couldn't load more mail.</Text>
+                <Pressable onPress={tryAgain} disabled={foot.foot === "held"} hitSlop={12} accessibilityRole="button" style={({ pressed }) => pressed && { opacity: 0.4 }}>
+                  <Text style={styles.retry}>Try Again</Text>
+                </Pressable>
+              </View>
+              {foot.foot === "held" ? <ActivityIndicator style={StyleSheet.absoluteFill} accessibilityLabel="Loading more mail" /> : null}
             </View>
           ) : undefined
         }
@@ -183,6 +232,8 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
         windowSize={11}
         style={{ backgroundColor: C.bg }}
       />
+      </View>
+      </GestureDetector>
       {/* a search's keyboard covers the bottom, with the search field just above it (about as tall as the bars). Always
           mounted, so it has heard the keyboard come up even when the list only empties after (a search typed to no match). */}
       <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={insets.bottom} style={[styles.over, { top: insets.top, bottom: insets.bottom }]}>
@@ -192,7 +243,8 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
   );
 }
 
-const Separator = () => <View style={styles.sep} />;
+// picking, the rows' text moves over for the circles, and the lines between them with it
+const Separator = () => <View style={[styles.sep, useUi((s) => !!s.picked) && { marginLeft: 28 + 36 }]} />;
 
 const styles = StyleSheet.create({
   sep: { height: StyleSheet.hairlineWidth, backgroundColor: C.separator, marginLeft: 28 },
@@ -201,7 +253,9 @@ const styles = StyleSheet.create({
   over: { position: "absolute", left: 0, right: 0, pointerEvents: "none" },
   center: { flex: 1, alignItems: "center", justifyContent: "center" },
   scope: { fontSize: 13, color: C.secondary, paddingHorizontal: 28, paddingTop: 2, paddingBottom: 6 },
-  more: { alignItems: "center", gap: 6, paddingVertical: 20, paddingHorizontal: 28 },
+  more: { alignItems: "center", paddingVertical: 20, paddingHorizontal: 28 },
+  moreBody: { alignItems: "center", gap: 6 },
+  gone: { opacity: 0 },
   moreText: { fontSize: 15, color: C.secondary, textAlign: "center" },
   retry: { fontSize: 15, fontWeight: "600", color: C.tint },
 });

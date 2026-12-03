@@ -1,15 +1,17 @@
 import { router } from "expo-router";
+import { haptic } from "@/lib/haptics";
+import { askScope } from "@/components/Calendar/askScope";
 import * as WebBrowser from "expo-web-browser";
 import { SymbolView, type SymbolViewProps } from "expo-symbols";
 import { useState } from "react";
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Rsvp } from "@/components/Calendar/Rsvp";
-import { C } from "@/components/theme";
-import { answerable, busyOnly, calendarOf, calName, colorOf, eventKey, guestTally, KIND_LABEL, linkParts, plain, RESPONSE_WORD, time, title, useCal, viewOnlyReason, whenText } from "@/lib/calendar";
+import { C, GROUP_RADIUS } from "@/components/theme";
+import { answerable, busyOnly, calendarOf, canChange, calName, colorOf, eventKey, guestTally, KIND_LABEL, linkParts, plain, RESPONSE_WORD, time, title, useCal, viewOnlyReason, whenText } from "@/lib/calendar";
 import { useAccounts } from "@/lib/client";
 import { displayName } from "@/lib/format";
 import type { Attendee, CalEvent, Response } from "@/lib/types";
-import { useAnswer, useCalendarMap, useFresh } from "@/lib/useCalendar";
+import { removeEvent, useAnswer, useCalendarMap, useFresh } from "@/lib/useCalendar";
 
 const open = (url: string) => {
   if (/^https?:/i.test(url)) void WebBrowser.openBrowserAsync(url, { presentationStyle: WebBrowser.WebBrowserPresentationStyle.PAGE_SHEET });
@@ -87,6 +89,18 @@ function Detail({ e, back }: { e: CalEvent; back?: () => void }) {
   const shownGuests = allGuests ? guests : guests.slice(0, 8);
   const description = e.description ? plain(e.description) : "";
   const declined = e.self_response === "declined" || e.status === "cancelled";
+  // yours to change: on a calendar you can write to, and not a guest's copy of someone else's event
+  const mine = canChange(e, cal, account?.email) && e.status !== "cancelled";
+  const edit = () => {
+    useCal.getState().setEditing(e);
+    router.push("/new-event");
+  };
+  const remove = () =>
+    askScope(e, "Delete", (scope) => {
+      haptic.warning();
+      router.back();
+      void removeEvent(e, scope);
+    });
 
   return (
     <ScrollView style={styles.page} contentContainerStyle={styles.content} onAccessibilityEscape={back ?? close}>
@@ -112,6 +126,11 @@ function Detail({ e, back }: { e: CalEvent; back?: () => void }) {
           ) : null}
           {e.status === "cancelled" ? <Text style={[styles.small, { color: C.red }]}>The organizer cancelled this event</Text> : null}
         </View>
+        {mine ? (
+          <Pressable onPress={edit} hitSlop={10} style={({ pressed }) => [styles.edit, pressed && { opacity: 0.5 }]} accessibilityRole="button" accessibilityLabel="Edit Event">
+            <Text style={styles.editText}>Edit</Text>
+          </Pressable>
+        ) : null}
       </View>
 
       {busyOnly(e, cal) ? <Text style={styles.note}>{cal?.name ?? "They"} shared only when they're busy, not what.</Text> : null}
@@ -193,6 +212,12 @@ function Detail({ e, back }: { e: CalEvent; back?: () => void }) {
           </Pressable>
         ) : null}
       </View>
+
+      {mine ? (
+        <Pressable onPress={remove} style={({ pressed }) => [styles.group, styles.delete, pressed && { backgroundColor: C.selected }]} accessibilityRole="button">
+          <Text style={styles.deleteText}>Delete Event</Text>
+        </Pressable>
+      ) : null}
     </ScrollView>
   );
 }
@@ -232,6 +257,10 @@ const styles = StyleSheet.create({
   back: { flexDirection: "row", alignItems: "center", gap: 4, marginBottom: -6 },
   backText: { fontSize: 16, color: C.tint },
   head: { flexDirection: "row", gap: 12 },
+  edit: { alignSelf: "flex-start", paddingTop: 3 },
+  editText: { fontSize: 17, color: C.tint },
+  delete: { minHeight: 48, alignItems: "center", justifyContent: "center" },
+  deleteText: { fontSize: 17, color: C.red },
   headBar: { width: 5, borderRadius: 3 },
   title: { fontSize: 22, fontWeight: "700", color: C.label, letterSpacing: -0.4 },
   when: { fontSize: 15, color: C.label, marginTop: 4 },
@@ -241,7 +270,7 @@ const styles = StyleSheet.create({
   block: { gap: 8 },
   label: { fontSize: 13, fontWeight: "600", color: C.secondary, textTransform: "none", marginLeft: 4 },
   foot: { fontSize: 13, color: C.secondary, marginLeft: 4 },
-  group: { backgroundColor: C.cell, borderRadius: 12, overflow: "hidden", borderCurve: "continuous" },
+  group: { backgroundColor: C.cell, borderRadius: GROUP_RADIUS, overflow: "hidden", borderCurve: "continuous" },
   item: { flexDirection: "row", alignItems: "center", paddingLeft: 14, gap: 10, minHeight: 44 },
   itemInner: { flex: 1, minHeight: 44, justifyContent: "center", paddingRight: 14, paddingVertical: 10 },
   itemText: { fontSize: 16, color: C.label },

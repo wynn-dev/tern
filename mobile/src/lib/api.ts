@@ -1,4 +1,4 @@
-import type { AccountsResponse, Address, Action, CalEvent, Calendar, Invite, Message, NewEvent, Response as Answer, SendInput, Session, Stats, Thread } from "./types";
+import type { AccountsResponse, Address, Action, CalEvent, Calendar, EventEdit, Invite, Message, NewEvent, Response as Answer, Scope, SendInput, Session, Stats, Thread } from "./types";
 import type { PairingOffer } from "./pairing";
 import type { OutboxSend } from "./sends";
 
@@ -109,6 +109,12 @@ const SEND_TIMEOUT = 30_000;
  * 3 s rather than spinning for the full 10: long enough still for the first answer over a Tailscale link waking up.
  */
 export const readWait = (offline: boolean) => (offline ? 3_000 : GET_TIMEOUT);
+/**
+ * How long the check for Tern coming back waits: the full read wait, offline or not. It's what turns the phone online
+ * again, so on a link slower than the offline read wait it would otherwise never get an answer in time, and the phone
+ * would stay offline until it next came to the foreground.
+ */
+export const RECONNECT_WAIT = GET_TIMEOUT;
 
 /**
  * Tern's HTTP API, as the web app uses it, with this phone's token. `onUnauthorized`: the token it sent was refused
@@ -150,6 +156,8 @@ export function createApi(
 
   return {
     session: () => req<Session>("GET", "/api/session"),
+    /** Is Tern there again? The check made while it's out of reach, with a wait of its own (RECONNECT_WAIT). */
+    reconnect: () => req<Session>("GET", "/api/session", undefined, RECONNECT_WAIT),
     accounts: () => req<AccountsResponse>("GET", "/api/accounts"),
     threads: (p: { view: string; account?: string; q?: string; unread?: boolean; cursor?: string; limit?: number }) => {
       const qs = Object.entries(p)
@@ -184,6 +192,11 @@ export function createApi(
     syncCalendars: () => req<{ ok: true }>("POST", "/api/calendars/sync"),
     events: (from: number, to: number) => req<{ events: CalEvent[] }>("GET", `/api/calendar/events?from=${from}&to=${to}`),
     createEvent: (e: NewEvent) => req<{ event: CalEvent }>("POST", "/api/calendar/events", e),
+    /** Change an event you can write to; Tern sends Google only what differs, and Google tells the guests. */
+    updateEvent: (e: Pick<CalEvent, "account_id" | "calendar_id" | "id">, edit: EventEdit, scope: Scope = "one") =>
+      req<{ event: CalEvent }>("PATCH", `/api/calendar/events/${path(e.account_id, e.calendar_id, e.id)}`, { ...edit, scope }),
+    deleteEvent: (e: Pick<CalEvent, "account_id" | "calendar_id" | "id">, scope: Scope = "one") =>
+      req<{ ok: true }>("DELETE", `/api/calendar/events/${path(e.account_id, e.calendar_id, e.id)}?scope=${scope}`),
     /** Answer as yourself; for one time of a repeating event, Tern answers the whole series. */
     respond: (e: Pick<CalEvent, "account_id" | "calendar_id" | "id">, response: Answer) =>
       req<{ ok: true }>("POST", `/api/calendar/events/${path(e.account_id, e.calendar_id, e.id)}/respond`, { response }),

@@ -190,6 +190,26 @@ export function fileSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
+/**
+ * A long run of attachments (a venue's photos, a contract, a video) shows its first few, then one row for the rest:
+ * eleven full rows would push the next message two screens down. A single hidden one is just shown.
+ */
+export function foldAttachments<T extends { size: number }>(items: T[], open: boolean, keep = 3): { shown: T[]; more: { count: number; size: number } | null } {
+  if (open || items.length <= keep + 1) return { shown: items, more: null };
+  const rest = items.slice(keep);
+  return { shown: items.slice(0, keep), more: { count: rest.length, size: rest.reduce((n, a) => n + a.size, 0) } };
+}
+
+/**
+ * How far a download has got, as Files says it: "12.4 MB of 148.2 MB", and the share done (0…1). The total is the
+ * server's when it sends one, else the size the mail gave; a total under what's arrived is no total at all.
+ */
+export function downloaded(written: number, total: number, size: number): { text: string; share: number | null } {
+  const of = total > 0 ? total : size;
+  if (!(of > 0) || written > of) return { text: fileSize(written), share: null };
+  return { text: `${fileSize(written)} of ${fileSize(of)}`, share: written / of };
+}
+
 /** The original below a reply or forward, as plain text, the way Mail quotes it. */
 export function quoted(m: Message, mode: "reply" | "replyAll" | "forward"): string {
   const from = m.from_name ? `${m.from_name} <${m.from_email}>` : m.from_email;

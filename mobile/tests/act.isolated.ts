@@ -19,15 +19,17 @@ mock.module("expo-haptics", () => ({ notificationAsync: async () => {}, selectio
 mock.module("expo-updates", () => ({ isEnabled: false }));
 mock.module("expo-secure-store", () => ({ AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 0, getItemAsync: async () => null, setItemAsync: async () => {}, deleteItemAsync: async () => {} }));
 mock.module("react-native-sse", () => ({ default: class {} }));
-globalThis.fetch = (async () => new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } })) as unknown as typeof fetch;
+const ok = (async () => new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } })) as unknown as typeof fetch;
+globalThis.fetch = ok;
 
-const { act, queryClient, threadsKey, useToast } = await import("../src/lib/client");
+const { act, actMany, queryClient, threadsKey, useToast } = await import("../src/lib/client");
 const { useUi } = await import("../src/lib/ui");
 
 const row = (id: string, last_date: number): Thread =>
   ({ account_id: "a1", thread_id: id, subject: id, last_date, unread: 0, starred: 0, in_inbox: 1, in_trash: 0, in_spam: 0, labels: [] }) as unknown as Thread;
 
 beforeEach(() => {
+  globalThis.fetch = ok;
   queryClient.clear();
   useUi.getState().reset();
   useUi.getState().setUnreadOnly(false);
@@ -89,4 +91,38 @@ test("Undo once back on the folded list doesn't select a row there", async () =>
   useToast.getState().undo!();
   await new Promise((r) => setTimeout(r, 0));
   expect(useUi.getState().selected).toBeNull();
+});
+
+const listed = () => queryClient.getQueryData<InfiniteData<Page>>(threadsKey(useUi.getState()))!.pages.flatMap((p) => p.threads.map((t) => t.thread_id));
+
+test("archiving several picked threads takes them all out at once, and one Undo puts them all back in place", async () => {
+  window.width = 900;
+  const asked: string[] = [];
+  globalThis.fetch = (async (url: string) => (asked.push(String(url)), ok(url))) as unknown as typeof fetch;
+  await actMany([row("t1", 3), row("t3", 1)], "archive");
+  expect(listed()).toEqual(["t2"]);
+  expect(asked.filter((u) => u.endsWith("/archive"))).toHaveLength(2);
+  expect(useToast.getState().text).toBe("Archived 2 conversations");
+  useToast.getState().undo!();
+  await new Promise((r) => setTimeout(r, 0));
+  expect(listed()).toEqual(["t1", "t2", "t3"]);
+  expect(asked.filter((u) => u.endsWith("/inbox?undo=1"))).toHaveLength(2);
+});
+
+test("a picked thread open in the reader closes when it leaves the list", async () => {
+  window.width = 900;
+  open("t2", false);
+  await actMany([row("t2", 2), row("t3", 1)], "trash");
+  expect(useUi.getState().selected).toBeNull();
+  await actMany([row("t1", 3)], "star");
+  expect(listed()).toEqual(["t1"]);
+});
+
+test("when some of them don't go through, it says how many and fetches the lists again", async () => {
+  window.width = 900;
+  globalThis.fetch = (async (url: string) =>
+    String(url).includes("/t3/") ? new Response("{}", { status: 500 }) : ok(url)) as unknown as typeof fetch;
+  await actMany([row("t1", 3), row("t3", 1)], "archive");
+  expect(useToast.getState().text).toBe("1 of 2 didn't go through");
+  expect(queryClient.getQueryState(threadsKey(useUi.getState()))?.isInvalidated).toBe(true);
 });

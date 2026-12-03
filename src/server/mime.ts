@@ -44,9 +44,12 @@ export function splitAddressList(v: string | undefined): string[] {
   if (!v) return [];
   const out: string[] = [];
   // split on commas and semicolons that are not inside quotes or angle brackets
-  let depth = 0, quote = false, cur = "";
+  let depth = 0, quote = false, esc = false, cur = "";
   for (const ch of v) {
-    if (ch === '"') quote = !quote;
+    // inside quotes a backslash escapes the next character: `"Bob \"B, Jr" <bob@x>` is one address
+    if (esc) esc = false;
+    else if (quote && ch === "\\") esc = true;
+    else if (ch === '"') quote = !quote;
     else if (!quote && ch === "<") depth++;
     else if (!quote && ch === ">") depth--;
     if ((ch === "," || ch === ";") && !quote && depth === 0) {
@@ -58,10 +61,16 @@ export function splitAddressList(v: string | undefined): string[] {
   return out;
 }
 
+/** A display name as written in an address: a quoted one loses its quotes and backslash escapes. */
+const unquote = (name: string) => {
+  const q = /^"(.*)"$/s.exec(name);
+  return (q ? q[1].replace(/\\(.)/gs, "$1") : name.replace(/^"|"$/g, "").replace(/\\"/g, '"')).trim();
+};
+
 export function parseAddress(s: string): Address {
   s = s.trim();
   const m = s.match(/^(.*?)\s*<([^>]+)>$/);
-  if (m) return { name: m[1].replace(/^"|"$/g, "").replace(/\\"/g, '"').trim(), email: m[2].trim().toLowerCase() };
+  if (m) return { name: unquote(m[1].trim()), email: m[2].trim().toLowerCase() };
   return { name: "", email: s.replace(/^<|>$/g, "").toLowerCase() };
 }
 
@@ -323,11 +332,15 @@ export function draftPreview(text: string, snippet = ""): string {
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
   let cut = lines.findIndex((l) => /^-{5,} Forwarded message -{5,}$/.test(l.trim()));
   if (cut < 0) cut = lines.length;
+  const end = cut;
   while (cut > 0 && (lines[cut - 1].startsWith(">") || !lines[cut - 1].trim())) cut--;
+  // an "On … wrote:" line is the quote's only above a quote: your own last line can say it too
+  const quoted = lines.slice(cut, end).some((l) => l.startsWith(">"));
   const wrote = /^On .+wrote:$/;
-  if (cut > 0 && wrote.test(lines[cut - 1].trim())) cut--;
-  else if (cut > 1 && /wrote:$/.test(lines[cut - 1].trim()) && wrote.test(`${lines[cut - 2].trim()} ${lines[cut - 1].trim()}`)) cut -= 2;
-  const own = text.trim() ? lines.slice(0, cut).join(" ") : snippet.replace(/\s*(On \S.{4,}? wrote:|-{5,} Forwarded message -{5,}).*$/s, "");
+  if (quoted && cut > 0 && wrote.test(lines[cut - 1].trim())) cut--;
+  else if (quoted && cut > 1 && /wrote:$/.test(lines[cut - 1].trim()) && wrote.test(`${lines[cut - 2].trim()} ${lines[cut - 1].trim()}`)) cut -= 2;
+  // in a snippet, the quote's line is Gmail's: a date, then whom it quotes by address ("On Tue, 2 Dec … Bo <bo@x.io> wrote:")
+  const own = text.trim() ? lines.slice(0, cut).join(" ") : snippet.replace(/\s*(On \S(?:(?!\sOn\s)[^<])*?\d(?:(?!\sOn\s)[^<])*?(<|&lt;)[^\s<>&]+@[^\s<>&]+(>|&gt;) wrote:|-{5,} Forwarded message -{5,}).*$/s, "");
   return own.replace(/\s+/g, " ").trim().slice(0, 140);
 }
 

@@ -12,8 +12,9 @@ import { sizeClass } from "./layout";
 import { nextAfter, patchList, rowIn, type Page } from "./lists";
 import { searchScope } from "./mailboxes";
 import type { PairingOffer } from "./pairing";
+import { doneMany, inBatches } from "./select";
 import { useSession } from "./session";
-import type { Action, SendEvent, Thread, TernEvent } from "./types";
+import { threadKey, type Action, type SendEvent, type Thread, type TernEvent } from "./types";
 import { useUi } from "./ui";
 
 export const queryClient = new QueryClient({
@@ -216,6 +217,38 @@ export async function act(account: string, thread: string, action: Action, opts:
   }
 }
 
+/**
+ * One action on several threads at once (what you picked with Select): optimistic everywhere at once like act, with
+ * one haptic and one pill to undo them all. The open thread, if it was among them and leaves the list, closes.
+ */
+export async function actMany(rows: Pick<Thread, "account_id" | "thread_id">[], action: Action, opts: { undo?: Map<string, Map<string, Thread>> } = {}) {
+  if (!rows.length) return;
+  if (opts.undo) await queryClient.cancelQueries({ queryKey: ["threads"] });
+  const removed = new Map<string, Map<string, Thread>>();
+  for (const r of rows) removed.set(threadKey(r), patchCaches(r.account_id, r.thread_id, action, opts.undo?.get(threadKey(r))).removed);
+  if (counted[action]) haptic.removed();
+  else haptic.select();
+  const ui = useUi.getState();
+  if (counted[action] && ui.selected && rows.some((r) => r.account_id === ui.selected!.account && r.thread_id === ui.selected!.thread)) ui.select(null);
+  const back = UNDO[action];
+  const done = doneMany(action, rows.length);
+  if (back && done && !opts.undo) {
+    useToast.getState().show(done, () => {
+      useToast.getState().hide();
+      void actMany(rows, back, { undo: removed });
+    });
+  }
+  const failed = await inBatches(rows.map((r) => () => api.act(r.account_id, r.thread_id, action, !!opts.undo)));
+  if (failed) {
+    // some went through and some didn't: the lists come back as Tern has them, rather than guessing which
+    void queryClient.invalidateQueries({ queryKey: ["threads"] });
+    void queryClient.invalidateQueries({ queryKey: ["thread"] });
+    useToast.getState().show(failed === rows.length ? "That didn't work" : `${failed} of ${rows.length} didn't go through`);
+    haptic.error();
+  }
+  void queryClient.invalidateQueries({ queryKey: ["accounts"] });
+}
+
 /** Who hears how a send held for Undo went (lib/outbox.ts), kept here so the two modules don't import each other. */
 export const sendListeners = new Set<(e: SendEvent) => void>();
 /** Who hears that the stream came back after a gap, when its events (a send settling) may have been missed. */
@@ -246,7 +279,7 @@ export function useLiveEvents() {
     const quiet = quietWatch(STREAM_QUIET_MS, () => {
       es?.close();
       live = false;
-      void api.session().catch(() => {}).then(() => {
+      void api.reconnect().catch(() => {}).then(() => {
         if (!ended && !live && useConnection.getState().online && AppState.currentState === "active") open();
       });
     });
@@ -277,7 +310,7 @@ export function useLiveEvents() {
     const probe = () => {
       if (ended || retry || AppState.currentState !== "active") return;
       retry = setTimeout(async () => {
-        await api.session().catch(() => {});
+        await api.reconnect().catch(() => {});
         retry = null;
         if (ended || useConnection.getState().online) return;
         misses++;

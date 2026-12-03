@@ -1,7 +1,7 @@
 import type { InfiniteData } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { SymbolView } from "expo-symbols";
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { ActionSheetIOS, ActivityIndicator, LayoutAnimation, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ScrollViewInstance } from "react-native";
 import { ApiError } from "@/lib/api";
 import { act, queryClient, useAccounts, useThread } from "@/lib/client";
@@ -93,7 +93,11 @@ function answer(m: Message, mine: string[]) {
   });
 }
 
-function MessageView({ m, open, onToggle, last, sep, mine }: { m: Message; open: boolean; onToggle: () => void; last: boolean; sep: boolean; mine: string[] }) {
+/**
+ * One message of the thread. Memoised, with a toggle that never changes: opening one message in a 60-message thread
+ * re-renders that message, not the other 59 (each with its mail page).
+ */
+const MessageView = memo(function MessageView({ m, open, onToggle, last, sep, mine }: { m: Message; open: boolean; onToggle: (id: string) => void; last: boolean; sep: boolean; mine: string[] }) {
   const recipients = useMemo(() => recipientsLine(m, mine), [m, mine]);
   const plain = useMemo(() => (m.html ? null : withoutQuote(m.text)), [m.html, m.text]);
   const [showQuote, setShowQuote] = useState(false);
@@ -103,7 +107,7 @@ function MessageView({ m, open, onToggle, last, sep, mine }: { m: Message; open:
   const stacked = useWindowDimensions().fontScale >= 1.6;
   const date = messageDate(m.internal_date);
   // the newest message is always open, so its header isn't a button (and VoiceOver doesn't call it dimmed)
-  const toggle = last ? undefined : onToggle;
+  const toggle = last ? undefined : () => onToggle(m.id);
   return (
     <View style={[styles.message, sep && styles.messageSep]}>
       <View style={styles.head}>
@@ -178,7 +182,7 @@ function MessageView({ m, open, onToggle, last, sep, mine }: { m: Message; open:
       ) : null}
     </View>
   );
-}
+});
 
 /** Goes on writing a draft in the composer, which loads it from Tern (one begun here, on the web or in Gmail). */
 const editDraft = (m: Message) => router.push({ pathname: "/compose", params: { draft: m.id, account: m.account_id } });
@@ -246,6 +250,14 @@ function ThreadReader({ account, thread }: { account: string; thread: string }) 
   const viewport = useRef(0);
 
   useEffect(() => place.enter(), [place]);
+  const toggle = useCallback(
+    (id: string) => {
+      LayoutAnimation.configureNext(EXPAND);
+      place.toggle(id);
+      rerender();
+    },
+    [place],
+  );
 
   // read the moment it's open, as on the web
   const marked = useRef(false);
@@ -384,11 +396,7 @@ function ThreadReader({ account, thread }: { account: string; thread: string }) 
             last={i === top}
             sep={i < messages.length - 1}
             open={isOpen(i)}
-            onToggle={() => {
-              LayoutAnimation.configureNext(EXPAND);
-              place.toggle(m.id);
-              rerender();
-            }}
+            onToggle={toggle}
           />
         ),
       )}

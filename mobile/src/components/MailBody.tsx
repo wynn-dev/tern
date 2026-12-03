@@ -1,12 +1,14 @@
 import { router } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import * as WebBrowser from "expo-web-browser";
-import { useMemo, useRef, useState } from "react";
-import { Linking, Modal, Pressable, StyleSheet, Text, useColorScheme, useWindowDimensions, View } from "react-native";
+import { useEffect, useMemo, useRef, useState } from "react";
+import Animated, { cancelAnimation, Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming } from "react-native-reanimated";
+import { ActivityIndicator, Linking, Modal, Pressable, StyleSheet, Text, useColorScheme, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { WebView, type WebViewProps } from "react-native-webview";
+import { WebView, type WebViewMessageEvent, type WebViewProps } from "react-native-webview";
 import { withoutQuote } from "@/lib/format";
-import { hasRemoteContent, isDesigned, mailDocument, MEASURE_SCRIPT, splitQuote } from "@/lib/html";
+import { hasRemoteContent, isDesigned, mailDocument, MEASURE_SCRIPT, pageOf, splitQuote } from "@/lib/html";
+import { drawn, firstPage, want } from "@/lib/pages";
 import { C } from "./theme";
 
 /** Opens a link from a mail: web pages in Safari's in-app view, a mail address in Tern's own composer, tel and the rest with the system. */
@@ -76,36 +78,59 @@ const SMALL = 0.7;
 /** Messages whose images you loaded: they stay loaded while the app runs, through a fold or unfold and opening it again. */
 const loaded = new Set<string>();
 
+type Shown = { key: string; source: { html: string; baseUrl: string } };
+
 /**
  * One message's HTML, in a WebView as tall as its content (the reader scrolls, not the mail), with remote images
- * held back until you ask, like the web app, and the history a reply quotes folded under •••.
+ * held back until you ask, like the web app, and the history a reply quotes folded under •••. A page that changes
+ * (images loaded, the quote shown, dark mode) draws in a second view out of sight and takes the old one's place
+ * once drawn, so the mail never blinks blank.
  */
-export function MailBody({ id, html, text, title }: { id: string; html: string; text?: string; title?: string }) {
+/** `chrome={false}`: the page alone, without the Load Images banner, the quote toggle or Actual Size (nor its pinch), as in a preview. */
+export function MailBody({ id, html, text, title, chrome = true }: { id: string; html: string; text?: string; title?: string; chrome?: boolean }) {
   const dark = useColorScheme() === "dark";
   const { fontScale, width } = useWindowDimensions();
   const [remote, setRemote] = useState(() => loaded.has(id));
   const [showQuote, setShowQuote] = useState(false);
   const key = `${id}:${showQuote ? "q" : ""}:${fontScale}:${Math.round(width)}`;
   const [height, setHeight] = useState(() => heights.get(key) ?? 0);
-  // WebKit takes a moment to start and draw a page; until it has, the message's own text stands in for it
-  const [drawn, setDrawn] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [full, setFull] = useState(false);
+  // the page's own width in the reader: with the zoom, the mail's width at its own size
+  const [box, setBox] = useState(0);
   const hasRemote = useMemo(() => hasRemoteContent(html), [html]);
   const split = useMemo(() => splitQuote(html), [html]);
   // decided on the whole mail, so showing the quote doesn't turn the page light or dark
   const designed = useMemo(() => isDesigned(html), [html]);
   const shown = showQuote ? html : split.body;
-  // a written mail's plain text reads nearly as it will draw; a designed one's doesn't, so it gets its card's place
+  // a written mail's plain text reads nearly as it will draw; a designed one's doesn't, so it gets a sketch of a mail
   const stand = useMemo(() => (designed || !text?.trim() ? null : showQuote ? text.trim() : withoutQuote(text).body), [designed, text, showQuote]);
-  const source = useMemo(
-    () => ({ html: mailDocument(shown, { remote, dark, scale: fontScale, designed }), baseUrl: "about:blank" }),
-    [shown, remote, dark, fontScale, designed],
+  const page = useMemo<Shown>(
+    () => ({ key, source: { html: mailDocument(shown, { remote, dark, scale: fontScale, designed }), baseUrl: "about:blank" } }),
+    [key, shown, remote, dark, fontScale, designed],
   );
+  const [pages, setPages] = useState(() => firstPage(page));
+  useEffect(() => setPages((p) => want(p, page)), [page]);
+  const drawnYet = !!pages.live;
+
+  const onMessage = (n: number, shownKey: string) => (e: WebViewMessageEvent) => {
+    try {
+      const m = JSON.parse(e.nativeEvent.data) as { height?: number; zoom?: number; pinch?: boolean };
+      const live = pages.live?.n === n;
+      if (m.pinch && live && chrome) setFull(true);
+      if (!(m.height && m.height > 0)) return;
+      remember(shownKey, m.height);
+      // the page drawing out of sight reports only once it can take the old one's place
+      if (!live && pages.next?.n !== n) return;
+      if (m.zoom) setZoom(m.zoom);
+      if (Math.abs(m.height - height) > 1) setHeight(m.height);
+      if (!live) setPages((p) => drawn(p, n));
+    } catch {}
+  };
 
   return (
     <View>
-      {hasRemote && !remote ? (
+      {chrome && hasRemote && !remote ? (
         <Pressable onPress={() => {
             loaded.add(id);
             setRemote(true);
@@ -116,36 +141,42 @@ export function MailBody({ id, html, text, title }: { id: string; html: string; 
           </Text>
         </Pressable>
       ) : null}
-      {drawn ? null : stand ? (
+      {drawnYet ? null : stand ? (
         <Text style={styles.stand}>
           {stand}
         </Text>
       ) : (
-        <View style={[styles.card, { height: height || 220 }]} accessibilityLabel="Loading the message" />
+        <Sketch height={height || sketchHeight(width)} page={designed ? (pageOf(html) ?? "#fff") : undefined} dark={dark} />
       )}
-      <WebView
-        {...PAGE}
-        source={source}
-        // drawn off to the side until its first height, so the stand-in holds its place and nothing flashes blank
-        style={[{ height: height || 60, backgroundColor: "transparent" }, !drawn && styles.offstage]}
-        containerStyle={{ backgroundColor: "transparent" }}
-        opaque={false}
-        scrollEnabled={false}
-        onMessage={(e) => {
-          try {
-            const m = JSON.parse(e.nativeEvent.data) as { height?: number; zoom?: number; pinch?: boolean };
-            if (m.pinch) setFull(true);
-            if (m.zoom) setZoom(m.zoom);
-            if (m.height && m.height > 0) {
-              remember(key, m.height);
-              if (Math.abs(m.height - height) > 1) setHeight(m.height);
-              setDrawn(true);
-            }
-          } catch {}
-        }}
-        contentInsetAdjustmentBehavior="never"
-      />
-      {split.quote || zoom < SMALL ? (
+      <View onLayout={(e) => setBox(e.nativeEvent.layout.width)}>
+        {[pages.live, pages.next].map((p) => {
+          if (!p) return null;
+          const live = p === pages.live;
+          return (
+            // out of sight until drawn, over the page on screen (or under the stand-in's place): it takes no taps,
+            // and VoiceOver doesn't find it, until it is the page
+            <View
+              key={p.n}
+              pointerEvents={live ? "auto" : "none"}
+              style={live ? null : styles.offstage}
+              accessibilityElementsHidden={!live}
+              importantForAccessibility={live ? "auto" : "no-hide-descendants"}
+            >
+              <WebView
+                {...PAGE}
+                source={p.value.source}
+                style={{ height: (live ? height : heights.get(p.value.key) || height) || 60, backgroundColor: "transparent" }}
+                containerStyle={{ backgroundColor: "transparent" }}
+                opaque={false}
+                scrollEnabled={false}
+                onMessage={onMessage(p.n, p.value.key)}
+                contentInsetAdjustmentBehavior="never"
+              />
+            </View>
+          );
+        })}
+      </View>
+      {chrome && (split.quote || zoom < SMALL) ? (
         <View style={styles.below}>
           {split.quote ? <QuoteToggle shown={showQuote} onPress={() => setShowQuote((v) => !v)} /> : <View />}
           {zoom < SMALL ? (
@@ -163,21 +194,66 @@ export function MailBody({ id, html, text, title }: { id: string; html: string; 
         </View>
       ) : null}
       {full ? (
-        <FullSize title={title} html={mailDocument(shown, { remote, dark, scale: fontScale, designed, full: true })} designed={designed} onClose={() => setFull(false)} />
+        <FullSize
+          title={title}
+          html={shown}
+          opts={{ remote, dark, scale: fontScale, designed, full: true, width: zoom < 0.98 && box ? box / zoom : undefined }}
+          onClose={() => setFull(false)}
+        />
       ) : null}
     </View>
   );
 }
 
-const ignore = () => {};
+/** A designed mail's place while it draws, before its height is known: most are about as tall as the phone is wide. */
+const sketchHeight = (width: number) => Math.round(Math.min(Math.max(width, 320), 600) * 1.15);
+
+/**
+ * A designed mail's place while WebKit draws it: a sketch of one (a header, a picture, lines of text, a button) on
+ * the mail's own page colour, at the height it last drew, gently breathing unless Reduce Motion is on.
+ */
+function Sketch({ height, page, dark }: { height: number; page?: string; dark: boolean }) {
+  const still = useReducedMotion();
+  const pulse = useSharedValue(1);
+  useEffect(() => {
+    if (!still) pulse.value = withRepeat(withTiming(0.55, { duration: 900, easing: Easing.inOut(Easing.quad) }), -1, true);
+    return () => cancelAnimation(pulse);
+  }, [still, pulse]);
+  const breathe = useAnimatedStyle(() => ({ opacity: pulse.value }));
+  // a designed mail keeps its light page in dark mode too, so its sketch is drawn in dark ink on light
+  const ink = page ? "rgba(0,0,0,0.07)" : C.fill;
+  const bar = { backgroundColor: ink, borderRadius: 6 };
+  return (
+    <View
+      style={[styles.sketch, { height }, page ? { backgroundColor: page } : null, page && !dark ? styles.sketchLight : null]}
+      accessible
+      accessibilityLabel="Loading the message"
+    >
+      <Animated.View style={[styles.sketchInner, breathe]}>
+        <View style={[bar, { height: 28, width: "38%", alignSelf: "center" }]} />
+        <View style={[bar, { height: "34%", borderRadius: 10 }]} />
+        <View style={[bar, { height: 14, width: "72%" }]} />
+        {[94, 88, 91, 62].map((w) => (
+          <View key={w} style={[bar, { height: 10, width: `${w}%` }]} />
+        ))}
+        <View style={[bar, { height: 36, width: "44%", borderRadius: 18, alignSelf: "center", marginTop: 6 }]} />
+      </Animated.View>
+    </View>
+  );
+}
 
 /**
  * A mail scaled to fit, at its own size: a sheet over the reader, panned and pinched like a web page, as a receipt's
  * small print needs. The reader can't zoom one message in place among the others.
  */
-function FullSize({ title, html, designed, onClose }: { title?: string; html: string; designed: boolean; onClose: () => void }) {
+const ignore = () => {};
+
+function FullSize({ title, html, opts, onClose }: { title?: string; html: string; opts: Parameters<typeof mailDocument>[1]; onClose: () => void }) {
   const { left, right } = useSafeAreaInsets();
-  const source = useMemo(() => ({ html, baseUrl: "about:blank" }), [html]);
+  const screen = useWindowDimensions().width - left - right;
+  // fitted only when the mail is wider than the sheet: a narrower one would open zoomed in
+  const width = opts.width && opts.width > screen ? opts.width : undefined;
+  const source = useMemo(() => ({ html: mailDocument(html, { ...opts, width }), baseUrl: "about:blank" }), [html, opts.remote, opts.dark, opts.scale, opts.designed, width]);
   // a mail address opens the composer under this sheet, so the sheet goes first and the composer once it's gone:
   // presented while the sheet still covers the screen, the composer never showed (web pages and calls open over it)
   const [shown, setShown] = useState(true);
@@ -210,7 +286,10 @@ function FullSize({ title, html, designed, onClose }: { title?: string; html: st
           // the page's measuring script lifts a written mail's dark colours and paints a designed one's page colour;
           // iOS only injects it into a WebView that takes messages, and the sheet has nothing to do with them
           onMessage={ignore}
-          style={{ flex: 1, backgroundColor: designed ? "#fff" : C.bg }}
+          style={{ flex: 1, backgroundColor: opts.designed ? "#fff" : C.bg }}
+          // WebKit takes a moment to start in a new sheet: a spinner, not a blank page
+          startInLoadingState
+          renderLoading={() => <ActivityIndicator style={StyleSheet.absoluteFill} />}
           bounces
           contentInsetAdjustmentBehavior="never"
         />
@@ -224,7 +303,10 @@ const styles = StyleSheet.create({
   remoteText: { flex: 1, fontSize: 13, lineHeight: 17, color: C.secondary },
   quoteToggle: { alignSelf: "flex-start", alignItems: "center", justifyContent: "center", marginTop: 10, width: 44, height: 26, borderRadius: 13, backgroundColor: C.fill },
   stand: { fontSize: 16, lineHeight: 23, color: C.label },
-  card: { borderRadius: 12, backgroundColor: C.fill },
+  sketch: { borderRadius: 12, overflow: "hidden", borderCurve: "continuous" },
+  // a white page on the reader's white: its edge, faintly, so the sketch reads as a card
+  sketchLight: { borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(0,0,0,0.08)" },
+  sketchInner: { flex: 1, gap: 12, paddingHorizontal: 20, paddingVertical: 22, overflow: "hidden" },
   offstage: { position: "absolute", left: 0, right: 0, top: 0, opacity: 0 },
   below: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   pill: { alignItems: "center", justifyContent: "center", marginTop: 10, width: 44, height: 26, borderRadius: 13, backgroundColor: C.fill },

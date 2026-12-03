@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { Account, Attendee, CalEvent, Calendar, Invite, NewEvent, Response } from "./types";
+import type { Account, Attendee, CalEvent, Calendar, EventEdit, Invite, NewEvent, Response } from "./types";
 
 /**
  * The calendar's logic, without React Native: local days, where events sit on a busy day, quick add's event and the
@@ -40,18 +40,102 @@ export const fromIsoDay = (s: string) => {
   const [y, m, d] = s.split("-").map(Number);
   return new Date(y, m - 1, d).getTime();
 };
-const weekend = (ms: number) => [0, 6].includes(new Date(ms).getDay());
+
+// ---------- the grid: how many days, how tall an hour ----------
+
+/** How many days the grid shows side by side: picked from the view menu, or by pinching sideways on the grid. */
+export const COLUMN_CHOICES = [1, 2, 3, 4, 5, 7] as const;
+export type Posture = "compact" | "regular";
+/** Folded, three days (one leaves most of the screen to a single day); unfolded, five. Each posture keeps its own. */
+export const DEFAULT_COLUMNS: Record<Posture, number> = { compact: 3, regular: 5 };
+export const DEFAULT_HOUR = 52;
+export const HOUR_MIN = 32;
+export const HOUR_MAX = 128;
+
+/** The choice nearest a count a pinch reached, by ratio: 6 days are nearer 7 than 5 are, as widths go. */
+export function nearestColumns(n: number) {
+  let best: number = COLUMN_CHOICES[0];
+  for (const c of COLUMN_CHOICES) if (Math.abs(Math.log(c / n)) < Math.abs(Math.log(best / n))) best = c;
+  return best;
+}
+
+/** The columns a sideways pinch shows: spread (scale > 1) and each day widens, so fewer fit. */
+export const pinchedColumns = (from: number, scale: number) => nearestColumns(from / Math.max(0.05, scale));
+
+/** An hour's height after an up-and-down pinch, in steps of 4 points, so a pinch redraws the grid only as it steps. */
+export const pinchedHour = (from: number, scale: number) => Math.min(HOUR_MAX, Math.max(HOUR_MIN, Math.round((from * scale) / 4) * 4));
+
+/** How far down the hours scroll: to where the last hour's foot (and the room under it) meets the view's bottom. */
+export const hoursScrollMax = (hour: number, bottomInset: number, viewHeight: number) => Math.max(0, 24 * hour + 24 + bottomInset - viewHeight);
 
 /**
- * The days the unfolded grid shows around a day: its work week (Monday to Friday), or for a Saturday or Sunday,
- * Thursday to Monday, so the weekend sits in the middle. The day itself is always among them, so folding to the day
- * view and unfolding again shows the same dates.
+ * Where the hours scroll as an up-and-down pinch changes an hour's height from `from.hour` to `hour`: the time under the
+ * fingers (`focal` down the view, with the hours scrolled to `from.y`) stays under them, within the day's top and `max`.
  */
-export function gridDays(anchor: number, count = 5): number[] {
-  const day = startOfDay(anchor);
-  const first = weekend(day) ? addDays(startOfWeek(day), 3) : startOfWeek(day);
-  return Array.from({ length: count }, (_, i) => addDays(first, i));
+export function pinchedScrollY(from: { y: number; focal: number; hour: number }, hour: number, max: number) {
+  const t = (from.y + from.focal) / from.hour;
+  return Math.min(max, Math.max(0, t * hour - from.focal));
 }
+
+/** A day's place on the grid's long strip of days, counted from its first. Whole days, whatever the clocks did. */
+export const dayIndex = (first: number, day: number) => Math.round((startOfDay(day) - first) / DAY);
+
+/**
+ * Where the grid starts after a jump to a day (Today, a day tapped, an event added): put where it was when the day is
+ * already on screen, else the day first, or its Monday when the grid shows a week.
+ */
+export function firstShown(day: number, anchor: number, columns: number) {
+  const d = startOfDay(day);
+  if (d >= anchor && dayIndex(anchor, d) < columns) return anchor;
+  return columns === 7 ? startOfWeek(d) : d;
+}
+
+// ---------- the grid: dragging events ----------
+
+/** Drags snap to quarter hours, with a tick each step. */
+export const SNAP_MINUTES = 15;
+const SNAP = SNAP_MINUTES * 60_000;
+/** move: the event, across days too; start or end: one edge; create: a new event from an empty slot, an hour long to start with. */
+export type DragKind = "move" | "start" | "end" | "create";
+
+/** Times a drag sets, from where it started and how far it went (in days sideways, minutes down), to quarter hours. */
+export function dragged(kind: DragKind, span: { start: number; end: number }, days: number, minutes: number) {
+  const by = Math.round(minutes / SNAP_MINUTES) * SNAP;
+  if (kind === "move") {
+    const start = addDays(span.start, days) + by;
+    return { start, end: start + (span.end - span.start) };
+  }
+  if (kind === "start") return { start: Math.min(span.end - SNAP, span.start + by), end: span.end };
+  return { start: span.start, end: Math.max(span.start + SNAP, span.end + by) };
+}
+
+/** The quarter hour a point on a day's column is in. */
+export const slotAt = (day: number, y: number, hour: number) => atClock(day, Math.min(24 * 60 - SNAP_MINUTES, Math.max(0, Math.floor((y / hour) * 4) * SNAP_MINUTES)));
+
+/** Which chip a press on a day's column is on, and on which part: its top or bottom edge resizes, the rest moves it. */
+export function chipAt<T extends { top: number; height: number; x: number; w: number }>(placed: T[], x: number, y: number, width: number): { p: T; kind: DragKind } | null {
+  // the last drawn is on top
+  for (let i = placed.length - 1; i >= 0; i--) {
+    const p = placed[i];
+    if (y < p.top || y > p.top + p.height || x < p.x * width || x > (p.x + p.w) * width) continue;
+    const edge = Math.min(12, p.height / 4);
+    return { p, kind: p.height >= 30 && y - p.top < edge ? "start" : p.height >= 30 && p.top + p.height - y < edge ? "end" : "move" };
+  }
+  return null;
+}
+
+/**
+ * Whether you can change or delete an event: on a calendar you can write to, and yours to change (no organizer, you,
+ * or the calendar itself). A guest's copy belongs to its organizer. The server checks the same (cantChange).
+ */
+export function canChange(e: Pick<CalEvent, "organizer" | "attendees">, cal: Pick<Calendar, "writable" | "id"> | undefined, email?: string) {
+  if (!cal?.writable) return false;
+  const org = (e.organizer ?? e.attendees.find((a) => a.organizer))?.email.toLowerCase();
+  return !org || org === cal.id.toLowerCase() || (!!email && org === email.toLowerCase());
+}
+
+/** A timed event at new times, as the grid shows it until Tern answers. */
+export const retimed = (e: CalEvent, start: number, end: number): CalEvent => ({ ...e, start, end });
 
 // ---------- words ----------
 
@@ -271,6 +355,15 @@ export function layoutAllDay(days: number[], events: CalEvent[], maxRows = 2) {
   return { bars, rows: maxRows, more };
 }
 
+/**
+ * How many of an all-day layout's rows the days from index a to b (not b) use: the grid lays out the days either side
+ * of the screen too, and a bar only there shouldn't leave an empty row over the days you see.
+ */
+export function rowsShown(l: ReturnType<typeof layoutAllDay>, a: number, b: number) {
+  if (l.more.some((m) => m.index >= a && m.index < b)) return l.rows;
+  return l.bars.reduce((n, x) => (x.a < b && x.b > a ? Math.max(n, x.row + 1) : n), 0);
+}
+
 /** Events in time order: by day, all-day ones first, then by start. */
 export const byTime = (a: CalEvent, b: CalEvent) =>
   daySpan(a)[0] - daySpan(b)[0] || b.all_day - a.all_day || a.start - b.start || a.end - b.end || a.summary.localeCompare(b.summary);
@@ -304,7 +397,7 @@ export function agendaDays(from: number, to: number, events: CalEvent[], today: 
 
 // ---------- quick add ----------
 
-export type Draft = { summary: string; location?: string; allDay: boolean; start: number; end: number; /** All-day: the last day, inclusive. */ lastDay: number; accountId: string; calendarId: string };
+export type Draft = { summary: string; location?: string; description?: string; allDay: boolean; start: number; end: number; /** All-day: the last day, inclusive. */ lastDay: number; accountId: string; calendarId: string };
 
 /** The next half hour, an hour long, on the day you're looking at (at 9:00 on another day). */
 export function nextSlot(day: number, now = Date.now()) {
@@ -318,7 +411,10 @@ export function nextSlot(day: number, now = Date.now()) {
  * their times in this phone's time zone. An end at or before the start is the next day's (23:00 – 00:30).
  */
 export function newEvent(d: Draft, timeZone?: string): NewEvent {
-  const base = { accountId: d.accountId, calendarId: d.calendarId, summary: d.summary.trim(), ...(d.location?.trim() && { location: d.location.trim() }) };
+  const base = {
+    accountId: d.accountId, calendarId: d.calendarId, summary: d.summary.trim(),
+    ...(d.location?.trim() && { location: d.location.trim() }), ...(d.description?.trim() && { description: d.description.trim() }),
+  };
   if (d.allDay) {
     const first = isoDay(d.start);
     const last = isoDay(Math.max(d.lastDay, d.start));
@@ -327,6 +423,39 @@ export function newEvent(d: Draft, timeZone?: string): NewEvent {
   let end = d.end;
   while (end <= d.start) end = addDays(end, 1);
   return { ...base, allDay: false, start: d.start, end, ...(timeZone && { timeZone }) };
+}
+
+/** Notes Google keeps as HTML (written in Google Calendar's editor): shown, not edited here, or they'd lose their links. */
+export const richNotes = (description: string) => /<[a-z][^>]*>/i.test(description);
+
+/** The edit sheet, filled in from an event. */
+export function draftOf(e: CalEvent): Draft {
+  const [first, after] = daySpan(e);
+  return {
+    summary: e.summary, location: e.location, description: richNotes(e.description) ? undefined : e.description, allDay: !!e.all_day,
+    start: e.all_day ? first : e.start, end: e.all_day ? after : e.end, lastDay: e.all_day ? addDays(after, -1) : startOfDay(e.start),
+    accountId: e.account_id, calendarId: e.calendar_id,
+  };
+}
+
+/**
+ * What the edit sheet changed: only what differs is sent (Google tells guests of a change, so nothing unchanged goes),
+ * and the event as it will look, to show at once. `edit` is empty when nothing changed.
+ */
+export function eventEdit(e: CalEvent, d: Draft, timeZone?: string): { edit: EventEdit; next: CalEvent } {
+  const n = newEvent(d, timeZone);
+  const edit: EventEdit = {};
+  if (n.summary !== e.summary) edit.summary = n.summary;
+  if ((n.location ?? "") !== e.location) edit.location = n.location ?? "";
+  if (d.description !== undefined && (n.description ?? "") !== e.description.trim()) edit.description = n.description ?? "";
+  const was = draftOf(e);
+  const moved = n.allDay !== !!e.all_day || (n.allDay ? n.startDate !== e.start_date || addDays(fromIsoDay(n.endDate!), 1) !== fromIsoDay(e.end_date) : n.start !== was.start || n.end !== was.end);
+  if (moved) Object.assign(edit, n.allDay ? { allDay: true, startDate: n.startDate, endDate: n.endDate } : { allDay: false, start: n.start, end: n.end, ...(timeZone && { timeZone }) });
+  const next: CalEvent = {
+    ...e, summary: n.summary, location: n.location ?? "", description: edit.description ?? e.description,
+    ...(moved && { all_day: n.allDay ? 1 : 0, start: n.start, end: n.end, start_date: n.allDay ? n.startDate! : "", end_date: n.allDay ? isoDay(addDays(fromIsoDay(n.endDate!), 1)) : "" }),
+  };
+  return { edit, next };
 }
 
 /** The calendar quick add starts on: the one picked last, else the primary one, else the first that takes events. */
@@ -351,32 +480,54 @@ export function withResponse(events: CalEvent[], event: Pick<CalEvent, "account_
 
 export type CalMode = "agenda" | "days";
 type CalState = {
-  /** The day you're on: the folded day view's, and always one of the unfolded grid's. */
+  /** The first day the grid shows (folded and unfolded alike, so a fold keeps it), and the day the agenda starts on. */
   anchor: number;
   mode: CalMode;
+  /** How many days the grid shows, and how tall its hours are, folded and unfolded: kept on the phone (useCalendar.ts). */
+  columns: Record<Posture, number>;
+  hour: Record<Posture, number>;
+  /** How many days are on screen now, for a jump to know whether its day already is. */
+  shown: number;
   /** The events the sheet shows: one event, or a busy hour's list. */
   sheet: CalEvent[] | null;
+  /** The event the edit sheet changes; none: it adds one. */
+  editing: CalEvent | null;
   /** The day quick add starts on, and its times (a tap on the grid). */
   draft: { start: number; end: number; allDay?: boolean } | null;
   /** A moment the hour grid scrolls to show: now, from Today, or an event just added. `n` counts asks for the same time. */
   reveal: { at: number; n: number } | null;
   setAnchor: (ms: number) => void;
-  /** Go to a moment's day and scroll the grid to it. */
+  /** Bring a moment's day on screen (where it is, if it already is) and scroll the grid to it. */
   revealAt: (ms: number) => void;
+  /** Bring a day on screen, where it is if it already is. */
+  showDay: (ms: number) => void;
   setMode: (m: CalMode) => void;
+  setColumns: (p: Posture, n: number) => void;
+  setHour: (p: Posture, h: number) => void;
+  setShown: (n: number) => void;
   setSheet: (e: CalEvent[] | null) => void;
   setDraft: (d: CalState["draft"]) => void;
+  setEditing: (e: CalEvent | null) => void;
   /** Back to today, with nothing open: signing out leaves nothing of the last pairing on screen. */
   reset: () => void;
 };
-const calStart = () => ({ anchor: startOfDay(Date.now()), mode: "days" as CalMode, sheet: null, draft: null, reveal: null });
+const calStart = () => ({ anchor: startOfDay(Date.now()), mode: "days" as CalMode, sheet: null, draft: null, editing: null, reveal: null });
 export const useCal = create<CalState>((set) => ({
   ...calStart(),
+  columns: { ...DEFAULT_COLUMNS },
+  hour: { compact: DEFAULT_HOUR, regular: DEFAULT_HOUR },
+  shown: 1,
   setAnchor: (ms) => set({ anchor: startOfDay(ms) }),
-  revealAt: (ms) => set((s) => ({ anchor: startOfDay(ms), reveal: { at: ms, n: (s.reveal?.n ?? 0) + 1 } })),
+  revealAt: (ms) => set((s) => ({ anchor: s.mode === "days" ? firstShown(ms, s.anchor, s.shown) : startOfDay(ms), reveal: { at: ms, n: (s.reveal?.n ?? 0) + 1 } })),
+  showDay: (ms) => set((s) => ({ anchor: s.mode === "days" ? firstShown(ms, s.anchor, s.shown) : startOfDay(ms) })),
   setMode: (mode) => set({ mode }),
+  setColumns: (p, n) => set((s) => ({ columns: { ...s.columns, [p]: nearestColumns(n) } })),
+  setHour: (p, h) => set((s) => ({ hour: { ...s.hour, [p]: Math.min(HOUR_MAX, Math.max(HOUR_MIN, h)) } })),
+  setShown: (shown) => set({ shown }),
   setSheet: (sheet) => set({ sheet }),
-  setDraft: (draft) => set({ draft }),
+  setDraft: (draft) => set({ draft, editing: null }),
+  setEditing: (editing) => set({ editing }),
+  // the columns and hour height are the person's choice, not the pairing's: they stay
   reset: () => set(calStart()),
 }));
 

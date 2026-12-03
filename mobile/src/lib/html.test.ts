@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { drawingDocument, hasRemoteContent, isDesigned, mailDocument, MEASURE_SCRIPT, sanitize, splitQuote, unwrapDocument } from "./html";
+import { drawingDocument, hasRemoteContent, isDesigned, mailDocument, MEASURE_SCRIPT, pageOf, sanitize, splitQuote, unwrapDocument } from "./html";
 
 test("remote content is spotted in images, CSS and background attributes", () => {
   expect(hasRemoteContent('<img src="https://t.example.com/pixel.gif">')).toBe(true);
@@ -112,4 +112,21 @@ test("a mail's own <body> becomes a box in the card, so its page colour can't pa
   // a page colour given only in a stylesheet makes it designed
   expect(isDesigned("<style>body { background-color: #eeeeee; }</style><p>x</p>")).toBe(true);
   expect(isDesigned("<style>.body { background: #eee }</style><p>x</p>")).toBe(false);
+});
+
+test("the actual-size page opens fitted to the mail's width, then pinches", () => {
+  // the mail's width as the reader measured it, and the full page's padding either side
+  const fitted = mailDocument('<table width="680"><tr><td>Total</td></tr></table>', { remote: false, dark: false, designed: true, full: true, width: 680.4 });
+  expect(fitted).toContain('content="width=705, minimum-scale=0.25, maximum-scale=5"');
+  expect(fitted).not.toContain("initial-scale");
+  // no width known: the screen's, at 100%
+  expect(mailDocument("<p>x</p>", { remote: false, dark: false, full: true })).toContain("width=device-width, initial-scale=1, minimum-scale=0.25");
+  // the reader's page is never laid out wider than the screen
+  expect(mailDocument("<p>x</p>", { remote: false, dark: false, width: 900 })).toContain("width=device-width, initial-scale=1, maximum-scale=4");
+});
+
+test("a designed mail's page colour is known before it draws", () => {
+  expect(pageOf('<body bgcolor="#efe9df"><table width="600"></table></body>')).toBe("#efe9df");
+  expect(pageOf('<body style="margin:0;background:#f4f4f5"><p>x</p></body>')).toBe("#f4f4f5");
+  expect(pageOf("<p>x</p>")).toBeUndefined();
 });

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { answerTitle, attachmentKind, draftEdited, isSvg, initials, linkify, listDate, offersReplyAll, participantsLine, recipientsLine, replyRecipients, replySubject, withoutQuote } from "./format";
+import { answerTitle, attachmentKind, downloaded, draftEdited, foldAttachments, initials, isSvg, linkify, listDate, offersReplyAll, participantsLine, recipientsLine, replyRecipients, replySubject, withoutQuote } from "./format";
 import type { Message } from "./types";
 
 const now = new Date(2026, 11, 2, 15, 0);
@@ -139,4 +139,22 @@ test("linkify: web and mail addresses, and international phone numbers, but not 
       .map((p) => p.text)
       .join(""),
   ).toBe("Call +34 612 345 678.");
+});
+
+test("a download says how far it has got, against the server's size or else the mail's", () => {
+  expect(downloaded(13_002_342, 148_220_412, 1)).toEqual({ text: "12.4 MB of 141.4 MB", share: 13_002_342 / 148_220_412 });
+  expect(downloaded(512_000, -1, 1_024_000).text).toBe("500 KB of 1000 KB");
+  // the mail's size was wrong: no share to show, only what's arrived
+  expect(downloaded(3_000_000, -1, 48_213)).toEqual({ text: "2.9 MB", share: null });
+});
+
+test("a long run of attachments folds after the first three, saying how many more and how big", () => {
+  const items = Array.from({ length: 11 }, (_, i) => ({ id: i, size: 1024 * 1024 }));
+  const f = foldAttachments(items, false);
+  expect(f.shown.map((a) => a.id)).toEqual([0, 1, 2]);
+  expect(f.more).toEqual({ count: 8, size: 8 * 1024 * 1024 });
+  expect(foldAttachments(items, true)).toEqual({ shown: items, more: null });
+  // one hidden row is no saving: four show whole
+  expect(foldAttachments(items.slice(0, 4), false).more).toBeNull();
+  expect(foldAttachments(items.slice(0, 5), false).more?.count).toBe(2);
 });

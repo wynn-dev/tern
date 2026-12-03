@@ -1,7 +1,9 @@
 /**
  * A fake Google Calendar API for one user, with what Tern relies on: calendarList and events.list with sync tokens
  * (incremental pages carry deletions as cancelled events; an expired token is a 410), singleEvents expansion,
- * iCalUID lookup, events.get / patch / insert, and Google's real refusals (rate limits, a missing scope).
+ * iCalUID lookup, events.get / patch / insert / delete, a series' instances (a rule of DAILY or WEEKLY with INTERVAL,
+ * COUNT or UNTIL is expanded; a new UNTIL cancels the times after it), and Google's real refusals (rate limits, a
+ * missing scope).
  * Calendars are whatever the test adds, so a subscribed iCal feed (…@import.calendar.google.com, reader) and
  * someone's shared one (freeBusyReader) sit next to the primary calendar.
  */
@@ -18,6 +20,14 @@ export const NO_SCOPE_403 = {
     errors: [{ message: "Insufficient Permission", domain: "global", reason: "insufficientPermissions" }],
     details: [{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason: "ACCESS_TOKEN_SCOPE_INSUFFICIENT", domain: "googleapis.com" }],
   },
+};
+
+const when = (d?: { date?: string; dateTime?: string }) => Date.parse(d?.dateTime ?? `${d?.date}T00:00:00Z`);
+/** The last moment a rule's UNTIL lets a time start at (an all-day UNTIL takes in its whole day). */
+const untilOf = (rule: string) => {
+  const u = /(?:^|[:;])UNTIL=([^;]+)/.exec(rule)?.[1];
+  if (!u) return Infinity;
+  return u.length === 8 ? Date.parse(`${u.slice(0, 4)}-${u.slice(4, 6)}-${u.slice(6)}T23:59:59Z`) : Date.parse(u.replace(/^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z$/, "$1-$2-$3T$4:$5:$6Z"));
 };
 
 export class FakeCalendar {
@@ -95,6 +105,37 @@ export class FakeCalendar {
     return { items: slice, ...(more ? { nextPageToken: String(from + size) } : { nextSyncToken: this.token(kind) }) };
   }
 
+  /**
+   * A repeating event: the series (with its rule) and its times, each `<series>_<start>` with its originalStartTime,
+   * as Google expands them. Only what Tern's tests need: DAILY or WEEKLY, INTERVAL, COUNT, UNTIL; at most 60 times.
+   */
+  putSeries(calendarId: string, e: GEvent & { recurrence: string[] }) {
+    const master = this.put(calendarId, { ...e, series: true });
+    this.expand(calendarId, master);
+    return master;
+  }
+
+  private expand(calendarId: string, master: Stored) {
+    const rule = master.recurrence?.find((r) => r.startsWith("RRULE:"));
+    if (!rule) return;
+    const part = (k: string) => new RegExp(`(?:^|[:;])${k}=([^;]+)`).exec(rule)?.[1];
+    const step = (part("FREQ") === "DAILY" ? 1 : 7) * Number(part("INTERVAL") ?? 1) * 86400_000;
+    const count = Number(part("COUNT") ?? 60);
+    const until = untilOf(rule);
+    const allDay = !!master.start?.date;
+    const t0 = allDay ? Date.parse(`${master.start!.date}T00:00:00Z`) : Date.parse(master.start!.dateTime!);
+    const len = (allDay ? Date.parse(`${master.end!.date}T00:00:00Z`) : Date.parse(master.end!.dateTime!)) - t0;
+    const at = (ms: number) => (allDay ? { date: new Date(ms).toISOString().slice(0, 10) } : { dateTime: new Date(ms).toISOString(), ...(master.start!.timeZone && { timeZone: master.start!.timeZone }) });
+    const { seq: _, series: __, recurrence: ___, ...fields } = master;
+    for (let i = 0; i < Math.min(count, 60); i++) {
+      const t = t0 + i * step;
+      if (t > until) break;
+      const id = `${master.id}_${new Date(t).toISOString().replace(/[-:]|\.\d+/g, "").replace(/T000000Z$/, allDay ? "" : "T000000Z")}`;
+      if (this.event(calendarId, id)) continue;
+      this.put(calendarId, { ...fields, id, iCalUID: master.iCalUID, recurringEventId: master.id, originalStartTime: at(t), start: at(t), end: at(t + len) });
+    }
+  }
+
   // a series lists with its rule, as Google's do
   private strip = ({ seq: _, series, ...e }: Stored): GEvent => (series && !e.recurrence ? { ...e, recurrence: ["RRULE:FREQ=WEEKLY"] } : e);
 
@@ -128,10 +169,11 @@ export class FakeCalendar {
       return json(this.page(list.map((c) => (c.deleted ? { id: c.entry.id, deleted: true } : c.entry)), q, "list"));
     }
 
-    const m = /^calendars\/([^/]+)\/events(?:\/([^/]+))?$/.exec(path);
+    const m = /^calendars\/([^/]+)\/events(?:\/([^/]+)(\/instances)?)?$/.exec(path);
     const cal = m && this.calendars.get(m[1]);
     if (!m || !cal || cal.deleted) return json({ error: { code: 404, message: "Not Found" } }, 404);
-    const [, calId, id] = m;
+    const [, calId, id, instances] = m;
+    const writer = cal.entry.accessRole === "owner" || cal.entry.accessRole === "writer";
     const busyOnly = cal.entry.accessRole === "freeBusyReader";
     const view = (e: Stored): GEvent => (busyOnly ? { id: e.id, status: e.status, start: e.start, end: e.end } : this.strip(e));
 
@@ -158,18 +200,52 @@ export class FakeCalendar {
       return json(this.page(list.map(view), q, `events:${calId}`));
     }
     if (!id && method === "POST") {
-      if (cal.entry.accessRole !== "owner" && cal.entry.accessRole !== "writer") return json({ error: { code: 403, message: "Forbidden" } }, 403);
-      const e = this.put(calId, { ...body, id: `new${this.seq}` });
+      if (!writer) return json({ error: { code: 403, message: "Forbidden" } }, 403);
+      const fresh = { ...body, id: `new${this.seq}` };
+      const e = body.recurrence ? this.putSeries(calId, fresh) : this.put(calId, fresh);
       return json(this.strip(e));
     }
     const e = id ? cal.events.get(id) : undefined;
     if (!e || e.status === "cancelled") return json({ error: { code: 404, message: "Not Found" } }, 404);
+    const times = () => [...cal.events.values()].filter((i) => i.recurringEventId === e.id);
+    if (instances && method === "GET") {
+      const at = when;
+      const min = q.get("timeMin") ? Date.parse(q.get("timeMin")!) : -Infinity;
+      const max = q.get("timeMax") ? Date.parse(q.get("timeMax")!) : Infinity;
+      const list = times()
+        .filter((i) => (q.get("showDeleted") === "true" || i.status !== "cancelled") && at(i.start) < max && at(i.end) > min)
+        .sort((a, b) => at(a.originalStartTime ?? a.start) - at(b.originalStartTime ?? b.start));
+      return json(this.page(list.map(view), q, `instances:${e.id}`));
+    }
+    if (method !== "GET" && !writer) return json({ error: { code: 403, message: "Forbidden" } }, 403);
     if (method === "GET") return json(view(e));
     if (method === "PATCH") {
       const next = this.put(calId, { ...e, ...body, id: e.id });
       // a guest's answer reaches every instance of the series
-      if (body.attendees) for (const i of cal.events.values()) if (i.recurringEventId === e.id) this.put(calId, { ...i, attendees: body.attendees });
+      if (body.attendees) for (const i of times()) this.put(calId, { ...i, attendees: body.attendees });
+      if (e.series) {
+        // the series' title, place or notes change on every time not changed on its own; a new rule ends or adds times
+        const { start: _s, end: _e, recurrence: _r, attendees: _a, ...fields } = body;
+        for (const i of times()) if (i.status !== "cancelled") this.put(calId, { ...i, ...fields });
+        // an UNTIL ends the series there: the times after it are deleted
+        const rule = body.recurrence?.find((r: string) => r.startsWith("RRULE:"));
+        if (rule) for (const i of times()) if (i.status !== "cancelled" && when(i.originalStartTime ?? i.start) > untilOf(rule)) this.cancel(calId, i.id);
+        // a new start for the series moves every time with it
+        if (body.start && e.start) {
+          const by = when(body.start) - when(e.start);
+          const len = when(body.end ?? e.end) - when(body.start);
+          const moved = (d: { date?: string; dateTime?: string; timeZone?: string } | undefined, ms: number) =>
+            d?.date ? { date: new Date(when(d) + ms).toISOString().slice(0, 10) } : { ...d, dateTime: new Date(when(d) + ms).toISOString() };
+          for (const i of times()) if (i.status !== "cancelled") this.put(calId, { ...i, start: moved(i.start, by), end: moved(i.start, by + len) });
+        }
+      }
       return json(this.strip(next));
+    }
+    if (method === "DELETE") {
+      // an instance's id: that one time; a series': it and every time of it
+      this.cancel(calId, e.id);
+      for (const i of times()) this.cancel(calId, i.id);
+      return new Response(null, { status: 204 });
     }
     return json({ error: { code: 405, message: "Method not allowed" } }, 405);
   }
