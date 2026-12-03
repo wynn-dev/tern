@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { addDays, addMonths, busyDays, allDaySpan, chipSlop, fitsLine, focusHour, monthWeeks, onScreen, sameMonth, stickyShift, tapSlops, textWidth, titleFit, dayLabel, time, allDayAt, agendaWhen, changedText, edgeSpeed, movedAllDay, pinchedFirst, shiftedDays, timesOf, undoEdit, weeksOf, titleShift, atClock, canChange, chipAt, dayAt, defaultCalendar, draftOf, dragged, eventEdit, firstShown, hoursScrollMax, letGoAt, linkParts, nearestColumns, pinchedColumns, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, stripMoves, stripWindow, slotAt, startOfWeek, guestTally, hourLabel, inviteEvent, isoDay, layoutAllDay, layoutDay, newEvent, nextSlot, overlapsText, plain, withResponse } from "./calendar";
+import { addDays, addMonths, busyDays, allDaySpan, chipSlop, fitsLine, focusHour, monthWeeks, onScreen, sameMonth, stickyShift, tapSlops, textWidth, titleFit, dayLabel, time, allDayAt, agendaWhen, changedText, edgeSpeed, movedAllDay, pinchedFirst, shiftedDays, timesOf, undoEdit, weeksOf, titleShift, atClock, canChange, chipAt, dayAt, defaultCalendar, draftOf, dragged, eventEdit, firstShown, hoursScrollMax, letGoAt, linkParts, nearestColumns, pinchedColumns, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, stripMoves, stripWindow, slotAt, startOfWeek, guestTally, hourLabel, inviteEvent, isoDay, layoutAllDay, layoutDay, newEvent, nextSlot, overlapsText, plain, withResponse, stripStatus, longDay } from "./calendar";
 import type { CalEvent, Calendar } from "./types";
 
 const DAY0 = new Date(2026, 11, 2).getTime(); // a Wednesday
@@ -567,4 +567,26 @@ test("the days with something on: a timed event's day, every day of an all-day o
   const days = busyDays([trip, lunch], addDays(DAY0, -1), addDays(DAY0, 7));
   expect([...days].sort()).toEqual([addDays(DAY0, -1), DAY0, addDays(DAY0, 1)]);
   expect(busyDays([trip], addDays(DAY0, 1), addDays(DAY0, 7)).size).toBe(1);
+});
+
+test("VoiceOver's status, picked natively from where the strip rests, covers every day it can rest on before the drawn days catch up", () => {
+  // the native view answers from statuses for the days drawn (stripWindow). The strip can be anywhere short of a
+  // re-centre (stripMoves: a day less than max(columns, 3) away) when a VoiceOver page scroll moves it a screenful more
+  // (columns, and a column for the gutter)
+  const total = 1461;
+  for (const columns of [1, 2, 3, 5, 7]) {
+    for (const centre of [columns * 3, 400, total - columns * 4]) {
+      const { lo, hi } = stripWindow(centre, columns, total);
+      const reach = Math.max(columns, 3) - 1 + columns + 1;
+      for (let i = Math.max(0, centre - reach); i <= Math.min(total - 1, centre + reach); i++) expect(i >= lo && i < hi).toBe(true);
+    }
+  }
+});
+
+test("VoiceOver hears the days the strip shows as it scrolls, not a page count", () => {
+  const thu = new Date(2026, 11, 3).getTime();
+  expect(stripStatus(thu, 1)).toBe(longDay(thu));
+  expect(stripStatus(thu, 3)).toBe(`${longDay(thu)} to ${longDay(new Date(2026, 11, 5).getTime())}`);
+  // across a month's end
+  expect(stripStatus(new Date(2026, 11, 29).getTime(), 7)).toBe(`${longDay(new Date(2026, 11, 29).getTime())} to ${longDay(new Date(2027, 0, 4).getTime())}`);
 });

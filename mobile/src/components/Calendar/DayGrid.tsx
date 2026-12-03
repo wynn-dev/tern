@@ -5,13 +5,14 @@ import Animated, { Easing, useAnimatedRef, useAnimatedScrollHandler, useAnimated
 import { scheduleOnRN } from "react-native-worklets";
 import {
   addDays, allDayAt, atClock, calendarOf, edgeSpeed, chipAt, clockHours, colorOf, dayAt, dayIndex, dayLabel, dragged, eventKey, hourLabel, layoutAllDay, layoutDay,
-  hoursScrollMax, letGoAt, allDaySpan, tapSlops, fitsLine, focusHour, onScreen, stickyShift, pinchedColumns, pinchedFirst, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, slotAt, stripMoves, stripWindow, startOfDay, time, title, useCal, daySpan, titleShift, type DragKind, type Placed, type More,
+  hoursScrollMax, letGoAt, allDaySpan, tapSlops, fitsLine, focusHour, onScreen, stickyShift, pinchedColumns, pinchedFirst, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, slotAt, stripMoves, stripWindow, startOfDay, stripStatus, time, title, useCal, daySpan, titleShift, type DragKind, type Placed, type More,
 } from "@/lib/calendar";
 import { eventSteps, stepDays, stepped } from "@/lib/a11y";
 import { haptic } from "@/lib/haptics";
 import type { CalEvent, Calendar } from "@/lib/types";
 import { C } from "../theme";
 import { EventChip, GRID_TEXT_MAX } from "./EventChip";
+import { ScrollStatus } from "../../../modules/tern-scroll-status";
 
 const GUTTER = 50;
 const HEAD = 40;
@@ -84,7 +85,7 @@ export function DayGrid(p: Props) {
   // only what slides within it: an all-day title kept on screen.
   const [origin, setOrigin] = useState(() => addDays(startOfDay(anchor), -SPAN));
   const anchorI = dayIndex(origin, anchor);
-  // the first day on screen once the strip comes to rest: what VoiceOver reads and the all-day row's height go by it
+  // the first day on screen once the strip comes to rest: the all-day row's height, and which days VoiceOver reaches, go by it
   const [first, setFirst] = useState(anchorI);
   // the day the days drawn are centred on: it moves a screenful at a time while the strip scrolls (stripMoves)
   const [centre, setCentre] = useState(anchorI);
@@ -100,6 +101,7 @@ export function DayGrid(p: Props) {
   }, [anchorI, anchor, columns]);
   const { lo, hi } = stripWindow(centre, columns, TOTAL);
   const days = useMemo(() => range(lo, hi).map((i) => addDays(origin, i)), [lo, hi, origin]);
+  const statuses = useMemo(() => days.map((d) => stripStatus(d, columns)), [days, columns]);
   useEffect(() => p.onWindow(days[0], addDays(days[days.length - 1], 1)), [days]);
 
   const today = startOfDay(now);
@@ -561,6 +563,10 @@ export function DayGrid(p: Props) {
             scrollEventThrottle={16}
             onScroll={onScroll}
           >
+            {/* what VoiceOver says the strip shows as it scrolls, not UIKit's "page 245 of 487": in the sideways strip's
+                own content, outside the hours' scroll view, so it answers for the strip. One status for each day the
+                strip can rest on among those drawn; the native view picks by where the strip is when VoiceOver asks */}
+            <ScrollStatus statuses={statuses} from={lo} step={colW} style={styles.status} pointerEvents="none" />
             {/* a long press on the days' names or the all-day row: a new all-day event, or the bar under it lifted */}
             <GestureDetector gesture={dayDragGesture}>
               <View collapsable={false}>
@@ -902,6 +908,8 @@ function Chip({ pl, slop, colW, cals, now, onEvent, lifted, canDrag, onMove, scr
 }
 
 const styles = StyleSheet.create({
+  // VoiceOver's word for where the strip is: nothing to see or touch
+  status: { position: "absolute", width: 0, height: 0 },
   root: { flex: 1, backgroundColor: C.bg },
   // the whole grid, top to bottom: the days' names, the all-day row, the days. It runs on under the hours' gutter, which
   // covers it, so a drag that starts on the hour labels scrolls the hours

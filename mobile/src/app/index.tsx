@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef } from "react";
 import { Dimensions, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { SearchBarCommands } from "react-native-screens";
-import { PANE_ARROWS_ROOM, PaneArrows } from "@/components/PaneArrows";
+import { PANE_ARROWS_FOOT, PANE_ARROWS_ROOM, PaneArrows } from "@/components/PaneArrows";
 import { Reader } from "@/components/Reader";
 import { ThreadList } from "@/components/ThreadList";
 import { animatePicking } from "@/components/listGestures";
@@ -14,10 +14,10 @@ import { UndoPill } from "@/components/UndoPill";
 import { explainOffline } from "@/components/offline";
 import { C } from "@/components/theme";
 import { actMany, queryClient, threadsKey, useAccounts, useThreads } from "@/lib/client";
-import { orderOf, type Page } from "@/lib/lists";
+import { orderFor, type Page } from "@/lib/lists";
 import { useConnection } from "@/lib/connection";
 import { openDraft } from "@/lib/drafts";
-import { listColumnWidth, onSizeClassChange, sizeClass as sizeClassOf } from "@/lib/layout";
+import { listColumnWidth, onSizeClassChange, readerPaneWidth, sizeClass as sizeClassOf } from "@/lib/layout";
 import { unreadLabel } from "@/lib/format";
 import { MAILBOXES, mailboxCount, mailboxTitle } from "@/lib/mailboxes";
 import { useSession } from "@/lib/session";
@@ -51,6 +51,7 @@ export default function Mail() {
   );
   const accounts = useAccounts();
   const list = accounts.data?.accounts ?? [];
+  const noAccounts = !!accounts.data && !list.length;
   const labels = [...new Set((accounts.data?.labels ?? []).filter((l) => !ui.account || l.account_id === ui.account).map((l) => l.name))].sort();
   const actions = useThreadActions(regular ? ui.selected : null);
   const online = useConnection((s) => s.online);
@@ -89,7 +90,7 @@ export default function Mail() {
     }
     // the chevrons step through the list as it shows now, as Mail's, while this thread's reader is open
     const ui = useUi.getState();
-    ui.openFrom({ account: t.account_id, thread: t.thread_id }, { list: threadsKey(ui).join("\u0000"), rows: orderOf(queryClient.getQueryData<InfiniteData<Page>>(threadsKey(ui)), t) });
+    ui.openFrom({ account: t.account_id, thread: t.thread_id }, orderFor(threadsKey(ui).join("\u0000"), queryClient.getQueryData<InfiniteData<Page>>(threadsKey(ui)), t));
     // a search's result opened beside the list: the keyboard goes, as Mail's, so it isn't over half the message (the
     // query and its results stay)
     searchBar.current?.blur();
@@ -256,7 +257,7 @@ export default function Mail() {
               </View>
             ) : ui.selected ? (
               <>
-                <Reader account={ui.selected.account} thread={ui.selected.thread} room={PANE_ARROWS_ROOM} />
+                <Reader account={ui.selected.account} thread={ui.selected.thread} room={{ right: PANE_ARROWS_ROOM, below: PANE_ARROWS_FOOT, pane: readerPaneWidth(width, { left, right }) }} />
                 {/* up and down in the reader's own corner, as iPad Mail has them: the rail is full */}
                 <PaneArrows sel={ui.selected} />
               </>
@@ -303,7 +304,15 @@ export default function Mail() {
           }}
         />
         <Stack.Toolbar.SearchBarSlot hidden={picking} />
-        <Stack.Toolbar.Button hidden={picking} icon="square.and.pencil" accessibilityLabel="New Message" onPress={() => router.push({ pathname: "/compose", params: { mode: "new" } })}>
+        <Stack.Toolbar.Button
+          hidden={picking}
+          // a Tern with no account has nothing to send from: the list says to add one on the computer
+          disabled={noAccounts}
+          icon="square.and.pencil"
+          accessibilityLabel="New Message"
+          accessibilityHint={noAccounts ? "Add an account in Tern on your computer first" : undefined}
+          onPress={() => router.push({ pathname: "/compose", params: { mode: "new" } })}
+        >
           New Message
         </Stack.Toolbar.Button>
       </Stack.Toolbar>

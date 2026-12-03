@@ -6,6 +6,7 @@ import { SymbolView, type SymbolViewProps } from "expo-symbols";
 import { useState } from "react";
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Rsvp } from "@/components/Calendar/Rsvp";
+import { addressMenu } from "@/components/address";
 import { C, GROUP_RADIUS } from "@/components/theme";
 import { answerable, busyOnly, calendarOf, canChange, calName, colorOf, eventKey, guestTally, KIND_LABEL, linkParts, plain, RESPONSE_WORD, time, title, useCal, viewOnlyReason, whenText } from "@/lib/calendar";
 import { useAccounts } from "@/lib/client";
@@ -235,10 +236,17 @@ function Item({ icon, children, onPress, last, tint }: { icon: SymbolViewProps["
   );
 }
 
+/** A guest, and a tap offering to write to them or copy their address, as Calendar's guest list leads to their card. */
 function Guest({ g, last }: { g: Attendee; last: boolean }) {
   const icon = ANSWER_ICON[g.response];
   return (
-    <View style={styles.item} accessibilityLabel={`${g.self ? "You" : displayName(g)}, ${RESPONSE_WORD[g.response]}${g.organizer ? ", organizer" : ""}`}>
+    <Pressable
+      onPress={g.self || !g.email ? undefined : () => addressMenu(g)}
+      style={({ pressed }) => [styles.item, pressed && { backgroundColor: C.selected }]}
+      accessibilityRole={g.self || !g.email ? undefined : "button"}
+      accessibilityLabel={`${g.self ? "You" : displayName(g)}, ${RESPONSE_WORD[g.response]}${g.organizer ? ", organizer" : ""}`}
+      accessibilityHint={g.self || !g.email ? undefined : "New message or copy the address"}
+    >
       <SymbolView name={icon.name} size={17} tintColor={icon.color} style={{ width: 22 }} />
       <View style={[styles.itemInner, !last && styles.sep]}>
         <Text style={styles.itemText} numberOfLines={1}>
@@ -247,7 +255,7 @@ function Guest({ g, last }: { g: Attendee; last: boolean }) {
           {g.optional ? <Text style={{ color: C.secondary }}> · optional</Text> : null}
         </Text>
       </View>
-    </View>
+    </Pressable>
   );
 }
 

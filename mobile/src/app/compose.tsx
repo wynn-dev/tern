@@ -8,14 +8,16 @@ import { createContext, forwardRef, use, useEffect, useLayoutEffect, useMemo, us
 import { ActionSheetIOS, ActivityIndicator, Alert, Image, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type LayoutChangeEvent, type ScrollViewInstance, type TextInputInstance, type ViewInstance } from "react-native";
 import Animated, { useAnimatedKeyboard, useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { copyAddress } from "@/components/address";
 import { C } from "@/components/theme";
 import { pickFiles, pickPhotos, upload, type Picked } from "@/lib/attach";
 import { api, beforeSignOut, useAccounts, useThread, useToast } from "@/lib/client";
 import {
-  adding, answered, breakable, chipLine, dropLine, moveEntry, otherLines, resting, continueList, firstField, fitting, fromMailto, invalid, isDraft, leftNote, listAt, listOf, moved, newDraftId, noRecipients, oneLine, opening, parseAddress, pick, recipientsOf, resolve, savedForm, scrollToShow, settle, shownAs, suggest, toggleList, typed, without,
+  adding, answered, breakable, chipLine, dropLine, isAddress, moveEntry, otherLines, resting, continueList, firstField, fitting, fromMailto, invalid, isDraft, leftNote, listAt, listOf, moved, newDraftId, noRecipients, oneLine, opening, parseAddress, pick, recipientsOf, resolve, savedForm, scrollToShow, settle, shownAs, suggest, toggleList, typed, without,
   type ComposeDraft, type Contact, type Fields, type DraftFile, type ListKind, type Mode, type Recipients, type Selection,
 } from "@/lib/compose";
 import { discardDraft, isKept, openDraft, SAVE_MS, saveDraft, takeDraft } from "@/lib/drafts";
+import { chipSheet } from "@/lib/address";
 import { attachmentKind, displayName, draftEdited, fileSize, messageDate, withoutQuote } from "@/lib/format";
 import { keepOpenDraft } from "@/lib/kept";
 import { send as sendHeld } from "@/lib/outbox";
@@ -119,10 +121,11 @@ function Chip({ i, label, name, address, bad, on, lifted, moves, onPress, onRemo
         accessibilityLabel={`${label} ${name}${bad ? ", not an email address" : ""}`}
         accessibilityValue={name !== address ? { text: address } : undefined}
         accessibilityHint="Double tap to select, then delete to remove"
-        accessibilityActions={[{ name: "delete", label: "Remove" }, ...moves.map((w) => ({ name: w, label: `Move to ${LINE_LABEL[w]}` }))]}
+        accessibilityActions={[{ name: "delete", label: "Remove" }, ...moves.map((w) => ({ name: w, label: `Move to ${LINE_LABEL[w]}` })), ...(bad ? [] : [{ name: "copy", label: "Copy Address" }])]}
         onAccessibilityAction={({ nativeEvent }) => {
           const a = nativeEvent.actionName;
           if (a === "delete") onRemove();
+          else if (a === "copy") copyAddress(address);
           else if (moves.includes(a as Which)) onMoveTo(a as Which);
         }}
         style={[styles.chip, on && styles.chipOn, lifted && styles.chipLifted]}
@@ -648,13 +651,14 @@ function Composer() {
     const entry = field[which][0].entries[i];
     if (entry === undefined) return;
     const name = shownAs(entry, names);
-    const email = parseAddress(entry).email;
-    const moves = otherLines(which);
+    const sheet = chipSheet({ name, email: isAddress(entry) ? parseAddress(entry).email : null, moves: otherLines(which) });
     ActionSheetIOS.showActionSheetWithOptions(
-      { title: name, message: email && email !== name ? email : undefined, options: [...moves.map((w) => `Move to ${LINE_LABEL[w]}`), "Remove", "Cancel"], destructiveButtonIndex: moves.length, cancelButtonIndex: moves.length + 1 },
+      { title: sheet.title, message: sheet.message, options: sheet.options.map((o) => o.label), destructiveButtonIndex: sheet.destructive, cancelButtonIndex: sheet.cancel },
       (k) => {
-        if (k < moves.length) return moveTo(which, i, moves[k]);
-        if (k !== moves.length) return;
+        const id = sheet.options[k]?.id;
+        if (id === "copy") return copyAddress(parseAddress(entry).email);
+        if (id === "to" || id === "cc" || id === "bcc") return moveTo(which, i, id);
+        if (id !== "remove") return;
         haptic.select();
         field[which][1]((r) => without(r, i));
       },
@@ -722,7 +726,7 @@ function Composer() {
     try {
       picked = await pick();
     } catch (e) {
-      Alert.alert("Couldn't open that", e instanceof Error ? e.message : String(e));
+      Alert.alert("Couldn't Open That", e instanceof Error ? e.message : String(e));
       return;
     }
     if (!picked.length) return;
@@ -732,7 +736,7 @@ function Composer() {
     if (over.length) {
       haptic.warning();
       Alert.alert(
-        over.length > 1 ? "Too large to attach" : `“${over[0].filename}” is too large`,
+        over.length > 1 ? "Too Large to Attach" : `“${over[0].filename}” is too large`,
         `${over.length > 1 ? `${over.map((f) => `“${f.filename}”`).join(", ")} would` : "It would"} take this message over 25 MB, the most Gmail sends.`,
       );
     }
@@ -884,7 +888,7 @@ function Composer() {
         return close(exit);
       }
       haptic.error();
-      Alert.alert("Couldn't save the draft", why, [
+      Alert.alert("Couldn't Save the Draft", why, [
         { text: "Keep Editing", style: "cancel", isPreferred: true },
         { text: "Delete Draft", style: "destructive", onPress: discard },
       ]);
@@ -922,7 +926,7 @@ function Composer() {
       done.current = false;
       setSending(false);
       haptic.error();
-      Alert.alert("Couldn't send", e instanceof Error ? e.message : String(e));
+      Alert.alert("Couldn't Send", e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -931,7 +935,7 @@ function Composer() {
     if (uploads.length) {
       const failed = uploads.filter((u) => u.error);
       haptic.warning();
-      if (attaching) return Alert.alert("Still attaching", "This message can go once its files have reached Tern.");
+      if (attaching) return Alert.alert("Still Attaching", "This message can go once its files have reached Tern.");
       return Alert.alert(failed.length > 1 ? "Some files weren't attached" : `“${failed[0].p.filename}” wasn't attached`, "Try it again, or remove it to send without it.");
     }
     // the address being typed counts: settle every field so what's sent is what's shown

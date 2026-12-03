@@ -1,6 +1,9 @@
 import ExpoModulesCore
+import ImageIO
+import Network
 import QuickLookThumbnailing
 import UIKit
+import UniformTypeIdentifiers
 
 /**
  * What iOS's own Quick Look gives Tern's attachments: a PDF's or a document's first page as a row's thumbnail (as
@@ -9,9 +12,23 @@ import UIKit
 public class TernQuickLookModule: Module {
   /** The Save to Files picker's delegate, kept while the picker shows (UIKit holds it weakly). */
   private var saving: Saver?
+  /** Photos are made smaller one at a time: eight rows of 12 MP photos decoding at once was the viewer's memory peak. */
+  private let shrinking = DispatchQueue(label: "tern.quicklook.downsample", qos: .userInitiated)
+  /** The phone's way to the network, read when a row decides whether its thumbnail is worth fetching. */
+  private let path = NWPathMonitor()
 
   public func definition() -> ModuleDefinition {
     Name("TernQuickLook")
+
+    OnCreate { self.path.start(queue: DispatchQueue(label: "tern.quicklook.path", qos: .utility)) }
+    OnDestroy { self.path.cancel() }
+
+    // Is data dear right now: cellular or a hotspot (expensive), or Low Data Mode (constrained)? As Mail does,
+    // a thumbnail then isn't worth fetching a big file for.
+    Function("dataIsDear") { () -> Bool in
+      let now = self.path.currentPath
+      return now.isExpensive || now.isConstrained
+    }
 
     // The file's thumbnail, `size` points square at `scale`, written as a PNG to `to`. Only its content, never a
     // generic icon: when Quick Look can't draw one it rejects, and the row keeps Tern's own icon.
@@ -47,6 +64,32 @@ public class TernQuickLookModule: Module {
       picker.delegate = saver
       top.present(picker, animated: true)
     }.runOnQueue(.main)
+
+    // The photo no larger than `maxPixels` on its longer side, written to `to` (a JPEG, or a PNG when it has
+    // transparency): ImageIO decodes it straight to that size, so a 12 MP photo never sits whole in memory, and the
+    // image view is handed a picture the size of the screen rather than four times it. A photo already that small, or
+    // an animated one, is its own file.
+    AsyncFunction("downsample") { (from: URL, to: URL, maxPixels: Double) -> String in
+      guard let source = CGImageSourceCreateWithURL(from as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+        let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+      else { throw NotAnImage() }
+      let width = props[kCGImagePropertyPixelWidth] as? Double ?? 0
+      let height = props[kCGImagePropertyPixelHeight] as? Double ?? 0
+      if max(width, height) <= maxPixels || CGImageSourceGetCount(source) > 1 { return from.absoluteString }
+      let options: [CFString: Any] = [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceShouldCacheImmediately: true,
+        kCGImageSourceThumbnailMaxPixelSize: maxPixels,
+      ]
+      guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { throw NotAnImage() }
+      let alpha = ![.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
+      let type = (alpha ? UTType.png : UTType.jpeg).identifier as CFString
+      guard let out = CGImageDestinationCreateWithURL(to as CFURL, type, 1, nil) else { throw NotAnImage() }
+      CGImageDestinationAddImage(out, image, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
+      guard CGImageDestinationFinalize(out) else { throw NotAnImage() }
+      return to.absoluteString
+    }.runOnQueue(shrinking)
 
     // The photo on the clipboard, to paste into Messages, Notes or another mail.
     AsyncFunction("copyImage") { (file: URL) in

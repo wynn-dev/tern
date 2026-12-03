@@ -41,14 +41,14 @@ export function compatMessage(c: Compat): { title: string; body: string } | null
       return null;
     case "server-older":
       return {
-        title: "Update Tern on your computer",
+        title: "Update Tern on Your Computer",
         body: "Tern on your computer is older than this app, so some things may not work. Update it from Tern's Settings › Updates.",
       };
     case "app-older":
       return c.restart
         ? { title: "A newer Tern app is ready", body: "Close Tern and open it again to start it. Until then some things may not work." }
         : {
-            title: "Update the Tern app",
+            title: "Update the Tern App",
             body: "Tern on your computer is newer than this app, so some things may not work. Install the newest Tern from TestFlight.",
           };
   }

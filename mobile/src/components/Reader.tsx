@@ -6,11 +6,13 @@ import Animated, { Easing, SlideInDown, SlideInUp } from "react-native-reanimate
 import { ActionSheetIOS, ActivityIndicator, LayoutAnimation, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ScrollViewInstance } from "react-native";
 import { ApiError } from "@/lib/api";
 import { act, queryClient, useAccounts, useThread } from "@/lib/client";
-import { answerTitle, avatarColor, displayName, fullDate, initials, linkify, messageDate, offersReplyAll, recipientsLine, subjectOf, withoutQuote } from "@/lib/format";
+import { answerTitle, avatarColor, displayName, fullDate, initials, linkify, messageDate, offersReplyAll, recipientsLine, subjectOf, textBlocks, textDirection, withoutQuote } from "@/lib/format";
+import { subjectClear } from "@/lib/layout";
 import { rowIn, type Page } from "@/lib/lists";
 import { foldRange, isDraft, newest, readerPlace } from "@/lib/reader";
 import { arrivedBy } from "@/lib/useNeighbours";
 import type { Address, Message, Thread } from "@/lib/types";
+import { addressMenu } from "./address";
 import { Attachments } from "./Attachments";
 import { InviteCards } from "./InviteCards";
 import { MailBody, openLink, QuoteToggle } from "./MailBody";
@@ -23,9 +25,18 @@ const EXPAND = LayoutAnimation.create(220, LayoutAnimation.Types.easeInEaseOut, 
  */
 const TITLE_MAX = 2;
 
+/** A plain-text body, its links live: a long one (a log, a digest) in blocks, as one Text that tall draws blank. */
 function Linked({ text }: { text: string }) {
+  const blocks = useMemo(() => textBlocks(text), [text]);
+  if (blocks.length > 1) return <View>{blocks.map((b, i) => <LinkedBlock key={i} text={b} />)}</View>;
+  return <LinkedBlock text={text} />;
+}
+
+function LinkedBlock({ text }: { text: string }) {
+  // Arabic or Hebrew mail reads from the right, as Mail sets it, though the app around it is left to right
+  const rtl = textDirection(text) === "rtl";
   return (
-    <Text style={styles.text} selectable>
+    <Text style={[styles.text, rtl && styles.rtl]} selectable>
       {linkify(text).map((p, i) =>
         p.href ? (
           <Text key={i} style={{ color: C.tint }} onPress={() => openLink(p.href!)} accessibilityRole="link">
@@ -53,13 +64,26 @@ function Avatar({ name, email, size = 40 }: { name: string; email: string; size?
   );
 }
 
-/** Name and address, as a message's details list them. */
+/**
+ * Name and address, as a message's details list them: the name in the tint colour, as Mail's, and a tap on it offers
+ * New Message and Copy Address.
+ */
 function Who({ a }: { a: Address }) {
   return (
-    <Text style={styles.detailValue} selectable>
-      {a.name ? <Text style={{ color: C.label }}>{a.name} </Text> : null}
-      {a.email}
-    </Text>
+    <Pressable
+      onPress={() => addressMenu(a)}
+      hitSlop={{ top: 4, bottom: 4 }}
+      // only the name is the button, not the row's blank to its right
+      style={({ pressed }) => [{ alignSelf: "flex-start" }, pressed && { opacity: 0.55 }]}
+      accessibilityRole="button"
+      accessibilityLabel={a.name ? `${a.name}, ${a.email}` : a.email}
+      accessibilityHint="New message or copy the address"
+    >
+      <Text style={styles.detailValue}>
+        {a.name ? <Text style={{ color: C.tint }}>{a.name} </Text> : null}
+        <Text style={a.name ? null : { color: C.tint }}>{a.email}</Text>
+      </Text>
+    </Pressable>
   );
 }
 
@@ -232,9 +256,9 @@ function listedRow(account: string, thread: string): Thread | undefined {
 }
 
 /** A conversation, as the reader pane beside the list or as its own screen when folded. Opening it marks it read. */
-export function Reader({ account, thread, room = 0 }: { account: string; thread: string; room?: number }) {
+export function Reader({ account, thread, room }: { account: string; thread: string; room?: Room }) {
   // each thread is its own reader: nothing (expanded messages, a WebView's height) carries over to the next.
-  // `room`: how far from the right edge something floats over the subject (the pane's arrows), to wrap it short of
+  // `room`: what floats over the subject in the pane's top corner (its arrows) and the pane's width, to keep clear of
   return <Arriving key={`${account}:${thread}`} id={`${account}:${thread}`}><ThreadReader account={account} thread={thread} room={room} /></Arriving>;
 }
 
@@ -252,8 +276,11 @@ function Arriving({ id, children }: { id: string; children: React.ReactNode }) {
   );
 }
 
-function ThreadReader({ account, thread, room }: { account: string; thread: string; room: number }) {
-  const clear = room ? { paddingRight: Math.max(0, room - PAGE_SIDE + 8) } : null;
+/** The pane's arrows over the subject: how far they reach from its right edge, and down from under the bar; its width. */
+type Room = { right: number; below: number; pane: number };
+
+function ThreadReader({ account, thread, room }: { account: string; thread: string; room?: Room }) {
+  const clear = room ? subjectClear(room.right, room.below - PAGE_TOP, room.pane, PAGE_SIDE) : null;
   const q = useThread(account, thread);
   const accounts = useAccounts();
   const acc = accounts.data?.accounts.find((a) => a.id === account);
@@ -300,7 +327,7 @@ function ThreadReader({ account, thread, room }: { account: string; thread: stri
           {q.isError ? (
             <>
               <SymbolView name={gone ? "tray" : "exclamationmark.triangle"} size={30} tintColor={C.tertiary} />
-              <Text style={styles.stateTitle}>{gone ? "This conversation is gone" : "Couldn't load this conversation"}</Text>
+              <Text style={styles.stateTitle}>{gone ? "This conversation is gone" : "Couldn't Load This Conversation"}</Text>
               <Text style={styles.stateText}>{gone ? "It was deleted or moved, here or on another device." : q.error.message}</Text>
               {gone ? null : (
                 <Pressable onPress={() => void q.refetch()} style={({ pressed }) => [styles.retry, pressed && { opacity: 0.6 }]} accessibilityRole="button">
@@ -423,9 +450,10 @@ function ThreadReader({ account, thread, room }: { account: string; thread: stri
 }
 
 const PAGE_SIDE = 18;
+const PAGE_TOP = 8;
 
 const styles = StyleSheet.create({
-  page: { paddingHorizontal: PAGE_SIDE, paddingTop: 8, paddingBottom: 120 },
+  page: { paddingHorizontal: PAGE_SIDE, paddingTop: PAGE_TOP, paddingBottom: 120 },
   state: { alignItems: "center", gap: 8, paddingTop: 72, paddingHorizontal: 24 },
   stateTitle: { fontSize: 17, fontWeight: "600", color: C.label, textAlign: "center", marginTop: 4 },
   stateText: { fontSize: 15, lineHeight: 20, color: C.secondary, textAlign: "center" },
@@ -442,9 +470,10 @@ const styles = StyleSheet.create({
   draftIcon: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: C.fill },
   messageSep: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
   head: { flexDirection: "row", gap: 12, alignItems: "center" },
-  headTop: { flexDirection: "row", alignItems: "baseline", gap: 8 },
-  from: { flex: 1, fontSize: 17, fontWeight: "600", color: C.label, letterSpacing: -0.4 },
-  date: { flexShrink: 0, maxWidth: "55%", fontSize: 13, color: C.secondary },
+  // the date goes under the name when both don't fit (a narrow pane beside the list), rather than cutting the name
+  headTop: { flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: 8, rowGap: 2 },
+  from: { flexGrow: 1, flexShrink: 1, fontSize: 17, fontWeight: "600", color: C.label, letterSpacing: -0.4 },
+  date: { flexShrink: 1, fontSize: 13, color: C.secondary },
   dateStacked: { fontSize: 13, color: C.secondary, marginTop: 2 },
   snippet: { fontSize: 15, lineHeight: 20, color: C.secondary, marginTop: 2 },
   toRow: { flexDirection: "row", gap: 8, marginTop: 2 },
@@ -464,4 +493,5 @@ const styles = StyleSheet.create({
   avatarText: { color: "white", fontWeight: "600" },
   content: { marginTop: 14 },
   text: { fontSize: 16, lineHeight: 23, color: C.label },
+  rtl: { writingDirection: "rtl", textAlign: "right" },
 });

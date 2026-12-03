@@ -6,7 +6,7 @@ import Animated, { cancelAnimation, Easing, useAnimatedStyle, useReducedMotion, 
 import { ActivityIndicator, Linking, Modal, Pressable, StyleSheet, Text, useColorScheme, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent, type WebViewProps } from "react-native-webview";
-import { withoutQuote } from "@/lib/format";
+import { textDirection, withoutQuote } from "@/lib/format";
 import { hasRemoteContent, isDesigned, mailDocument, MEASURE_SCRIPT, pageOf, splitQuote } from "@/lib/html";
 import { drawn, firstPage, HANDOFF_MS, stacked, want } from "@/lib/pages";
 import { C } from "./theme";
@@ -155,7 +155,7 @@ export function MailBody({ id, html, text, title, chrome = true }: { id: string;
         </Pressable>
       ) : null}
       {drawnYet ? null : stand ? (
-        <Text style={styles.stand}>
+        <Text style={[styles.stand, textDirection(stand) === "rtl" && styles.rtl]}>
           {stand}
         </Text>
       ) : (
@@ -315,6 +315,7 @@ const styles = StyleSheet.create({
   remoteText: { flex: 1, fontSize: 13, lineHeight: 17, color: C.secondary },
   quoteToggle: { alignSelf: "flex-start", alignItems: "center", justifyContent: "center", marginTop: 10, width: 44, height: 26, borderRadius: 13, backgroundColor: C.fill },
   stand: { fontSize: 16, lineHeight: 23, color: C.label },
+  rtl: { writingDirection: "rtl", textAlign: "right" },
   sketch: { borderRadius: 12, overflow: "hidden", borderCurve: "continuous" },
   // a white page on the reader's white: its edge, faintly, so the sketch reads as a card
   sketchLight: { borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(0,0,0,0.08)" },

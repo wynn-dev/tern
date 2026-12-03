@@ -48,6 +48,8 @@ function Arrow({ icon, label, on, onPress }: { icon: "chevron.up" | "chevron.dow
 
 /** How far from the pane's right edge the arrows reach: the subject's first line stops short of it. */
 export const PANE_ARROWS_ROOM = 12 + 4 + 2 * 44 + 4;
+/** How far under the bar the arrows' foot is, with a little air: a subject that starts under them starts there. */
+export const PANE_ARROWS_FOOT = 2 + 44 + 4;
 
 const styles = StyleSheet.create({
   wrap: { position: "absolute", right: 12 },

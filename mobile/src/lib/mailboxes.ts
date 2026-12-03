@@ -1,5 +1,5 @@
 import type { SFSymbol } from "sf-symbols-typescript";
-import type { Counts, Thread } from "./types";
+import type { Account, Counts, Thread } from "./types";
 
 /** Tern's views (the server's `view` values), in the order the web app's sidebar lists them. */
 export type Mailbox = { view: string; title: string; icon: SFSymbol };
@@ -41,19 +41,32 @@ export function stillListed(view: string, t: { in_inbox: number; in_trash: numbe
 
 /**
  * What an empty mailbox says, in the words the web app uses: its own icon and what lands there, rather than the same
- * tray for all. The Inbox's own (Inbox zero, Zero unread) and a search's are the list's.
+ * tray for all. The Inbox's own (Inbox Zero, Zero Unread) and a search's are the list's. Titles are in title case, as
+ * iOS's own empty views (No Results, No Mail) are.
  */
+/**
+ * Why a list is empty before any mail could be in it, ahead of what the mailbox itself says: a new Tern with no account
+ * yet (where "Zero Unread" would be untrue, and New Message has nothing to send from), or accounts all still on their
+ * first sync. Nothing once any account is in, or while the accounts aren't known yet.
+ */
+export function noMailYet(accounts: Pick<Account, "status">[] | undefined): { icon: SFSymbol; title: string; line: string; busy?: true } | null {
+  if (!accounts) return null;
+  if (!accounts.length) return { icon: "person.crop.circle.badge.plus", title: "No Accounts Yet", line: "Add a Google account in Tern on your computer, and its mail shows up here." };
+  if (accounts.every((a) => a.status === "syncing")) return { icon: "tray.and.arrow.down", title: "Getting Your Mail", line: "Tern is fetching it from Gmail. It shows up here as it arrives.", busy: true };
+  return null;
+}
+
 export function emptyCopy(view: string): { icon: SFSymbol; title: string; line: string } {
   const icon = MAILBOXES.find((m) => m.view === view)?.icon ?? (view.startsWith("label:") ? "tag" : "tray");
   const title = mailboxTitle(view);
-  if (view === "needs-reply") return { icon, title: "Nothing needs a reply", line: "Threads waiting on an answer from you show up here." };
-  if (view === "starred") return { icon, title: "No starred mail", line: "Swipe left on a thread and tap Star to keep it here." };
-  if (view === "sent") return { icon, title: "Nothing sent yet", line: "Mail you send shows up here." };
-  if (view === "drafts") return { icon, title: "No drafts", line: "Mail you start and don't send is kept here, and in Gmail." };
-  if (view === "all") return { icon, title: "No mail yet", line: "Your mail shows up here as it syncs." };
-  if (view === "spam") return { icon, title: "No spam", line: "Mail Gmail flags as spam lands here." };
-  if (view === "trash") return { icon, title: "Trash is empty", line: "Mail you trash shows up here." };
-  if (view.startsWith("label:")) return { icon, title: `Nothing labelled ${title}`, line: "Mail with this label shows up here." };
+  if (view === "needs-reply") return { icon, title: "Nothing Needs a Reply", line: "Threads waiting on an answer from you show up here." };
+  if (view === "starred") return { icon, title: "No Starred Mail", line: "Swipe left on a thread and tap Star to keep it here." };
+  if (view === "sent") return { icon, title: "Nothing Sent Yet", line: "Mail you send shows up here." };
+  if (view === "drafts") return { icon, title: "No Drafts", line: "Mail you start and don't send is kept here, and in Gmail." };
+  if (view === "all") return { icon, title: "No Mail Yet", line: "Your mail shows up here as it syncs." };
+  if (view === "spam") return { icon, title: "No Spam", line: "Mail Gmail flags as spam lands here." };
+  if (view === "trash") return { icon, title: "Trash Is Empty", line: "Mail you trash shows up here." };
+  if (view.startsWith("label:")) return { icon, title: `Nothing Labelled ${title}`, line: "Mail with this label shows up here." };
   return { icon, title: `Nothing in ${title}`, line: "Mail that lands here shows up instantly." };
 }
 
