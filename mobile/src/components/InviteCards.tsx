@@ -50,8 +50,9 @@ function InviteCard({ account, thread, invite: inv }: { account: string; thread:
     <View style={styles.card} accessibilityLabel={`Invitation: ${e.summary}`}>
       <View style={styles.top}>
         <View style={styles.badge} accessibilityElementsHidden>
-          <Text style={styles.badgeMonth}>{dayLabel(day, { month: "short" }).toUpperCase()}</Text>
-          <Text style={styles.badgeDay}>{new Date(day).getDate()}</Text>
+          {/* a picture of a date, not text to read: past a point it grows no more, so "DEC" never breaks in two */}
+          <Text style={styles.badgeMonth} maxFontSizeMultiplier={1.4}>{dayLabel(day, { month: "short" }).toUpperCase()}</Text>
+          <Text style={styles.badgeDay} maxFontSizeMultiplier={1.4}>{new Date(day).getDate()}</Text>
         </View>
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
           <View style={styles.titleRow}>
@@ -108,8 +109,8 @@ function InviteCard({ account, thread, invite: inv }: { account: string; thread:
 const styles = StyleSheet.create({
   card: { borderRadius: 14, backgroundColor: C.cell, overflow: "hidden", borderCurve: "continuous", borderWidth: StyleSheet.hairlineWidth, borderColor: C.separator },
   top: { flexDirection: "row", gap: 12, padding: 14 },
-  badge: { width: 46, borderRadius: 9, overflow: "hidden", backgroundColor: C.bg, alignItems: "center", borderCurve: "continuous" },
-  badgeMonth: { width: "100%", textAlign: "center", fontSize: 10, fontWeight: "700", color: "white", backgroundColor: "#ff3b30", paddingVertical: 2, letterSpacing: 0.4 },
+  badge: { minWidth: 46, borderRadius: 9, overflow: "hidden", backgroundColor: C.bg, alignItems: "center", borderCurve: "continuous" },
+  badgeMonth: { width: "100%", textAlign: "center", fontSize: 10, fontWeight: "700", color: "white", backgroundColor: "#ff3b30", paddingVertical: 2, paddingHorizontal: 4, letterSpacing: 0.4 },
   badgeDay: { fontSize: 20, fontWeight: "600", color: C.label, paddingVertical: 3, fontVariant: ["tabular-nums"] },
   titleRow: { flexDirection: "row", alignItems: "baseline", gap: 8 },
   title: { flexShrink: 1, fontSize: 16, fontWeight: "600", color: C.label },
