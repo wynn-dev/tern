@@ -285,15 +285,20 @@ export function fromMailto(url: string): Pick<ComposeDraft, "to" | "cc" | "bcc" 
 export type Selection = { start: number; end: number };
 export type ListKind = "bullet" | "number";
 
-const BULLET = /^(\s*)• /;
-const NUMBER = /^(\s*)(\d+)\. /;
+// indent is spaces or tabs only: a list marker is on the line's own start, never one found past a blank line
+const BULLET = /^([ \t]*)• /;
+const NUMBER = /^([ \t]*)(\d+)\. /;
+/** Where the line holding `at` starts. lastIndexOf takes a negative start as 0, so a body opening with a newline
+ * would put the first line's start after its end. */
+const lineStart = (text: string, at: number) => (at > 0 ? text.lastIndexOf("\n", at - 1) + 1 : 0);
 const prefixOf = (line: string) => BULLET.exec(line)?.[0] ?? NUMBER.exec(line)?.[0] ?? "";
 const kindOf = (line: string): ListKind | null => (BULLET.test(line) ? "bullet" : NUMBER.test(line) ? "number" : null);
 
 /** The list a line is in, if any: what's before the cursor's line decides. */
 export function listAt(text: string, at: number): ListKind | null {
-  const start = text.lastIndexOf("\n", at - 1) + 1;
-  return kindOf(text.slice(start));
+  const start = lineStart(text, at);
+  const end = text.indexOf("\n", start);
+  return kindOf(text.slice(start, end < 0 ? text.length : end));
 }
 
 /**
@@ -301,7 +306,7 @@ export function listAt(text: string, at: number): ListKind | null {
  * they all are already. The body is plain text, so a list is what it looks like: "• " or "1. " at each line's start.
  */
 export function toggleList(text: string, sel: Selection, kind: ListKind): { text: string; selection: Selection } {
-  const from = text.lastIndexOf("\n", sel.start - 1) + 1;
+  const from = lineStart(text, sel.start);
   const nl = text.indexOf("\n", Math.max(sel.end, sel.start));
   const to = nl < 0 ? text.length : nl;
   const lines = text.slice(from, to).split("\n");
@@ -343,7 +348,7 @@ export function continueList(before: string, after: string, hint: number): { tex
 }
 
 function returnAt(before: string, after: string, at: number): { text: string; selection: Selection } | null {
-  const start = before.lastIndexOf("\n", at - 1) + 1;
+  const start = lineStart(before, at);
   const line = before.slice(start, at);
   const prefix = prefixOf(line);
   if (!prefix) return null;

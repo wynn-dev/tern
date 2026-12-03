@@ -47,3 +47,10 @@ test("a photo keeps its name, with the extension of what it was saved as", () =>
   expect(photoName(undefined, "video/quicktime", 1)).toBe("Video 1.mov");
   expect(photoName("scan.png", undefined, 1)).toBe("scan.png");
 });
+
+test("a body opening with a blank line: the list goes on that line, and a blank line above a list isn't in it", () => {
+  expect(toggleList("\nHello", { start: 0, end: 0 }, "bullet")).toEqual({ text: "• \nHello", selection: { start: 2, end: 2 } });
+  expect(listAt("Hello\n\n• Milk", 6)).toBeNull();
+  expect(listAt("Hello\n\n• Milk", 7)).toBe("bullet");
+  expect(listAt("\n1. Milk", 0)).toBeNull();
+});

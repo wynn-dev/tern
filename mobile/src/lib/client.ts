@@ -40,10 +40,15 @@ function forgetPlace() {
 }
 
 /** Ends this phone's pairing: forgets the token and everything shown with it, back to the pairing screen. */
-export async function signOut(why?: string) {
+/** What's open and written (a composer's draft) is kept on the phone, for the Tern paired now, before the pairing ends. */
+async function keepOpen() {
   for (const keep of beforeSignOut) keep();
   // a composer that kept its draft lets its sheet go (it no longer asks to save) before the screens are taken down
   if (beforeSignOut.size) await new Promise((r) => setTimeout(r, 0));
+}
+
+export async function signOut(why?: string) {
+  await keepOpen();
   queryClient.clear();
   forgetPlace();
   await useSession.getState().forget(why);
@@ -56,6 +61,9 @@ export async function signOut(why?: string) {
  */
 export async function switchPairing(offer: PairingOffer, name: string) {
   const r = await pair(offer, name);
+  // this pairing ends as surely as signing out: an open draft is kept for this Tern, and opens again as a new message
+  // on the new one, rather than asking Delete / Save / Cancel against a Tern it wasn't written on
+  await keepOpen();
   await useSession.getState().save({ server: r.server, token: r.token, deviceId: r.deviceId });
   forgetPlace();
   void queryClient.resetQueries();
