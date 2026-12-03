@@ -121,6 +121,7 @@ export default function Mail() {
           </Stack.Toolbar.MenuAction>
           <Stack.Toolbar.MenuAction icon="xmark.bin" destructive onPress={actions.spam}>Report Spam</Stack.Toolbar.MenuAction>
         </Stack.Toolbar.Menu>
+        <Stack.Toolbar.Button icon="calendar" onPress={() => router.push("/calendar")} accessibilityLabel="Calendar" />
         <Stack.Toolbar.Button icon="gearshape" onPress={() => router.push("/settings")} accessibilityLabel="Settings" />
       </Stack.Toolbar>
       <Stack.Toolbar>
