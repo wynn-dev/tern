@@ -19,7 +19,7 @@ export function arrivedBy(key: string, now = Date.now()): "up" | "down" | null {
 
 /**
  * The open thread's neighbours in the list it was opened from, and going to them, as Mail's up and down chevrons:
- * the reader shows the one above or below, and the list's selection moves with it (unfolded, you see it move).
+ * the reader shows the one above or below, and the list's selection moves with it (unfolded later, the list shows the thread you came to).
  * Near the end of what's loaded, the list's next page comes, so down goes on past it.
  */
 export function useNeighbours(sel: Selected | null) {

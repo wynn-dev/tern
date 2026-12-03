@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent, type WebViewProps } from "react-native-webview";
 import { withoutQuote } from "@/lib/format";
 import { hasRemoteContent, isDesigned, mailDocument, MEASURE_SCRIPT, pageOf, splitQuote } from "@/lib/html";
-import { drawn, firstPage, want } from "@/lib/pages";
+import { drawn, firstPage, HANDOFF_MS, stacked, want } from "@/lib/pages";
 import { C } from "./theme";
 
 /** Opens a link from a mail: web pages in Safari's in-app view, a mail address in Tern's own composer, tel and the rest with the system. */
@@ -83,7 +83,7 @@ type Shown = { key: string; source: { html: string; baseUrl: string } };
 /**
  * One message's HTML, in a WebView as tall as its content (the reader scrolls, not the mail), with remote images
  * held back until you ask, like the web app, and the history a reply quotes folded under •••. A page that changes
- * (images loaded, the quote shown, dark mode) draws in a second view out of sight and takes the old one's place
+ * (images loaded, the quote shown, dark mode) draws in a second view under the one on screen and takes its place
  * once drawn, so the mail never blinks blank.
  */
 /** `chrome={false}`: the page alone, without the Load Images banner, the quote toggle or Actual Size (nor its pinch), as in a preview. */
@@ -112,6 +112,10 @@ export function MailBody({ id, html, text, title, chrome = true }: { id: string;
   const [pages, setPages] = useState(() => firstPage(page));
   useEffect(() => setPages((p) => want(p, page)), [page]);
   const drawnYet = !!pages.live;
+  // each page's latest height: one held back for the handoff takes the newest, never undoing a later one
+  const latest = useRef(new Map<number, { height: number; zoom?: number }>());
+  const now = useRef(pages);
+  now.current = pages;
 
   const onMessage = (n: number, shownKey: string) => (e: WebViewMessageEvent) => {
     try {
@@ -122,9 +126,18 @@ export function MailBody({ id, html, text, title, chrome = true }: { id: string;
       remember(shownKey, m.height);
       // the page drawing out of sight reports only once it can take the old one's place
       if (!live && pages.next?.n !== n) return;
-      if (m.zoom) setZoom(m.zoom);
-      if (Math.abs(m.height - height) > 1) setHeight(m.height);
-      if (!live) setPages((p) => drawn(p, n));
+      latest.current.set(n, { height: m.height, zoom: m.zoom });
+      const take = () => {
+        // a page given up while it waited (changed again, or back) has no say
+        if (now.current.live?.n !== n && now.current.next?.n !== n) return;
+        const got = latest.current.get(n) ?? { height: m.height! };
+        if (got.zoom) setZoom(got.zoom);
+        setHeight((was) => (Math.abs(got.height - was) > 1 ? got.height : was));
+        if (!live) setPages((p) => drawn(p, n));
+      };
+      // a changed page takes its place once WebKit has painted it under the old one (the first has nothing to wait for)
+      if (!live && pages.live) setTimeout(take, HANDOFF_MS);
+      else take();
     } catch {}
   };
 
@@ -148,17 +161,16 @@ export function MailBody({ id, html, text, title, chrome = true }: { id: string;
       ) : (
         <Sketch height={height || sketchHeight(width)} page={designed ? (pageOf(html) ?? "#fff") : undefined} dark={dark} />
       )}
-      <View onLayout={(e) => setBox(e.nativeEvent.layout.width)}>
-        {[pages.live, pages.next].map((p) => {
-          if (!p) return null;
-          const live = p === pages.live;
+      <View onLayout={(e) => setBox(e.nativeEvent.layout.width)} style={pages.live && pages.next ? styles.clip : null}>
+        {stacked(pages).map(({ page: p, as }) => {
+          const live = as === "live";
           return (
-            // out of sight until drawn, over the page on screen (or under the stand-in's place): it takes no taps,
-            // and VoiceOver doesn't find it, until it is the page
+            // a changed page draws under the one on screen, which hides it until it takes its place (stacked); the
+            // first, see-through behind the stand-in. Until it's the page it takes no taps, and VoiceOver doesn't find it
             <View
               key={p.n}
               pointerEvents={live ? "auto" : "none"}
-              style={live ? null : styles.offstage}
+              style={live ? (pages.next ? styles.over : null) : as === "under" ? styles.under : styles.offstage}
               accessibilityElementsHidden={!live}
               importantForAccessibility={live ? "auto" : "no-hide-descendants"}
             >
@@ -308,6 +320,10 @@ const styles = StyleSheet.create({
   sketchLight: { borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(0,0,0,0.08)" },
   sketchInner: { flex: 1, gap: 12, paddingHorizontal: 20, paddingVertical: 22, overflow: "hidden" },
   offstage: { position: "absolute", left: 0, right: 0, top: 0, opacity: 0 },
+  // a changed page drawing under the one on screen, which covers it (over); a taller one is cut at its height (clip)
+  under: { position: "absolute", left: 0, right: 0, top: 0 },
+  over: { backgroundColor: C.bg },
+  clip: { overflow: "hidden" },
   below: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   pill: { alignItems: "center", justifyContent: "center", marginTop: 10, width: 44, height: 26, borderRadius: 13, backgroundColor: C.fill },
   sheet: { flex: 1, backgroundColor: C.groupedBg },
