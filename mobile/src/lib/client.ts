@@ -41,15 +41,23 @@ export function useAccounts() {
   return useQuery({ queryKey: ["accounts"], queryFn: () => api.accounts() });
 }
 
+const threadsQuery = (p: { view: string; account: string | null; unreadOnly: boolean; query: string }) => ({
+  queryKey: threadsKey(p),
+  queryFn: ({ pageParam }: { pageParam: string | undefined }) =>
+    api.threads({ view: p.view, account: p.account ?? undefined, q: p.query || undefined, unread: p.unreadOnly && p.view === "inbox" && !p.query, cursor: pageParam, limit: 60 }),
+  initialPageParam: undefined as string | undefined,
+  getNextPageParam: (last: Page) => last.next ?? undefined,
+});
+
 export function useThreads() {
   const { view, account, unreadOnly, query } = useUi();
-  const unread = unreadOnly && view === "inbox" && !query;
-  return useInfiniteQuery({
-    queryKey: threadsKey({ view, account, unreadOnly, query }),
-    queryFn: ({ pageParam }) => api.threads({ view, account: account ?? undefined, q: query || undefined, unread, cursor: pageParam, limit: 60 }),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (last) => last.next ?? undefined,
-  });
+  // the Inbox's Unread and All are a tap apart (the filter button): load the other one too, so the tap swaps the
+  // rows at once rather than showing a spinner first
+  const twin = view === "inbox" && !query;
+  useEffect(() => {
+    if (twin) void queryClient.prefetchInfiniteQuery(threadsQuery({ view, account, unreadOnly: !unreadOnly, query }));
+  }, [twin, view, account, unreadOnly, query]);
+  return useInfiniteQuery(threadsQuery({ view, account, unreadOnly, query }));
 }
 
 export function useThread(account: string | undefined, thread: string | undefined) {

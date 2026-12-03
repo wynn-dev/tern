@@ -40,3 +40,14 @@ export function patchList(data: InfiniteData<Page>, view: string, unreadOnly: bo
   }
   return { ...data, pages };
 }
+
+/** What the thread list showed at one render: which list (its query key), whether it had loaded, how many rows. */
+export type Shown = { list: string; loaded: boolean; count: number };
+
+/**
+ * Does going from `was` to `now` animate? Only rows coming or going in the list you're looking at (the thread you
+ * read collapsing out of Unread, an archive, an undo). Switching to another list (Unread or All, a mailbox, an
+ * account, a search) or its first load swaps the rows at once: fading a list's worth of rows in or out shows the
+ * swipe actions behind them as coloured stripes, and slides the rows that stay over the ones that go.
+ */
+export const animatesRowChange = (was: Shown, now: Shown) => was.list === now.list && was.loaded && now.loaded && was.count !== now.count;
