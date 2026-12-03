@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { api, ApiError, type DraftRef } from "./api";
 import { cleanPaste, draftInput } from "./compose";
-import { liveDraft, onLeaving, useStore, type ComposeDraft } from "./store";
+import { isDirty, liveDraft, onLeaving, useStore, type ComposeDraft } from "./store";
 import { toast } from "./toast";
 
 /**
@@ -133,7 +133,10 @@ export function scheduleSave(d: ComposeDraft, edited: boolean) {
  * edited, so opening a draft and closing it leaves it as it was, in Gmail too.
  */
 export function draftOpened(d: ComposeDraft) {
-  if (!kept.has(d.id) || queue.has(d.id) || status.get(d.id)?.state === "failed") return;
+  // not in Drafts yet: the signature the editor put in as it opened isn't an edit either, so a save it set up waits
+  // for one (a draft written for you still saves)
+  if (!kept.has(d.id)) return scheduleSave(d, isDirty(useStore.getState().compose));
+  if (queue.has(d.id) || status.get(d.id)?.state === "failed") return;
   // what the editor did as it opened isn't an edit
   stopTimer(d.id);
   savedAs.set(d.id, print(d));

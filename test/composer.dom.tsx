@@ -312,6 +312,24 @@ test("a draft written in Gmail, opened and closed untouched, isn't saved, so Gma
   }
 });
 
+test("a new message, reply or forward on an account with a signature isn't saved to Drafts until something is written", async () => {
+  accounts.accounts[0].signature = "Best,\nSam";
+  try {
+    await render();
+    await act(async () => useStore.getState().openCompose({ accountId: "a" }));
+    expect(document.body.innerHTML).toContain("Best,");
+    // the signature the editor put in as it opened isn't an edit
+    expect(drafts.unsavedEdits()).toBe(false);
+    await wait(drafts.SAVE_MS + 100);
+    expect(saves).toEqual([]);
+    await act(async () => useStore.getState().putAwayCompose());
+    await wait(20);
+    expect(saves).toEqual([]);
+  } finally {
+    delete (accounts.accounts[0] as { signature?: string }).signature;
+  }
+});
+
 test("a Gmail draft keeps Gmail's body when only its subject or recipients change, and the editor's once the body is edited", async () => {
   await render();
   gmailDraft = fromGmail(GMAIL_HTML);

@@ -159,8 +159,9 @@ function recount(c: Counts, from: Thread, to: Thread): Counts {
   if ((!di && !du && !dr) || !acc) return c;
   const cat = to.category;
   const bump = (m: Record<string, number>) => (cat && du ? { ...m, [cat]: Math.max(0, (m[cat] ?? 0) + du) } : m);
+  // the rest of the account's counts (Drafts) don't change with these
   return {
-    accounts: { ...c.accounts, [to.account_id]: { inbox: Math.max(0, (acc.inbox ?? 0) + di), inboxUnread: Math.max(0, acc.inboxUnread + du), needsReply: Math.max(0, acc.needsReply + dr), categories: bump(acc.categories) } },
+    accounts: { ...c.accounts, [to.account_id]: { ...acc, inbox: Math.max(0, (acc.inbox ?? 0) + di), inboxUnread: Math.max(0, acc.inboxUnread + du), needsReply: Math.max(0, acc.needsReply + dr), categories: bump(acc.categories) } },
     categories: bump(c.categories),
   };
 }
