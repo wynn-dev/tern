@@ -79,6 +79,7 @@ export default function Mail() {
   const unreadFilter = ui.view === "inbox" && !ui.query;
   const title = mailboxTitle(ui.view);
   const showActions = regular && actions.ready;
+  const openSettings = () => router.push("/settings");
 
   return (
     <>
@@ -126,11 +127,15 @@ export default function Mail() {
         {/* the open thread's actions, in the bar while the reader is beside the list (the toolbar takes no fragments) */}
         <Stack.Toolbar.Button hidden={!showActions} icon={actions.inInbox ? "archivebox" : "tray.and.arrow.down"} onPress={actions.archive} accessibilityLabel={actions.inInbox ? "Archive" : "Move to Inbox"} />
         <Stack.Toolbar.Button hidden={!showActions} icon={actions.inTrash ? "trash.slash" : "trash"} onPress={actions.trash} accessibilityLabel={actions.inTrash ? "Restore from Trash" : "Trash"} />
-        <Stack.Toolbar.Button hidden={!showActions} icon={actions.starred ? "star.fill" : "star"} onPress={actions.star} accessibilityLabel={actions.starred ? "Unstar" : "Star"} />
+        {/* Star sits in the Reply menu, as Flag does in Mail's: with it in the rail as well, the rail ran out of room and
+            hid Search and New Message under "•••" */}
         <Stack.Toolbar.Menu hidden={!showActions} icon="arrowshape.turn.up.left" accessibilityLabel="Reply">
           <Stack.Toolbar.MenuAction icon="arrowshape.turn.up.left" onPress={actions.reply}>Reply</Stack.Toolbar.MenuAction>
           <Stack.Toolbar.MenuAction icon="arrowshape.turn.up.left.2" onPress={actions.replyAll}>Reply All</Stack.Toolbar.MenuAction>
           <Stack.Toolbar.MenuAction icon="arrowshape.turn.up.right" onPress={actions.forward}>Forward</Stack.Toolbar.MenuAction>
+          <Stack.Toolbar.MenuAction icon={actions.starred ? "star.slash" : "star"} onPress={actions.star}>
+            {actions.starred ? "Unstar" : "Star"}
+          </Stack.Toolbar.MenuAction>
           <Stack.Toolbar.MenuAction icon={actions.unread ? "envelope.open" : "envelope.badge"} onPress={actions.unreadToggle}>
             {actions.unread ? "Mark as Read" : "Mark as Unread"}
           </Stack.Toolbar.MenuAction>
@@ -141,8 +146,18 @@ export default function Mail() {
           )}
         </Stack.Toolbar.Menu>
         <Stack.Toolbar.Button icon="calendar" onPress={() => router.push("/calendar")} accessibilityLabel="Calendar" />
-        <Stack.Toolbar.Button hidden={online} icon="wifi.exclamationmark" tintColor={C.orange} onPress={explainOffline} accessibilityLabel="Can't reach Tern" accessibilityHint="Shows why, and tries again" />
-        <Stack.Toolbar.Button icon="gearshape" onPress={() => router.push("/settings")} accessibilityLabel="Settings" />
+        {/* the rail holds nine buttons: offline beside an open thread, the offline button takes Settings' place and its
+            alert leads there, as that's where to go when the computer is gone for good (else Search and New Message
+            would drop into an overflow menu) */}
+        <Stack.Toolbar.Button
+          hidden={online}
+          icon="wifi.exclamationmark"
+          tintColor={C.orange}
+          onPress={() => explainOffline({ settings: showActions ? openSettings : undefined })}
+          accessibilityLabel="Can't reach Tern"
+          accessibilityHint="Shows why, and tries again"
+        />
+        <Stack.Toolbar.Button hidden={showActions && !online} icon="gearshape" onPress={openSettings} accessibilityLabel="Settings" />
       </Stack.Toolbar>
       <Stack.Toolbar>
         <Stack.Toolbar.Button
@@ -156,7 +171,9 @@ export default function Mail() {
           }}
         />
         <Stack.Toolbar.SearchBarSlot />
-        <Stack.Toolbar.Button icon="square.and.pencil" accessibilityLabel="New Message" onPress={() => router.push({ pathname: "/compose", params: { mode: "new" } })} />
+        <Stack.Toolbar.Button icon="square.and.pencil" accessibilityLabel="New Message" onPress={() => router.push({ pathname: "/compose", params: { mode: "new" } })}>
+          New Message
+        </Stack.Toolbar.Button>
       </Stack.Toolbar>
 
       {/* the iPhone Duo keeps its bars in a rail along the right edge: keep the mail out from under it */}
@@ -183,7 +200,8 @@ export default function Mail() {
           </View>
         ) : null}
       </View>
-      <UndoPill />
+      {/* unfolded, the bars are in the rail: the pill sits low in the list's column, not across the divider */}
+      <UndoPill {...(regular ? { bottom: 20, column: { left, width: listColumnWidth(width) } } : {})} />
     </>
   );
 }
