@@ -1,10 +1,11 @@
+import { router } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { SymbolView, type SymbolViewProps } from "expo-symbols";
 import { useState } from "react";
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Rsvp } from "@/components/Calendar/Rsvp";
 import { C } from "@/components/theme";
-import { answerable, busyOnly, calendarOf, calName, colorOf, eventKey, guestTally, KIND_LABEL, plain, RESPONSE_WORD, time, title, useCal, viewOnlyReason, whenText } from "@/lib/calendar";
+import { answerable, busyOnly, calendarOf, calName, colorOf, eventKey, guestTally, KIND_LABEL, linkParts, plain, RESPONSE_WORD, time, title, useCal, viewOnlyReason, whenText } from "@/lib/calendar";
 import { useAccounts } from "@/lib/client";
 import { displayName } from "@/lib/format";
 import type { Attendee, CalEvent, Response } from "@/lib/types";
@@ -37,10 +38,15 @@ export default function EventSheet() {
   return <List events={events} onPick={(e) => setPicked(eventKey(e))} />;
 }
 
+// the sheet has no close button: VoiceOver's escape (a two-finger Z) closes it. On the sheet's own ScrollView, as a
+// form sheet sizes and scrolls by its first child: a View round it leaves the sheet blank.
+const close = () => router.back();
+
 function List({ events, onPick }: { events: CalEvent[]; onPick: (e: CalEvent) => void }) {
   const cals = useCalendarMap();
+  const accounts = useAccounts().data?.accounts ?? [];
   return (
-    <ScrollView style={styles.page} contentContainerStyle={styles.content}>
+    <ScrollView style={styles.page} contentContainerStyle={styles.content} onAccessibilityEscape={close}>
       <Text style={styles.listHead}>{events.length} at the same time</Text>
       <View style={styles.group}>
         {events.map((e, i) => {
@@ -57,7 +63,7 @@ function List({ events, onPick }: { events: CalEvent[]; onPick: (e: CalEvent) =>
                   <Text style={styles.listSub} numberOfLines={1}>
                     {e.all_day ? "All day" : `${time(e.start)} – ${time(e.end)}`}
                     {r && r !== "accepted" ? ` · ${RESPONSE_WORD[r]}` : ""}
-                    {cal ? ` · ${cal.name}` : ""}
+                    {cal ? ` · ${calName(cal, accounts.find((a) => a.id === e.account_id))}` : ""}
                   </Text>
                 </View>
                 <SymbolView name="chevron.right" size={13} weight="semibold" tintColor={C.tertiary} />
@@ -83,7 +89,7 @@ function Detail({ e, back }: { e: CalEvent; back?: () => void }) {
   const declined = e.self_response === "declined" || e.status === "cancelled";
 
   return (
-    <ScrollView style={styles.page} contentContainerStyle={styles.content}>
+    <ScrollView style={styles.page} contentContainerStyle={styles.content} onAccessibilityEscape={back ?? close}>
       {back ? (
         <Pressable onPress={back} style={styles.back} accessibilityRole="button" hitSlop={8}>
           <SymbolView name="chevron.left" size={14} weight="semibold" tintColor={C.tint} />
@@ -154,7 +160,15 @@ function Detail({ e, back }: { e: CalEvent; back?: () => void }) {
 
       {description ? (
         <Text style={styles.description} selectable>
-          {description}
+          {linkParts(description).map((p, i) =>
+            p.url ? (
+              <Text key={i} style={{ color: C.tint }} onPress={() => open(p.url!)} accessibilityRole="link">
+                {p.text}
+              </Text>
+            ) : (
+              p.text
+            ),
+          )}
         </Text>
       ) : null}
 

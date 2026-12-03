@@ -60,7 +60,13 @@ export const dayLabel = (ms: number, o: Intl.DateTimeFormatOptions = { weekday: 
   new Date(ms).toLocaleDateString(undefined, o);
 export const longDay = (ms: number) => dayLabel(ms, { weekday: "long", day: "numeric", month: "long" });
 /** An hour of the grid's gutter, as the clock reads: "9 AM", "09:00". */
-export const hourLabel = (h: number) => new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: "numeric" });
+/** "4 PM" on a 12-hour clock; "16:00" on a 24-hour one, as Calendar writes it (not a bare "16"). */
+export const hourLabel = (h: number, locale?: string) => {
+  const at = new Date(2000, 0, 1, h);
+  const full = at.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
+  // anything past digits and separators is a day period ("PM", "μ.μ."): the hour alone reads better there
+  return /[^\d\s:.\u200e\u200f]/.test(full) ? at.toLocaleTimeString(locale, { hour: "numeric" }) : full;
+};
 
 /** Where an event sits in local days: the first, and the one after the last. */
 export function daySpan(e: Pick<CalEvent, "all_day" | "start_date" | "end_date" | "start" | "end">): [number, number] {
@@ -269,6 +275,23 @@ export function layoutAllDay(days: number[], events: CalEvent[], maxRows = 2) {
 export const byTime = (a: CalEvent, b: CalEvent) =>
   daySpan(a)[0] - daySpan(b)[0] || b.all_day - a.all_day || a.start - b.start || a.end - b.end || a.summary.localeCompare(b.summary);
 
+/**
+ * What the agenda's time column says for an event on one of its days, as iOS Calendar's list does: its times on a day it
+ * starts and ends on, "starts" on the first of several days, "ends" on the last, and "All day" on a day it runs through.
+ */
+export function agendaWhen(e: Pick<CalEvent, "all_day" | "start_date" | "end_date" | "start" | "end">, day: number): { kind: "allDay" } | { kind: "times"; start: number; end: number } | { kind: "starts" | "ends"; at: number } {
+  if (e.all_day) return { kind: "allDay" };
+  const startsHere = e.start >= day;
+  const endsHere = e.end <= addDays(day, 1);
+  if (startsHere && endsHere) return { kind: "times", start: e.start, end: e.end };
+  if (startsHere) return { kind: "starts", at: e.start };
+  if (endsHere) return { kind: "ends", at: e.end };
+  return { kind: "allDay" };
+}
+
+/** Where the hour grid scrolls to show a moment: an hour and a half of the day above it, as Calendar opens on now. */
+export const scrollYFor = (at: number, hour: number) => Math.max(0, (clockHours(at, startOfDay(at)) - 1.5) * hour);
+
 /** The agenda's days: each day from `from` to `to` that has something on it, and today even when it hasn't. */
 export function agendaDays(from: number, to: number, events: CalEvent[], today: number) {
   const out: { day: number; events: CalEvent[] }[] = [];
@@ -281,7 +304,7 @@ export function agendaDays(from: number, to: number, events: CalEvent[], today: 
 
 // ---------- quick add ----------
 
-export type Draft = { summary: string; allDay: boolean; start: number; end: number; /** All-day: the last day, inclusive. */ lastDay: number; accountId: string; calendarId: string };
+export type Draft = { summary: string; location?: string; allDay: boolean; start: number; end: number; /** All-day: the last day, inclusive. */ lastDay: number; accountId: string; calendarId: string };
 
 /** The next half hour, an hour long, on the day you're looking at (at 9:00 on another day). */
 export function nextSlot(day: number, now = Date.now()) {
@@ -295,7 +318,7 @@ export function nextSlot(day: number, now = Date.now()) {
  * their times in this phone's time zone. An end at or before the start is the next day's (23:00 – 00:30).
  */
 export function newEvent(d: Draft, timeZone?: string): NewEvent {
-  const base = { accountId: d.accountId, calendarId: d.calendarId, summary: d.summary.trim() };
+  const base = { accountId: d.accountId, calendarId: d.calendarId, summary: d.summary.trim(), ...(d.location?.trim() && { location: d.location.trim() }) };
   if (d.allDay) {
     const first = isoDay(d.start);
     const last = isoDay(Math.max(d.lastDay, d.start));
@@ -335,17 +358,22 @@ type CalState = {
   sheet: CalEvent[] | null;
   /** The day quick add starts on, and its times (a tap on the grid). */
   draft: { start: number; end: number; allDay?: boolean } | null;
+  /** A moment the hour grid scrolls to show: now, from Today, or an event just added. `n` counts asks for the same time. */
+  reveal: { at: number; n: number } | null;
   setAnchor: (ms: number) => void;
+  /** Go to a moment's day and scroll the grid to it. */
+  revealAt: (ms: number) => void;
   setMode: (m: CalMode) => void;
   setSheet: (e: CalEvent[] | null) => void;
   setDraft: (d: CalState["draft"]) => void;
   /** Back to today, with nothing open: signing out leaves nothing of the last pairing on screen. */
   reset: () => void;
 };
-const calStart = () => ({ anchor: startOfDay(Date.now()), mode: "days" as CalMode, sheet: null, draft: null });
+const calStart = () => ({ anchor: startOfDay(Date.now()), mode: "days" as CalMode, sheet: null, draft: null, reveal: null });
 export const useCal = create<CalState>((set) => ({
   ...calStart(),
   setAnchor: (ms) => set({ anchor: startOfDay(ms) }),
+  revealAt: (ms) => set((s) => ({ anchor: startOfDay(ms), reveal: { at: ms, n: (s.reveal?.n ?? 0) + 1 } })),
   setMode: (mode) => set({ mode }),
   setSheet: (sheet) => set({ sheet }),
   setDraft: (draft) => set({ draft }),
@@ -369,6 +397,22 @@ export function plain(s: string) {
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+}
+
+/** Text cut into its plain runs and its web addresses, so a description's links (a Zoom, a doc) can be tapped. */
+export function linkParts(s: string): { text: string; url?: string }[] {
+  const out: { text: string; url?: string }[] = [];
+  let last = 0;
+  for (const m of s.matchAll(/\b(?:https?:\/\/|www\.)[^\s<>"()]+(?:\([^\s<>"()]*\)[^\s<>"()]*)*/gi)) {
+    // a sentence's full stop or comma after an address isn't part of it
+    const text = m[0].replace(/[.,;:!?'’]+$/, "");
+    const at = m.index;
+    if (at > last) out.push({ text: s.slice(last, at) });
+    out.push({ text, url: /^www\./i.test(text) ? `https://${text}` : text });
+    last = at + text.length;
+  }
+  if (last < s.length) out.push({ text: s.slice(last) });
+  return out;
 }
 
 /** "3 yes, 1 maybe, 2 awaiting": how the guests have answered. */

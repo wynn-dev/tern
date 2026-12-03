@@ -1,6 +1,6 @@
 import { router, Stack } from "expo-router";
 import { SymbolView } from "expo-symbols";
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Toggle } from "@/components/Toggle";
 import { C } from "@/components/theme";
 import { calendarKey, calName, KIND_LABEL, viewOnlyReason } from "@/lib/calendar";
@@ -42,7 +42,15 @@ export default function Calendars() {
                   {mine.map((c, i) => {
                     const reason = viewOnlyReason(c);
                     return (
-                      <View key={calendarKey(c)} style={styles.row}>
+                      // the whole row turns it on and off, as in Settings, and reads as one switch to VoiceOver
+                      <Pressable
+                        key={calendarKey(c)}
+                        style={({ pressed }) => [styles.row, pressed && { backgroundColor: C.selected }]}
+                        onPress={() => void setShown(c, !c.shown)}
+                        accessibilityRole="switch"
+                        accessibilityState={{ checked: !!c.shown }}
+                        accessibilityLabel={[calName(c, a), KIND_LABEL[c.kind], reason ? "View only" : "", c.error ?? ""].filter(Boolean).join(", ")}
+                      >
                         <View style={[styles.swatch, { backgroundColor: c.color }, !c.shown && styles.off]} />
                         <View style={[styles.rowInner, i < mine.length - 1 && styles.sep]}>
                           <View style={{ flex: 1, minWidth: 0 }}>
@@ -62,9 +70,11 @@ export default function Calendars() {
                               </Text>
                             ) : null}
                           </View>
-                          <Toggle value={!!c.shown} onValueChange={(on) => void setShown(c, on)} accessibilityLabel={`Show ${c.name}`} />
+                          <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+                            <Toggle value={!!c.shown} onValueChange={(on) => void setShown(c, on)} />
+                          </View>
                         </View>
-                      </View>
+                      </Pressable>
                     );
                   })}
                 </View>

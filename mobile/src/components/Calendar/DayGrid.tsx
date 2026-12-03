@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View, type ScrollViewInstance } from "react-native";
-import { atClock, calendarOf, clockHours, colorOf, daySpan, dayLabel, eventKey, hourLabel, layoutAllDay, layoutDay, startOfDay, title } from "@/lib/calendar";
+import { atClock, calendarOf, clockHours, colorOf, daySpan, dayLabel, eventKey, hourLabel, layoutAllDay, layoutDay, scrollYFor, startOfDay, title, useCal } from "@/lib/calendar";
 import type { CalEvent, Calendar } from "@/lib/types";
 import { C } from "../theme";
-import { EventChip } from "./EventChip";
+import { EventChip, GRID_TEXT_MAX } from "./EventChip";
 
 export const HOUR = 52;
 const GUTTER = 50;
@@ -26,13 +26,15 @@ type Props = {
   onDay?: (day: number) => void;
   /** Room under the last hour for a toolbar floating over the grid. */
   bottomInset?: number;
+  /** The hour scrolled to, kept by the calendar screen while it's open. */
+  kept: { current: number | null };
 };
 
 /**
  * Days side by side on an hour grid: one folded, a work week unfolded. The same component either way, so the hour
- * you'd scrolled to stays put when you fold or unfold. Overlapping events share the column (lib/calendar.ts layoutDay).
+ * you'd scrolled to stays put when you fold or unfold, and when you go to another day. Overlapping events share the column (lib/calendar.ts layoutDay).
  */
-export function DayGrid({ days, events, cals, now, anchor, onEvent, onMore, onEmpty, onDay, bottomInset = 0 }: Props) {
+export function DayGrid({ days, events, cals, now, anchor, onEvent, onMore, onEmpty, onDay, bottomInset = 0, kept }: Props) {
   const [width, setWidth] = useState(0);
   const scroll = useRef<ScrollViewInstance>(null);
   const multi = days.length > 1;
@@ -43,13 +45,22 @@ export function DayGrid({ days, events, cals, now, anchor, onEvent, onMore, onEm
   const today = startOfDay(now);
   const showsToday = days.some((d) => d === today);
 
-  // open on the working day: just before now when today's on screen, else from the morning; once per set of days
-  const first = days[0];
+  // opens on now when today's on screen, else on the morning; from then on it keeps the hour you scrolled to, through
+  // other days, a fold, and the agenda and back (`kept`, the calendar screen's), as iOS Calendar does
+  const [startY] = useState(() => kept.current ?? (showsToday ? scrollYFor(now, HOUR) : 7.5 * HOUR));
+  const keep = (y: number) => (kept.current = y);
+  const contentHeight = 24 * HOUR + 24 + bottomInset;
+  const viewHeight = useRef(0);
+  const reveal = useCal((s) => s.reveal);
+  const revealed = useRef(reveal?.n);
   useEffect(() => {
-    const y = showsToday ? Math.max(0, (clockHours(now, today) - 1.5) * HOUR) : 7.5 * HOUR;
-    scroll.current?.scrollTo({ y, animated: false });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [first, days.length === 1]);
+    if (!reveal || reveal.n === revealed.current) return;
+    revealed.current = reveal.n;
+    // no further than the last hour at the bottom: iOS would leave a gap under it until the next drag
+    const y = Math.min(scrollYFor(reveal.at, HOUR), Math.max(0, contentHeight - viewHeight.current));
+    scroll.current?.scrollTo({ y, animated: true });
+    keep(y);
+  }, [reveal]);
 
   return (
     <View style={styles.root} onLayout={(ev) => setWidth(ev.nativeEvent.layout.width)}>
@@ -61,9 +72,9 @@ export function DayGrid({ days, events, cals, now, anchor, onEvent, onMore, onEm
             const on = d === anchor;
             return (
               <Pressable key={d} style={styles.head} onPress={() => onDay?.(d)} accessibilityRole="button" accessibilityLabel={dayLabel(d, { weekday: "long", day: "numeric", month: "long" })}>
-                <Text style={styles.headDay}>{dayLabel(d, { weekday: "short" })}</Text>
+                <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={styles.headDay}>{dayLabel(d, { weekday: "short" })}</Text>
                 <View style={[styles.headNum, isToday ? { backgroundColor: C.red } : on && { backgroundColor: C.fill }]}>
-                  <Text style={[styles.headNumText, isToday && { color: "white" }, d < today && !isToday && { color: C.secondary }]}>{new Date(d).getDate()}</Text>
+                  <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={[styles.headNumText, isToday && { color: "white" }, d < today && !isToday && { color: C.secondary }]}>{new Date(d).getDate()}</Text>
                 </View>
               </Pressable>
             );
@@ -72,7 +83,9 @@ export function DayGrid({ days, events, cals, now, anchor, onEvent, onMore, onEm
       ) : null}
       {allDay.rows ? (
         <View style={[styles.allDay, { height: allDay.rows * ALL_DAY_ROW + 6 }]}>
-          <Text style={styles.allDayLabel}>all-day</Text>
+          <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={styles.allDayLabel} numberOfLines={1} adjustsFontSizeToFit>
+            all-day
+          </Text>
           {allDay.bars.map(({ e, a, b, row }) => {
             const cal = calendarOf(cals, e);
             const past = daySpan(e)[1] <= today;
@@ -96,18 +109,35 @@ export function DayGrid({ days, events, cals, now, anchor, onEvent, onMore, onEm
               accessibilityLabel={`${m.count} more all-day on ${dayLabel(m.day, { weekday: "long" })}`}
               style={({ pressed }) => [styles.more, { top: 3 + (allDay.rows - 1) * ALL_DAY_ROW, height: ALL_DAY_ROW - 3, left: GUTTER + m.index * col + 2, width: col - 4 }, pressed && { opacity: 0.5 }]}
             >
-              <Text style={styles.moreText} numberOfLines={1}>
+              <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={styles.moreText} numberOfLines={1}>
                 +{m.count} more
               </Text>
             </Pressable>
           ))}
         </View>
       ) : null}
-      <ScrollView ref={scroll} style={{ flex: 1 }} contentContainerStyle={{ height: 24 * HOUR + 24 + bottomInset }} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        ref={scroll}
+        style={{ flex: 1 }}
+        contentOffset={{ x: 0, y: startY }}
+        onLayout={(ev) => {
+          viewHeight.current = ev.nativeEvent.layout.height;
+          // late in the evening, now sits under the last hour's bottom: rest at the bottom instead
+          const max = Math.max(0, contentHeight - viewHeight.current);
+          if ((kept.current ?? startY) > max) {
+            scroll.current?.scrollTo({ y: max, animated: false });
+            keep(max);
+          }
+        }}
+        contentContainerStyle={{ height: contentHeight }}
+        showsVerticalScrollIndicator={false}
+        scrollEventThrottle={100}
+        onScroll={(ev) => keep(ev.nativeEvent.contentOffset.y)}
+      >
         <View style={[styles.hours, { height: 24 * HOUR }]}>
           {Array.from({ length: 23 }, (_, h) => (
             <View key={h} style={[styles.hourLine, { top: (h + 1) * HOUR - 7 }]}>
-              <Text style={[styles.hourLabel, showsToday && Math.abs(clockHours(now, today) - (h + 1)) < 0.3 && { opacity: 0 }]}>{hourLabel(h + 1)}</Text>
+              <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={[styles.hourLabel, showsToday && Math.abs(clockHours(now, today) - (h + 1)) < 0.3 && { opacity: 0 }]}>{hourLabel(h + 1)}</Text>
               <View style={styles.hourRule} />
             </View>
           ))}
@@ -146,13 +176,13 @@ export function DayGrid({ days, events, cals, now, anchor, onEvent, onMore, onEm
                   accessibilityLabel={`${m.events.length} more: ${m.events.map(title).join(", ")}`}
                   style={({ pressed }) => [styles.moreTimed, { top: m.top + 1, height: m.height - 2, left: 2 + m.x * w + 1, width: m.w * w - 1 }, pressed && { opacity: 0.4 }]}
                 >
-                  <Text style={styles.moreTimedText} numberOfLines={1}>
+                  <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={styles.moreTimedText} numberOfLines={1}>
                     +{m.events.length} more
                   </Text>
                   {m.events.slice(0, fit).map((e) => (
                     <View key={eventKey(e)} style={styles.moreLine}>
                       <View style={[styles.moreDot, { backgroundColor: colorOf(e, calendarOf(cals, e)) }]} />
-                      <Text style={styles.moreTitle} numberOfLines={1}>
+                      <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={styles.moreTitle} numberOfLines={1}>
                         {title(e)}
                       </Text>
                     </View>
@@ -169,7 +199,7 @@ export function DayGrid({ days, events, cals, now, anchor, onEvent, onMore, onEm
         ))}
         {showsToday ? (
           <View pointerEvents="none" style={[styles.nowLabel, { top: clockHours(now, today) * HOUR - 8 }]}>
-            <Text style={styles.nowText}>{new Date(now).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}</Text>
+            <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={styles.nowText}>{new Date(now).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}</Text>
           </View>
         ) : null}
       </ScrollView>
@@ -185,7 +215,7 @@ const styles = StyleSheet.create({
   headNum: { minWidth: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center", paddingHorizontal: 4 },
   headNumText: { fontSize: 16, fontWeight: "600", color: C.label, fontVariant: ["tabular-nums"] },
   allDay: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
-  allDayLabel: { position: "absolute", left: 0, width: GUTTER - 6, top: 6, textAlign: "right", fontSize: 10.5, color: C.secondary },
+  allDayLabel: { position: "absolute", left: 2, width: GUTTER - 8, top: 6, textAlign: "right", fontSize: 10.5, color: C.secondary },
   hours: { position: "absolute", left: 0, right: 0, top: 0 },
   hourLine: { position: "absolute", left: 0, right: 0, flexDirection: "row", alignItems: "center", height: 14 },
   hourLabel: { width: GUTTER - 6, textAlign: "right", fontSize: 10.5, color: C.secondary, fontVariant: ["tabular-nums"], marginRight: 6 },

@@ -2,8 +2,8 @@ import DateTimePicker from "@react-native-community/datetimepicker";
 import { haptic } from "@/lib/haptics";
 import { router, Stack } from "expo-router";
 import { SymbolView } from "expo-symbols";
-import { useMemo, useState } from "react";
-import { ActionSheetIOS, Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { useMemo, useRef, useState } from "react";
+import { ActionSheetIOS, Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputInstance } from "react-native";
 import { Toggle } from "@/components/Toggle";
 import { C } from "@/components/theme";
 import { calendarKey, calName, dayOf, defaultCalendar, nextSlot, startOfDay, useCal, whenText, type Draft } from "@/lib/calendar";
@@ -25,9 +25,16 @@ export default function NewEvent() {
     return { summary: "", allDay: !!from?.allDay, start: slot.start, end: slot.end, lastDay: startOfDay(slot.start), accountId: "", calendarId: "" };
   });
   const [saving, setSaving] = useState(false);
+  const where = useRef<TextInputInstance>(null);
   const picked = writable.find((c) => c.account_id === draft.accountId && c.id === draft.calendarId) ?? defaultCalendar(cals, lastKey);
   const account = (id: string) => accounts.find((a) => a.id === id);
   const canAdd = !!draft.summary.trim() && !!picked && !saving;
+  // something typed isn't thrown away by a stray tap or swipe: Cancel asks, and the sheet won't swipe away
+  const dirty = !!draft.summary.trim() || !!draft.location?.trim();
+  const cancel = () => {
+    if (!dirty) return router.back();
+    ActionSheetIOS.showActionSheetWithOptions({ options: ["Discard Event", "Keep Editing"], destructiveButtonIndex: 0, cancelButtonIndex: 1 }, (i) => i === 0 && router.back());
+  };
 
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
   const setStart = (start: number) =>
@@ -55,7 +62,9 @@ export default function NewEvent() {
       haptic.success();
       useToast.getState().show(`Added to ${calName(picked, account(picked.account_id))} · ${whenText(event, true)}`);
       // an all-day event's start is UTC midnight: its day is its date, not that instant's local day
-      useCal.getState().setAnchor(dayOf(event));
+      // the grid goes to it, scrolled to its time
+      if (event.all_day) useCal.getState().setAnchor(dayOf(event));
+      else useCal.getState().revealAt(event.start);
       router.back();
     } catch (e) {
       setSaving(false);
@@ -67,9 +76,9 @@ export default function NewEvent() {
 
   return (
     <>
-      <Stack.Screen options={{ title: "New Event", headerLargeTitle: false }} />
+      <Stack.Screen options={{ title: "New Event", headerLargeTitle: false, gestureEnabled: !dirty }} />
       <Stack.Toolbar placement="left">
-        <Stack.Toolbar.Button icon="xmark" onPress={() => router.back()} accessibilityLabel="Cancel" />
+        <Stack.Toolbar.Button icon="xmark" onPress={cancel} accessibilityLabel="Cancel" />
       </Stack.Toolbar>
       <Stack.Toolbar placement="right">
         <Stack.Toolbar.Button icon="checkmark" variant="prominent" disabled={!canAdd} onPress={() => void add()} accessibilityLabel="Add" />
@@ -83,10 +92,23 @@ export default function NewEvent() {
             value={draft.summary}
             onChangeText={(summary) => set({ summary })}
             autoFocus
+            returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={() => where.current?.focus()}
+            accessibilityLabel="Title"
+          />
+          <TextInput
+            ref={where}
+            style={[styles.whereInput, styles.sepTop]}
+            placeholder="Location"
+            placeholderTextColor={C.tertiary}
+            value={draft.location ?? ""}
+            onChangeText={(location) => set({ location })}
             returnKeyType="done"
             submitBehavior="blurAndSubmit"
             onSubmitEditing={() => void add()}
-            accessibilityLabel="Title"
+            textContentType="fullStreetAddress"
+            accessibilityLabel="Location"
           />
         </View>
 
@@ -118,7 +140,8 @@ export default function NewEvent() {
 
         {writable.length ? (
           <View style={styles.group}>
-            <Pressable onPress={pickCalendar} disabled={writable.length < 2} style={({ pressed }) => [styles.row, pressed && { backgroundColor: C.selected }]} accessibilityRole="button" accessibilityLabel={`Calendar: ${picked?.name ?? ""}`}>
+            <Pressable onPress={pickCalendar} disabled={writable.length < 2} style={({ pressed }) => [styles.row, pressed && { backgroundColor: C.selected }]} accessibilityRole="button" accessibilityLabel={`Calendar, ${picked ? calName(picked, account(picked.account_id)) : ""}`}
+              accessibilityHint={writable.length > 1 ? "Picks another calendar" : undefined}>
               <Text style={styles.rowLabel}>Calendar</Text>
               <View style={styles.value}>
                 <View style={[styles.dot, { backgroundColor: picked?.color }]} />
@@ -142,6 +165,8 @@ const styles = StyleSheet.create({
   page: { padding: 16, gap: 20 },
   group: { backgroundColor: C.cell, borderRadius: 12, overflow: "hidden", borderCurve: "continuous" },
   titleInput: { fontSize: 20, fontWeight: "600", color: C.label, paddingHorizontal: 16, paddingVertical: 14 },
+  whereInput: { fontSize: 17, color: C.label, paddingVertical: 14, marginLeft: 16, paddingRight: 16 },
+  sepTop: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.separator },
   row: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 52, paddingHorizontal: 16, gap: 12 },
   sep: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
   rowLabel: { fontSize: 17, color: C.label },
