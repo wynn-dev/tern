@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { ApiError } from "./api";
-import { animatesRowChange, heldOpen, nextAfter, patchList, refreshFailure, refreshWait, rowIn, withOpen, type Page } from "./lists";
+import { animatesRowChange, footOf, heldOpen, nextAfter, patchList, refreshFailure, refreshWait, rowIn, withOpen, type Page } from "./lists";
 import type { Thread } from "./types";
 
 const base = { account_id: "a", thread_id: "", subject: "", snippet: "", last_date: 0, participants: [], count: 1, unread: 1, starred: 0, in_inbox: 1, in_sent: 0, in_trash: 0, in_spam: 0, has_attachments: 0, labels: [], category: null, priority: null, summary: null, needs_reply: null, ai_at: null } satisfies Thread;
@@ -58,13 +58,15 @@ test("a pull to refresh says why it didn't work, without waiting on a second req
   const away = new ApiError(0, "Can't reach Tern.");
   let reloaded = 0;
   const reload = async () => void reloaded++;
-  expect(await refreshFailure(async () => { throw away; }, reload)).toBe("Can't reach Tern.");
+  expect(await refreshFailure(async () => { throw away; }, reload)).toBe("Can't reach Tern right now.");
   expect(reloaded).toBe(0);
   // Tern answered, but couldn't check an account: the list still loads
   expect(await refreshFailure(async () => { throw new ApiError(502, "Gmail is down"); }, reload)).toBeNull();
   expect(reloaded).toBe(1);
   expect(await refreshFailure(async () => {}, async () => { throw new ApiError(500, "Tern answered 500"); })).toBe("Tern answered 500");
   expect(await refreshFailure(async () => {}, reload)).toBeNull();
+  // the list itself out of reach says it as briefly
+  expect(await refreshFailure(async () => {}, async () => { throw away; })).toBe("Can't reach Tern right now.");
 });
 
 test("a pull to refresh gives up within seconds when Tern is out of reach, sooner when it's known to be", () => {
@@ -110,4 +112,26 @@ test("only Unread keeps the open thread once it has left the list; a search, Res
   expect(heldOpen(false, "a:t2", open, back)).toBeNull();
   expect(heldOpen(false, "a:t9", null, back)).toBeNull();
   expect(withOpen([row("t1", 50)], heldOpen(false, "a:t2", open, back)).map((t) => t.thread_id)).toEqual(["t1"]);
+});
+
+test("a page that didn't load keeps its place at the foot of the list until the next one lands", () => {
+  const at = { pages: 2, hasNext: true, fetchingNext: false, nextFailed: false, failed: false, fetching: false, trying: false };
+  expect(footOf(at, null)).toEqual({ foot: "none", stuck: null, fetchNext: false });
+  expect(footOf({ ...at, fetchingNext: true, fetching: true }, null).foot).toBe("loading");
+  // the next page failed: Try Again
+  const failed = footOf({ ...at, nextFailed: true, failed: true }, null);
+  expect(failed).toEqual({ foot: "failed", stuck: 2, fetchNext: false });
+  // tapped: trying, in the row's place, for a moment even once it has failed again
+  expect(footOf({ ...at, nextFailed: true, failed: true, trying: true }, 2).foot).toBe("held");
+  // Tern answers again: the list reloads (its next-page failure forgotten), and the row holds its place meanwhile
+  expect(footOf({ ...at, failed: true, fetching: true }, 2)).toEqual({ foot: "held", stuck: 2, fetchNext: false });
+  // reloaded: ask for the next page at once, still in the row's place
+  expect(footOf(at, 2)).toEqual({ foot: "held", stuck: 2, fetchNext: true });
+  expect(footOf({ ...at, fetchingNext: true, fetching: true }, 2).foot).toBe("held");
+  // it landed
+  expect(footOf({ ...at, pages: 3 }, 2)).toEqual({ foot: "none", stuck: null, fetchNext: false });
+  // the reload failed instead (still out of reach): Try Again again
+  expect(footOf({ ...at, failed: true }, 2)).toEqual({ foot: "failed", stuck: 2, fetchNext: false });
+  // the reloaded list has no more pages
+  expect(footOf({ ...at, hasNext: false }, 2).foot).toBe("none");
 });

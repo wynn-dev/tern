@@ -4,6 +4,7 @@ import { haptic } from "@/lib/haptics";
 import { useCallback, useEffect, useRef } from "react";
 import { Dimensions, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import type { SearchBarCommands } from "react-native-screens";
 import { Reader } from "@/components/Reader";
 import { ThreadList } from "@/components/ThreadList";
 import { UndoPill } from "@/components/UndoPill";
@@ -14,6 +15,7 @@ import { useConnection } from "@/lib/connection";
 import { openDraft } from "@/lib/drafts";
 import { listColumnWidth, onSizeClassChange, sizeClass as sizeClassOf } from "@/lib/layout";
 import { MAILBOXES, mailboxCount, mailboxTitle } from "@/lib/mailboxes";
+import { useSession } from "@/lib/session";
 import { covered, withRouteAbove } from "@/lib/stack";
 import type { Thread } from "@/lib/types";
 import { useSizeClass } from "@/lib/useSizeClass";
@@ -82,6 +84,17 @@ export default function Mail() {
     else typing.current = setTimeout(() => useUi.getState().setQuery(q), SEARCH_PAUSE_MS);
   }, []);
   useEffect(() => () => void (typing.current && clearTimeout(typing.current)), []);
+  // switching Tern starts the list afresh (its Inbox, no query): the field's text goes too, with a search still waiting
+  // on its pause, rather than standing over a list it no longer filters
+  const searchBar = useRef<SearchBarCommands>(null);
+  const token = useSession((s) => s.pairing?.token);
+  const paired = useRef(token);
+  useEffect(() => {
+    if (paired.current === token) return;
+    paired.current = token;
+    if (typing.current) clearTimeout(typing.current);
+    searchBar.current?.cancelSearch();
+  }, [token]);
 
   const unreadFilter = ui.view === "inbox" && !ui.query;
   const title = mailboxTitle(ui.view);
@@ -101,6 +114,7 @@ export default function Mail() {
         }}
       />
       <Stack.SearchBar
+        ref={searchBar}
         placeholder="Search"
         placement="integrated"
         autoCapitalize="none"
