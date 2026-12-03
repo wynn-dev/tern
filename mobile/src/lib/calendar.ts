@@ -727,14 +727,27 @@ export function defaultCalendar(cals: Calendar[], lastKey: string | null): Calen
 // ---------- answering ----------
 
 /** The events with your answer on every time of the event's series, as the server will have it. */
-export function withResponse(events: CalEvent[], event: Pick<CalEvent, "account_id" | "calendar_id" | "id" | "recurring_id">, response: Response): CalEvent[] {
+export function withResponse(events: CalEvent[], event: Pick<CalEvent, "account_id" | "calendar_id" | "id" | "recurring_id">, response: Response, note?: string): CalEvent[] {
   const series = event.recurring_id ?? event.id;
   return events.map((e) =>
     e.account_id === event.account_id && e.calendar_id === event.calendar_id && (e.id === series || e.recurring_id === series)
-      ? { ...e, self_response: response, attendees: e.attendees.map((a) => (a.self ? { ...a, response } : a)) }
+      ? { ...e, self_response: response, attendees: e.attendees.map((a) => (a.self ? noted({ ...a, response }, note) : a)) }
       : e,
   );
 }
+
+/** A guest with the note sent with their answer: a new one, none (""), or (undefined) the one they had. */
+export function noted<T extends { comment?: string }>(a: T, note: string | undefined): T {
+  if (note === undefined) return a;
+  const { comment: _, ...rest } = a;
+  return (note.trim() ? { ...rest, comment: note.trim() } : rest) as T;
+}
+
+/** Your note on an event, as you sent it with your answer: "" when there's none. */
+export const myNote = (e: Pick<CalEvent, "attendees"> | null | undefined) => e?.attendees.find((a) => a.self)?.comment ?? "";
+
+/** What the toast says once a note's gone with an answer. */
+export const notedText = (note: string, who?: string) => (note.trim() ? (who ? `Note sent to ${who}` : "Note sent") : "Note removed");
 
 // ---------- what's on screen, kept across folding and unfolding ----------
 

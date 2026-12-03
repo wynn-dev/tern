@@ -4,13 +4,14 @@ import { askScope } from "@/components/Calendar/askScope";
 import * as WebBrowser from "expo-web-browser";
 import { SymbolView, type SymbolViewProps } from "expo-symbols";
 import { useState } from "react";
-import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { Rsvp } from "@/components/Calendar/Rsvp";
+import { Linking, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { Rsvp, RsvpNote } from "@/components/Calendar/Rsvp";
 import { addressMenu } from "@/components/address";
 import { C, GROUP_RADIUS } from "@/components/theme";
-import { answerable, busyOnly, calendarOf, canChange, calName, colorOf, eventKey, guestTally, KIND_LABEL, linkParts, plain, RESPONSE_WORD, time, title, useCal, viewOnlyReason, whenText } from "@/lib/calendar";
+import { answerable, busyOnly, calendarOf, canChange, calName, colorOf, eventKey, guestTally, KIND_LABEL, linkParts, myNote, plain, RESPONSE_WORD, time, title, useCal, viewOnlyReason, whenText } from "@/lib/calendar";
 import { useAccounts } from "@/lib/client";
 import { displayName } from "@/lib/format";
+import { linesAt } from "@/lib/reader";
 import type { Attendee, CalEvent, Response } from "@/lib/types";
 import { removeEvent, useAnswer, useCalendarMap, useFresh } from "@/lib/useCalendar";
 
@@ -140,6 +141,9 @@ function Detail({ e, back }: { e: CalEvent; back?: () => void }) {
         <View style={styles.block}>
           <Text style={styles.label}>Going?</Text>
           <Rsvp value={e.self_response} pending={answer.pending} onChange={(r) => void answer.event(e, r)} />
+          {e.self_response !== "needsAction" ? (
+            <RsvpNote note={myNote(e)} to={e.organizer && !e.organizer.email.endsWith("calendar.google.com") ? displayName(e.organizer) : undefined} pending={answer.pending} onSend={(n) => void answer.event(e, e.self_response!, n)} />
+          ) : null}
           {e.recurring_id ? <Text style={styles.foot}>Your answer goes for every time it repeats.</Text> : null}
         </View>
       ) : null}
@@ -239,12 +243,13 @@ function Item({ icon, children, onPress, last, tint }: { icon: SymbolViewProps["
 /** A guest, and a tap offering to write to them or copy their address, as Calendar's guest list leads to their card. */
 function Guest({ g, last }: { g: Attendee; last: boolean }) {
   const icon = ANSWER_ICON[g.response];
+  const { fontScale } = useWindowDimensions();
   return (
     <Pressable
       onPress={g.self || !g.email ? undefined : () => addressMenu(g)}
       style={({ pressed }) => [styles.item, pressed && { backgroundColor: C.selected }]}
       accessibilityRole={g.self || !g.email ? undefined : "button"}
-      accessibilityLabel={`${g.self ? "You" : displayName(g)}, ${RESPONSE_WORD[g.response]}${g.organizer ? ", organizer" : ""}`}
+      accessibilityLabel={`${g.self ? "You" : displayName(g)}, ${RESPONSE_WORD[g.response]}${g.organizer ? ", organizer" : ""}${g.comment ? `, note: ${g.comment}` : ""}`}
       accessibilityHint={g.self || !g.email ? undefined : "New message or copy the address"}
     >
       <SymbolView name={icon.name} size={17} tintColor={icon.color} style={{ width: 22 }} />
@@ -254,6 +259,12 @@ function Guest({ g, last }: { g: Attendee; last: boolean }) {
           {g.organizer ? <Text style={{ color: C.secondary }}> · organizer</Text> : null}
           {g.optional ? <Text style={{ color: C.secondary }}> · optional</Text> : null}
         </Text>
+        {/* the note they sent with their answer, as Google Calendar shows it under their name */}
+        {g.comment ? (
+          <Text style={styles.guestNote} numberOfLines={linesAt(2, fontScale)}>
+            {`“${g.comment}”`}
+          </Text>
+        ) : null}
       </View>
     </Pressable>
   );
@@ -274,6 +285,7 @@ const styles = StyleSheet.create({
   when: { fontSize: 15, color: C.label, marginTop: 4 },
   inline: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 4 },
   small: { fontSize: 13, color: C.secondary },
+  guestNote: { fontSize: 14, lineHeight: 19, color: C.secondary, marginTop: 1 },
   note: { fontSize: 14, color: C.secondary },
   block: { gap: 8 },
   label: { fontSize: 13, fontWeight: "600", color: C.secondary, textTransform: "none", marginLeft: 4 },

@@ -21,7 +21,7 @@ const BASE = "https://www.googleapis.com/calendar/v3";
 const enc = encodeURIComponent;
 
 type GDate = { date?: string; dateTime?: string; timeZone?: string };
-type GAttendee = { email?: string; displayName?: string; responseStatus?: Response; self?: boolean; organizer?: boolean; optional?: boolean; resource?: boolean };
+type GAttendee = { email?: string; displayName?: string; responseStatus?: Response; comment?: string; self?: boolean; organizer?: boolean; optional?: boolean; resource?: boolean };
 export type GEvent = {
   id: string; status?: string; iCalUID?: string; recurringEventId?: string; summary?: string; description?: string; location?: string;
   start?: GDate; end?: GDate; transparency?: string; organizer?: { email?: string; displayName?: string; self?: boolean };
@@ -96,6 +96,7 @@ export function fromGoogle(accountId: string, calendarId: string, g: GEvent, me:
   const attendees: Attendee[] = (g.attendees ?? []).filter((a) => !a.resource && a.email).map((a) => ({
     name: a.displayName ?? "", email: a.email!.toLowerCase(), response: a.responseStatus ?? "needsAction",
     ...(isMe(a, me) && { self: true }), ...(a.organizer && { organizer: true }), ...(a.optional && { optional: true }),
+    ...(a.comment?.trim() && { comment: a.comment.trim() }),
   }));
   return {
     account_id: accountId, calendar_id: calendarId, id: g.id, ical_uid: g.iCalUID ?? "", recurring_id: g.recurringEventId ?? null,
@@ -321,7 +322,12 @@ export function startCalendarLoop() {
 // ---------- what you do: answer an invite, add an event ----------
 
 /** Answer as yourself on an event (the whole series, for a repeating one) and tell the organizer, as Google Calendar does. */
-export async function respond(accountId: string, calendarId: string, eventId: string, response: Response, demo = false) {
+/**
+ * Your answer to an event on Google Calendar, which tells the organizer. `note` goes with it, as Google Calendar's
+ * "RSVP with note" does: a word to the organizer, shown by your name on the guest list ("" takes one back; absent,
+ * whatever note there was stays).
+ */
+export async function respond(accountId: string, calendarId: string, eventId: string, response: Response, demo = false, note?: string) {
   const acc = getAccount(accountId);
   if (!acc) throw new CalendarError("No such account", 404);
   const local = getEvent(accountId, calendarId, eventId);
@@ -329,12 +335,12 @@ export async function respond(accountId: string, calendarId: string, eventId: st
     // a copy on someone else's calendar: your answer goes on your own calendar's copy of the same meeting
     const own = local?.ical_uid ? eventsByUid(accountId, local.ical_uid).find((c) => whoAmI(accountId, c.calendar_id).primary) : undefined;
     if (!own) throw new CalendarError("This copy is on a calendar that isn't yours, and the meeting isn't on your own, so there's nothing for you to answer.");
-    return respond(accountId, own.calendar_id, own.id, response, demo);
+    return respond(accountId, own.calendar_id, own.id, response, demo, note);
   }
   const series = local?.recurring_id ?? eventId;
   if (demo) {
     if (!local) throw new CalendarError("No such event", 404);
-    setSelfResponse(accountId, calendarId, series, response);
+    setSelfResponse(accountId, calendarId, series, response, note === undefined ? undefined : local.attendees.map((a) => (a.self ? withNote({ ...a, response }, note) : a)));
     emit(accountId);
     return;
   }
@@ -344,7 +350,7 @@ export async function respond(accountId: string, calendarId: string, eventId: st
   const attendees = g.attendees ?? [];
   const i = attendees.findIndex((a) => isMe(a, me));
   if (i < 0) throw new CalendarError("You're not on this event's guest list, so there's nothing to answer.");
-  const next = attendees.map((a, j) => (j === i ? { ...a, responseStatus: response } : a));
+  const next = attendees.map((a, j) => (j === i ? { ...a, responseStatus: response, ...(note !== undefined && { comment: note.trim() }) } : a));
   const saved = await gcal.patch(accountId, calendarId, series, { attendees: next });
   const mine = fromGoogle(accountId, calendarId, saved);
   // Google has the answer now: what's left only puts it in SQLite, where the calendar has to be already
@@ -356,6 +362,12 @@ export async function respond(accountId: string, calendarId: string, eventId: st
   if (!local && (saved.recurrence?.length || !known)) void syncCalendar(accountId, { force: true });
   emit(accountId);
 }
+
+/** An attendee with your note on it, or none (an empty one). */
+const withNote = (a: Attendee, note: string): Attendee => {
+  const { comment: _, ...rest } = a;
+  return note.trim() ? { ...rest, comment: note.trim() } : rest;
+};
 
 export type NewEvent = {
   accountId: string; calendarId: string; summary: string; start: number; end: number; allDay?: boolean;
@@ -688,12 +700,12 @@ export async function threadInvites(accountId: string, threadId: string, demo = 
 }
 
 /** Answer the invite in a message: on the account's calendar, where Google already put it. */
-export async function respondToInvite(accountId: string, messageId: string, threadId: string, response: Response, demo = false) {
+export async function respondToInvite(accountId: string, messageId: string, threadId: string, response: Response, demo = false, note?: string) {
   const invite = (await threadInvites(accountId, threadId, demo)).find((i) => i.message_id === messageId);
   if (!invite) throw new CalendarError("There's no invite in this message", 404);
   if (invite.ics.method === "CANCEL") throw new CalendarError("This event was cancelled");
   // the copy Tern has may be a colleague's, from their shared calendar: yours may not have synced yet, so look for it below
-  if (invite.event && (demo || whoAmI(accountId, invite.event.calendar_id).primary)) return respond(accountId, invite.event.calendar_id, invite.event.id, response, demo);
+  if (invite.event && (demo || whoAmI(accountId, invite.event.calendar_id).primary)) return respond(accountId, invite.event.calendar_id, invite.event.id, response, demo, note);
   if (demo) throw new CalendarError("This invite isn't on the calendar", 404);
   const acc = getAccount(accountId)!;
   if (!calendarGranted(acc.scopes)) throw new CalendarError(`Allow Tern to use ${acc.email}'s calendar first.`, 409);
@@ -702,5 +714,5 @@ export async function respondToInvite(accountId: string, messageId: string, thre
   if (!found) throw new CalendarError("This invite isn't on your Google Calendar, so Tern can't answer it. Open it in Gmail to answer.", 409);
   // before the first sync there's no list yet: Google's primary calendar goes by the account's address
   const primary = listCalendars(accountId).find((c) => c.kind === "primary")?.id ?? acc.email;
-  return respond(accountId, primary, found.id, response);
+  return respond(accountId, primary, found.id, response, false, note);
 }

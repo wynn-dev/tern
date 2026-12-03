@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import { createApi } from "./api";
-import { atClock, dayOf, movedAllDay, startOfDay } from "./calendar";
+import { atClock, dayOf, movedAllDay, myNote, notedText, startOfDay } from "./calendar";
 import { create } from "zustand";
 import { calendarKeys, createEvent, deleteEvent, holdForUndo, respondToEvent, respondToInvite, updateEvent } from "./calendar-data";
 import type { CalEvent, Invite } from "./types";
@@ -281,4 +281,36 @@ test("a held change goes ahead once its pill goes or another takes its place, an
   expect(await replaced).toBe(true);
   // nowhere showing it: it goes ahead after the wait
   expect(await holdForUndo(toast(), "Event deleted", undefined, 5)).toBe(true);
+});
+
+test("a note sent with an answer goes to Tern with it, and the card and the calendar show it by your name at once", async () => {
+  const qc = new QueryClient();
+  const me = { name: "", email: "me@example.com", response: "accepted" as const, self: true };
+  const onCal = ev("standup", { self_response: "accepted", attendees: [{ name: "Priya", email: "priya@x", response: "accepted", organizer: true }, me] });
+  qc.setQueryData(calendarKeys.invites("a1", "t1"), { invites: [{ ...invite(onCal), response: "accepted" }] });
+  qc.setQueryData(calendarKeys.events(day, day + 86400_000), { events: [onCal] });
+  const { calls, api } = server();
+  await respondToInvite(qc, api, "a1", "t1", invite(onCal), "accepted", "Running 5 late");
+  expect(calls[0].body).toEqual({ response: "accepted", note: "Running 5 late" });
+  expect(myNote(qc.getQueryData<{ invites: Invite[] }>(calendarKeys.invites("a1", "t1"))!.invites[0].event)).toBe("Running 5 late");
+  expect(myNote(cached(qc, day, day + 86400_000)[0])).toBe("Running 5 late");
+  // only yours: the organizer's row is as it was
+  expect(cached(qc, day, day + 86400_000)[0].attendees[0]).not.toHaveProperty("comment");
+
+  // from the event sheet: an empty note takes it back
+  await respondToEvent(qc, api, cached(qc, day, day + 86400_000)[0], "accepted", "");
+  expect(calls[1].body).toEqual({ response: "accepted", note: "" });
+  expect(myNote(cached(qc, day, day + 86400_000)[0])).toBe("");
+  // an answer alone sends no note, and keeps one there was
+  const noted = ev("x", { attendees: [{ ...me, comment: "Kept" }] });
+  qc.setQueryData(calendarKeys.events(day, day + 86400_000), { events: [noted] });
+  await respondToEvent(qc, api, noted, "declined");
+  expect(calls[2].body).toEqual({ response: "declined" });
+  expect(myNote(cached(qc, day, day + 86400_000)[0])).toBe("Kept");
+});
+
+test("what the toast says once a note has gone", () => {
+  expect(notedText("Running late", "Priya Natarajan")).toBe("Note sent to Priya Natarajan");
+  expect(notedText("Running late")).toBe("Note sent");
+  expect(notedText("  ")).toBe("Note removed");
 });
