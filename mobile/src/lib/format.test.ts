@@ -41,6 +41,13 @@ test("reply goes to the last sender who isn't me; reply all adds the rest but me
   expect(replyRecipients([msg("me@x.dev", ["ada@x.dev"])], ["me@x.dev"], false)).toEqual({ to: "ada@x.dev", cc: "" });
 });
 
+test("a reply keeps each recipient's name, quoted when it has a comma", () => {
+  const named = (email: string, name: string) => ({ name, email });
+  const m: Message = { ...msg("linda@x.dev", ["me@x.dev"]), from_name: "Mom", to: [named("me@x.dev", "Me"), named("bo@x.dev", "Lee, Bo")], cc: [named("cy@x.dev", "")] };
+  expect(replyRecipients([m], ["me@x.dev"], false)).toEqual({ to: "Mom <linda@x.dev>", cc: "" });
+  expect(replyRecipients([m], ["me@x.dev"], true)).toEqual({ to: "Mom <linda@x.dev>", cc: '"Lee, Bo" <bo@x.dev>, cy@x.dev' });
+});
+
 test("withoutQuote trims quoted history off the end", () => {
   expect(withoutQuote("Sounds good.\n\nOn Mon, Ada wrote:\n> hi\n> there\n")).toEqual({ body: "Sounds good.", quoted: true });
   expect(withoutQuote("No quote here\n> but this is inline\nand continues")).toEqual({ body: "No quote here\n> but this is inline\nand continues", quoted: false });

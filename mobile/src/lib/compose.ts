@@ -1,5 +1,7 @@
 // What the composer works out without a screen: who a reply answers, the recipients as typed, suggestions, what's sent.
-import { forwardSubject, replyRecipients, replySubject } from "./format";
+import { formatRecipient, forwardSubject, replyRecipients, replySubject } from "./format";
+
+export { formatRecipient };
 import type { Address, Message, SendInput } from "./types";
 
 export type Mode = "new" | "reply" | "replyAll" | "forward";
@@ -55,13 +57,6 @@ export function parseAddress(s: string): Address {
 }
 
 export const isAddress = (entry: string) => EMAIL.test(parseAddress(entry).email);
-
-/** An address as it goes in a list: a name with a comma or quote in it is quoted, so the list still splits right. */
-export function formatRecipient(a: Address) {
-  if (!a.name || a.name.toLowerCase() === a.email) return a.email;
-  const name = /[",;<>@()[\]\\:]/.test(a.name) ? `"${a.name.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"` : a.name;
-  return `${name} <${a.email}>`;
-}
 
 /** A To, Cc or Bcc field: the addresses done (shown as names, as Mail does) and what's being typed after them. */
 export type Recipients = { entries: string[]; typing: string };
