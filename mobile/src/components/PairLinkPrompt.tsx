@@ -1,9 +1,9 @@
 import * as Device from "expo-device";
-import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
 import { useEffect } from "react";
 import { Alert } from "react-native";
 import { switchPairing, useToast } from "@/lib/client";
+import { haptic } from "@/lib/haptics";
 import { useIncomingPair } from "@/lib/incoming";
 import { offersServer } from "@/lib/pairing";
 import { useSession } from "@/lib/session";
@@ -32,11 +32,11 @@ export function PairLinkPrompt() {
         const server = await switchPairing(offer, Device.deviceName ?? Device.modelName ?? "iPhone");
         // a sheet open over the old computer's mail (a reply, Settings) goes with it
         if (router.canDismiss()) router.dismissAll();
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        haptic.success();
         useToast.getState().show(`Paired with ${host(server)}`);
       } catch (e) {
         useToast.getState().hide();
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+        haptic.error();
         Alert.alert("Couldn't Switch", `${e instanceof Error ? e.message : String(e)}\n\nThis iPhone is still paired with ${host(current)}.`);
       }
     };
