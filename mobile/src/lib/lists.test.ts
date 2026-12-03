@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { ApiError } from "./api";
-import { animatesRowChange, footOf, heldOpen, listedAfter, neighbours, nextAfter, orderFor, orderOf, patchList, refreshFailure, refreshWait, rowIn, withOpen, type Page } from "./lists";
+import { animatesRowChange, footOf, heldOpen, listedAfter, neighbours, nextAfter, orderFor, orderOf, patchList, refreshFailure, refreshWait, rowIn, startsAtTop, withOpen, type Page } from "./lists";
 import type { Thread } from "./types";
 import { useUi } from "./ui";
 
@@ -243,3 +243,15 @@ test("down tapped again before the next thread has loaded goes on one more, and 
   expect(neighbours(now, { ...row("t2", 40), unread: 0 }, "a", "t2", order, readIn("t1", "t2", "t3")).prev?.thread_id).toBe("t1");
 });
 
+
+test("another list starts at its top; the same list's rows coming and going keep your place", () => {
+  const inbox = { list: "inbox\u0000unread", loaded: true, count: 40 };
+  // Unread to All (loaded ahead, so its rows land at once), another mailbox, a search
+  expect(startsAtTop(inbox, { list: "inbox\u0000all", loaded: true, count: 300 })).toBe(true);
+  expect(startsAtTop(inbox, { list: "archive", loaded: false, count: 0 })).toBe(true);
+  expect(startsAtTop(inbox, { list: "search\u0000invoice", loaded: true, count: 3 })).toBe(true);
+  // an archive, an Undo, the next page, the first load
+  expect(startsAtTop(inbox, { ...inbox, count: 39 })).toBe(false);
+  expect(startsAtTop(inbox, { ...inbox, count: 90 })).toBe(false);
+  expect(startsAtTop({ ...inbox, loaded: false, count: 0 }, inbox)).toBe(false);
+});
