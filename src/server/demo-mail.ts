@@ -281,18 +281,31 @@ ${pic("maps", 550, 330, "width:100%;max-width:550px;height:auto;margin:0 0 6px")
  * The demo's attachments, made up on the spot: a one-page PDF naming the file, or a picture for an image. Other kinds
  * have nothing behind them, as a file Gmail can't fetch, so the phone's error state shows too.
  */
-export function demoAttachment(name: string, type: string): { body: string | Uint8Array<ArrayBuffer>; type: string } | null {
+export function demoAttachment(name: string, type: string): { body: string | Uint8Array<ArrayBuffer> | ReadableStream<Uint8Array>; type: string; length?: number } | null {
   // a contract runs to several pages, to scroll through
   if (type === "application/pdf") return { body: pdf(name.replace(/\.pdf$/i, ""), /contract/i.test(name) ? 6 : 1), type };
   if (type === "image/svg+xml") return { body: barsSvg(), type };
   // a real PNG: a phone opens a file by its name, so SVG text in a .png or .jpg shows as a broken image
   if (type.startsWith("image/")) return { body: gradientPng(600, 400), type: "image/png" };
-  // a big file takes a while to come, so its progress shows (blank frames: it's the wait that's being shown)
-  if (type.startsWith("video/")) return { body: (bigFile ??= new Uint8Array(64 * 1024 * 1024)), type };
+  // a big file comes slowly, as over a phone's data, so its progress shows (blank frames: it's the wait being shown)
+  if (type.startsWith("video/")) return { body: trickle(48 * 1024 * 1024, 8), type, length: 48 * 1024 * 1024 };
   return null;
 }
 
-let bigFile: Uint8Array<ArrayBuffer> | undefined;
+/** `bytes` of zeros, sent a megabyte at a time over about `seconds`. */
+function trickle(bytes: number, seconds: number): ReadableStream<Uint8Array> {
+  const chunk = new Uint8Array(1024 * 1024);
+  let sent = 0;
+  return new ReadableStream({
+    async pull(c) {
+      if (sent >= bytes) return c.close();
+      await Bun.sleep((seconds * 1000 * chunk.length) / bytes);
+      const part = chunk.subarray(0, Math.min(chunk.length, bytes - sent));
+      sent += part.length;
+      c.enqueue(part);
+    },
+  });
+}
 
 /** A small bar chart, as a mailed SVG is: a drawing a native image view can't show. */
 function barsSvg(): string {
