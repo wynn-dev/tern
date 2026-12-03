@@ -81,7 +81,8 @@ type Shown = { key: string; source: { html: string; baseUrl: string } };
  * (images loaded, the quote shown, dark mode) draws in a second view out of sight and takes the old one's place
  * once drawn, so the mail never blinks blank.
  */
-export function MailBody({ id, html, text, title }: { id: string; html: string; text?: string; title?: string }) {
+/** `chrome={false}`: the page alone, without the Load Images banner, the quote toggle or Actual Size, as in a preview. */
+export function MailBody({ id, html, text, title, chrome = true }: { id: string; html: string; text?: string; title?: string; chrome?: boolean }) {
   const dark = useColorScheme() === "dark";
   const { fontScale, width } = useWindowDimensions();
   const [remote, setRemote] = useState(() => loaded.has(id));
@@ -124,7 +125,7 @@ export function MailBody({ id, html, text, title }: { id: string; html: string; 
 
   return (
     <View>
-      {hasRemote && !remote ? (
+      {chrome && hasRemote && !remote ? (
         <Pressable onPress={() => {
             loaded.add(id);
             setRemote(true);
@@ -170,7 +171,7 @@ export function MailBody({ id, html, text, title }: { id: string; html: string; 
           );
         })}
       </View>
-      {split.quote || zoom < SMALL ? (
+      {chrome && (split.quote || zoom < SMALL) ? (
         <View style={styles.below}>
           {split.quote ? <QuoteToggle shown={showQuote} onPress={() => setShowQuote((v) => !v)} /> : <View />}
           {zoom < SMALL ? (
