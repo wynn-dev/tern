@@ -151,6 +151,9 @@ export function attachmentKind(a: { filename: string; mimeType: string }) {
   return "file";
 }
 
+/** An SVG, which the photo viewer (a native image) can't draw: it shows in a web view instead, as a page is. */
+export const isSvg = (a: { filename: string; mimeType: string }) => /svg/i.test(a.mimeType) || /\.svg$/i.test(a.filename);
+
 export function fileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;

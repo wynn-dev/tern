@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { attachmentKind, draftEdited, initials, linkify, listDate, participantsLine, recipientsLine, replyRecipients, replySubject, withoutQuote } from "./format";
+import { attachmentKind, draftEdited, isSvg, initials, linkify, listDate, participantsLine, recipientsLine, replyRecipients, replySubject, withoutQuote } from "./format";
 import type { Message } from "./types";
 
 const now = new Date(2026, 11, 2, 15, 0);
@@ -82,6 +82,14 @@ test("attachmentKind by type, or by name when the type is generic", () => {
   expect(attachmentKind({ filename: "notes.docx", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" })).toBe("document");
   expect(attachmentKind({ filename: "invite.ics", mimeType: "text/calendar" })).toBe("calendar");
   expect(attachmentKind({ filename: "blob", mimeType: "application/octet-stream" })).toBe("file");
+});
+
+test("an SVG is an image, but not one the photo viewer can draw", () => {
+  for (const a of [{ filename: "logo.svg", mimeType: "image/svg+xml" }, { filename: "Logo.SVG", mimeType: "application/octet-stream" }]) {
+    expect(attachmentKind(a)).toBe("image");
+    expect(isSvg(a)).toBe(true);
+  }
+  expect(isSvg({ filename: "IMG_2041.HEIC", mimeType: "image/heic" })).toBe(false);
 });
 
 test("linkify: web and mail addresses, and international phone numbers, but not order numbers or dates", () => {
