@@ -14,6 +14,9 @@ export function openLink(url: string) {
   else void Linking.openURL(url).catch(() => {});
 }
 
+/** Read once by the WebView (a new array each render makes it warn): phone numbers, addresses and dates become tappable. */
+const DETECT: ("phoneNumber" | "address" | "calendarEvent")[] = ["phoneNumber", "address", "calendarEvent"];
+
 /** The ••• under a reply that shows or hides the history it quotes, as in Mail. */
 export function QuoteToggle({ shown, onPress }: { shown: boolean; onPress: () => void }) {
   return (
@@ -78,7 +81,7 @@ export function MailBody({ html }: { html: string }) {
           if (r.navigationType === "click" || r.isTopFrame) openLink(r.url);
           return false;
         }}
-        dataDetectorTypes={["phoneNumber", "address", "calendarEvent"]}
+        dataDetectorTypes={DETECT}
         allowsLinkPreview
         textInteractionEnabled
         incognito
