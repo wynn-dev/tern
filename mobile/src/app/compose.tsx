@@ -7,7 +7,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { C } from "@/components/theme";
 import { api, useAccounts, useThread, useToast } from "@/lib/client";
 import {
-  answered, fromMailto, invalid, listOf, newDraftId, noRecipients, opening, parseAddress, pick, recipientsOf, resolve, savedForm, settle, shownAs, suggest, typed, without,
+  answered, fromMailto, invalid, isDraft, listOf, newDraftId, noRecipients, opening, parseAddress, pick, recipientsOf, resolve, savedForm, settle, shownAs, suggest, typed, without,
   type ComposeDraft, type Contact, type Mode, type Recipients,
 } from "@/lib/compose";
 import { discardDraft, isKept, openDraft, SAVE_MS, saveDraft, takeDraft } from "@/lib/drafts";
@@ -214,7 +214,7 @@ function OpenDraft({ account, which }: { account: string; which: { messageId: st
 
 function Composer() {
   const { left, right } = useSafeAreaInsets();
-  const p = useLocalSearchParams<{ mode?: Mode; account?: string; thread?: string; restore?: string; mailto?: string }>();
+  const p = useLocalSearchParams<{ mode?: Mode; account?: string; thread?: string; message?: string; restore?: string; mailto?: string }>();
   // a draft opened again (from Drafts, after Undo, or a send Gmail refused) is as it was, reply or not
   // so is a mailto: link tapped in a message, as a new one addressed from it
   const [restored] = useState<ComposeDraft | undefined>(() => takeDraft(p.restore) ?? (p.mailto ? { id: newDraftId(), mode: "new", from: null, ...fromMailto(p.mailto) } : undefined));
@@ -227,12 +227,13 @@ function Composer() {
   const accounts = useAccounts();
   const list = accounts.data?.accounts ?? [];
   const source = useThread(mode === "new" ? undefined : srcAccount, mode === "new" ? undefined : srcThread);
-  // a reopened draft answers the message it did, even if the thread has moved on since
+  // a reopened draft answers the message it did, even if the thread has moved on since; a reply begun on one message
+  // of the thread (the reader's Reply on it) answers that one rather than the newest
+  const at = pinned.quote ?? pinned.forward ?? (restored ? undefined : p.message);
   const original = useMemo(() => {
     const ms = source.data?.messages;
-    const at = pinned.quote ?? pinned.forward;
-    return ms && ((at && ms.find((m) => m.id === at)) || answered(ms));
-  }, [source.data, pinned]);
+    return ms && ((at && ms.find((m) => m.id === at && !isDraft(m))) || answered(ms));
+  }, [source.data, at]);
   const contacts = useQuery({ queryKey: ["contacts"], queryFn: () => api.contacts(), staleTime: 5 * 60_000 });
 
   // a new message goes from the account the list is showing, if it's showing one
@@ -267,13 +268,13 @@ function Composer() {
   useEffect(() => {
     if (filled.current || mode === "new" || !source.data || !list.length) return;
     filled.current = true;
-    const o = opening(mode, source.data.thread.subject, source.data.messages, list.map((a) => a.email));
+    const o = opening(mode, source.data.thread.subject, source.data.messages, list.map((a) => a.email), at);
     start.current = { to: o.to, cc: o.cc, bcc: "", subject: o.subject, body: "" };
     setTo(recipientsOf(o.to));
     setCc(recipientsOf(o.cc));
     if (o.cc) setShowCc(true);
     setSubject(o.subject);
-  }, [mode, source.data, list]);
+  }, [mode, source.data, list, at]);
 
   const account = list.find((a) => a.id === from);
   // a reply or forward goes from the thread's account: the message it quotes or carries, and its thread, are only there

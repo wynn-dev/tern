@@ -13,9 +13,13 @@ export const isDraft = (m: Pick<Message, "labels">) => m.labels.includes("DRAFT"
  */
 export const answered = (messages: Message[]): Message | undefined => messages.findLast((m) => !isDraft(m));
 
-/** How a reply or forward opens: addressed (a forward isn't), titled, and the message it's about. */
-export function opening(mode: Exclude<Mode, "new">, subject: string, messages: Message[], myEmails: string[]) {
-  const sent = messages.filter((m) => !isDraft(m));
+/**
+ * How a reply or forward opens: addressed (a forward isn't), titled, and the message it's about. `at` picks an earlier
+ * message of the thread to answer (the reader's own Reply on it); without it, or once it's gone, the newest sent one.
+ */
+export function opening(mode: Exclude<Mode, "new">, subject: string, messages: Message[], myEmails: string[], at?: string) {
+  const picked = at ? messages.find((m) => m.id === at && !isDraft(m)) : undefined;
+  const sent = picked ? [picked] : messages.filter((m) => !isDraft(m));
   const r = mode === "forward" ? { to: "", cc: "" } : replyRecipients(sent, myEmails, mode === "replyAll");
   return { ...r, subject: mode === "forward" ? forwardSubject(subject) : replySubject(subject), original: sent.at(-1) };
 }
