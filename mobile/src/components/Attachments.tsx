@@ -1,15 +1,18 @@
 import { Directory, File, Paths } from "expo-file-system";
 import { SymbolView, type SFSymbol } from "expo-symbols";
-import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, FlatList, Image, LayoutAnimation, Modal, Pressable, ScrollView, Share, StyleSheet, Text, View } from "react-native";
+// Expo Router's own context menu, as the list's rows use: UIKit's, with a preview we draw and actions we run
+import { NativeLinkPreview, NativeLinkPreviewAction, NativeLinkPreviewContent } from "expo-router/build/link/preview/native";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ActivityIndicator, Alert, FlatList, Image, LayoutAnimation, Modal, PixelRatio, Pressable, ScrollView, Share, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
-import { fetches, keepsBeside, kindName, pageAt, placeIn, previewOf, sharing, thumbOf } from "@/lib/attachments";
+import { attachmentMenu, fetches, fitIn, keepsBeside, kindName, pageAt, placeIn, previewOf, sharing, thumbOf, type AttachmentItem } from "@/lib/attachments";
 import { attachmentKind, downloaded, fileSize, foldAttachments } from "@/lib/format";
 import { haptic } from "@/lib/haptics";
 import { drawingDocument } from "@/lib/html";
 import { useSession } from "@/lib/session";
 import type { Attachment } from "@/lib/types";
+import { QuickLook } from "../../modules/tern-quicklook";
 import { openLink } from "./MailBody";
 import { C } from "./theme";
 
@@ -65,6 +68,50 @@ function download(target: Target, onProgress?: (written: number, total: number) 
   });
 }
 
+/** One Quick Look thumbnail per file and size at a time: a row's and its long-press preview's. */
+const drawing = sharing<string>();
+
+/**
+ * A page's Quick Look thumbnail (a PDF's or a document's first page, a video's frame), `size` points square at the
+ * screen's scale: made once from the fetched file, then kept in the cache beside it. Rejects without the module, or
+ * when Quick Look can't draw the file, and the row keeps its icon.
+ */
+async function pageThumb(target: Target, size: number): Promise<string> {
+  const ql = QuickLook;
+  if (!ql) throw new Error("This build has no Quick Look thumbnails.");
+  const { account, message, a } = target;
+  const dir = new Directory(Paths.cache, "thumbnails", encodeURIComponent(`${account}:${message}`));
+  const file = new File(dir, `${encodeURIComponent(a.id)}-${Math.round(size)}.png`);
+  if (file.exists && file.size > 0) return file.uri;
+  return drawing(file.uri, async () => {
+    const source = await download(target);
+    dir.create({ intermediates: true, idempotent: true });
+    return ql.thumbnail(source.uri, file.uri, Math.round(size), PixelRatio.get());
+  });
+}
+
+/** What an action on an attachment is called when it fails: "Couldn't share Lobby.jpg". */
+const VERB: Record<AttachmentItem["id"], string> = { look: "open", share: "share", save: "save", copy: "copy" };
+
+/**
+ * Does what an attachment's menu item says, once the file is on the phone (fetched now if it isn't): Share's sheet,
+ * Files' picker, or the picture on the clipboard. Quick Look is the viewer, which the row opens itself.
+ */
+async function runItem(target: Target, id: Exclude<AttachmentItem["id"], "look">) {
+  try {
+    const f = await download(target);
+    if (id === "share") await Share.share({ url: f.uri });
+    else if (id === "save") await QuickLook?.saveToFiles(f.uri);
+    else {
+      await QuickLook?.copyImage(f.uri);
+      haptic.success();
+    }
+  } catch (e) {
+    haptic.error();
+    Alert.alert(`Couldn't ${VERB[id]} ${target.a.filename}`, e instanceof Error ? e.message : undefined);
+  }
+}
+
 /** A message's attachments, each opening in a preview you can share from (Save to Files, Open in…), as Mail's do. */
 export function Attachments({ account, message, items }: { account: string; message: string; items: Attachment[] }) {
   const [open, setOpen] = useState<number | null>(null);
@@ -73,22 +120,7 @@ export function Attachments({ account, message, items }: { account: string; mess
   return (
     <View style={styles.list}>
       {shown.map((a, i) => (
-        <Pressable
-          key={a.id}
-          onPress={() => setOpen(i)}
-          style={({ pressed }) => [styles.row, pressed && { backgroundColor: C.selected }]}
-          accessibilityRole="button"
-          accessibilityLabel={`${a.filename}, ${fileSize(a.size)}`}
-          accessibilityHint="Opens a preview"
-        >
-          <Thumb target={{ account, message, a }} />
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={styles.name} numberOfLines={1} ellipsizeMode="middle">
-              {a.filename}
-            </Text>
-            <Text style={styles.size}>{fileSize(a.size)}</Text>
-          </View>
-        </Pressable>
+        <Row key={a.id} target={{ account, message, a }} onOpen={() => setOpen(i)} />
       ))}
       {more ? (
         <Pressable
@@ -117,18 +149,82 @@ export function Attachments({ account, message, items }: { account: string; mess
 }
 
 /**
- * The picture at the head of an attachment's row: a photo's own, as Mail and Files show them; any other kind, or a
- * photo too big to fetch for a thumbnail, its kind's icon. The icon shows until the picture has come.
+ * One attachment: its picture, name and size; a tap opens it, and a long press, as in Mail, lifts it with its picture
+ * larger and offers Quick Look, Share, Save to Files and, for a photo, Copy. VoiceOver has the same in its actions.
  */
-function Thumb({ target }: { target: Target }) {
+function Row({ target, onOpen }: { target: Target; onOpen: () => void }) {
+  const { a } = target;
+  const items = attachmentMenu(a, !!QuickLook);
+  const [shape, setShape] = useState<{ width: number; height: number } | null>(null);
+  const [lifted, setLifted] = useState(false);
+  // an item runs once the menu has gone: Share's sheet or Files' picker shown over a menu still closing doesn't show
+  const chosen = useRef<AttachmentItem["id"] | null>(null);
+  const pick = (id: AttachmentItem["id"]) => {
+    if (id === "look") onOpen();
+    else void runItem(target, id);
+  };
+  const row = (
+    <Pressable
+      onPress={onOpen}
+      style={({ pressed }) => [styles.row, pressed && { backgroundColor: C.selected }]}
+      accessibilityRole="button"
+      accessibilityLabel={`${a.filename}, ${fileSize(a.size)}`}
+      accessibilityHint="Opens a preview"
+      accessibilityActions={items.filter((x) => x.id !== "look").map((x) => ({ name: x.id, label: x.title }))}
+      onAccessibilityAction={(e) => pick(e.nativeEvent.actionName as AttachmentItem["id"])}
+    >
+      <Thumb target={target} onShape={setShape} />
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={styles.name} numberOfLines={1} ellipsizeMode="middle">
+          {a.filename}
+        </Text>
+        <Text style={styles.size}>{fileSize(a.size)}</Text>
+      </View>
+    </Pressable>
+  );
+  return (
+    <NativeLinkPreview
+      previewActivationPath={undefined}
+      onWillPreviewOpen={() => {
+        chosen.current = null;
+        setLifted(true);
+      }}
+      onPreviewDidClose={() => {
+        setLifted(false);
+        const id = chosen.current;
+        chosen.current = null;
+        if (id) pick(id);
+      }}
+      // tapping the larger picture opens it, as Mail's preview does
+      onPreviewTapped={onOpen}
+      style={styles.contents}
+      disableForceFlatten
+    >
+      {row}
+      {/* with no picture (a zip, a file too big to fetch for one) the row itself lifts */}
+      {shape ? <Lifted target={target} shape={shape} open={lifted} /> : null}
+      {items.map((x) => (
+        <NativeLinkPreviewAction key={x.id} identifier={`${a.id}:${x.id}`} title={x.title} icon={x.icon} onSelected={() => (chosen.current = x.id)} />
+      ))}
+    </NativeLinkPreview>
+  );
+}
+
+/**
+ * The picture at the head of an attachment's row, as Mail and Files show them: a photo's own, filling the square; a
+ * page (a PDF's, a document's, a video's frame), as Quick Look draws it, standing in the square at its own shape. Any
+ * other kind, a file too big to fetch for a picture, or one Quick Look can't draw, keeps its kind's icon, which shows
+ * until the picture has come. `onShape` hears the picture's size once it's drawn.
+ */
+function Thumb({ target, onShape }: { target: Target; onShape: (s: { width: number; height: number }) => void }) {
   const kind = thumbOf(target.a);
   const [uri, setUri] = useState<string | null>(null);
-  const [drawn, setDrawn] = useState(false);
+  const [drawn, setDrawn] = useState<{ width: number; height: number } | null>(null);
   useEffect(() => {
     if (!kind) return;
     let live = true;
-    download(target).then(
-      (f) => live && setUri(f.uri),
+    (kind === "photo" ? download(target).then((f) => f.uri) : pageThumb(target, THUMB)).then(
+      (u) => live && setUri(u),
       () => {},
     );
     return () => {
@@ -136,14 +232,75 @@ function Thumb({ target }: { target: Target }) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  const page = kind === "page";
+  const fit = drawn && page ? fitIn(drawn.width, drawn.height, THUMB) : null;
   return (
-    <View style={[styles.icon, drawn && styles.thumbDrawn]}>
+    <View style={[styles.icon, drawn && (page ? styles.pageBox : styles.thumbDrawn)]}>
       {uri ? (
-        <Image source={{ uri }} style={[StyleSheet.absoluteFill, { opacity: drawn ? 1 : 0 }]} resizeMode="cover" onLoad={() => setDrawn(true)} accessibilityIgnoresInvertColors />
+        <Image
+          source={{ uri }}
+          style={[fit ? [styles.page, fit] : StyleSheet.absoluteFill, { opacity: drawn ? 1 : 0 }]}
+          resizeMode="cover"
+          onLoad={(e) => {
+            const size = { width: e.nativeEvent.source.width, height: e.nativeEvent.source.height };
+            setDrawn(size);
+            onShape(size);
+          }}
+          accessibilityIgnoresInvertColors
+        />
       ) : null}
       {drawn ? null : <SymbolView name={ICON[attachmentKind(target.a)]} size={20} tintColor={C.tint} />}
     </View>
   );
+}
+
+/**
+ * The attachment larger, above its long-press menu: a photo itself, a page as Quick Look draws it at this size (the
+ * row's small one stands in until it comes). Sized to the picture's shape, within the screen.
+ */
+function Lifted({ target, shape, open }: { target: Target; shape: { width: number; height: number }; open: boolean }) {
+  const win = useWindowDimensions();
+  const kind = thumbOf(target.a);
+  const box = Math.min(win.width - 48, 420);
+  const fit = fitIn(shape.width, shape.height, Math.min(box, win.height * 0.55));
+  const [uri, setUri] = useState<string | null>(null);
+  useEffect(() => {
+    if (!open || uri) return;
+    let live = true;
+    (kind === "photo" ? download(target).then((f) => f.uri) : pageThumb(target, Math.max(fit.width, fit.height))).then(
+      (u) => live && setUri(u),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+  return (
+    <NativeLinkPreviewContent preferredContentSize={fit}>
+      <View style={styles.lifted} pointerEvents="none">
+        {open ? <Small target={target} /> : null}
+        {uri ? <Image source={{ uri }} style={StyleSheet.absoluteFill} resizeMode="cover" accessibilityIgnoresInvertColors /> : null}
+      </View>
+    </NativeLinkPreviewContent>
+  );
+}
+
+/** The row's own picture, stretched, under the larger one while it comes (both are in the cache by now). */
+function Small({ target }: { target: Target }) {
+  const [uri, setUri] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    (thumbOf(target.a) === "photo" ? download(target).then((f) => f.uri) : pageThumb(target, THUMB)).then(
+      (u) => live && setUri(u),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return uri ? <Image source={{ uri }} style={StyleSheet.absoluteFill} resizeMode="cover" blurRadius={2} accessibilityIgnoresInvertColors /> : null;
 }
 
 /**
@@ -399,8 +556,13 @@ const styles = StyleSheet.create({
   list: { marginTop: 16, gap: 8 },
   row: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 56, paddingVertical: 8, paddingHorizontal: 10, borderRadius: 12, backgroundColor: C.fill },
   icon: { width: THUMB, height: THUMB, borderRadius: 8, overflow: "hidden", alignItems: "center", justifyContent: "center", backgroundColor: C.bg, borderCurve: "continuous" },
-  // a drawn thumbnail's edge, so a white page or a pale photo doesn't melt into the row
+  // a drawn thumbnail's edge, so a pale photo doesn't melt into the row
   thumbDrawn: { borderWidth: StyleSheet.hairlineWidth, borderColor: C.separator },
+  // a page stands on the row itself, at its own shape, as a document does in Files: its edge is the page's, not a square's
+  pageBox: { backgroundColor: "transparent", overflow: "visible" },
+  page: { borderRadius: 3, borderWidth: StyleSheet.hairlineWidth, borderColor: C.separator, backgroundColor: "white" },
+  contents: { display: "contents" },
+  lifted: { flex: 1, backgroundColor: C.bg, overflow: "hidden" },
   name: { fontSize: 15, fontWeight: "500", color: C.label },
   size: { fontSize: 13, color: C.secondary, marginTop: 1 },
   more: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 52, paddingVertical: 8, paddingLeft: 10, paddingRight: 16, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: C.separator },

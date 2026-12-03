@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { fetches, keepsBeside, kindName, pageAt, placeIn, previewOf, sharing, THUMB_MAX, thumbOf } from "./attachments";
+import { attachmentMenu, fetches, fitIn, keepsBeside, kindName, pageAt, placeIn, previewOf, sharing, THUMB_MAX, thumbOf } from "./attachments";
 
 const f = (filename: string, mimeType: string, size = 100_000) => ({ filename, mimeType, size });
 
@@ -15,15 +15,39 @@ test("the viewer shows what the phone can draw, and offers the rest to share", (
   expect(previewOf(f("blob", "application/octet-stream"))).toBe("none");
 });
 
-test("rows show a photo's picture and a PDF's page, never a big file's or another kind's", () => {
+test("rows show a photo's picture and a document's page, never a big file's or a kind with nothing to draw", () => {
   expect(thumbOf(f("Lobby.jpg", "image/jpeg"))).toBe("photo");
   expect(thumbOf(f("IMG_2041.HEIC", "application/octet-stream"))).toBe("photo");
-  // a PDF keeps its icon: a web view paints nothing for its page at a row's size
-  expect(thumbOf(f("contract.pdf", "application/pdf"))).toBeNull();
-  expect(thumbOf(f("chart.svg", "image/svg+xml"))).toBeNull();
-  expect(thumbOf(f("notes.docx", "application/msword"))).toBeNull();
+  // a PDF's first page, as Quick Look draws it (a web view painted nothing at a row's size)
+  expect(thumbOf(f("contract.pdf", "application/pdf"))).toBe("page");
+  expect(thumbOf(f("notes.docx", "application/msword"))).toBe("page");
+  expect(thumbOf(f("Q4.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))).toBe("page");
+  expect(thumbOf(f("Deck.key", "application/octet-stream"))).toBe("page");
+  expect(thumbOf(f("clip.mov", "video/quicktime"))).toBe("page");
+  // the image view can't draw an SVG; Quick Look can
+  expect(thumbOf(f("chart.svg", "image/svg+xml"))).toBe("page");
+  expect(thumbOf(f("Floor plans.zip", "application/zip"))).toBeNull();
+  expect(thumbOf(f("invite.ics", "text/calendar"))).toBeNull();
+  expect(thumbOf(f("memo.m4a", "audio/mp4"))).toBeNull();
   expect(thumbOf(f("panorama.jpg", "image/jpeg", THUMB_MAX + 1))).toBeNull();
+  expect(thumbOf(f("contract.pdf", "application/pdf", THUMB_MAX + 1))).toBeNull();
   expect(thumbOf(f("panorama.jpg", "image/jpeg", THUMB_MAX))).toBe("photo");
+});
+
+test("a page's thumbnail keeps its shape in the row's square", () => {
+  // an A4 page stands at full height; a slide lies at full width
+  expect(fitIn(84, 120, 40)).toEqual({ width: 28, height: 40 });
+  expect(fitIn(160, 90, 40)).toEqual({ width: 40, height: 23 });
+  expect(fitIn(0, 0, 40)).toEqual({ width: 40, height: 40 });
+});
+
+test("an attachment's long-press menu: Quick Look, Share, Save to Files, and Copy for a picture", () => {
+  const ids = (a: Parameters<typeof attachmentMenu>[0], native = true) => attachmentMenu(a, native).map((i) => i.id);
+  expect(ids(f("Lobby.jpg", "image/jpeg"))).toEqual(["look", "share", "save", "copy"]);
+  expect(ids(f("contract.pdf", "application/pdf"))).toEqual(["look", "share", "save"]);
+  expect(ids(f("chart.svg", "image/svg+xml"))).toEqual(["look", "share", "save"]);
+  // a build without the Quick Look module: Share's sheet saves and copies
+  expect(ids(f("Lobby.jpg", "image/jpeg"), false)).toEqual(["look", "share"]);
 });
 
 test("the viewer fetches the page in view, and the small ones either side of it", () => {
