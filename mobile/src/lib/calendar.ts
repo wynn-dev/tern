@@ -134,9 +134,20 @@ export function tint(hex: string, alpha: number) {
 
 // ---------- a day's timed events ----------
 
-export type Placed = { e: CalEvent; top: number; height: number; /** The column it starts in and how many it spans, of `cols`. */ col: number; span: number; cols: number };
+export type Placed = {
+  e: CalEvent;
+  top: number;
+  height: number;
+  /** The column it starts in and how many it spans, of `cols`. */
+  col: number;
+  span: number;
+  cols: number;
+  /** Where it sits across the day's width and how much of it it takes, as fractions of the width. */
+  x: number;
+  w: number;
+};
 /** Events that didn't fit beside the others: one tappable "+N" in the last column, over the time they take. */
-export type More = { top: number; height: number; col: number; cols: number; events: CalEvent[]; /** Every event at that time, the shown ones too. */ all: CalEvent[] };
+export type More = { top: number; height: number; col: number; cols: number; x: number; w: number; events: CalEvent[]; /** Every event at that time, the shown ones too. */ all: CalEvent[] };
 
 /**
  * Where a day's timed events sit, in points. Ones that overlap share the width in columns, each widening into the
@@ -168,11 +179,19 @@ export function layoutDay(day: number, events: CalEvent[], opts: { hour: number;
     const cols = Math.min(used, maxCols);
     const hidden = used > maxCols ? cluster.filter((c) => c.col >= maxCols - 1) : [];
     const shown = cluster.filter((c) => !hidden.includes(c));
+    // a column holding several events gets more of the width than one holding a single long one (a three-hour Busy
+    // beside a stack of short meetings), never so little that a column can't show a word
+    const count = Array.from({ length: cols }, (_, c) => shown.filter((s) => s.col === c).length + (c === cols - 1 ? hidden.length : 0));
+    const weight = count.map((n) => (n > 1 ? 1.5 : 1));
+    let frac = weight.map((w) => w / weight.reduce((a, b) => a + b, 0)).map((f) => Math.max(f, 0.75 / cols));
+    frac = frac.map((f) => f / frac.reduce((a, b) => a + b, 0));
+    const at = (c: number) => frac.slice(0, c).reduce((a, b) => a + b, 0);
+    const across = (col: number, span: number) => ({ x: at(col), w: at(col + span) - at(col) });
     const taken = (col: number, s: Seg) => shown.some((o) => o.col === col && over(o, s)) || (col === cols - 1 && hidden.some((o) => over(o, s)));
     for (const s of shown) {
       let span = 1;
       while (s.col + span < cols && !taken(s.col + span, s)) span++;
-      placed.push({ e: s.e, top: s.top, height: s.height, col: s.col, span, cols });
+      placed.push({ e: s.e, top: s.top, height: s.height, col: s.col, span, cols, ...across(s.col, span) });
     }
     // the hidden ones, as runs of time they fill, each a "+N"
     const runs: Seg[][] = [];
@@ -184,13 +203,13 @@ export function layoutDay(day: number, events: CalEvent[], opts: { hour: number;
     for (const run of runs) {
       // one event alone at its time fits the last column itself: a "+1" would hide it for nothing
       if (run.length === 1) {
-        placed.push({ e: run[0].e, top: run[0].top, height: run[0].height, col: cols - 1, span: 1, cols });
+        placed.push({ e: run[0].e, top: run[0].top, height: run[0].height, col: cols - 1, span: 1, cols, ...across(cols - 1, 1) });
         continue;
       }
       const top = Math.min(...run.map((r) => r.top));
       const bottom = Math.max(...run.map((r) => r.bottom));
       const all = cluster.filter((c) => c.top < bottom && top < c.bottom).map((c) => c.e);
-      more.push({ top, height: bottom - top, col: cols - 1, cols, events: run.map((r) => r.e), all });
+      more.push({ top, height: bottom - top, col: cols - 1, cols, ...across(cols - 1, 1), events: run.map((r) => r.e), all });
     }
   };
 

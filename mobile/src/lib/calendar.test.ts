@@ -66,6 +66,22 @@ test("past the columns, an event alone at its time keeps its own place instead o
   expect(seen).toEqual(["busy", "standup", "y", "z"]);
 });
 
+test("a long block beside a stack of short meetings takes the smaller share of the width", () => {
+  const day = [ev("busy", [9, 0], [12, 0]), ev("standup", [9, 30], [10, 0]), ev("x", [10, 0], [11, 0]), ev("y", [10, 0], [11, 0])];
+  const { placed, more } = layoutDay(DAY0, day, { hour: HOUR, maxCols: 2 });
+  const busy = placed.find((p) => p.e.id === "busy")!;
+  const standup = placed.find((p) => p.e.id === "standup")!;
+  expect(busy).toMatchObject({ x: 0 });
+  expect(busy.w).toBeCloseTo(0.4);
+  expect(standup.x).toBeCloseTo(0.4);
+  expect(standup.w).toBeCloseTo(0.6);
+  expect(more[0].x).toBeCloseTo(0.4);
+  expect(more[0].w).toBeCloseTo(0.6);
+  // two meetings side by side, one each: an even split
+  const even = layoutDay(DAY0, [ev("a", [9, 0], [10, 0]), ev("b", [9, 0], [10, 0])], { hour: HOUR }).placed;
+  expect(even.map((p) => p.w)).toEqual([0.5, 0.5]);
+});
+
 test("all-day events pack into rows, and past the rows a +N says how many more each day has", () => {
   const days = gridDays(DAY0);
   const events = [allDay("week", "2026-11-30", "2026-12-05"), allDay("wed1", "2026-12-02", "2026-12-03"), allDay("wed2", "2026-12-02", "2026-12-03"), allDay("thu", "2026-12-03", "2026-12-04")];

@@ -98,11 +98,12 @@ export default function CalendarScreen() {
         <Stack.Toolbar.Button icon="checklist" onPress={() => router.push("/calendars")} accessibilityLabel="Calendars" />
       </Stack.Toolbar>
       <Stack.Toolbar>
-        <Stack.Toolbar.Button disabled={onToday} onPress={() => setAnchor(Date.now())} accessibilityLabel="Today">
+        <Stack.Toolbar.Button hidden={onToday} onPress={() => setAnchor(Date.now())} accessibilityLabel="Today">
           Today
         </Stack.Toolbar.Button>
         <Stack.Toolbar.Spacer />
-        <Stack.Toolbar.View>
+        {/* the segmented control is its own pill: no second capsule round it */}
+        <Stack.Toolbar.View hidesSharedBackground>
           <SegmentedControl
             values={["Agenda", regular ? "Week" : "Day"]}
             selectedIndex={mode === "agenda" ? 0 : 1}

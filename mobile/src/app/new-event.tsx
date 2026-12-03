@@ -100,16 +100,16 @@ export default function NewEvent() {
               mode={draft.allDay ? "date" : "datetime"}
               display="compact"
               minuteInterval={5}
-              onChange={(_, d) => d && setStart(d.getTime())}
+              onValueChange={(_, d) => setStart(d.getTime())}
               accessibilityLabel="Starts"
             />
           </View>
           <View style={styles.row}>
             <Text style={styles.rowLabel}>Ends</Text>
             {draft.allDay ? (
-              <DateTimePicker value={new Date(Math.max(draft.lastDay, startOfDay(draft.start)))} minimumDate={new Date(startOfDay(draft.start))} mode="date" display="compact" onChange={(_, d) => d && set({ lastDay: startOfDay(d.getTime()) })} accessibilityLabel="Ends" />
+              <DateTimePicker value={new Date(Math.max(draft.lastDay, startOfDay(draft.start)))} minimumDate={new Date(startOfDay(draft.start))} mode="date" display="compact" onValueChange={(_, d) => set({ lastDay: startOfDay(d.getTime()) })} accessibilityLabel="Ends" />
             ) : (
-              <DateTimePicker value={new Date(draft.end)} minimumDate={new Date(draft.start)} mode="datetime" display="compact" minuteInterval={5} onChange={(_, d) => d && set({ end: d.getTime() })} accessibilityLabel="Ends" />
+              <DateTimePicker value={new Date(draft.end)} minimumDate={new Date(draft.start)} mode="datetime" display="compact" minuteInterval={5} onValueChange={(_, d) => set({ end: d.getTime() })} accessibilityLabel="Ends" />
             )}
           </View>
         </View>

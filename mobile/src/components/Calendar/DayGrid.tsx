@@ -61,9 +61,9 @@ export function DayGrid({ days, events, cals, now, anchor, onEvent, onMore, onEm
             const on = d === anchor;
             return (
               <Pressable key={d} style={styles.head} onPress={() => onDay?.(d)} accessibilityRole="button" accessibilityLabel={dayLabel(d, { weekday: "long", day: "numeric", month: "long" })}>
-                <Text style={[styles.headDay, d < today && { color: C.tertiary }]}>{dayLabel(d, { weekday: "short" })}</Text>
+                <Text style={styles.headDay}>{dayLabel(d, { weekday: "short" })}</Text>
                 <View style={[styles.headNum, isToday ? { backgroundColor: C.red } : on && { backgroundColor: C.fill }]}>
-                  <Text style={[styles.headNumText, isToday && { color: "white" }, d < today && !isToday && { color: C.tertiary }]}>{new Date(d).getDate()}</Text>
+                  <Text style={[styles.headNumText, isToday && { color: "white" }, d < today && !isToday && { color: C.secondary }]}>{new Date(d).getDate()}</Text>
                 </View>
               </Pressable>
             );
@@ -130,26 +130,33 @@ export function DayGrid({ days, events, cals, now, anchor, onEvent, onMore, onEm
                   past={p.e.end <= now}
                   lines={Math.max(1, Math.floor((p.height - 6) / 14.5))}
                   onPress={() => onEvent(p.e)}
-                  style={{ top: p.top + 1, height: p.height - 2, left: 2 + (p.col / p.cols) * w + (p.col ? 1 : 0), width: (p.span / p.cols) * w - (p.col ? 1 : 0) - (p.col + p.span < p.cols ? 1 : 0) }}
+                  style={{ top: p.top + 1, height: p.height - 2, left: 2 + p.x * w + (p.col ? 1 : 0), width: p.w * w - (p.col ? 1 : 0) - (p.col + p.span < p.cols ? 1 : 0) }}
                 />
               );
             })}
             {placed[i].more.map((m) => {
               const w = col - 4;
+              // as many of the titles as the time they take has room for, under the count
+              const fit = Math.max(0, Math.floor((m.height - 6 - 15) / 14.5));
               return (
                 <Pressable
                   key={`more-${m.top}`}
                   onPress={() => onMore(m.all)}
                   accessibilityRole="button"
                   accessibilityLabel={`${m.events.length} more: ${m.events.map(title).join(", ")}`}
-                  style={({ pressed }) => [styles.moreTimed, { top: m.top + 1, height: m.height - 2, left: 2 + (m.col / m.cols) * w + 1, width: w / m.cols - 1 }, pressed && { opacity: 0.5 }]}
+                  style={({ pressed }) => [styles.moreTimed, { top: m.top + 1, height: m.height - 2, left: 2 + m.x * w + 1, width: m.w * w - 1 }, pressed && { opacity: 0.4 }]}
                 >
-                  <View style={styles.moreDots}>
-                    {m.events.slice(0, 4).map((e) => (
-                      <View key={eventKey(e)} style={[styles.moreDot, { backgroundColor: colorOf(e, calendarOf(cals, e)) }]} />
-                    ))}
-                  </View>
-                  <Text style={styles.moreTimedText}>+{m.events.length}</Text>
+                  <Text style={styles.moreTimedText} numberOfLines={1}>
+                    +{m.events.length} more
+                  </Text>
+                  {m.events.slice(0, fit).map((e) => (
+                    <View key={eventKey(e)} style={styles.moreLine}>
+                      <View style={[styles.moreDot, { backgroundColor: colorOf(e, calendarOf(cals, e)) }]} />
+                      <Text style={styles.moreTitle} numberOfLines={1}>
+                        {title(e)}
+                      </Text>
+                    </View>
+                  ))}
                 </Pressable>
               );
             })}
@@ -191,8 +198,10 @@ const styles = StyleSheet.create({
   nowText: { fontSize: 10.5, fontWeight: "600", color: C.red, backgroundColor: C.bg, paddingHorizontal: 2, fontVariant: ["tabular-nums"] },
   more: { position: "absolute", borderRadius: 6, backgroundColor: C.fill, justifyContent: "center", paddingHorizontal: 6 },
   moreText: { fontSize: 12, fontWeight: "600", color: C.secondary },
-  moreTimed: { position: "absolute", borderRadius: 6, backgroundColor: C.fill, alignItems: "center", paddingTop: 4, gap: 2, borderCurve: "continuous" },
-  moreDots: { flexDirection: "row", gap: 2 },
+  // the same shape as an event, in a quiet grey with the count in the tint: a chip like the others that opens a list
+  moreTimed: { position: "absolute", overflow: "hidden", borderRadius: 6, backgroundColor: C.fill, paddingLeft: 7, paddingRight: 5, paddingVertical: 3, borderCurve: "continuous" },
+  moreTimedText: { fontSize: 12.5, lineHeight: 15, fontWeight: "600", color: C.tint },
+  moreLine: { flexDirection: "row", alignItems: "center", gap: 4, height: 14.5 },
   moreDot: { width: 6, height: 6, borderRadius: 3 },
-  moreTimedText: { fontSize: 12.5, fontWeight: "700", color: C.label },
+  moreTitle: { flex: 1, fontSize: 11, color: C.secondary },
 });

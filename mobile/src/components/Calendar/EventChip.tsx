@@ -5,7 +5,7 @@ import { C } from "../theme";
 
 /**
  * An event on the grid: its calendar's colour as a tint and a bar down its side, the title first and then the time
- * when there's room. Your answer shows in it: an outline only while you haven't answered, fainter for a maybe, struck
+ * when there's room. One that's over keeps its text readable, in grey on a paler tint. Your answer shows in it: an outline only while you haven't answered, fainter for a maybe, struck
  * through for a no.
  */
 export function EventChip({ e, cal, past, style, onPress, lines }: { e: CalEvent; cal?: Calendar; past: boolean; style: ViewStyle; onPress: () => void; /** Lines of text it has room for. */ lines: number }) {
@@ -22,15 +22,15 @@ export function EventChip({ e, cal, past, style, onPress, lines }: { e: CalEvent
         styles.chip,
         // not answered yet: an outline only (a dashed border takes one width all round on iOS)
         unanswered && { borderColor: color, borderStyle: "dashed", borderWidth: 1 },
-        (past || r === "declined") && { opacity: 0.55 },
+        r === "declined" && { opacity: 0.55 },
         pressed && { opacity: 0.4 },
         style,
       ]}
     >
       {/* the tint, over an opaque chip: one beside or over another never shows the other through */}
-      <View style={[StyleSheet.absoluteFill, { backgroundColor: unanswered ? "transparent" : tint(color, r === "tentative" || busy ? 0.12 : r === "declined" ? 0.08 : 0.22) }]} />
-      <View style={[styles.bar, { backgroundColor: color }, unanswered && { opacity: 0.5 }]} />
-      <Text style={[styles.title, r === "declined" && styles.struck]} numberOfLines={Math.max(1, lines - (lines > 1 && !e.all_day ? 1 : 0))}>
+      <View style={[StyleSheet.absoluteFill, { backgroundColor: unanswered ? "transparent" : tint(color, (r === "tentative" || busy ? 0.12 : r === "declined" ? 0.08 : 0.22) * (past ? 0.6 : 1)) }]} />
+      <View style={[styles.bar, { backgroundColor: color }, (unanswered || past) && { opacity: 0.5 }]} />
+      <Text style={[styles.title, past && { color: C.secondary }, r === "declined" && styles.struck]} numberOfLines={Math.max(1, lines - (lines > 1 && !e.all_day ? 1 : 0))}>
         {title(e)}
       </Text>
       {lines > 1 && !e.all_day ? (
