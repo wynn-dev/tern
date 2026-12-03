@@ -3,10 +3,10 @@ import { SymbolView, type SFSymbol } from "expo-symbols";
 // Expo Router's own context menu, as the list's rows use: UIKit's, with a preview we draw and actions we run
 import { NativeLinkPreview, NativeLinkPreviewAction, NativeLinkPreviewContent } from "expo-router/build/link/preview/native";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Alert, FlatList, Image, LayoutAnimation, Modal, PixelRatio, Pressable, ScrollView, Share, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, Alert, Dimensions, FlatList, Image, LayoutAnimation, Modal, PixelRatio, Pressable, ScrollView, Share, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
-import { attachmentMenu, fetches, fitIn, keepsBeside, kindName, pageAt, placeIn, previewOf, sharing, thumbOf, type AttachmentItem } from "@/lib/attachments";
+import { attachmentMenu, fetches, fitIn, keepsBeside, kindName, pageAt, placeIn, previewOf, sharing, thumbOf, fetchesUnasked, type AttachmentItem } from "@/lib/attachments";
 import { attachmentKind, downloaded, fileSize, foldAttachments } from "@/lib/format";
 import { haptic } from "@/lib/haptics";
 import { sizeClass } from "@/lib/layout";
@@ -70,6 +70,17 @@ function download(target: Target, onProgress?: (written: number, total: number) 
   });
 }
 
+/** Is data dear right now (cellular, a hotspot, Low Data Mode)? Without the module, as on Wi-Fi. */
+const dataIsDear = () => QuickLook?.dataIsDear?.() ?? false;
+
+/**
+ * For a picture nobody asked for (a row's thumbnail): rejects when the file isn't on the phone yet and is too big to
+ * fetch for that while data is dear, so the row keeps its icon and the file comes when it's opened.
+ */
+function mayFetch(target: Target, unasked: boolean) {
+  if (unasked && !placeOf(target).file.exists && !fetchesUnasked(target.a, dataIsDear())) throw new Error("Left for a tap while data is dear.");
+}
+
 /** One Quick Look thumbnail per file and size at a time: a row's and its long-press preview's. */
 const drawing = sharing<string>();
 
@@ -78,17 +89,43 @@ const drawing = sharing<string>();
  * screen's scale: made once from the fetched file, then kept in the cache beside it. Rejects without the module, or
  * when Quick Look can't draw the file, and the row keeps its icon.
  */
-async function pageThumb(target: Target, size: number): Promise<string> {
+async function pageThumb(target: Target, size: number, unasked = false): Promise<string> {
   const ql = QuickLook;
   if (!ql) throw new Error("This build has no Quick Look thumbnails.");
   const { account, message, a } = target;
   const dir = new Directory(Paths.cache, "thumbnails", encodeURIComponent(`${account}:${message}`));
   const file = new File(dir, `${encodeURIComponent(a.id)}-${Math.round(size)}.png`);
   if (file.exists && file.size > 0) return file.uri;
+  mayFetch(target, unasked);
   return drawing(file.uri, async () => {
     const source = await download(target);
     dir.create({ intermediates: true, idempotent: true });
     return ql.thumbnail(source.uri, file.uri, Math.round(size), PixelRatio.get());
+  });
+}
+
+/** One smaller copy per photo and size at a time. */
+const shrinking = sharing<string>();
+
+/**
+ * A photo no larger than `size` points on its longer side at the screen's scale: a copy made once from the fetched
+ * file and kept in the cache beside the thumbnails. A 12 MP photo decoded whole is 48 MB, and a mail of them filled
+ * memory as its rows, its lifted preview and the viewer's pages each drew one. Without the module, or for a file
+ * ImageIO can't read, it's the photo itself.
+ */
+async function photoAt(target: Target, size: number, unasked = false): Promise<string> {
+  const ql = QuickLook;
+  const px = Math.round(size * PixelRatio.get());
+  const { account, message, a } = target;
+  const dir = new Directory(Paths.cache, "thumbnails", encodeURIComponent(`${account}:${message}`));
+  const file = new File(dir, `${encodeURIComponent(a.id)}-${px}px`);
+  if (ql?.downsample && file.exists && file.size > 0) return file.uri;
+  mayFetch(target, unasked);
+  const source = await download(target);
+  if (!ql?.downsample) return source.uri;
+  return shrinking(file.uri, async () => {
+    dir.create({ intermediates: true, idempotent: true });
+    return ql.downsample(source.uri, file.uri, px).catch(() => source.uri);
   });
 }
 
@@ -223,7 +260,7 @@ function Thumb({ target, onShape }: { target: Target; onShape: (s: { width: numb
   useEffect(() => {
     if (!kind) return;
     let live = true;
-    (kind === "photo" ? download(target).then((f) => f.uri) : pageThumb(target, THUMB)).then(
+    (kind === "photo" ? photoAt(target, THUMB, true) : pageThumb(target, THUMB, true)).then(
       (u) => live && setUri(u),
       () => {},
     );
@@ -267,7 +304,7 @@ function Lifted({ target, shape, open }: { target: Target; shape: { width: numbe
   useEffect(() => {
     if (!open || uri) return;
     let live = true;
-    (kind === "photo" ? download(target).then((f) => f.uri) : pageThumb(target, Math.max(fit.width, fit.height))).then(
+    (kind === "photo" ? photoAt(target, Math.max(fit.width, fit.height)) : pageThumb(target, Math.max(fit.width, fit.height))).then(
       (u) => live && setUri(u),
       () => {},
     );
@@ -291,7 +328,7 @@ function Small({ target }: { target: Target }) {
   const [uri, setUri] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    (thumbOf(target.a) === "photo" ? download(target).then((f) => f.uri) : pageThumb(target, THUMB)).then(
+    (thumbOf(target.a) === "photo" ? photoAt(target, THUMB, true) : pageThumb(target, THUMB, true)).then(
       (u) => live && setUri(u),
       () => {},
     );
@@ -397,7 +434,7 @@ function Viewer({ account, message, items, at }: { account: string; message: str
               onMomentumScrollEnd={(e) => settle(e.nativeEvent.contentOffset.x)}
               renderItem={({ item, index }) => (
                 <View style={{ width, flex: 1 }}>
-                  <Page target={{ account, message, a: item }} active={index === at} wanted={fetches(index, at, item)} onFile={got} />
+                  <Page target={{ account, message, a: item }} active={index === at} wanted={fetches(index, at, item, dataIsDear())} onFile={got} />
                 </View>
               )}
             />
@@ -449,7 +486,7 @@ function Page({ target, active, wanted, onFile }: { target: Target; active: bool
 
   const preview = previewOf(a);
   if (file && preview === "drawing") return <Drawing file={file} />;
-  if (file && preview === "photo") return <Photo uri={file.uri} />;
+  if (file && preview === "photo") return <Photo target={target} fallback={file.uri} />;
   if (file && preview === "page" && (active || keepsBeside(a)))
     return (
       <WebView
@@ -555,9 +592,25 @@ function Drawing({ file }: { file: File }) {
   );
 }
 
-/** An image, fitted and centred, pinched to zoom, as Photos and Quick Look show one (a web view pins it to the top). */
-function Photo({ uri }: { uri: string }) {
+/**
+ * An image, fitted and centred, pinched to zoom, as Photos and Quick Look show one (a web view pins it to the top).
+ * Drawn from a copy the size of the screen: the image view decodes no finer than the page anyway, zoomed or not.
+ */
+function Photo({ target, fallback }: { target: Target; fallback: string }) {
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
+  const [uri, setUri] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    const screen = Dimensions.get("screen");
+    photoAt(target, Math.max(screen.width, screen.height)).then(
+      (u) => live && setUri(u),
+      () => live && setUri(fallback),
+    );
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   return (
     <ScrollView
       style={{ flex: 1 }}
@@ -570,9 +623,7 @@ function Photo({ uri }: { uri: string }) {
       showsHorizontalScrollIndicator={false}
       showsVerticalScrollIndicator={false}
     >
-      {size ? (
-        <Image source={{ uri }} style={size} resizeMode="contain" accessibilityIgnoresInvertColors />
-      ) : null}
+      {size && uri ? <Image source={{ uri }} style={size} resizeMode="contain" accessibilityIgnoresInvertColors /> : null}
     </ScrollView>
   );
 }

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { attachmentMenu, fetches, fitIn, keepsBeside, kindName, pageAt, placeIn, previewOf, sharing, THUMB_MAX, thumbOf } from "./attachments";
+import { attachmentMenu, fetches, fitIn, keepsBeside, kindName, pageAt, placeIn, previewOf, sharing, THUMB_DEAR_MAX, THUMB_MAX, thumbOf, fetchesUnasked } from "./attachments";
 
 const f = (filename: string, mimeType: string, size = 100_000) => ({ filename, mimeType, size });
 
@@ -58,6 +58,22 @@ test("the viewer fetches the page in view, and the small ones either side of it"
   expect(fetches(4, 3, small)).toBe(true);
   expect(fetches(4, 3, big)).toBe(false);
   expect(fetches(5, 3, small)).toBe(false);
+});
+
+test("while data is dear, only a small file is fetched for a thumbnail or ahead of a swipe", () => {
+  const pdf = (size: number) => f("contract.pdf", "application/pdf", size);
+  // Wi-Fi: anything up to 10 MB draws its thumbnail
+  expect(fetchesUnasked(pdf(THUMB_MAX), false)).toBe(true);
+  expect(fetchesUnasked(pdf(THUMB_MAX + 1), false)).toBe(false);
+  // cellular or Low Data Mode: a 4 MB deck keeps its icon until it's opened, a 300 KB PDF still draws
+  expect(fetchesUnasked(pdf(4_000_000), true)).toBe(false);
+  expect(fetchesUnasked(pdf(300_000), true)).toBe(true);
+  expect(fetchesUnasked(pdf(THUMB_DEAR_MAX), true)).toBe(true);
+  // the viewer: the page in view always comes; a 4 MB neighbour waits for the swipe while data is dear
+  expect(fetches(3, 3, pdf(4_000_000), true)).toBe(true);
+  expect(fetches(4, 3, pdf(4_000_000), true)).toBe(false);
+  expect(fetches(4, 3, pdf(4_000_000), false)).toBe(true);
+  expect(fetches(4, 3, pdf(300_000), true)).toBe(true);
 });
 
 test("the page a swipe rests on, and where it is in the mail's attachments", () => {
