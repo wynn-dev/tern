@@ -143,62 +143,46 @@ export function footOf(
 /** How long Try Again shows it's trying, at least: a request that fails at once (no route to Tern) still shows it went. */
 export const TRYING_MS = 600;
 
+/** A list's loaded rows, each thread once (a page that came while the one before moved can repeat a row). */
+function rowsOf(data: InfiniteData<Page> | undefined): Thread[] {
+  const seen = new Set<string>();
+  return (data?.pages.flatMap((p) => p.threads) ?? []).filter((t) => {
+    const k = threadKey(t);
+    return seen.has(k) ? false : (seen.add(k), true);
+  });
+}
+
+/** The order the reader's chevrons step through, for a thread opened from the list: the rows as it shows them now. */
+export function orderOf(data: InfiniteData<Page> | undefined, open: Thread): Thread[] {
+  return withOpen(rowsOf(data), open);
+}
+
 /**
- * The threads either side of the open one, as the list shows them, for the reader's up and down chevrons (Mail's):
- * `prev` is the one above it (newer), `next` the one below. The rows are the list's loaded pages, each thread once,
- * with the open thread put back by date if the list no longer has it (read in Unread, as the list keeps it).
- * `trail` is the threads gone past by the chevrons in this list (see useNeighbours), put back by date the same way.
- * `last` says the open thread is the last row loaded, so the list's next page is worth asking for.
+ * The threads either side of the open one, for the reader's up and down chevrons (Mail's): `prev` is the one above
+ * it (newer), `next` the one below. With `order` (the list's rows when the thread was opened from it, see ui.ts
+ * Order) they step through that: a thread gone from the list since keeps its place while `kept` says so (read, in
+ * Unread, rather than archived), and the list's pages loaded since go on after it. Without, the rows are the list's
+ * loaded pages. Either way the open thread is put back by date if they don't have it.
+ * `last` says the open thread is the last row, so the list's next page is worth asking for.
  */
 export function neighbours(
   data: InfiniteData<Page> | undefined,
   open: Thread | null,
   account: string,
   thread: string,
-  trail: Thread[] = [],
+  order: Thread[] | null = null,
+  kept: (t: Thread) => boolean = () => true,
 ): { prev: Thread | null; next: Thread | null; last: boolean } {
-  const seen = new Set<string>();
-  let rows = (data?.pages.flatMap((p) => p.threads) ?? []).filter((t) => {
-    const k = `${t.account_id}:${t.thread_id}`;
-    return seen.has(k) ? false : (seen.add(k), true);
-  });
-  // in Unread, the threads the chevrons went past are read now and gone from the server's list: they keep their
-  // places, so up after down comes back to the one you just read, the last unread one read too (the list empty) as
-  // well; a list not loaded yet has no places to keep
-  if (data) for (const t of trail) rows = withOpen(rows, t);
+  const live = rowsOf(data);
+  let rows = live;
+  if (order && data) {
+    const listed = new Set(live.map(threadKey));
+    const had = new Set(order.map(threadKey));
+    const end = order.at(-1)?.last_date ?? Infinity;
+    rows = [...order.filter((t) => listed.has(threadKey(t)) || kept(t)), ...live.filter((t) => !had.has(threadKey(t)) && t.last_date < end)];
+  }
   const shown = open && isRow(open, account, thread) ? withOpen(rows, open) : rows;
   const i = shown.findIndex((t) => isRow(t, account, thread));
   if (i < 0) return { prev: null, next: null, last: false };
   return { prev: shown[i - 1] ?? null, next: shown[i + 1] ?? null, last: i === shown.length - 1 };
-}
-
-/** How many threads the trail keeps: a morning's unread, read one after another. */
-const TRAIL_MAX = 50;
-
-/**
- * The threads the reader's chevrons went past in one run of them in one list (`list`, its query key), for Unread:
- * each is read once you've been in it, so the server's list leaves it out, and without it up after down skipped the
- * thread you'd just read. `at` is the thread the run is on now. A thread opened any other way (from the list, after
- * going back to it) starts afresh: the list's rows are its neighbours again, not threads read in an earlier run.
- */
-let trail: { list: string; at: string; rows: Map<string, Thread> } = { list: "", at: "", rows: new Map() };
-
-/** The chevrons go on from `from` to `to` in `list`: the trail keeps `from`, newest last. */
-export function leave(list: string, from: Thread, to: Thread) {
-  const k = threadKey(from);
-  if (trail.list !== list || trail.at !== k) trail = { list, at: k, rows: new Map() };
-  trail.rows.delete(k);
-  trail.rows.set(k, from);
-  if (trail.rows.size > TRAIL_MAX) trail.rows.delete(trail.rows.keys().next().value!);
-  trail.at = threadKey(to);
-}
-
-/**
- * The trail's threads for `list` while the chevrons' run is on `open` (its threadKey), each as `latest` has it now:
- * one archived, trashed or reported since (from the reader, or another device) has left for good, read or not. Only
- * Unread keeps a trail.
- */
-export function trailFor(list: string, unreadList: boolean, open: string, latest: (t: Thread) => Thread = (t) => t): Thread[] {
-  if (!unreadList || trail.list !== list || trail.at !== open) return [];
-  return [...trail.rows.values()].map(latest).filter((t) => stillListed("inbox", t, false));
 }
