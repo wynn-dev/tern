@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { addDays, allDayAt, agendaWhen, changedText, edgeSpeed, movedAllDay, pinchedFirst, shiftedDays, timesOf, titleShift, atClock, canChange, chipAt, defaultCalendar, draftOf, dragged, eventEdit, firstShown, hoursScrollMax, linkParts, nearestColumns, pinchedColumns, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, slotAt, startOfWeek, guestTally, hourLabel, inviteEvent, isoDay, layoutAllDay, layoutDay, newEvent, nextSlot, overlapsText, plain, withResponse } from "./calendar";
+import { addDays, dayLabel, time, allDayAt, agendaWhen, changedText, edgeSpeed, movedAllDay, pinchedFirst, shiftedDays, timesOf, titleShift, atClock, canChange, chipAt, defaultCalendar, draftOf, dragged, eventEdit, firstShown, hoursScrollMax, linkParts, nearestColumns, pinchedColumns, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, slotAt, startOfWeek, guestTally, hourLabel, inviteEvent, isoDay, layoutAllDay, layoutDay, newEvent, nextSlot, overlapsText, plain, withResponse } from "./calendar";
 import type { CalEvent, Calendar } from "./types";
 
 const DAY0 = new Date(2026, 11, 2).getTime(); // a Wednesday
@@ -360,6 +360,16 @@ test("the pill says where a moved event went: its time, or its day when it's all
   expect(changedText(e, { ...e, summary: "x" }, "one")).toBe("Event changed");
   const trip = allDay("trip", "2026-12-02", "2026-12-05");
   expect(changedText(trip, movedAllDay(trip, 2).next, "one")).toMatch(/Moved to .*4/);
+  // a drag to another day names the day, not just the time
+  const nextDay = { ...e, start: e.start + 86400_000, end: e.end + 86400_000 };
+  expect(changedText(e, nextDay, "one")).toBe(`Moved to ${dayLabel(nextDay.start)}, ${time(nextDay.start)}`);
+  expect(changedText(e, nextDay, "one")).not.toBe(`Moved to ${time(nextDay.start)}`);
+  // an edge dragged: its new times, not "moved"
+  const shorter = { ...e, start: e.start + 45 * 60_000 };
+  expect(changedText(e, shorter, "one")).toBe(`Changed to ${time(shorter.start)} – ${time(e.end)}`);
+  expect(changedText(e, shorter, "following")).toBe(`This and later changed to ${time(shorter.start)} – ${time(e.end)}`);
+  const longer = { ...trip, end_date: "2026-12-07", end: trip.end + 2 * 86400_000 };
+  expect(changedText(trip, longer, "one")).toBe(`Changed to ${dayLabel(new Date(2026, 11, 2).getTime())} – ${dayLabel(new Date(2026, 11, 6).getTime())}`);
 });
 
 test("a drag held near an edge scrolls on, faster the nearer it is, and not at all away from the edges", () => {

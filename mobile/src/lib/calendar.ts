@@ -174,12 +174,24 @@ export function movedAllDay(e: CalEvent, days: number): { edit: EventEdit; next:
   return { next, edit: { allDay: true, startDate: next.start_date, endDate: isoDay(addDays(fromIsoDay(next.end_date), -1)) } };
 }
 
-/** What the pill says of a change: where it moved to (its day, for an all-day one), and how much of a series it took. */
+/**
+ * What the pill says of a change: where it moved to (its day too, when that changed, or its day alone when it's all
+ * day), its new times when it got longer or shorter, and how much of a series it took.
+ */
 export function changedText(e: CalEvent, next: CalEvent, scope: "one" | "following") {
-  const moved = next.start !== e.start || next.end !== e.end;
-  const to = next.all_day ? dayLabel(fromIsoDay(next.start_date), { weekday: "short", day: "numeric", month: "short" }) : time(next.start);
-  if (scope === "following") return moved ? `This and later moved to ${to}` : "This and later events changed";
-  return moved ? `Moved to ${to}` : "Event changed";
+  const later = scope === "following" ? "This and later " : "";
+  if (next.start === e.start && next.end === e.end) return scope === "following" ? "This and later events changed" : "Event changed";
+  const resized = next.end - next.start !== e.end - e.start;
+  if (next.all_day) {
+    const first = dayLabel(fromIsoDay(next.start_date));
+    const to = resized ? `${first} – ${dayLabel(addDays(fromIsoDay(next.end_date), -1))}` : first;
+    return later ? `${later}${resized ? "changed" : "moved"} to ${to}` : `${resized ? "Changed" : "Moved"} to ${to}`;
+  }
+  // to another day, the pill names it: "Moved to 17:00" read as the same day
+  const from = startOfDay(next.start) === startOfDay(e.start) ? time(next.start) : `${dayLabel(next.start)}, ${time(next.start)}`;
+  // a drag of an edge: "Moved to 09:15" read as the whole hour moving
+  const to = resized ? `${from} – ${time(next.end)}` : from;
+  return later ? `${later}${resized ? "changed" : "moved"} to ${to}` : `${resized ? "Changed" : "Moved"} to ${to}`;
 }
 
 /** What puts an event's times back as they were: its days when it's all day, else its start and end. */
