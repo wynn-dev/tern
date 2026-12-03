@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { answered, fromMailto, invalid, listOf, opening, pick, recipientsOf, sendInput, settle, shownAs, suggest, typed, without, type ComposeDraft } from "./compose";
+import { answered, fromMailto, fromSaved, invalid, listOf, opening, pick, recipientsOf, resolve, sendInput, settle, shownAs, suggest, toSaved, typed, without, type ComposeDraft } from "./compose";
 import type { Message } from "./types";
 
 const msg = (id: string, from: string, labels: string[], extra: Partial<Message> = {}): Message => ({
@@ -61,11 +61,33 @@ test("suggestions: starts-with beats contains, every word must match, taken addr
 
 test("what's sent: a reply quotes in its thread, a forward carries the message and its files", () => {
   const original = msg("m1", "ada@x.dev", ["INBOX"], { attachments: [{ id: "f1", filename: "a.pdf", mimeType: "application/pdf", size: 3 }] });
-  const d: ComposeDraft = { mode: "reply", from: "a1", account: "a1", thread: "t1", to: "ada@x.dev", cc: "", bcc: "", subject: " Re: Plans ", body: "Yes" };
-  expect(sendInput(d, original)).toEqual({ accountId: "a1", to: "ada@x.dev", cc: undefined, bcc: undefined, subject: "Re: Plans", text: "Yes", threadId: "t1", quote: "m1" });
-  expect(sendInput({ ...d, mode: "forward" }, original)).toMatchObject({ forward: "m1", attachments: [{ message: "m1", id: "f1" }] });
-  expect(sendInput({ ...d, mode: "forward" }, original).threadId).toBeUndefined();
-  expect(sendInput({ ...d, mode: "new" }, original)).not.toHaveProperty("quote");
+  const d: ComposeDraft = { id: "d1", mode: "reply", from: "a1", account: "a1", thread: "t1", to: "ada@x.dev", cc: "", bcc: "", subject: " Re: Plans ", body: "Yes" };
+  expect(sendInput(resolve(d, original))).toEqual({ accountId: "a1", to: "ada@x.dev", cc: undefined, bcc: undefined, subject: "Re: Plans", text: "Yes", threadId: "t1", quote: "m1" });
+  const fwd = resolve({ ...d, mode: "forward" }, original);
+  expect(sendInput(fwd)).toMatchObject({ forward: "m1", attachments: [{ message: "m1", id: "f1" }] });
+  expect(sendInput(fwd).threadId).toBeUndefined();
+  expect(sendInput(resolve({ ...d, mode: "new" }, original))).not.toHaveProperty("quote");
+  // a reopened draft keeps the message it answered, whatever the thread's last one is now
+  expect(resolve({ ...d, quote: "m0" }, original).quote).toBe("m0");
+});
+
+test("a draft keeps in the web's shape and opens back as it was, reply all and Gmail's own body included", () => {
+  const original = msg("m1", "ada@x.dev", ["INBOX"], { attachments: [{ id: "f1", filename: "a.pdf", mimeType: "application/pdf", size: 3 }] });
+  const d = resolve({ id: "d1", mode: "replyAll", from: "a1", account: "a1", thread: "t1", to: "ada@x.dev", cc: "bob@x.dev", bcc: "", subject: "Re: Plans", body: "Yes" }, original);
+  const s = toSaved(d);
+  // the web composer knows a reply, in its thread, quoting the message
+  expect(s).toMatchObject({ id: "d1", accountId: "a1", mode: "reply", threadId: "t1", quote: "m1", text: "Yes", cc: "bob@x.dev" });
+  expect(fromSaved(JSON.parse(JSON.stringify(s)))).toEqual({ ...d, files: undefined, forward: undefined, original: undefined });
+  // a forward's files come back as they went
+  const f = resolve({ ...d, mode: "forward" }, original);
+  expect(fromSaved(toSaved(f)).files).toEqual(f.files);
+  expect(toSaved(f).threadId).toBeUndefined();
+  // one written on the web, or in Gmail: Gmail's HTML goes until the body is edited, and its files go with it
+  const gmail = fromSaved({ id: "g1", accountId: "a1", mode: "new", to: "z@x.dev", cc: "", subject: "Hi", text: "Hello", original: { html: "<b>Hello</b>", text: "Hello" },
+    files: [{ key: "u1", kind: "upload", upload: "u1", filename: "b.png", size: 1, mimeType: "image/png" }] });
+  expect(gmail).toMatchObject({ mode: "new", from: "a1", account: "a1", body: "Hello", bcc: "" });
+  expect(sendInput(gmail)).toMatchObject({ text: "Hello", html: "<b>Hello</b>", attachments: [{ upload: "u1" }] });
+  expect(sendInput({ ...gmail, body: "Hello again" })).not.toHaveProperty("html");
 });
 
 test("a mailto: link opens as a new message, addressed, with what it carries", () => {

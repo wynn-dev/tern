@@ -5,13 +5,14 @@ import { forwardRef, useEffect, useMemo, useRef, useState } from "react";
 import { ActionSheetIOS, ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { C } from "@/components/theme";
-import { api, useAccounts, useThread } from "@/lib/client";
+import { api, useAccounts, useThread, useToast } from "@/lib/client";
 import {
-  answered, fromMailto, invalid, listOf, noRecipients, opening, parseAddress, pick, recipientsOf, sendInput, settle, shownAs, suggest, typed, without,
+  answered, fromMailto, invalid, listOf, newDraftId, noRecipients, opening, parseAddress, pick, recipientsOf, resolve, savedForm, settle, shownAs, suggest, typed, without,
   type ComposeDraft, type Contact, type Mode, type Recipients,
 } from "@/lib/compose";
+import { discardDraft, isKept, SAVE_MS, saveDraft, takeDraft } from "@/lib/drafts";
 import { displayName, draftEdited, fileSize, messageDate, withoutQuote } from "@/lib/format";
-import { send as sendHeld, takeDraft } from "@/lib/outbox";
+import { send as sendHeld } from "@/lib/outbox";
 import type { Message } from "@/lib/types";
 import { useUi } from "@/lib/ui";
 
@@ -190,16 +191,24 @@ function Original({ m, mode }: { m: Message; mode: Mode }) {
 export default function Compose() {
   const { left, right } = useSafeAreaInsets();
   const p = useLocalSearchParams<{ mode?: Mode; account?: string; thread?: string; restore?: string; mailto?: string }>();
-  // a draft opened again (after Undo, or a send Gmail refused) is as it was, reply or not
+  // a draft opened again (from Drafts, after Undo, or a send Gmail refused) is as it was, reply or not
   // so is a mailto: link tapped in a message, as a new one addressed from it
-  const [restored] = useState<ComposeDraft | undefined>(() => takeDraft(p.restore) ?? (p.mailto ? { mode: "new", from: null, ...fromMailto(p.mailto) } : undefined));
+  const [restored] = useState<ComposeDraft | undefined>(() => takeDraft(p.restore) ?? (p.mailto ? { id: newDraftId(), mode: "new", from: null, ...fromMailto(p.mailto) } : undefined));
+  // its id in Drafts, and what it carries beyond the fields (the message it answers, its files, Gmail's own body)
+  const id = useRef(restored?.id ?? newDraftId());
+  const [pinned] = useState(() => ({ quote: restored?.quote, forward: restored?.forward, files: restored?.files, original: restored?.original }));
   const mode: Mode = restored?.mode ?? p.mode ?? "new";
   const srcAccount = restored ? restored.account : p.account;
   const srcThread = restored ? restored.thread : p.thread;
   const accounts = useAccounts();
   const list = accounts.data?.accounts ?? [];
   const source = useThread(mode === "new" ? undefined : srcAccount, mode === "new" ? undefined : srcThread);
-  const original = useMemo(() => (source.data ? answered(source.data.messages) : undefined), [source.data]);
+  // a reopened draft answers the message it did, even if the thread has moved on since
+  const original = useMemo(() => {
+    const ms = source.data?.messages;
+    const at = pinned.quote ?? pinned.forward;
+    return ms && ((at && ms.find((m) => m.id === at)) || answered(ms));
+  }, [source.data, pinned]);
   const contacts = useQuery({ queryKey: ["contacts"], queryFn: () => api.contacts(), staleTime: 5 * 60_000 });
 
   // a new message goes from the account the list is showing, if it's showing one
@@ -245,11 +254,12 @@ export default function Compose() {
   const account = list.find((a) => a.id === from);
   // a reply or forward goes from the thread's account: the message it quotes or carries, and its thread, are only there
   const fromLocked = mode !== "new";
-  const draft = (): ComposeDraft => ({ mode, from, account: srcAccount, thread: srcThread, to: listOf(to), cc: listOf(cc), bcc: listOf(bcc), subject, body });
+  const draft = (): ComposeDraft =>
+    resolve({ id: id.current, mode, from, account: srcAccount, thread: srcThread, to: listOf(to), cc: listOf(cc), bcc: listOf(bcc), subject, body, ...pinned }, original);
   const dirty = draftEdited({ to: listOf(to), cc: listOf(cc), bcc: listOf(bcc), subject, body }, start.current);
   const anyone = !!(listOf(to) || listOf(cc) || listOf(bcc));
-  // a reply or forward can't go before what it answers has loaded
-  const ready = mode === "new" || !!source.data || source.isError;
+  // a reply or forward can't go before what it answers has loaded (a draft's own forward, from the web, has no thread)
+  const ready = mode === "new" || !srcAccount || !srcThread || !!source.data || source.isError;
   const canSend = !!account && anyone && ready && !sending;
   const title = subject.trim() || ({ new: "New Message", reply: "Reply", replyAll: "Reply All", forward: "Forward" } as const)[mode];
 
@@ -272,10 +282,56 @@ export default function Compose() {
     });
   };
 
+  // Drafts: what's written is saved a moment after each change (to Gmail's Drafts too), so nothing is lost to a
+  // crash, a dead battery or closing the app, and it's there on the computer. One opened and left as it was isn't saved.
+  const latest = useRef<ComposeDraft>(null!);
+  latest.current = draft();
+  const form = savedForm(latest.current);
+  const saved = useRef<string | null>(restored && isKept(restored.id) ? savedForm(restored) : null);
+  const sent = useRef(false);
+  const save = async (now = false): Promise<string | null> => {
+    const d = latest.current;
+    try {
+      if (await saveDraft(d, now)) {
+        saved.current = savedForm(d);
+        return null;
+      }
+      if (sent.current) return null;
+      // sent or deleted elsewhere while it was open here: what it holds carries on as a new draft
+      id.current = newDraftId();
+      latest.current = { ...d, id: id.current };
+      return await save(now);
+    } catch (e) {
+      return e instanceof Error ? e.message : String(e);
+    }
+  };
+  useEffect(() => {
+    if (sending || sent.current || !from || form === saved.current || (saved.current === null && !dirty)) return;
+    const t = setTimeout(() => void save(), SAVE_MS);
+    return () => clearTimeout(t);
+  }, [form, sending]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // A draft with something in it holds the sheet open: Cancel and a swipe down both ask first, as in Mail
   usePreventRemove(dirty && !leaving, ({ data }) => {
-    ActionSheetIOS.showActionSheetWithOptions({ options: ["Delete Draft", "Keep Editing"], destructiveButtonIndex: 0, cancelButtonIndex: 1 }, (i) => {
-      if (i === 0) setLeaving(() => () => navigation.dispatch(data.action));
+    const leave = () => setLeaving(() => () => navigation.dispatch(data.action));
+    const discard = () => {
+      discardDraft(latest.current);
+      leave();
+    };
+    ActionSheetIOS.showActionSheetWithOptions({ options: ["Delete Draft", "Save Draft", "Cancel"], destructiveButtonIndex: 0, cancelButtonIndex: 2 }, async (i) => {
+      if (i === 0) return discard();
+      if (i !== 1) return;
+      // put away: on to Gmail at once, not when its turn comes
+      const why = await save(true);
+      if (!why) {
+        useToast.getState().show("Saved to Drafts");
+        return leave();
+      }
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      Alert.alert("Couldn't save the draft", why, [
+        { text: "Keep Editing", style: "cancel", isPreferred: true },
+        { text: "Delete Draft", style: "destructive", onPress: discard },
+      ]);
     });
   });
   useEffect(() => leaving?.(), [leaving]);
@@ -286,10 +342,12 @@ export default function Compose() {
     if (!account || !canSend) return;
     const d = draft();
     setSending(true);
+    sent.current = true;
     try {
-      await sendHeld(sendInput(d, original), d);
+      await sendHeld(d);
       setLeaving(() => () => router.back());
     } catch (e) {
+      sent.current = false;
       setSending(false);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       Alert.alert("Couldn't send", e instanceof Error ? e.message : String(e));
@@ -419,6 +477,16 @@ export default function Compose() {
           textAlignVertical="top"
         />
         {original && mode !== "new" ? <Original m={original} mode={mode} /> : null}
+        {/* a draft from Gmail or the web brings its files: they go with it */}
+        {mode !== "forward" && pinned.files?.length ? (
+          <View style={[styles.files, styles.draftFiles]} accessibilityLabel={`Attached: ${pinned.files.map((f) => f.filename).join(", ")}`}>
+            {pinned.files.map((f) => (
+              <Text key={f.key} style={styles.file} numberOfLines={1}>
+                {`${f.filename}  ·  ${fileSize(f.size)}`}
+              </Text>
+            ))}
+          </View>
+        ) : null}
       </ScrollView>
     </>
   );
@@ -444,6 +512,7 @@ const styles = StyleSheet.create({
   suggestionName: { fontSize: 16, lineHeight: 21, color: C.label, fontWeight: "500" },
   suggestionEmail: { fontSize: 14, lineHeight: 19, color: C.secondary },
   body: { minHeight: 200, fontSize: 16, lineHeight: 22, color: C.label, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 12 },
+  draftFiles: { marginHorizontal: 16, paddingBottom: 40 },
   original: { marginHorizontal: 16, paddingTop: 4, paddingBottom: 40 },
   originalHead: { fontSize: 14, lineHeight: 19, color: C.secondary, marginBottom: 6 },
   originalMeta: { fontSize: 14, lineHeight: 19, color: C.secondary, marginBottom: 8 },

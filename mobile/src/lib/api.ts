@@ -95,12 +95,18 @@ export function createApi(conn: () => Connection, opts: { fetch?: Fetch; onUnaut
     },
     thread: (account: string, thread: string) => req<{ thread: Thread; messages: Message[] }>("GET", `/api/threads/${account}/${thread}`),
     act: (account: string, thread: string, action: Action, undo = false) => req<{ ok: true }>("POST", `/api/threads/${account}/${thread}/${action}${undo ? "?undo=1" : ""}`),
-    send: (m: SendInput) => req<{ id: string; threadId?: string; sendAt?: number }>("POST", "/api/send", m),
+    /** `draft`: the composer's copy, which leaves Drafts once it's sent and is kept with a send that fails. */
+    send: (m: SendInput, draft?: unknown) => req<{ id: string; threadId?: string; sendAt?: number }>("POST", "/api/send", { ...m, draft }),
     syncAll: () => req("POST", "/api/sync"),
     stats: (account: string | null) => req<Stats>("GET", `/api/stats${account ? `?account=${encodeURIComponent(account)}` : ""}`),
     /** Take back a send still held for Undo; refused (409) once it has gone. */
     cancelSend: (id: string) => req<{ ok: true }>("DELETE", `/api/send/${encodeURIComponent(id)}`),
     contacts: () => req<{ contacts: (Address & { score: number })[] }>("GET", "/api/contacts"),
+    /** Keep the composer's draft in Drafts, copied on to Gmail's (`now`: at once). 409 once it's been sent or deleted. */
+    saveDraft: (id: string, m: SendInput, draft: unknown, now = false) => req<{ ok: true }>("PUT", `/api/drafts/${encodeURIComponent(id)}${now ? "?now=1" : ""}`, { ...m, draft }),
+    deleteDraft: (id: string) => req<{ ok: boolean }>("DELETE", `/api/drafts/${encodeURIComponent(id)}`),
+    /** A draft in Drafts (Gmail's or Tern's), by its message or the newest in a thread, ready for the composer. */
+    openDraft: (accountId: string, which: { messageId: string } | { threadId: string }) => req<{ draft: unknown }>("POST", "/api/drafts/open", { accountId, ...which }).then((r) => r.draft),
   };
 }
 

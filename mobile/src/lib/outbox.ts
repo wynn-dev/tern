@@ -1,34 +1,15 @@
 import * as Haptics from "expo-haptics";
-import { router } from "expo-router";
 import { Alert } from "react-native";
 import { api, queryClient, sendListeners, useToast } from "./client";
-import type { ComposeDraft } from "./compose";
-import type { SendEvent, SendInput } from "./types";
+import { sendInput, toSaved, type ComposeDraft } from "./compose";
+import { openAgain, returned, saveDraft, sending } from "./drafts";
+import type { SendEvent } from "./types";
 
 /**
  * How long the server holds a send before it goes. The Undo pill shows for 5 s; the hold outlasts it, so an Undo
  * tapped as the pill leaves still reaches the server in time.
  */
 export const HOLD_MS = 7_000;
-
-/** Drafts to open again, by the key /compose?restore= carries. */
-const reopen = new Map<string, ComposeDraft>();
-let next = 0;
-
-/** The composer as it was, after an Undo or a send Gmail refused. */
-export function openAgain(draft: ComposeDraft) {
-  const key = String(++next);
-  reopen.set(key, draft);
-  router.push({ pathname: "/compose", params: { restore: key, mode: draft.mode } });
-}
-
-/** The draft a reopened composer starts from (once: it's the composer's from then on). */
-export function takeDraft(key: string | undefined): ComposeDraft | undefined {
-  if (!key) return undefined;
-  const d = reopen.get(key);
-  reopen.delete(key);
-  return d;
-}
 
 type Held = { draft: ComposeDraft; toast: number };
 /** Sends the server is holding or handing to Gmail, by its id, until it says how they went. */
@@ -48,8 +29,17 @@ const refresh = (accountId: string, threadId?: string) => {
  * Send what the composer holds. Resolves once the server has it (held for Undo, so the composer can close) and throws
  * when it's refused outright (no connection, a bad address), so the composer stays open with what you wrote.
  */
-export async function send(input: SendInput, draft: ComposeDraft) {
-  const r = await api.send({ ...input, delayMs: HOLD_MS });
+export async function send(draft: ComposeDraft) {
+  const input = sendInput(draft);
+  // the send takes it out of Drafts once it goes; till then no save may put it back
+  sending(draft.id);
+  let r: Awaited<ReturnType<typeof api.send>>;
+  try {
+    r = await api.send({ ...input, delayMs: HOLD_MS }, toSaved(draft));
+  } catch (e) {
+    returned(draft.id);
+    throw e;
+  }
   void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
   if (!r.sendAt) {
     useToast.getState().show("Sent");
@@ -69,6 +59,9 @@ async function undo(id: string) {
   try {
     await api.cancelSend(id);
     held.delete(id);
+    // back in Drafts as it was sent, not as it was last saved
+    returned(h.draft.id);
+    void saveDraft(h.draft).catch(() => {});
     openAgain(h.draft);
   } catch (e) {
     useToast.getState().show(e instanceof Error && /already sent/i.test(e.message) ? "It had already gone" : `Couldn't undo: ${e instanceof Error ? e.message : e}`);
@@ -86,6 +79,8 @@ function settled(e: SendEvent) {
     refresh(e.accountId, e.threadId);
     return;
   }
+  // it's still in Drafts: the server only takes it out once it's sent
+  returned(h.draft.id);
   void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
   Alert.alert(h.draft.subject.trim() ? `“${h.draft.subject.trim()}” wasn't sent` : "Your message wasn't sent", e.error ?? "Gmail refused it.", [
     { text: "Close", style: "cancel" },

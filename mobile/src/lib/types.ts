@@ -23,10 +23,12 @@ export type Session = { authed: boolean; passwordRequired: boolean; demo: boolea
 export type Stats = { today: string; cleared: number; zeroToday: boolean; streak: number };
 export type SendInput = {
   accountId: string; to: string; cc?: string; bcc?: string; subject: string; text: string; threadId?: string;
+  /** A draft written in Gmail, its body untouched: Gmail's own HTML goes, not the plain text. */
+  html?: string;
   /** A reply: the message quoted under it. A forward: the message carried under it. Both by id. */
   quote?: string; forward?: string;
-  /** Files to send: a forwarded message's own, by its id and theirs. */
-  attachments?: { message: string; id: string }[];
+  /** Files to send: a forwarded message's own, by its id and theirs, or one uploaded (a Gmail draft's files). */
+  attachments?: ({ message: string; id: string } | { upload: string })[];
   /** Hold it this long on the server first, so it can still be taken back (DELETE /api/send/:id). */
   delayMs?: number;
 };

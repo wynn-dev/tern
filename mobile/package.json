@@ -8,7 +8,7 @@
     "ios": "expo run:ios",
     "prebuild": "expo prebuild --platform ios --clean",
     "typecheck": "tsc --noEmit",
-    "test": "bun test && bun test ./tests/pair-link.screen.tsx"
+    "test": "bun test && bun test ./tests/pair-link.screen.tsx && bun test ./tests/drafts.isolated.ts"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.108.4",

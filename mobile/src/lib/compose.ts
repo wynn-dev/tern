@@ -144,8 +144,16 @@ export function suggest(contacts: Contact[], typing: string, exclude: Set<string
 
 // ---------- sending ----------
 
-/** What the composer holds, enough to open it again as it was (after Undo, or a send Gmail refused). */
+/** A file a draft carries: one of the forwarded message's, or one uploaded (a Gmail draft's own), as the web keeps it. */
+export type DraftFile = { key: string; filename: string; size: number; mimeType: string } & (
+  | { kind: "upload"; upload?: string }
+  | { kind: "original"; message: string; id: string }
+);
+
+/** What the composer holds: enough to send it, keep it in Drafts and open it again as it was. */
 export type ComposeDraft = {
+  /** Its id in Drafts: the same from the first save to the send, which takes it out of Drafts. */
+  id: string;
   mode: Mode;
   from: string | null;
   /** The thread a reply or forward came from. */
@@ -156,18 +164,77 @@ export type ComposeDraft = {
   bcc: string;
   subject: string;
   body: string;
+  /** The message a reply quotes, or a forward carries: set once it's known, so a reopened draft keeps it. */
+  quote?: string;
+  forward?: string;
+  files?: DraftFile[];
+  /** A draft written in Gmail: its body as Gmail has it, which goes as it is until the body's edited. */
+  original?: { html?: string; text: string };
 };
+
+/** A new draft id: random, as the web's are, so the two never collide. */
+export const newDraftId = () =>
+  "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    return (c === "x" ? r : (r & 3) | 8).toString(16);
+  });
+
+/** The draft with the message it answers or carries pinned down (and a forward's files), once that has loaded. */
+export function resolve(d: ComposeDraft, original: Message | undefined): ComposeDraft {
+  if (!original || d.mode === "new") return d;
+  if (d.mode !== "forward") return { ...d, quote: d.quote ?? original.id };
+  return {
+    ...d,
+    forward: d.forward ?? original.id,
+    files: d.files ?? original.attachments.map((a) => ({ key: a.id, kind: "original" as const, message: original.id, id: a.id, filename: a.filename, size: a.size, mimeType: a.mimeType })),
+  };
+}
 
 /**
  * The send: a reply goes into its conversation under the message it answers, quoted by the server as Gmail quotes
  * (its HTML kept); a forward carries the message and its files. Both go from the account the thread is in.
  */
-export function sendInput(d: ComposeDraft, original: Message | undefined): SendInput {
-  const base = { accountId: d.from ?? "", to: d.to, cc: d.cc || undefined, bcc: d.bcc || undefined, subject: d.subject.trim(), text: d.body };
-  if (!original || d.mode === "new") return base;
-  if (d.mode === "forward") return { ...base, forward: original.id, attachments: original.attachments.map((a) => ({ message: original.id, id: a.id })) };
-  return { ...base, threadId: d.thread, quote: original.id };
+export function sendInput(d: ComposeDraft): SendInput {
+  const untouched = d.original && d.body === d.original.text;
+  const files = (d.files ?? []).flatMap((f): NonNullable<SendInput["attachments"]> => (f.kind === "original" ? [{ message: f.message, id: f.id }] : f.upload ? [{ upload: f.upload }] : []));
+  return {
+    accountId: d.from ?? "", to: d.to, cc: d.cc || undefined, bcc: d.bcc || undefined, subject: d.subject.trim(), text: d.body,
+    ...(untouched && d.original?.html ? { html: d.original.html } : {}),
+    ...(d.mode === "reply" || d.mode === "replyAll" ? { threadId: d.thread, quote: d.quote } : {}),
+    ...(d.mode === "forward" ? { forward: d.forward } : {}),
+    ...(files.length ? { attachments: files } : {}),
+  };
 }
+
+/**
+ * A draft as Drafts keeps it, in the web composer's shape so either opens what the other saved: a reply all is a
+ * reply there, and the phone's own fields (where it came from, reply all) ride along.
+ */
+export type SavedDraft = {
+  id: string; accountId?: string; mode: "new" | "reply" | "forward"; to: string; cc: string; bcc?: string; subject: string; text: string;
+  threadId?: string; quote?: string; forward?: string; files?: DraftFile[]; original?: { html?: string; text: string };
+  account?: string; thread?: string; replyAll?: boolean;
+};
+
+export function toSaved(d: ComposeDraft): SavedDraft {
+  return {
+    id: d.id, accountId: d.from ?? undefined, mode: d.mode === "replyAll" ? "reply" : d.mode, to: d.to, cc: d.cc, bcc: d.bcc, subject: d.subject, text: d.body,
+    threadId: d.mode === "reply" || d.mode === "replyAll" ? d.thread : undefined, quote: d.quote, forward: d.forward, files: d.files, original: d.original,
+    account: d.account, thread: d.thread, replyAll: d.mode === "replyAll" || undefined,
+  };
+}
+
+export function fromSaved(s: SavedDraft): ComposeDraft {
+  return {
+    id: s.id, mode: s.mode === "reply" && s.replyAll ? "replyAll" : s.mode ?? "new", from: s.accountId ?? null,
+    account: s.account ?? s.accountId, thread: s.thread ?? s.threadId,
+    to: s.to ?? "", cc: s.cc ?? "", bcc: s.bcc ?? "", subject: s.subject ?? "", body: s.text ?? "",
+    quote: s.quote, forward: s.forward, files: s.files, original: s.original,
+  };
+}
+
+/** What a save would keep, to tell whether there's anything new to save. */
+export const savedForm = (d: ComposeDraft) => JSON.stringify(toSaved(d));
 
 /** A mailto: link as a new message: its addresses, and the subject, body, Cc and Bcc it may carry (RFC 6068). */
 export function fromMailto(url: string): Pick<ComposeDraft, "to" | "cc" | "bcc" | "subject" | "body"> {
