@@ -18,30 +18,30 @@ public class TernScrollStatusModule: Module {
 }
 
 /**
- * Listens to the scroll view it's in, as React Native's own scroll listeners do (its component view's
- * addScrollListener:, which shares the scroll view's delegate among them), and answers UIKit's
- * accessibilityScrollStatus(for:). It finds that scroll view each time it's put in a window: Fabric reuses views.
+ * Becomes the delegate of the scroll view it's in, so UIKit asks it for accessibilityScrollStatus(for:). UIKit reads
+ * that from the scroll view's `delegate`; React Native's scroll view keeps its own handling in a delegate splitter
+ * behind it and returns nil for `delegate` until one is set, and setting one joins the splitter rather than replacing
+ * it (RCTEnhancedScrollView's setDelegate:). A scroll listener added through the component view's addScrollListener:
+ * only joins the splitter, so VoiceOver never asks it and says "page N of M". It finds that scroll view each time it's
+ * put in a window: Fabric reuses views.
  */
 final class ScrollStatusView: ExpoView, UIScrollViewAccessibilityDelegate {
   var status: String?
-  private weak var host: UIView?
+  private weak var host: UIScrollView?
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
-    if let host, window == nil {
-      host.perform(NSSelectorFromString("removeScrollListener:"), with: self)
-      self.host = nil
-    } else if window != nil, host == nil, let found = enclosingScrollComponent() {
-      found.perform(NSSelectorFromString("addScrollListener:"), with: self)
-      host = found
-    }
+    let found = window == nil ? nil : enclosingScrollView()
+    guard found !== host else { return }
+    if let host, host.delegate === self { host.delegate = nil }
+    found?.delegate = self
+    host = found
   }
 
-  private func enclosingScrollComponent() -> UIView? {
-    guard let type = NSClassFromString("RCTScrollViewComponentView") else { return nil }
+  private func enclosingScrollView() -> UIScrollView? {
     var view = superview
-    while let v = view, !v.isKind(of: type) { view = v.superview }
-    return view?.responds(to: NSSelectorFromString("addScrollListener:")) == true ? view : nil
+    while let v = view, !(v is UIScrollView) { view = v.superview }
+    return view as? UIScrollView
   }
 
   func accessibilityScrollStatus(for scrollView: UIScrollView) -> String? {
