@@ -1,0 +1,178 @@
+import { router, Stack, useNavigation } from "expo-router";
+import { SymbolView } from "expo-symbols";
+import * as Haptics from "expo-haptics";
+import { useCallback, useEffect, useRef } from "react";
+import { Dimensions, StyleSheet, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Reader } from "@/components/Reader";
+import { ThreadList } from "@/components/ThreadList";
+import { UndoPill } from "@/components/UndoPill";
+import { C } from "@/components/theme";
+import { useAccounts } from "@/lib/client";
+import { listColumnWidth, onSizeClassChange, sizeClass as sizeClassOf } from "@/lib/layout";
+import { MAILBOXES, mailboxTitle } from "@/lib/mailboxes";
+import { covered, withRouteAbove } from "@/lib/stack";
+import type { Thread } from "@/lib/types";
+import { useSizeClass } from "@/lib/useSizeClass";
+import { useThreadActions } from "@/lib/useThreadActions";
+import { useUi } from "@/lib/ui";
+
+/**
+ * The mail screen. Folded (compact width) it's the list, and a thread is pushed on top. Unfolded (regular width)
+ * it's the list beside the reader. The list is the same component in both, so folding or unfolding keeps its
+ * scroll position, and the open thread moves between the pane and the pushed screen without a slide.
+ */
+export default function Mail() {
+  const { left, right } = useSafeAreaInsets();
+  const { sizeClass, width } = useSizeClass();
+  const navigation = useNavigation();
+  const regular = sizeClass === "regular";
+  const ui = useUi();
+  const accounts = useAccounts();
+  const list = accounts.data?.accounts ?? [];
+  const account = list.find((a) => a.id === ui.account);
+  const labels = [...new Set((accounts.data?.labels ?? []).filter((l) => !ui.account || l.account_id === ui.account).map((l) => l.name))].sort();
+  const actions = useThreadActions(regular ? ui.selected : null);
+
+  const openThread = useCallback((t: Thread) => {
+    useUi.getState().select({ account: t.account_id, thread: t.thread_id });
+    if (useUi.getState().threadPushed) return;
+    if (sizeClassOf(Dimensions.get("window").width) === "compact") {
+      useUi.getState().setThreadPushed(true);
+      router.push({ pathname: "/thread/[account]/[thread]", params: { account: t.account_id, thread: t.thread_id } });
+    }
+  }, []);
+
+  // folding with a thread in the reader pane pushes it, so it stays what you're looking at
+  const last = useRef(sizeClass);
+  useEffect(() => {
+    if (last.current === sizeClass) return;
+    last.current = sizeClass;
+    const s = useUi.getState();
+    if (onSizeClassChange(sizeClass, { selected: !!s.selected, threadPushed: s.threadPushed }) === "push" && s.selected) {
+      s.setThreadPushed(true);
+      const params = { account: s.selected.account, thread: s.selected.thread, instant: "1" };
+      const state = navigation.getState();
+      if (state && covered(state, "index")) {
+        // a sheet is open (a reply being written): the thread goes under it, and the draft stays in front
+        const route = { key: `thread-${Date.now()}`, name: "thread/[account]/[thread]", params };
+        navigation.reset(withRouteAbove(state, "index", route) as Parameters<typeof navigation.reset>[0]);
+      } else router.push({ pathname: "/thread/[account]/[thread]", params });
+    }
+  }, [sizeClass, navigation]);
+
+  const unreadFilter = ui.view === "inbox" && !ui.query;
+  const title = mailboxTitle(ui.view);
+  const showActions = regular && actions.ready;
+
+  return (
+    <>
+      <Stack.Screen options={{ headerLargeTitle: !regular, title, headerBackTitle: title }} />
+      <Stack.SearchBar
+        placeholder="Search"
+        placement="integrated"
+        autoCapitalize="none"
+        onChangeText={(e) => ui.setQuery(e.nativeEvent.text)}
+        onCancelButtonPress={() => ui.setQuery("")}
+      />
+      <Stack.Toolbar placement="left">
+        <Stack.Toolbar.Menu icon="tray.2" accessibilityLabel="Mailboxes">
+          <Stack.Toolbar.Menu inline title="Mailboxes">
+            {MAILBOXES.map((m) => (
+              <Stack.Toolbar.MenuAction key={m.view} icon={m.icon} isOn={ui.view === m.view} onPress={() => ui.setView(m.view)}>
+                {m.title}
+              </Stack.Toolbar.MenuAction>
+            ))}
+          </Stack.Toolbar.Menu>
+          {labels.length ? (
+            <Stack.Toolbar.Menu title="Labels" icon="tag">
+              {labels.map((l) => (
+                <Stack.Toolbar.MenuAction key={l} icon="tag" isOn={ui.view === `label:${l}`} onPress={() => ui.setView(`label:${l}`)}>
+                  {l}
+                </Stack.Toolbar.MenuAction>
+              ))}
+            </Stack.Toolbar.Menu>
+          ) : null}
+          {list.length > 1 ? (
+            <Stack.Toolbar.Menu inline title="Accounts">
+              <Stack.Toolbar.MenuAction icon="person.2" isOn={!ui.account} onPress={() => ui.setAccount(null)}>
+                All Accounts
+              </Stack.Toolbar.MenuAction>
+              {list.map((a) => (
+                <Stack.Toolbar.MenuAction key={a.id} icon="person.crop.circle" isOn={ui.account === a.id} onPress={() => ui.setAccount(a.id)} subtitle={a.name || undefined}>
+                  {a.email}
+                </Stack.Toolbar.MenuAction>
+              ))}
+            </Stack.Toolbar.Menu>
+          ) : null}
+        </Stack.Toolbar.Menu>
+      </Stack.Toolbar>
+      <Stack.Toolbar placement="right">
+        {/* the open thread's actions, in the bar while the reader is beside the list (the toolbar takes no fragments) */}
+        <Stack.Toolbar.Button hidden={!showActions} icon={actions.inInbox ? "archivebox" : "tray.and.arrow.down"} onPress={actions.archive} accessibilityLabel={actions.inInbox ? "Archive" : "Move to Inbox"} />
+        <Stack.Toolbar.Button hidden={!showActions} icon="trash" onPress={actions.trash} accessibilityLabel="Trash" />
+        <Stack.Toolbar.Button hidden={!showActions} icon={actions.starred ? "star.fill" : "star"} onPress={actions.star} accessibilityLabel={actions.starred ? "Unstar" : "Star"} />
+        <Stack.Toolbar.Menu hidden={!showActions} icon="arrowshape.turn.up.left" accessibilityLabel="Reply">
+          <Stack.Toolbar.MenuAction icon="arrowshape.turn.up.left" onPress={actions.reply}>Reply</Stack.Toolbar.MenuAction>
+          <Stack.Toolbar.MenuAction icon="arrowshape.turn.up.left.2" onPress={actions.replyAll}>Reply All</Stack.Toolbar.MenuAction>
+          <Stack.Toolbar.MenuAction icon="arrowshape.turn.up.right" onPress={actions.forward}>Forward</Stack.Toolbar.MenuAction>
+          <Stack.Toolbar.MenuAction icon={actions.unread ? "envelope.open" : "envelope.badge"} onPress={actions.unreadToggle}>
+            {actions.unread ? "Mark as Read" : "Mark as Unread"}
+          </Stack.Toolbar.MenuAction>
+          <Stack.Toolbar.MenuAction icon="xmark.bin" destructive onPress={actions.spam}>Report Spam</Stack.Toolbar.MenuAction>
+        </Stack.Toolbar.Menu>
+        <Stack.Toolbar.Button icon="gearshape" onPress={() => router.push("/settings")} accessibilityLabel="Settings" />
+      </Stack.Toolbar>
+      <Stack.Toolbar>
+        <Stack.Toolbar.Button
+          icon={ui.unreadOnly && unreadFilter ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle"}
+          selected={ui.unreadOnly && unreadFilter}
+          disabled={!unreadFilter}
+          accessibilityLabel={ui.unreadOnly ? "Showing Unread. Show all mail" : "Showing all mail. Show Unread"}
+          onPress={() => {
+            void Haptics.selectionAsync();
+            ui.setUnreadOnly(!ui.unreadOnly);
+          }}
+        />
+        <Stack.Toolbar.SearchBarSlot />
+        <Stack.Toolbar.Button icon="square.and.pencil" accessibilityLabel="New Message" onPress={() => router.push({ pathname: "/compose", params: { mode: "new" } })} />
+      </Stack.Toolbar>
+
+      {/* the iPhone Duo keeps its bars in a rail along the right edge: keep the mail out from under it */}
+      <View style={[styles.root, regular && styles.split, { paddingLeft: left, paddingRight: right }]} collapsable={false}>
+        <View style={regular ? { width: listColumnWidth(width) } : styles.fill} collapsable={false}>
+          {account ? (
+            <Text style={[styles.scope, regular && { paddingTop: 4 }]} numberOfLines={1}>
+              <Text style={{ color: account.color }}>● </Text>
+              {account.email}
+            </Text>
+          ) : null}
+          <ThreadList onOpen={openThread} />
+        </View>
+        {regular ? (
+          <View style={styles.reader}>
+            {ui.selected ? (
+              <Reader account={ui.selected.account} thread={ui.selected.thread} />
+            ) : (
+              <View style={styles.none}>
+                <SymbolView name="envelope" size={48} weight="light" tintColor={C.quaternary} />
+                <Text style={styles.noneText}>No Message Selected</Text>
+              </View>
+            )}
+          </View>
+        ) : null}
+      </View>
+      <UndoPill />
+    </>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: C.bg },
+  split: { flexDirection: "row" },
+  fill: { flex: 1 },
+  reader: { flex: 1, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: C.separator },
+  none: { flex: 1, alignItems: "center", justifyContent: "center", gap: 10, backgroundColor: C.bg },
+  noneText: { fontSize: 17, color: C.tertiary, fontWeight: "500" },
+  scope: { fontSize: 13, color: C.secondary, paddingHorizontal: 28, paddingBottom: 4 },
+});
