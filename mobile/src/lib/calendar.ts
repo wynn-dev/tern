@@ -573,6 +573,25 @@ export function rowsShown(l: ReturnType<typeof layoutAllDay>, a: number, b: numb
   return l.bars.reduce((n, x) => (x.a < b && x.b > a ? Math.max(n, x.row + 1) : n), 0);
 }
 
+/**
+ * How far a swipe goes from the day the strip's drawn days are centred on before they're drawn again round where it
+ * is: a screenful, three days at least. A swipe draws the screen again that seldom, not at every day it crosses.
+ */
+export function stripMoves(at: number, centre: number, columns: number) {
+  "worklet";
+  return Math.abs(at - centre) >= Math.max(columns, 3);
+}
+
+/**
+ * The days drawn round the day the strip is centred on, as indexes on a strip of `total` days (lo, not hi): the days
+ * on screen, and either side as far as a swipe goes before they're drawn again (stripMoves) and a screenful more, so a
+ * fling never outruns them into blank days.
+ */
+export function stripWindow(centre: number, columns: number, total: number) {
+  const buf = Math.max(columns, 3) + columns;
+  return { lo: Math.max(0, centre - buf), hi: Math.min(total, centre + columns + buf) };
+}
+
 /** Events in time order: by day, all-day ones first, then by start. */
 export const byTime = (a: CalEvent, b: CalEvent) =>
   daySpan(a)[0] - daySpan(b)[0] || b.all_day - a.all_day || a.start - b.start || a.end - b.end || a.summary.localeCompare(b.summary);
