@@ -1,22 +1,10 @@
 import type { ExpoConfig } from "expo/config";
-import { type ConfigPlugin, withExpoPlist } from "expo/config-plugins";
 
 /**
  * The iOS build number. CI sets TERN_BUILD_NUMBER from the workflow's run number, so every upload to TestFlight
  * carries a higher CFBundleVersion than the one before it; local builds stay at 1.
  */
 const buildNumber = process.env.TERN_BUILD_NUMBER || "1";
-
-/**
- * One scope for the app's stored updates, whatever address its Tern has. expo-updates otherwise scopes them by the
- * update URL's origin, and a phone that pairs again by another address (its Tailscale name, say) would leave the
- * update it has behind.
- */
-const withOneUpdatesScope: ConfigPlugin = (c) =>
-  withExpoPlist(c, (m) => {
-    (m.modResults as Record<string, unknown>).EXUpdatesScopeKey = "tern";
-    return m;
-  });
 
 const config: ExpoConfig = {
   name: "Tern",
@@ -62,6 +50,8 @@ const config: ExpoConfig = {
   plugins: [
     "expo-router",
     "expo-updates",
+    // one scope for stored updates, whatever address the paired Tern has
+    "./plugins/updates-scope",
     "expo-secure-store",
     "expo-web-browser",
     ["expo-camera", { cameraPermission: "Tern scans the pairing code that Tern's Settings shows.", recordAudioAndroid: false }],
@@ -75,4 +65,4 @@ const config: ExpoConfig = {
   experiments: { typedRoutes: true },
 };
 
-export default withOneUpdatesScope(config);
+export default config;
