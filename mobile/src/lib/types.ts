@@ -3,6 +3,8 @@ export type Address = { name: string; email: string };
 export type Attachment = { id: string; filename: string; mimeType: string; size: number };
 export type Account = {
   id: string; email: string; name: string; color: string; status: string; error: string | null; connected: boolean;
+  /** What goes at the end of a message it sends, set in Tern on the computer. Absent on an older Tern. */
+  signature?: string;
   /** The account's calendar: whether it was granted (mail works either way), and its sync state. Absent on an older Tern. */
   calendar?: { granted: boolean; status: string; error: string | null };
 };
