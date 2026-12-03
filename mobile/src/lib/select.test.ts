@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { DEFAULT_LINES, densityName, pinchPassed, pinchStep } from "./density";
-import { bulkOffer, doneMany, dragPick, edgeScroll, inBatches, pickTitle, rowAt } from "./select";
+import { bulkOffer, clampScroll, doneMany, dragPick, edgeScroll, inBatches, pickTitle, rowAt } from "./select";
 
 const frames = [
   { y: 40, height: 90 },
@@ -51,6 +51,24 @@ test("near an edge the list scrolls toward it, faster the deeper in", () => {
   expect(edgeScroll(128, 100, 800)).toBe(-7);
   expect(edgeScroll(800, 100, 800)).toBe(14);
   expect(edgeScroll(1000, 100, 800)).toBe(14);
+});
+
+test("the list's content changing never lifts it from where it rests under the large title", () => {
+  // iOS reports no top inset for the bars and large title, so at the top the list rests at a negative offset
+  const v = { top: 0, height: 700, insetBottom: 0 };
+  expect(clampScroll(-140, -140, v, 3000)).toBe(-140);
+  expect(clampScroll(-140, -140, v, 200)).toBe(-140);
+  // a pinch's jump may still go up to the top it knows, and no further than where it already is above it
+  expect(clampScroll(-60, 40, v, 3000)).toBe(0);
+  expect(clampScroll(-200, -140, v, 3000)).toBe(-140);
+});
+
+test("once the rows shrink, the list comes back to its foot rather than staying past it", () => {
+  const v = { top: 0, height: 700, insetBottom: 50 };
+  expect(clampScroll(2500, 2500, v, 2000)).toBe(1350);
+  expect(clampScroll(900, 900, v, 2000)).toBe(900);
+  // shorter than the screen: back to the top
+  expect(clampScroll(300, 300, v, 400)).toBe(0);
 });
 
 test("the title counts what's picked", () => {

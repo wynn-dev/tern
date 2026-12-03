@@ -5,7 +5,7 @@ import { useSharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { densityName, pinchPassed, pinchStep } from "@/lib/density";
 import { haptic } from "@/lib/haptics";
-import { dragPick, edgeScroll, rowAt, type Frame } from "@/lib/select";
+import { clampScroll, dragPick, edgeScroll, rowAt, type Frame } from "@/lib/select";
 import { threadKey, type Thread } from "@/lib/types";
 import { useDensity } from "@/lib/useDensity";
 import { useUi } from "@/lib/ui";
@@ -46,11 +46,7 @@ export function useListGestures(rows: Thread[]) {
 
   // how far the list can scroll: its top under the bars to its foot above the toolbar, so a jump the pinch makes for
   // its anchor never leaves the list scrolled past an end once the rows have shrunk
-  const clamp = (y: number) => {
-    const v = viewport.current;
-    const top = -v.top;
-    return Math.max(top, Math.min(y, Math.max(top, contentHeight.current - v.height + v.insetBottom)));
-  };
+  const clamp = (y: number) => clampScroll(y, offset.current, viewport.current, contentHeight.current);
   const scrollTo = (y: number) => {
     offset.current = clamp(y);
     listRef.current?.scrollToOffset({ offset: offset.current, animated: false });
