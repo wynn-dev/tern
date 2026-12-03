@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import { createApi } from "./api";
-import { atClock, startOfDay } from "./calendar";
+import { atClock, dayOf, startOfDay } from "./calendar";
 import { calendarKeys, createEvent, respondToEvent, respondToInvite } from "./calendar-data";
 import type { CalEvent, Invite } from "./types";
 
@@ -106,4 +106,39 @@ test("quick add that Tern refuses (a view-only calendar) throws its words and li
   const { api } = server(() => json({ error: "Holidays is view-only: you can see its events but not add to it." }, 400));
   await expect(createEvent(qc, api, { summary: "x", allDay: false, start: atClock(day, 600), end: atClock(day, 660), lastDay: day, accountId: "a1", calendarId: "holidays" })).rejects.toThrow("view-only");
   expect(cached(qc, day, day + 86400_000)).toEqual([]);
+});
+
+test("an invite answer that doesn't reach Tern puts the calendar's copy back too", async () => {
+  const qc = new QueryClient();
+  const onCal = ev("standup");
+  qc.setQueryData(calendarKeys.invites("a1", "t1"), { invites: [invite(onCal)] });
+  qc.setQueryData(calendarKeys.events(day, day + 86400_000), { events: [onCal] });
+  const api = createApi(() => ({ server: "http://tern", token: "t" }), { fetch: async () => { throw new TypeError("Network request failed"); } });
+  await expect(respondToInvite(qc, api, "a1", "t1", invite(onCal), "declined")).rejects.toThrow();
+  expect(qc.getQueryData<{ invites: Invite[] }>(calendarKeys.invites("a1", "t1"))!.invites[0].response).toBe("needsAction");
+  expect(cached(qc, day, day + 86400_000)[0].self_response).toBe("needsAction");
+});
+
+test("after quick add of an all-day event west of UTC, the calendar lands on its day and lists it there", async () => {
+  const tz = process.env.TZ;
+  process.env.TZ = "America/New_York";
+  try {
+    const fri = new Date(2026, 11, 4).getTime();
+    const qc = new QueryClient();
+    const thu = calendarKeys.events(fri - 86400_000, fri);
+    const friKey = calendarKeys.events(fri, fri + 86400_000);
+    qc.setQueryData(thu, { events: [] });
+    qc.setQueryData(friKey, { events: [] });
+    // Tern sends an all-day event's start as UTC midnight: 19:00 on Thursday in New York
+    const sent = ev("party", { all_day: 1, start_date: "2026-12-04", end_date: "2026-12-05", start: Date.parse("2026-12-04T00:00:00Z"), end: Date.parse("2026-12-05T00:00:00Z") });
+    const { api } = server(() => json({ event: sent }));
+    const out = await createEvent(qc, api, { summary: "Party", allDay: true, start: fri, end: fri, lastDay: fri, accountId: "a1", calendarId: "me@example.com" });
+    expect(new Date(startOfDay(out.start)).getDate()).toBe(3);
+    expect(new Date(dayOf(out)).getDate()).toBe(4);
+    expect(dayOf(out)).toBe(fri);
+    expect(cached(qc, fri, fri + 86400_000).map((e) => e.id)).toEqual(["party"]);
+    expect(cached(qc, fri - 86400_000, fri)).toEqual([]);
+  } finally {
+    process.env.TZ = tz;
+  }
 });

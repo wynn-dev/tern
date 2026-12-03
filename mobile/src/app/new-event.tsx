@@ -3,10 +3,10 @@ import * as Haptics from "expo-haptics";
 import { router, Stack } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { useMemo, useState } from "react";
-import { ActionSheetIOS, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActionSheetIOS, Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { Toggle } from "@/components/Toggle";
 import { C } from "@/components/theme";
-import { calendarKey, calName, defaultCalendar, nextSlot, startOfDay, useCal, whenText, type Draft } from "@/lib/calendar";
+import { calendarKey, calName, dayOf, defaultCalendar, nextSlot, startOfDay, useCal, whenText, type Draft } from "@/lib/calendar";
 import { createEvent } from "@/lib/calendar-data";
 import { api, queryClient, useAccounts, useToast } from "@/lib/client";
 import { useCalendars } from "@/lib/useCalendar";
@@ -54,12 +54,14 @@ export default function NewEvent() {
       lastKey = calendarKey(picked);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       useToast.getState().show(`Added to ${calName(picked, account(picked.account_id))} · ${whenText(event, true)}`);
-      useCal.getState().setAnchor(event.start);
+      // an all-day event's start is UTC midnight: its day is its date, not that instant's local day
+      useCal.getState().setAnchor(dayOf(event));
       router.back();
     } catch (e) {
       setSaving(false);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-      useToast.getState().show(`Couldn't add it: ${e instanceof Error ? e.message : String(e)}`);
+      // an alert: the toast would sit behind this sheet
+      Alert.alert("Couldn't add it", e instanceof Error ? e.message : String(e));
     }
   };
 

@@ -68,6 +68,8 @@ export function daySpan(e: Pick<CalEvent, "all_day" | "start_date" | "end_date" 
   // ending at midnight doesn't touch the next day
   return [startOfDay(e.start), addDays(startOfDay(Math.max(e.start, e.end - 1)), 1)];
 }
+/** The day an event starts on, by its date when it's all day (its start is UTC midnight, the day before west of UTC). */
+export const dayOf = (e: Pick<CalEvent, "all_day" | "start_date" | "end_date" | "start" | "end">) => daySpan(e)[0];
 export const onDay = (e: CalEvent, day: number) => {
   const [s, t] = daySpan(e);
   return s <= day && t > day;

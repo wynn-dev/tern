@@ -1,6 +1,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import * as Haptics from "expo-haptics";
 import { useEffect, useMemo, useState } from "react";
+import { Alert } from "react-native";
 import { answeredText, calendarKey, eventKey } from "./calendar";
 import { calendarKeys, respondToEvent, respondToInvite } from "./calendar-data";
 import { api, queryClient, useAccounts, useToast } from "./client";
@@ -42,20 +43,24 @@ export function useCalendarAccounts() {
   };
 }
 
+// an alert, not the toast: the event sheet, quick add and the calendars list sit over the screen the toast is on
 const failed = (what: string, e: unknown) => {
   void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-  useToast.getState().show(`${what}: ${e instanceof Error ? e.message : String(e)}`);
+  Alert.alert(what, e instanceof Error ? e.message : String(e));
 };
 
-/** Yes / Maybe / No: on the event at once, a haptic, and what you said in the pill; put back if Tern can't. */
-export function useAnswer() {
+/**
+ * Yes / Maybe / No: on the event at once, a haptic, and what you said in the pill; put back if Tern can't. In a sheet
+ * (inSheet) the pill would sit behind it, and the sheet's own buttons already show the answer.
+ */
+export function useAnswer({ inSheet = false } = {}) {
   const [pending, setPending] = useState(false);
   const run = async (send: () => Promise<void>, r: Response, who?: string) => {
     setPending(true);
     void Haptics.selectionAsync();
     try {
       await send();
-      useToast.getState().show(who ? `${answeredText(r)}. ${who} will see it.` : answeredText(r));
+      if (!inSheet) useToast.getState().show(who ? `${answeredText(r)}. ${who} will see it.` : answeredText(r));
     } catch (e) {
       failed("Couldn't answer", e);
     } finally {
@@ -73,11 +78,15 @@ export function useAnswer() {
 /** Show or hide a calendar: at once here, kept on Tern (the web app shows the same choice). */
 export async function setShown(cal: Calendar, shown: boolean) {
   void Haptics.selectionAsync();
-  queryClient.setQueryData<{ calendars: Calendar[] }>(calendarKeys.calendars, (d) =>
-    d && { calendars: d.calendars.map((c) => (calendarKey(c) === calendarKey(cal) ? { ...c, shown: shown ? 1 : 0 } : c)) });
+  await queryClient.cancelQueries({ queryKey: calendarKeys.calendars });
+  const mark = (on: boolean) =>
+    queryClient.setQueryData<{ calendars: Calendar[] }>(calendarKeys.calendars, (d) =>
+      d && { calendars: d.calendars.map((c) => (calendarKey(c) === calendarKey(cal) ? { ...c, shown: on ? 1 : 0 } : c)) });
+  mark(shown);
   try {
     await api.setShown(cal, shown);
   } catch (e) {
+    mark(!shown);
     failed("Couldn't change that calendar", e);
   } finally {
     void queryClient.invalidateQueries({ queryKey: calendarKeys.all });

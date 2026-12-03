@@ -74,7 +74,7 @@ function Detail({ e, back }: { e: CalEvent; back?: () => void }) {
   const cals = useCalendarMap();
   const cal = calendarOf(cals, e);
   const account = useAccounts().data?.accounts.find((a) => a.id === e.account_id);
-  const answer = useAnswer();
+  const answer = useAnswer({ inSheet: true });
   const reason = cal ? viewOnlyReason(cal) : "";
   const guests = [...e.attendees].sort((a, b) => Number(!!b.organizer) - Number(!!a.organizer) || Number(!!b.self) - Number(!!a.self));
   const [allGuests, setAllGuests] = useState(false);
