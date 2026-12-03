@@ -6,8 +6,11 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useToast } from "@/lib/client";
 import { C } from "./theme";
 
-/** "Archived · Undo", floating above the toolbar on Liquid Glass for a few seconds after an action. */
-export function UndoPill({ bottom = 64 }: { bottom?: number }) {
+/**
+ * "Archived · Undo", floating above the toolbar on Liquid Glass for a few seconds after an action. `column` keeps it
+ * to one pane of a split view (the list's, where Undo puts the thread back), off the divider between the panes.
+ */
+export function UndoPill({ bottom = 64, column }: { bottom?: number; column?: { left: number; width: number } }) {
   const { text, undo, id, hide } = useToast();
   const insets = useSafeAreaInsets();
   useEffect(() => {
@@ -28,7 +31,7 @@ export function UndoPill({ bottom = 64 }: { bottom?: number }) {
   const glass = isLiquidGlassAvailable();
   const Body = glass ? GlassView : View;
   return (
-    <Animated.View key={id} entering={FadeInDown.duration(200)} exiting={FadeOutDown.duration(160)} style={[styles.wrap, { bottom: insets.bottom + bottom }]} pointerEvents="box-none">
+    <Animated.View key={id} entering={FadeInDown.duration(200)} exiting={FadeOutDown.duration(160)} style={[styles.wrap, column && { left: column.left, width: column.width, right: undefined }, { bottom: insets.bottom + bottom }]} pointerEvents="box-none">
       <Body style={[styles.pill, !glass && styles.fallback]} {...(glass ? { glassEffectStyle: "regular" as const, isInteractive: true } : {})}>
         <Text style={styles.text} numberOfLines={2}>
           {text}
@@ -44,7 +47,7 @@ export function UndoPill({ bottom = 64 }: { bottom?: number }) {
 }
 
 const styles = StyleSheet.create({
-  wrap: { position: "absolute", left: 0, right: 0, alignItems: "center" },
+  wrap: { position: "absolute", left: 0, right: 0, alignItems: "center", paddingHorizontal: 16 },
   pill: { flexDirection: "row", alignItems: "center", gap: 18, paddingHorizontal: 20, paddingVertical: 13, borderRadius: 999, maxWidth: 420 },
   fallback: { backgroundColor: C.cell, shadowColor: "#000", shadowOpacity: 0.15, shadowRadius: 16, shadowOffset: { width: 0, height: 4 } },
   text: { fontSize: 15, fontWeight: "500", color: C.label, flexShrink: 1 },
