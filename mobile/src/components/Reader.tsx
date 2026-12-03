@@ -300,7 +300,7 @@ function ThreadReader({ account, thread, room }: { account: string; thread: stri
           {q.isError ? (
             <>
               <SymbolView name={gone ? "tray" : "exclamationmark.triangle"} size={30} tintColor={C.tertiary} />
-              <Text style={styles.stateTitle}>{gone ? "This conversation is gone" : "Couldn't load this conversation"}</Text>
+              <Text style={styles.stateTitle}>{gone ? "This conversation is gone" : "Couldn't Load This Conversation"}</Text>
               <Text style={styles.stateText}>{gone ? "It was deleted or moved, here or on another device." : q.error.message}</Text>
               {gone ? null : (
                 <Pressable onPress={() => void q.refetch()} style={({ pressed }) => [styles.retry, pressed && { opacity: 0.6 }]} accessibilityRole="button">

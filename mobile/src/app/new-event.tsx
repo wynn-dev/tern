@@ -100,7 +100,7 @@ export default function NewEvent() {
       setSaving(false);
       haptic.error();
       // an alert: the toast would sit behind this sheet
-      Alert.alert("Couldn't add it", e instanceof Error ? e.message : String(e));
+      Alert.alert("Couldn't Add the Event", e instanceof Error ? e.message : String(e));
     }
   };
 

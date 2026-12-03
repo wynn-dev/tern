@@ -101,7 +101,7 @@ export function useAnswer({ inSheet = false } = {}) {
       await send();
       if (!inSheet) useToast.getState().show(who ? `${answeredText(r)}. ${who} will see it.` : answeredText(r));
     } catch (e) {
-      failed("Couldn't answer", e);
+      failed("Couldn't Answer", e);
     } finally {
       setPending(false);
     }
@@ -125,7 +125,7 @@ export async function setShown(cal: Calendar, shown: boolean) {
     await api.setShown(cal, shown);
   } catch (e) {
     mark(!shown);
-    failed("Couldn't change that calendar", e);
+    failed("Couldn't Change That Calendar", e);
   } finally {
     void queryClient.invalidateQueries({ queryKey: calendarKeys.all });
   }
@@ -194,7 +194,7 @@ export async function changeEvent(e: CalEvent, next: CalEvent, edit: EventEdit, 
     useToast.getState().show(changedText(e, next, scope), undo);
     return saved;
   } catch (err) {
-    failed("Couldn't change the event", err);
+    failed("Couldn't Change the Event", err);
     return null;
   }
 }
@@ -208,6 +208,6 @@ export async function removeEvent(e: CalEvent, scope: Scope = "one") {
   try {
     await deleteEvent(queryClient, api, e, scope, held);
   } catch (err) {
-    failed("Couldn't delete the event", err);
+    failed("Couldn't Delete the Event", err);
   }
 }
