@@ -288,33 +288,40 @@ export default function Compose() {
   latest.current = draft();
   const form = savedForm(latest.current);
   const saved = useRef<string | null>(restored && isKept(restored.id) ? savedForm(restored) : null);
-  const sent = useRef(false);
-  const save = async (now = false): Promise<string | null> => {
+  // in Drafts: a draft written and then cleared still asks before it goes, so it doesn't sit there empty
+  const [inDrafts, setInDrafts] = useState(saved.current !== null);
+  // sent or deleted: nothing more is saved, and a save refused for it doesn't start a new draft
+  const done = useRef(false);
+  const save = async (now = false, again = false): Promise<string | null> => {
     const d = latest.current;
+    // accounts still loading: there's nowhere to keep it yet
+    if (!d.from) return "Tern hasn't said which accounts you have yet.";
     try {
       if (await saveDraft(d, now)) {
         saved.current = savedForm(d);
+        setInDrafts(true);
         return null;
       }
-      if (sent.current) return null;
+      if (done.current || again) return null;
       // sent or deleted elsewhere while it was open here: what it holds carries on as a new draft
       id.current = newDraftId();
       latest.current = { ...d, id: id.current };
-      return await save(now);
+      return await save(now, true);
     } catch (e) {
       return e instanceof Error ? e.message : String(e);
     }
   };
   useEffect(() => {
-    if (sending || sent.current || !from || form === saved.current || (saved.current === null && !dirty)) return;
+    if (sending || done.current || !from || form === saved.current || (saved.current === null && !dirty)) return;
     const t = setTimeout(() => void save(), SAVE_MS);
     return () => clearTimeout(t);
   }, [form, sending]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A draft with something in it holds the sheet open: Cancel and a swipe down both ask first, as in Mail
-  usePreventRemove(dirty && !leaving, ({ data }) => {
+  usePreventRemove((dirty || inDrafts) && !leaving, ({ data }) => {
     const leave = () => setLeaving(() => () => navigation.dispatch(data.action));
     const discard = () => {
+      done.current = true;
       discardDraft(latest.current);
       leave();
     };
@@ -342,12 +349,12 @@ export default function Compose() {
     if (!account || !canSend) return;
     const d = draft();
     setSending(true);
-    sent.current = true;
+    done.current = true;
     try {
       await sendHeld(d);
       setLeaving(() => () => router.back());
     } catch (e) {
-      sent.current = false;
+      done.current = false;
       setSending(false);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       Alert.alert("Couldn't send", e instanceof Error ? e.message : String(e));
