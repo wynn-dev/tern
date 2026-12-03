@@ -6,7 +6,8 @@ import { FlatList, GestureDetector, RefreshControl } from "react-native-gesture-
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import { api, queryClient, threadsKey, useAccounts, useThreads, useToast } from "@/lib/client";
 import { sizeClass } from "@/lib/layout";
-import { useConnection } from "@/lib/connection";
+import { listWaiting, useConnection, WAIT_SAID_MS } from "@/lib/connection";
+import { useSession } from "@/lib/session";
 import { animatesRowChange, footOf, heldOpen, refreshFailure, refreshWait, TRYING_MS, withOpen, type Shown } from "@/lib/lists";
 import { emptyCopy, mailboxTitle, noMailYet, placeOf, searchScope, stillListed } from "@/lib/mailboxes";
 import { threadKey, type Thread } from "@/lib/types";
@@ -163,9 +164,29 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
   // pulls to refresh, with nothing in it to move or to show a scroll bar for.
   const insets = useSafeAreaInsets();
 
+  // nothing to show yet (no mail kept from the last launch, or a mailbox not opened before): after a moment it says
+  // which computer it's waiting for, and once that's known not to answer, why, and that the mail comes by itself
+  const offlineShown = useConnection((s) => s.offlineShown);
+  const server = useSession((s) => s.pairing?.server ?? "");
+  const waiting = rows.length === 0 && (q.isPending || q.isError);
+  const [waitedLong, setWaitedLong] = useState(false);
+  useEffect(() => {
+    setWaitedLong(false);
+    if (!waiting) return;
+    const t = setTimeout(() => setWaitedLong(true), WAIT_SAID_MS);
+    return () => clearTimeout(t);
+  }, [waiting, shown.list]);
+
   const emptyMessage = () => {
-    if (q.isPending) return <View style={styles.center}><ActivityIndicator /></View>;
-    if (q.isError) return <Empty icon="wifi.exclamationmark" title="Can't Load Mail" line={q.error.message} />;
+    const wait = listWaiting({ pending: q.isPending, error: q.error, offlineShown, waitedLong, server });
+    if (wait?.kind === "waiting")
+      return (
+        <View style={styles.center} accessible accessibilityLabel={wait.line ?? "Loading mail"}>
+          <ActivityIndicator />
+          {wait.line ? <Text style={styles.waitLine}>{wait.line}</Text> : null}
+        </View>
+      );
+    if (wait) return <Empty icon={wait.kind === "unreachable" ? "wifi.exclamationmark" : "exclamationmark.triangle"} title={wait.title} line={wait.line} />;
     // a Tern with no account yet, or only accounts on their first sync: no mailbox's own words would be true
     const first = noMailYet(owned);
     if (first) return <Empty {...first} />;
@@ -258,7 +279,8 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   // touches go through to the list, so a pull still refreshes
   over: { position: "absolute", left: 0, right: 0, pointerEvents: "none" },
-  center: { flex: 1, alignItems: "center", justifyContent: "center" },
+  center: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 32, gap: 12 },
+  waitLine: { fontSize: 15, color: C.secondary, textAlign: "center" },
   scope: { fontSize: 13, color: C.secondary, paddingHorizontal: 28, paddingTop: 2, paddingBottom: 6 },
   more: { alignItems: "center", paddingVertical: 20, paddingHorizontal: 28 },
   moreBody: { alignItems: "center", gap: 6 },

@@ -55,7 +55,7 @@ export default function Mail() {
   const noAccounts = !!accounts.data && !list.length;
   const labels = [...new Set((accounts.data?.labels ?? []).filter((l) => !ui.account || l.account_id === ui.account).map((l) => l.name))].sort();
   const actions = useThreadActions(regular ? ui.selected : null);
-  const online = useConnection((s) => s.online);
+  const online = !useConnection((s) => s.offlineShown);
   const { fontScale } = useWindowDimensions();
 
   // Select: the picked threads, as the list has them, and what they offer done to all of them at once

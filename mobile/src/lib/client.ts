@@ -44,7 +44,8 @@ function forgetPlace() {
   useToast.getState().hide();
   // a draft swiped down is in that Tern's Drafts: it isn't this one's to open
   useMinimised.getState().clear();
-  useConnection.setState({ online: true, lastSeen: null });
+  useConnection.setState({ online: true, offlineShown: false, lastSeen: null });
+  useConnection.getState().resumed();
 }
 
 /** What's open and written (a composer's draft) is kept on the phone, for the Tern paired now, before the pairing ends. */
@@ -434,6 +435,8 @@ export function useLiveEvents() {
     if (!useConnection.getState().online) probe();
     const sub = AppState.addEventListener("change", (s) => {
       if (s === "active") {
+        // the network may still be waking: a miss now is said only if it lasts
+        useConnection.getState().resumed();
         open();
         void api.syncAll().catch(() => {});
         if (!useConnection.getState().online) probe();
