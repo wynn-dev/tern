@@ -964,7 +964,15 @@ function useCalendarKeys(events: CalEvent[], cals: Map<string, Calendar>) {
       const now = Date.now();
       const move = (d: number) => {
         let next: CalEvent | undefined;
-        if (i < 0) next = d > 0 ? (events.find((e) => (e.all_day ? daySpan(e)[1] > now : e.end > now)) ?? events[0]) : events.at(-1);
+        if (i < 0) {
+          // with nothing picked, start from the days on screen, not the weeks loaded around them
+          const [a, b] = visible(s.anchor, s.mode, s.cols);
+          const shown = events.filter((e) => {
+            const [from, to] = daySpan(e);
+            return from < b && to > a;
+          });
+          next = d > 0 ? (shown.find((e) => (e.all_day ? daySpan(e)[1] > now : e.end > now)) ?? shown[0]) : shown.at(-1);
+        }
         else next = events[Math.max(0, Math.min(events.length - 1, i + d))];
         if (!next) return;
         s.select(eventKey(next));
