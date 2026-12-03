@@ -114,7 +114,7 @@ function Detail({ e, back }: { e: CalEvent; back?: () => void }) {
       <View style={styles.head}>
         <View style={[styles.headBar, { backgroundColor: colorOf(e, cal) }]} />
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Text style={[styles.title, declined && { color: C.secondary }, declined && styles.struck]} selectable>
+          <Text style={[styles.title, declined && { color: C.secondary }, declined && styles.struck]} selectable accessibilityRole="header">
             {title(e)}
           </Text>
           <Text style={styles.when}>{whenText(e, true)}</Text>

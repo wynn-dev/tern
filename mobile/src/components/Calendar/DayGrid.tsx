@@ -7,6 +7,7 @@ import {
   addDays, atClock, calendarOf, chipAt, clockHours, colorOf, dayIndex, dayLabel, dragged, eventKey, hourLabel, layoutAllDay, layoutDay,
   hoursScrollMax, pinchedColumns, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, slotAt, startOfDay, time, title, useCal, daySpan, type DragKind, type Placed,
 } from "@/lib/calendar";
+import { eventSteps, stepped } from "@/lib/a11y";
 import { haptic } from "@/lib/haptics";
 import type { CalEvent, Calendar } from "@/lib/types";
 import { C } from "../theme";
@@ -310,7 +311,7 @@ export function DayGrid(p: Props) {
         ) : null}
         {allDayRows ? (
           <View style={[styles.allDay, { height: allDayH }]}>
-            <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={styles.allDayLabel} numberOfLines={1} adjustsFontSizeToFit>
+            <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={styles.allDayLabel} numberOfLines={1} adjustsFontSizeToFit accessibilityElementsHidden>
               all-day
             </Text>
             <View style={styles.allDayDays}>
@@ -363,7 +364,8 @@ export function DayGrid(p: Props) {
           scrollEventThrottle={32}
           onScroll={(ev) => keep(ev.nativeEvent.contentOffset.y)}
         >
-          <View style={[styles.gutter, { height: 24 * HOUR }]}>
+          {/* the hours are the grid's ruler: VoiceOver reads each event's own times instead, as Calendar's does */}
+          <View style={[styles.gutter, { height: 24 * HOUR }]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
             {range(1, 24).map((h) => (
               <Text key={h} maxFontSizeMultiplier={GRID_TEXT_MAX} style={[styles.hourLabel, { top: h * HOUR - 7 }, showsToday && Math.abs(clockHours(now, today) - h) < 0.3 && { opacity: 0 }]}>
                 {hourLabel(h)}
@@ -404,10 +406,11 @@ export function DayGrid(p: Props) {
                       <Pressable
                         style={StyleSheet.absoluteFill}
                         onPress={(ev) => onEmpty(atClock(d, Math.min(47, Math.floor(ev.nativeEvent.locationY / (HOUR / 2))) * 30))}
-                        accessibilityLabel={`New event on ${dayLabel(d, { weekday: "long" })}`}
+                        accessibilityRole="button"
+                        accessibilityLabel={`New event on ${dayLabel(d, { weekday: "long", day: "numeric", month: "long" })}`}
                       />
                       {placed[k].placed.map((pl) => (
-                        <Chip key={eventKey(pl.e)} pl={pl} colW={colW} cals={cals} now={now} onEvent={onEvent} lifted={drag?.e ? eventKey(drag.e) === eventKey(pl.e) : false} />
+                        <Chip key={eventKey(pl.e)} pl={pl} colW={colW} cals={cals} now={now} onEvent={onEvent} lifted={drag?.e ? eventKey(drag.e) === eventKey(pl.e) : false} canDrag={p.canDrag} onMove={p.onMove} />
                       ))}
                       {placed[k].more.map((m) => {
                         const w = colW - 4;
@@ -468,8 +471,13 @@ export function DayGrid(p: Props) {
   );
 }
 
-function Chip({ pl, colW, cals, now, onEvent, lifted }: { pl: Placed; colW: number; cals: Map<string, Calendar>; now: number; onEvent: (e: CalEvent) => void; lifted: boolean }) {
+function Chip({ pl, colW, cals, now, onEvent, lifted, canDrag, onMove }: {
+  pl: Placed; colW: number; cals: Map<string, Calendar>; now: number; onEvent: (e: CalEvent) => void; lifted: boolean;
+  canDrag: (e: CalEvent) => boolean; onMove: (e: CalEvent, start: number, end: number) => void;
+}) {
   const w = colW - 4;
+  // what a drag does, for VoiceOver: one that can be dragged can be stepped from the actions rotor
+  const steps = canDrag(pl.e) ? eventSteps(pl.e) : [];
   return (
     <EventChip
       e={pl.e}
@@ -477,6 +485,11 @@ function Chip({ pl, colW, cals, now, onEvent, lifted }: { pl: Placed; colW: numb
       past={pl.e.end <= now}
       lines={Math.max(1, Math.floor((pl.height - 6) / 14.5))}
       onPress={() => onEvent(pl.e)}
+      actions={steps}
+      onAction={(name) => {
+        const to = stepped(pl.e, name);
+        if (to) onMove(pl.e, to.start, to.end);
+      }}
       style={{ top: pl.top + 1, height: pl.height - 2, left: 2 + pl.x * w + (pl.col ? 1 : 0), width: pl.w * w - (pl.col ? 1 : 0) - (pl.col + pl.span < pl.cols ? 1 : 0), ...(lifted && { opacity: 0.3 }) }}
     />
   );

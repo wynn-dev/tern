@@ -11,7 +11,7 @@ import type { PreviewLines } from "@/lib/density";
 import { draftTo, fullSwipeAt, rowActions, rowLabel, stacksDate } from "@/lib/row";
 import { threadKey, type Action, type Thread } from "@/lib/types";
 import { useUi } from "@/lib/ui";
-import { RowMenu } from "./RowMenu";
+import { RowMenu, runRowItem } from "./RowMenu";
 import { SwipeHaptic } from "./SwipeHaptic";
 import { C } from "./theme";
 
@@ -145,6 +145,9 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, pl
     }, 160);
   };
 
+  // the swipes and the long-press menu, for VoiceOver's actions rotor
+  const actions = rowActions(t);
+
   const press = () => {
     if (!picking) return onPress(t);
     haptic.select();
@@ -164,8 +167,11 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, pl
       // picking, VoiceOver says whether it's picked, and a double tap picks it, as Mail's Select does
       accessibilityState={picking ? { selected: picked } : undefined}
       accessibilityHint={picking ? (picked ? "Double tap to deselect" : "Double tap to select") : undefined}
-      accessibilityActions={picking ? undefined : rowActions(t)}
-      onAccessibilityAction={(e) => run(e.nativeEvent.actionName as Action)}
+      accessibilityActions={picking ? undefined : actions}
+      onAccessibilityAction={(e) => {
+        const a = actions.find((x) => x.name === e.nativeEvent.actionName);
+        if (a) runRowItem(t, a.item);
+      }}
     >
       {picking ? (
         <View style={[styles.check, { paddingTop: Math.max(0, Math.round(FIRST_LINE * fontScale - CHECK)) / 2 }]}>

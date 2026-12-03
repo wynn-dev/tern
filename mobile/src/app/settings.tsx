@@ -14,7 +14,7 @@ import type { Account } from "@/lib/types";
 function Section({ title, footer, children }: { title?: string; footer?: string; children: React.ReactNode }) {
   return (
     <View style={styles.section}>
-      {title ? <Text style={styles.sectionTitle}>{title}</Text> : null}
+      {title ? <Text style={styles.sectionTitle} accessibilityRole="header">{title}</Text> : null}
       <View style={styles.group}>{children}</View>
       {footer ? <Text style={styles.footer}>{footer}</Text> : null}
     </View>
@@ -137,5 +137,5 @@ const styles = StyleSheet.create({
   value: { flex: 1, fontSize: 17, color: C.label },
   sub: { fontSize: 14, color: C.secondary, marginTop: 1 },
   dot: { width: 12, height: 12, borderRadius: 6 },
-  version: { fontSize: 13, color: C.tertiary, textAlign: "center", marginTop: 4 },
+  version: { fontSize: 13, color: C.secondary, textAlign: "center", marginTop: 4 },
 });

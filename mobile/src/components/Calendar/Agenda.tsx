@@ -146,6 +146,6 @@ const styles = StyleSheet.create({
   struck: { textDecorationLine: "line-through" },
   answer: { fontSize: 13, color: C.orange, marginTop: 1 },
   where: { fontSize: 13, color: C.secondary, marginTop: 2 },
-  nothing: { fontSize: 15, color: C.tertiary, paddingRight: 20, paddingVertical: 10 },
+  nothing: { fontSize: 15, color: C.secondary, paddingRight: 20, paddingVertical: 10 },
   empty: { flex: 1, backgroundColor: C.bg },
 });

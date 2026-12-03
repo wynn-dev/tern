@@ -202,7 +202,21 @@ export default function CalendarScreen() {
           />
         ) : (
           <View style={{ flex: 1 }}>
-            {strip ? <Text style={styles.dayTitle} numberOfLines={1} maxFontSizeMultiplier={1.6}>{new Date(anchor).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}</Text> : null}
+            {strip ? (
+              <Text
+                style={styles.dayTitle}
+                numberOfLines={1}
+                maxFontSizeMultiplier={1.6}
+                // VoiceOver can't fling the week strip or swipe the grid a day: a swipe up or down here goes a day either way
+                accessibilityRole="adjustable"
+                accessibilityLabel="Day"
+                accessibilityValue={{ text: new Date(anchor).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }) }}
+                accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
+                onAccessibilityAction={(e) => go(e.nativeEvent.actionName === "increment" ? 1 : -1)}
+              >
+                {new Date(anchor).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}
+              </Text>
+            ) : null}
             <DayGrid
               columns={columns}
               hour={hour}
