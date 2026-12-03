@@ -104,3 +104,11 @@ test("a quoted name with an escaped quote and a comma in it is one address", () 
   ]);
   expect(invalidAddresses(`"Bob \\"B, Jr" <bob@x.io>`)).toEqual([]);
 });
+
+test("a draft's own words that say \"On … wrote:\" stay in its preview", () => {
+  // no quote under it: the last line is yours
+  expect(draftPreview("See you then.\nOn Friday Ann wrote:")).toBe("See you then. On Friday Ann wrote:");
+  // a snippet's quote line is Gmail's, with a date and an address; words of your own aren't
+  expect(draftPreview("", "On it, as Ann wrote: we go Friday")).toBe("On it, as Ann wrote: we go Friday");
+  expect(draftPreview("", "On it. On Tue, Dec 2, 2026 at 9:30 AM Bo Lee <bo@x.io> wrote: > Lunch?")).toBe("On it.");
+});

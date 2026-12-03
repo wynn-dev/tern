@@ -332,11 +332,15 @@ export function draftPreview(text: string, snippet = ""): string {
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
   let cut = lines.findIndex((l) => /^-{5,} Forwarded message -{5,}$/.test(l.trim()));
   if (cut < 0) cut = lines.length;
+  const end = cut;
   while (cut > 0 && (lines[cut - 1].startsWith(">") || !lines[cut - 1].trim())) cut--;
+  // an "On … wrote:" line is the quote's only above a quote: your own last line can say it too
+  const quoted = lines.slice(cut, end).some((l) => l.startsWith(">"));
   const wrote = /^On .+wrote:$/;
-  if (cut > 0 && wrote.test(lines[cut - 1].trim())) cut--;
-  else if (cut > 1 && /wrote:$/.test(lines[cut - 1].trim()) && wrote.test(`${lines[cut - 2].trim()} ${lines[cut - 1].trim()}`)) cut -= 2;
-  const own = text.trim() ? lines.slice(0, cut).join(" ") : snippet.replace(/\s*(On \S.{4,}? wrote:|-{5,} Forwarded message -{5,}).*$/s, "");
+  if (quoted && cut > 0 && wrote.test(lines[cut - 1].trim())) cut--;
+  else if (quoted && cut > 1 && /wrote:$/.test(lines[cut - 1].trim()) && wrote.test(`${lines[cut - 2].trim()} ${lines[cut - 1].trim()}`)) cut -= 2;
+  // in a snippet, the quote's line is Gmail's: a date, then whom it quotes by address ("On Tue, 2 Dec … Bo <bo@x.io> wrote:")
+  const own = text.trim() ? lines.slice(0, cut).join(" ") : snippet.replace(/\s*(On \S(?:(?!\sOn\s)[^<])*?\d(?:(?!\sOn\s)[^<])*?(<|&lt;)[^\s<>&]+@[^\s<>&]+(>|&gt;) wrote:|-{5,} Forwarded message -{5,}).*$/s, "");
   return own.replace(/\s+/g, " ").trim().slice(0, 140);
 }
 
