@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { b64url, buildRaw, composedText, fromGmail, invalidAddresses, parseAddressList } from "../src/server/mime";
+import { b64url, buildRaw, composedText, draftPreview, forwardFor, fromGmail, invalidAddresses, parseAddressList, quoteFor } from "../src/server/mime";
 
 test("parses address lists with quotes and commas", () => {
   expect(parseAddressList(`"Lovelace, Ada" <Ada@Example.com>, bob@example.com`)).toEqual([
@@ -75,4 +75,23 @@ test("the plain-text part keeps the editor's lines, lists and links", () => {
   // a link whose words are its address isn't spelled out twice
   expect(composedText('<a href="https://x.io">https://x.io</a> or <a href="mailto:bo@x.io">bo@x.io</a>')).toBe("https://x.io or bo@x.io");
   expect(composedText("<p>One</p><p>Two</p>")).toBe("One\n\nTwo");
+});
+
+test("a draft previews as what you wrote, not the mail it quotes or forwards", () => {
+  const m = {
+    id: "m1", account_id: "a", thread_id: "t", internal_date: Date.UTC(2026, 11, 2, 9, 30), from_name: "Bo Lee", from_email: "bo@x.io",
+    to: [{ name: "", email: "me@x.io" }], cc: [], subject: "Lunch?", snippet: "", text: "Lunch on Friday?\n\nBo", html: "", labels: ["INBOX"],
+    message_id: "", references: "", attachments: [],
+  };
+  // a reply just opened on the phone: nothing written yet, only the quote the server adds
+  expect(draftPreview(quoteFor(m).text, "On Tue, Dec 2, 2026 at 9:30 AM, Bo Lee <bo@x.io> wrote: > Lunch on Friday?")).toBe("");
+  expect(draftPreview(`Sure,\nnoon works.${quoteFor(m).text}`)).toBe("Sure, noon works.");
+  expect(draftPreview(`FYI${forwardFor(m).text}`)).toBe("FYI");
+  // Gmail wraps a long attribution onto two lines
+  expect(draftPreview("Thanks!\r\n\r\nOn Tue, Dec 2, 2026 at 9:30 AM, Bo Lee <\r\nbo@x.io> wrote:\r\n> Lunch?\r\n")).toBe("Thanks!");
+  // your own words that happen to say "wrote:" stay, as does a plain draft
+  expect(draftPreview("On Monday she wrote: the plan is set.\nMore soon")).toBe("On Monday she wrote: the plan is set. More soon");
+  expect(draftPreview("  just   this \n")).toBe("just this");
+  // no text part: Gmail's snippet, cut the same way
+  expect(draftPreview("", "Sounds good On Tue, Dec 2, 2026 at 9:30 AM Bo Lee &lt;bo@x.io&gt; wrote: &gt; Lunch?")).toBe("Sounds good");
 });
