@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { answered, invalid, listOf, opening, pick, recipientsOf, sendInput, settle, shownAs, suggest, typed, without, type ComposeDraft } from "./compose";
+import { answered, fromMailto, invalid, listOf, opening, pick, recipientsOf, sendInput, settle, shownAs, suggest, typed, without, type ComposeDraft } from "./compose";
 import type { Message } from "./types";
 
 const msg = (id: string, from: string, labels: string[], extra: Partial<Message> = {}): Message => ({
@@ -66,4 +66,12 @@ test("what's sent: a reply quotes in its thread, a forward carries the message a
   expect(sendInput({ ...d, mode: "forward" }, original)).toMatchObject({ forward: "m1", attachments: [{ message: "m1", id: "f1" }] });
   expect(sendInput({ ...d, mode: "forward" }, original).threadId).toBeUndefined();
   expect(sendInput({ ...d, mode: "new" }, original)).not.toHaveProperty("quote");
+});
+
+test("a mailto: link opens as a new message, addressed, with what it carries", () => {
+  expect(fromMailto("mailto:ada@x.dev,bob@x.dev?subject=Hello%20there&cc=cy@x.dev&body=Line%201%0ALine%202")).toEqual({
+    to: "ada@x.dev, bob@x.dev", cc: "cy@x.dev", bcc: "", subject: "Hello there", body: "Line 1\nLine 2",
+  });
+  expect(fromMailto("MAILTO:?to=ada+tern@x.dev&bcc=z@x.dev")).toMatchObject({ to: "ada+tern@x.dev", bcc: "z@x.dev" });
+  expect(fromMailto("https://x.dev").to).toBe("");
 });

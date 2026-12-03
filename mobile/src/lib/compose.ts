@@ -168,3 +168,27 @@ export function sendInput(d: ComposeDraft, original: Message | undefined): SendI
   if (d.mode === "forward") return { ...base, forward: original.id, attachments: original.attachments.map((a) => ({ message: original.id, id: a.id })) };
   return { ...base, threadId: d.thread, quote: original.id };
 }
+
+/** A mailto: link as a new message: its addresses, and the subject, body, Cc and Bcc it may carry (RFC 6068). */
+export function fromMailto(url: string): Pick<ComposeDraft, "to" | "cc" | "bcc" | "subject" | "body"> {
+  const m = url.trim().match(/^mailto:([^?]*)(?:\?(.*))?$/i);
+  const out = { to: "", cc: "", bcc: "", subject: "", body: "" };
+  if (!m) return out;
+  const dec = (s: string) => {
+    try {
+      return decodeURIComponent(s);
+    } catch {
+      return s;
+    }
+  };
+  const to = [dec(m[1])];
+  for (const pair of (m[2] ?? "").split("&")) {
+    const [k, v = ""] = pair.split("=");
+    const key = dec(k).toLowerCase();
+    if (key === "to") to.push(dec(v));
+    else if (key === "cc" || key === "bcc") out[key] = [out[key], dec(v)].filter(Boolean).join(", ");
+    else if (key === "subject" || key === "body") out[key] = dec(v);
+  }
+  out.to = splitList(to.join(",")).join(", ");
+  return { ...out, cc: splitList(out.cc).join(", "), bcc: splitList(out.bcc).join(", ") };
+}

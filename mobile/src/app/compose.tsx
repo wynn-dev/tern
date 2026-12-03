@@ -7,12 +7,13 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { C } from "@/components/theme";
 import { api, useAccounts, useThread } from "@/lib/client";
 import {
-  answered, invalid, listOf, noRecipients, opening, parseAddress, pick, recipientsOf, sendInput, settle, shownAs, suggest, typed, without,
+  answered, fromMailto, invalid, listOf, noRecipients, opening, parseAddress, pick, recipientsOf, sendInput, settle, shownAs, suggest, typed, without,
   type ComposeDraft, type Contact, type Mode, type Recipients,
 } from "@/lib/compose";
 import { displayName, draftEdited, fileSize, messageDate, withoutQuote } from "@/lib/format";
 import { send as sendHeld, takeDraft } from "@/lib/outbox";
 import type { Message } from "@/lib/types";
+import { useUi } from "@/lib/ui";
 
 type Which = "to" | "cc" | "bcc";
 
@@ -188,9 +189,10 @@ function Original({ m, mode }: { m: Message; mode: Mode }) {
 /** New mail, reply, reply all and forward, from any account: a sheet like Mail's. */
 export default function Compose() {
   const { left, right } = useSafeAreaInsets();
-  const p = useLocalSearchParams<{ mode?: Mode; account?: string; thread?: string; restore?: string }>();
+  const p = useLocalSearchParams<{ mode?: Mode; account?: string; thread?: string; restore?: string; mailto?: string }>();
   // a draft opened again (after Undo, or a send Gmail refused) is as it was, reply or not
-  const [restored] = useState(() => takeDraft(p.restore));
+  // so is a mailto: link tapped in a message, as a new one addressed from it
+  const [restored] = useState<ComposeDraft | undefined>(() => takeDraft(p.restore) ?? (p.mailto ? { mode: "new", from: null, ...fromMailto(p.mailto) } : undefined));
   const mode: Mode = restored?.mode ?? p.mode ?? "new";
   const srcAccount = restored ? restored.account : p.account;
   const srcThread = restored ? restored.thread : p.thread;
@@ -200,7 +202,8 @@ export default function Compose() {
   const original = useMemo(() => (source.data ? answered(source.data.messages) : undefined), [source.data]);
   const contacts = useQuery({ queryKey: ["contacts"], queryFn: () => api.contacts(), staleTime: 5 * 60_000 });
 
-  const [from, setFrom] = useState<string | null>(restored?.from ?? srcAccount ?? null);
+  // a new message goes from the account the list is showing, if it's showing one
+  const [from, setFrom] = useState<string | null>(() => restored?.from ?? srcAccount ?? useUi.getState().account ?? null);
   const [to, setTo] = useState<Recipients>(restored ? recipientsOf(restored.to) : noRecipients);
   const [cc, setCc] = useState<Recipients>(restored ? recipientsOf(restored.cc) : noRecipients);
   const [bcc, setBcc] = useState<Recipients>(restored ? recipientsOf(restored.bcc) : noRecipients);
@@ -218,6 +221,8 @@ export default function Compose() {
   const bodyRef = useRef<TextInputInstance>(null);
   const refs = { to: useRef<TextInputInstance>(null), cc: useRef<TextInputInstance>(null), bcc: useRef<TextInputInstance>(null) };
   const subjectRef = useRef<TextInputInstance>(null);
+  // the cursor starts where writing starts: the first field that's still empty, the body of a reply
+  const [first] = useState(() => (restored ? (!restored.to ? "to" : !restored.subject ? "subject" : "body") : mode === "reply" || mode === "replyAll" ? "body" : "to"));
 
   // a new message goes from the account the list shows, else the first; a reply or forward from the thread's own
   const scoped = useMemo(() => list.find((a) => a.id === from)?.id ?? list[0]?.id ?? null, [from, list]);
@@ -367,7 +372,7 @@ export default function Compose() {
         keyboardDismissMode="interactive"
       >
         {/* as in Mail, tapping a field's label puts the cursor in it, and return moves to the next field */}
-        {recipient("to", "To", () => (showCc ? refs.cc : subjectRef).current?.focus(), mode === "new" || mode === "forward")}
+        {recipient("to", "To", () => (showCc ? refs.cc : subjectRef).current?.focus(), first === "to")}
         {showCc ? (
           <>
             {recipient("cc", "Cc", () => refs.bcc.current?.focus())}
@@ -400,7 +405,7 @@ export default function Compose() {
           </Field>
         )}
         <Field label="Subject:" onPress={() => subjectRef.current?.focus()}>
-          <TextInput ref={subjectRef} accessibilityLabel="Subject" returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => bodyRef.current?.focus()} style={styles.input} value={subject} onChangeText={setSubject} />
+          <TextInput ref={subjectRef} accessibilityLabel="Subject" returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => bodyRef.current?.focus()} style={styles.input} value={subject} onChangeText={setSubject} autoFocus={first === "subject"} />
         </Field>
         <TextInput
           ref={bodyRef}
@@ -409,7 +414,7 @@ export default function Compose() {
           value={body}
           onChangeText={setBody}
           multiline
-          autoFocus={mode === "reply" || mode === "replyAll"}
+          autoFocus={first === "body"}
           scrollEnabled={false}
           textAlignVertical="top"
         />
