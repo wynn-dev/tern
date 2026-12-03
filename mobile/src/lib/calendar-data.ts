@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { Api } from "./api";
-import { daySpan, newEvent, withResponse, type Draft } from "./calendar";
-import type { CalEvent, Invite, Response } from "./types";
+import { daySpan, eventKey, newEvent, withResponse, type Draft } from "./calendar";
+import type { CalEvent, EventEdit, Invite, Response, Scope } from "./types";
 
 /**
  * What the calendar changes, against the query cache: shown at once, sent to Tern, put back if Tern says no. Kept free
@@ -64,4 +64,75 @@ export async function createEvent(qc: QueryClient, api: Pick<Api, "createEvent">
   }
   void qc.invalidateQueries({ queryKey: calendarKeys.all });
   return event;
+}
+
+/** The times an event takes on the calendar, as a range of events would hold it: all-day ones by their days. */
+const extent = (e: CalEvent) => {
+  const [first, after] = daySpan(e);
+  return e.all_day ? [first, after] : [e.start, e.end];
+};
+
+/** This time of a repeating event, and (`following`) every later one: what a change or a delete takes. */
+const takes = (e: CalEvent, scope: Scope) => (x: CalEvent) =>
+  eventKey(x) === eventKey(e) || (scope === "following" && !!e.recurring_id && x.recurring_id === e.recurring_id && x.account_id === e.account_id && x.calendar_id === e.calendar_id && x.start >= e.start);
+
+/** Every range of events with `change` applied to what it lists, each event put in the ranges its new times fall in. */
+function reshape(qc: QueryClient, hit: (x: CalEvent) => boolean, change: (x: CalEvent) => CalEvent | null) {
+  const all = qc.getQueriesData<Events>({ queryKey: ["calendar", "events"] });
+  const changed = new Map<string, CalEvent | null>();
+  for (const [, d] of all) for (const x of d?.events ?? []) if (hit(x) && !changed.has(eventKey(x))) changed.set(eventKey(x), change(x));
+  for (const [key, d] of all) {
+    if (!d) continue;
+    const [, , from, to] = key as unknown as [string, string, number, number];
+    const kept = d.events.filter((x) => !changed.has(eventKey(x)));
+    const added = [...changed.values()].filter((x): x is CalEvent => !!x && extent(x)[0] < to && extent(x)[1] > from);
+    qc.setQueryData<Events>(key, { events: [...kept, ...added] });
+  }
+}
+
+/**
+ * Change an event: the calendar shows it at once (with `following`, every later time of its series moved the same),
+ * Tern changes it on Google (which tells the guests), and it's put back if Tern can't. `next` is the event as it will
+ * look; `edit` what's sent.
+ */
+export async function updateEvent(qc: QueryClient, api: Pick<Api, "updateEvent">, event: CalEvent, next: CalEvent, edit: EventEdit, scope: Scope = "one") {
+  await qc.cancelQueries({ queryKey: ["calendar", "events"] });
+  const before = qc.getQueriesData<Events>({ queryKey: ["calendar", "events"] });
+  const by = { start: next.start - event.start, end: next.end - event.end };
+  const fields = { summary: next.summary, location: next.location, description: next.description };
+  reshape(qc, takes(event, scope), (x) => (eventKey(x) === eventKey(event) ? next : { ...x, ...fields, start: x.start + by.start, end: x.end + by.end }));
+  try {
+    return (await api.updateEvent(event, edit, scope)).event;
+  } catch (e) {
+    for (const [key, data] of before) qc.setQueryData(key, data);
+    throw e;
+  } finally {
+    void qc.invalidateQueries({ queryKey: calendarKeys.all });
+  }
+}
+
+/**
+ * Delete an event (with `following`, its later times too): gone from the calendar at once, deleted on Tern once
+ * `held` says to go ahead (true: the Undo has passed), or put back if it says no or Tern can't.
+ */
+export async function deleteEvent(qc: QueryClient, api: Pick<Api, "deleteEvent">, event: CalEvent, scope: Scope, held: Promise<boolean> = Promise.resolve(true)) {
+  await qc.cancelQueries({ queryKey: ["calendar", "events"] });
+  const before = qc.getQueriesData<Events>({ queryKey: ["calendar", "events"] });
+  const putBack = () => {
+    for (const [key, data] of before) qc.setQueryData(key, data);
+  };
+  reshape(qc, takes(event, scope), () => null);
+  if (!(await held)) {
+    putBack();
+    return false;
+  }
+  try {
+    await api.deleteEvent(event, scope);
+    return true;
+  } catch (e) {
+    putBack();
+    throw e;
+  } finally {
+    void qc.invalidateQueries({ queryKey: calendarKeys.all });
+  }
 }

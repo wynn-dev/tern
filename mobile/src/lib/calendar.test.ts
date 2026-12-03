@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { addDays, agendaWhen, atClock, defaultCalendar, linkParts, scrollYFor, gridDays, guestTally, hourLabel, inviteEvent, isoDay, layoutAllDay, layoutDay, newEvent, nextSlot, overlapsText, plain, withResponse } from "./calendar";
+import { addDays, agendaWhen, atClock, canChange, chipAt, defaultCalendar, draftOf, dragged, eventEdit, firstShown, linkParts, nearestColumns, pinchedColumns, pinchedHour, scrollYFor, slotAt, startOfWeek, guestTally, hourLabel, inviteEvent, isoDay, layoutAllDay, layoutDay, newEvent, nextSlot, overlapsText, plain, withResponse } from "./calendar";
 import type { CalEvent, Calendar } from "./types";
 
 const DAY0 = new Date(2026, 11, 2).getTime(); // a Wednesday
@@ -11,11 +11,63 @@ const ev = (id: string, from: [number, number], to: [number, number], extra: Par
 const allDay = (id: string, first: string, afterLast: string): CalEvent => ({ ...ev(id, [0, 0], [0, 0]), all_day: 1, start_date: first, end_date: afterLast });
 const HOUR = 60;
 
-test("the unfolded grid shows the day's work week, or Thursday to Monday around a weekend", () => {
-  expect(gridDays(DAY0).map(isoDay)).toEqual(["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"]);
-  expect(gridDays(new Date(2026, 11, 6).getTime()).map(isoDay)).toEqual(["2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06", "2026-12-07"]);
-  // any day keeps its own place among them: folding to that day and back shows the same dates
-  for (let i = 0; i < 14; i++) expect(gridDays(addDays(DAY0, i)).map(isoDay)).toContain(isoDay(addDays(DAY0, i)));
+test("a pinch sideways snaps to the day counts there are: spread for fewer, wider days; pinch in for more", () => {
+  expect([1, 1.6, 2, 2.6, 3, 4, 5, 6, 6.5, 9].map(nearestColumns)).toEqual([1, 2, 2, 3, 3, 4, 5, 7, 7, 7]);
+  expect(pinchedColumns(3, 1)).toBe(3);
+  expect(pinchedColumns(3, 1.6)).toBe(2);
+  expect(pinchedColumns(3, 3)).toBe(1);
+  expect(pinchedColumns(3, 0.6)).toBe(5);
+  expect(pinchedColumns(5, 0.5)).toBe(7);
+  expect(pinchedColumns(1, 0.01)).toBe(7);
+});
+
+test("a pinch up and down sizes an hour in steps, between a smallest and a largest", () => {
+  expect(pinchedHour(52, 1)).toBe(52);
+  expect(pinchedHour(52, 1.5)).toBe(80);
+  expect(pinchedHour(52, 10)).toBe(128);
+  expect(pinchedHour(52, 0.1)).toBe(32);
+});
+
+test("a jump to a day keeps the grid where it is when the day's on screen, else starts on it (a week on its Monday)", () => {
+  expect(firstShown(addDays(DAY0, 2), DAY0, 3)).toBe(DAY0);
+  expect(firstShown(addDays(DAY0, 3), DAY0, 3)).toBe(addDays(DAY0, 3));
+  expect(firstShown(addDays(DAY0, -1), DAY0, 3)).toBe(addDays(DAY0, -1));
+  expect(firstShown(atClock(addDays(DAY0, 9), 600), DAY0, 7)).toBe(startOfWeek(addDays(DAY0, 9)));
+  expect(firstShown(atClock(DAY0, 600), DAY0, 1)).toBe(DAY0);
+});
+
+test("a drag moves an event in quarter hours, across days too, and an edge drag never makes it shorter than one", () => {
+  const span = { start: atClock(DAY0, 9 * 60), end: atClock(DAY0, 10 * 60) };
+  expect(dragged("move", span, 0, 22)).toEqual({ start: atClock(DAY0, 9 * 60 + 15), end: atClock(DAY0, 10 * 60 + 15) });
+  expect(dragged("move", span, 2, -60)).toEqual({ start: atClock(addDays(DAY0, 2), 8 * 60), end: atClock(addDays(DAY0, 2), 9 * 60) });
+  expect(dragged("end", span, 0, 37)).toEqual({ start: span.start, end: atClock(DAY0, 10 * 60 + 30) });
+  expect(dragged("end", span, 0, -200)).toEqual({ start: span.start, end: atClock(DAY0, 9 * 60 + 15) });
+  expect(dragged("start", span, 0, -30)).toEqual({ start: atClock(DAY0, 8 * 60 + 30), end: span.end });
+  expect(dragged("start", span, 0, 120)).toEqual({ start: atClock(DAY0, 9 * 60 + 45), end: span.end });
+  // dragged out from an empty slot: the end follows the finger
+  expect(dragged("create", span, 0, 45)).toEqual({ start: span.start, end: atClock(DAY0, 10 * 60 + 45) });
+});
+
+test("a long press finds the slot, or the event and which part of it: an edge resizes, the middle moves", () => {
+  expect(slotAt(DAY0, 9.6 * HOUR, HOUR)).toBe(atClock(DAY0, 9 * 60 + 30));
+  expect(slotAt(DAY0, 24 * HOUR + 40, HOUR)).toBe(atClock(DAY0, 23 * 60 + 45));
+  const chips = [{ id: "a", top: 100, height: 60, x: 0, w: 1 }, { id: "b", top: 120, height: 20, x: 0.5, w: 0.5 }];
+  expect(chipAt(chips, 10, 103, 100)).toMatchObject({ p: { id: "a" }, kind: "start" });
+  expect(chipAt(chips, 10, 157, 100)).toMatchObject({ p: { id: "a" }, kind: "end" });
+  expect(chipAt(chips, 10, 130, 100)).toMatchObject({ p: { id: "a" }, kind: "move" });
+  // the one drawn on top wins; too short to have edges, it only moves
+  expect(chipAt(chips, 70, 121, 100)).toMatchObject({ p: { id: "b" }, kind: "move" });
+  expect(chipAt(chips, 10, 200, 100)).toBeNull();
+});
+
+test("only events on a calendar you can write to, and yours to change, can be dragged", () => {
+  const cal = { writable: true, id: "me@example.com" };
+  expect(canChange(ev("a", [9, 0], [10, 0]), cal, "me@example.com")).toBe(true);
+  expect(canChange(ev("a", [9, 0], [10, 0], { organizer: { name: "", email: "me@example.com" } }), cal, "Me@Example.com")).toBe(true);
+  expect(canChange(ev("a", [9, 0], [10, 0], { organizer: { name: "Ann", email: "ann@x.com" } }), cal, "me@example.com")).toBe(false);
+  expect(canChange(ev("a", [9, 0], [10, 0], { attendees: [{ name: "Ann", email: "ann@x.com", response: "accepted", organizer: true }] }), cal, "me@example.com")).toBe(false);
+  expect(canChange(ev("a", [9, 0], [10, 0]), { writable: false, id: "holidays" }, "me@example.com")).toBe(false);
+  expect(canChange(ev("a", [9, 0], [10, 0]), undefined, "me@example.com")).toBe(false);
 });
 
 test("events that don't overlap each get the whole width", () => {
@@ -83,7 +135,7 @@ test("a long block beside a stack of short meetings takes the smaller share of t
 });
 
 test("all-day events pack into rows, and past the rows a +N says how many more each day has", () => {
-  const days = gridDays(DAY0);
+  const days = [0, 1, 2, 3, 4].map((i) => addDays(DAY0, i - 2));
   const events = [allDay("week", "2026-11-30", "2026-12-05"), allDay("wed1", "2026-12-02", "2026-12-03"), allDay("wed2", "2026-12-02", "2026-12-03"), allDay("thu", "2026-12-03", "2026-12-04")];
   const fits = layoutAllDay(days, events, 3);
   expect(fits.rows).toBe(3);
@@ -196,4 +248,28 @@ test("hour labels: the hour and its period on a 12-hour clock, hours and minutes
   expect(hourLabel(9, "en-US")).toBe("9 AM");
   expect(hourLabel(16, "en-GB")).toBe("16:00");
   expect(hourLabel(9, "nl-NL")).toMatch(/^0?9:00$/);
+});
+
+test("the edit sheet sends only what changed, and shows the event as it will be", () => {
+  const e = ev("e1", [9, 0], [10, 0], { summary: "Plan", location: "Room 1", description: "Agenda" });
+  const d = draftOf(e);
+  expect(eventEdit(e, d, "Europe/Amsterdam").edit).toEqual({});
+  expect(eventEdit(e, { ...d, summary: " Plan v2 " }).edit).toEqual({ summary: "Plan v2" });
+  // a cleared location is sent as empty, so Google clears it
+  expect(eventEdit(e, { ...d, location: "" }).edit).toEqual({ location: "" });
+  const later = eventEdit(e, { ...d, start: atClock(DAY0, 11 * 60), end: atClock(DAY0, 12 * 60) }, "Europe/Amsterdam");
+  expect(later.edit).toEqual({ allDay: false, start: atClock(DAY0, 11 * 60), end: atClock(DAY0, 12 * 60), timeZone: "Europe/Amsterdam" });
+  expect(later.next).toMatchObject({ start: atClock(DAY0, 11 * 60), end: atClock(DAY0, 12 * 60), summary: "Plan", location: "Room 1" });
+  // made all-day over two days: its dates, the last one inclusive as sent and exclusive as Google keeps it
+  const allDayEdit = eventEdit(e, { ...d, allDay: true, lastDay: addDays(DAY0, 1) });
+  expect(allDayEdit.edit).toEqual({ allDay: true, startDate: "2026-12-02", endDate: "2026-12-03" });
+  expect(allDayEdit.next).toMatchObject({ all_day: 1, start_date: "2026-12-02", end_date: "2026-12-04" });
+});
+
+test("an all-day event's sheet keeps its days, and notes kept as HTML aren't offered to edit", () => {
+  const a = { ...allDay("trip", "2026-12-02", "2026-12-05"), description: "<b>Pack</b> light" };
+  const d = draftOf(a);
+  expect([isoDay(d.start), isoDay(d.lastDay), d.allDay, d.description]).toEqual(["2026-12-02", "2026-12-04", true, undefined]);
+  expect(eventEdit(a, d).edit).toEqual({});
+  expect(eventEdit(a, { ...d, lastDay: addDays(d.lastDay, 1) }).edit).toEqual({ allDay: true, startDate: "2026-12-02", endDate: "2026-12-05" });
 });

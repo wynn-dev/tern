@@ -1,29 +1,56 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View, type ScrollViewInstance } from "react-native";
-import { atClock, calendarOf, clockHours, colorOf, daySpan, dayLabel, eventKey, hourLabel, layoutAllDay, layoutDay, scrollYFor, startOfDay, title, useCal } from "@/lib/calendar";
+import { GestureDetector, usePanGesture, usePinchGesture } from "react-native-gesture-handler";
+import Animated, { useAnimatedRef, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue } from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
+import {
+  addDays, atClock, calendarOf, chipAt, clockHours, colorOf, dayIndex, dayLabel, dragged, eventKey, hourLabel, layoutAllDay, layoutDay,
+  pinchedColumns, pinchedHour, scrollYFor, slotAt, startOfDay, time, title, useCal, daySpan, type DragKind, type Placed,
+} from "@/lib/calendar";
+import { haptic } from "@/lib/haptics";
 import type { CalEvent, Calendar } from "@/lib/types";
 import { C } from "../theme";
 import { EventChip, GRID_TEXT_MAX } from "./EventChip";
 
-export const HOUR = 52;
 const GUTTER = 50;
+const HEAD = 40;
 const ALL_DAY_ROW = 24;
 /** A column narrower than this is too narrow to read a title in: a busier hour becomes a "+N". */
 const MIN_COLUMN = 62;
+/** The grid is one long strip of days, this many either side of where it started; past them it starts again round the day. */
+const SPAN = 730;
+const TOTAL = SPAN * 2 + 1;
+const range = (a: number, b: number) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i);
+
+type Drag = { kind: DragKind; e: CalEvent | null; from: { start: number; end: number }; at: { start: number; end: number }; x0: number; y0: number; col0: number };
 
 type Props = {
-  days: number[];
+  /** How many days are on screen, and an hour's height. */
+  columns: number;
+  hour: number;
+  /** The first day on screen. */
+  anchor: number;
   events: CalEvent[];
   cals: Map<string, Calendar>;
   now: number;
-  /** The day you're on, marked among several. */
-  anchor: number;
   onEvent: (e: CalEvent) => void;
   /** A "+N": every event at that time. */
   onMore: (events: CalEvent[]) => void;
   /** A tap on an empty half hour: quick add from there. */
   onEmpty: (start: number) => void;
-  onDay?: (day: number) => void;
+  /** Scrolled to a new first day. */
+  onFirst: (day: number) => void;
+  /** The days drawn (those on screen and some either side), to fetch their events. */
+  onWindow: (from: number, to: number) => void;
+  /** A pinch sideways (columns) or up and down (an hour's height) reached a new step. */
+  onColumns: (n: number) => void;
+  onHour: (h: number) => void;
+  /** Whether an event can be dragged: one on a calendar you can write to, that you organize. */
+  canDrag: (e: CalEvent) => boolean;
+  /** A long press on an empty slot, dragged to a length: a new event for that time. */
+  onCreate: (start: number, end: number) => void;
+  /** An event dragged to new times. */
+  onMove: (e: CalEvent, start: number, end: number) => void;
   /** Room under the last hour for a toolbar floating over the grid. */
   bottomInset?: number;
   /** The hour scrolled to, kept by the calendar screen while it's open. */
@@ -31,24 +58,97 @@ type Props = {
 };
 
 /**
- * Days side by side on an hour grid: one folded, a work week unfolded. The same component either way, so the hour
- * you'd scrolled to stays put when you fold or unfold, and when you go to another day. Overlapping events share the column (lib/calendar.ts layoutDay).
+ * Days side by side on an hour grid, as many as you pick (1–7, folded and unfolded each their own), on one strip that
+ * scrolls sideways a day at a time, snapping to a day's edge. The hours stay put on the left; the day names and the
+ * all-day row move with the days. Pinch sideways for more or fewer days, up and down for taller or shorter hours. A
+ * long press lifts an event to drag it (its top or bottom edge to change its length), or on an empty slot, a new one.
+ * The hour you'd scrolled to stays put through other days, a fold, and the agenda and back.
  */
-export function DayGrid({ days, events, cals, now, anchor, onEvent, onMore, onEmpty, onDay, bottomInset = 0, kept }: Props) {
+export function DayGrid(p: Props) {
+  const { columns, hour: HOUR, anchor, events, cals, now, onEvent, onMore, onEmpty, bottomInset = 0, kept } = p;
   const [width, setWidth] = useState(0);
-  const scroll = useRef<ScrollViewInstance>(null);
-  const multi = days.length > 1;
-  const col = width ? (width - GUTTER) / days.length : 0;
-  const maxCols = Math.max(2, Math.floor(col / MIN_COLUMN));
-  const placed = useMemo(() => days.map((d) => layoutDay(d, events, { hour: HOUR, minHeight: 26, maxCols })), [days, events, maxCols]);
-  const allDay = useMemo(() => layoutAllDay(days, events, multi ? 3 : 4), [days, events, multi]);
-  const today = startOfDay(now);
-  const showsToday = days.some((d) => d === today);
+  const colW = width ? (width - GUTTER) / columns : 0;
+  const multi = columns > 1;
 
-  // opens on now when today's on screen, else on the morning; from then on it keeps the hour you scrolled to, through
-  // other days, a fold, and the agenda and back (`kept`, the calendar screen's), as iOS Calendar does
+  // ---------- the strip of days ----------
+  const [origin, setOrigin] = useState(() => addDays(startOfDay(anchor), -SPAN));
+  const anchorI = dayIndex(origin, anchor);
+  const [first, setFirst] = useState(anchorI);
+  const live = useRef({ origin, colW, columns, HOUR, p });
+  live.current = { origin, colW, columns, HOUR, p };
+  // a jump far off the strip starts it again round the day
+  useLayoutEffect(() => {
+    if (anchorI >= columns * 2 && anchorI <= TOTAL - columns * 3) return;
+    const o = addDays(startOfDay(anchor), -SPAN);
+    setOrigin(o);
+    setFirst(dayIndex(o, anchor));
+  }, [anchorI, anchor, columns]);
+  const buf = Math.max(columns, 3);
+  const lo = Math.max(0, first - buf), hi = Math.min(TOTAL, first + columns + buf);
+  const days = useMemo(() => range(lo, hi).map((i) => addDays(origin, i)), [lo, hi, origin]);
+  useEffect(() => p.onWindow(days[0], addDays(days[days.length - 1], 1)), [days]);
+
+  const today = startOfDay(now);
+  const todayI = dayIndex(origin, today);
+  const showsToday = todayI >= first && todayI < first + columns;
+
+  const hScroll = useAnimatedRef<Animated.ScrollView>();
+  const scrollX = useSharedValue(anchorI * colW);
+  const lastI = useSharedValue(anchorI);
+  const settledI = useRef<number | null>(null);
+  const settle = (i: number) => {
+    settledI.current = i;
+    live.current.p.onFirst(addDays(live.current.origin, i));
+  };
+  const onScroll = useAnimatedScrollHandler(
+    {
+      onScroll: (e) => {
+        scrollX.value = e.contentOffset.x;
+        if (colW <= 0) return;
+        const i = Math.round(e.contentOffset.x / colW);
+        if (i !== lastI.value) {
+          lastI.value = i;
+          scheduleOnRN(setFirst, i);
+        }
+      },
+      onMomentumEnd: (e) => {
+        if (colW > 0) scheduleOnRN(settle, Math.round(e.contentOffset.x / colW));
+      },
+      onEndDrag: (e) => {
+        // let go without a flick, right on a day's edge: no momentum follows to settle it
+        if (colW > 0 && Math.abs(e.velocity?.x ?? 0) < 0.01) scheduleOnRN(settle, Math.round(e.contentOffset.x / colW));
+      },
+    },
+    [colW],
+  );
+  // a new first day from outside (Today, the week strip, an arrow, an event added), or a new width (a fold, a pinch):
+  // the strip goes there, sliding if it's near, at once if it's far or the days changed width
+  const laidFor = useRef(0);
+  useLayoutEffect(() => {
+    if (!colW) return;
+    const i = dayIndex(origin, anchor);
+    const relaid = laidFor.current !== colW;
+    laidFor.current = colW;
+    if (!relaid && settledI.current === i) return;
+    const target = i * colW;
+    const far = Math.abs(scrollX.value - target) > colW * 14;
+    hScroll.current?.scrollTo({ x: target, animated: !relaid && !far });
+    if (relaid || far) scrollX.value = target;
+    settledI.current = i;
+    lastI.value = i;
+    setFirst(i);
+  }, [anchor, colW, origin]);
+  const headStyle = useAnimatedStyle(() => ({ transform: [{ translateX: -scrollX.value }] }));
+
+  // ---------- the hours ----------
+  const scroll = useRef<ScrollViewInstance>(null);
+  const y = useRef(0);
+  // opens on now when today's on screen, else on the morning; from then on it keeps the hour you scrolled to
   const [startY] = useState(() => kept.current ?? (showsToday ? scrollYFor(now, HOUR) : 7.5 * HOUR));
-  const keep = (y: number) => (kept.current = y);
+  const keep = (v: number) => {
+    kept.current = v;
+    y.current = v;
+  };
   const contentHeight = 24 * HOUR + 24 + bottomInset;
   const viewHeight = useRef(0);
   const reveal = useCal((s) => s.reveal);
@@ -57,175 +157,348 @@ export function DayGrid({ days, events, cals, now, anchor, onEvent, onMore, onEm
     if (!reveal || reveal.n === revealed.current) return;
     revealed.current = reveal.n;
     // no further than the last hour at the bottom: iOS would leave a gap under it until the next drag
-    const y = Math.min(scrollYFor(reveal.at, HOUR), Math.max(0, contentHeight - viewHeight.current));
-    scroll.current?.scrollTo({ y, animated: true });
-    keep(y);
+    const to = Math.min(scrollYFor(reveal.at, HOUR), Math.max(0, contentHeight - viewHeight.current));
+    scroll.current?.scrollTo({ y: to, animated: true });
+    keep(to);
   }, [reveal]);
 
+  // ---------- what's on the days ----------
+  const maxCols = Math.max(2, Math.floor(colW / MIN_COLUMN));
+  const placed = useMemo(() => days.map((d) => layoutDay(d, events, { hour: HOUR, minHeight: 26, maxCols })), [days, events, maxCols, HOUR]);
+  const allDay = useMemo(() => layoutAllDay(days, events, multi ? 3 : 4), [days, events, multi]);
+  const allDayH = allDay.rows ? allDay.rows * ALL_DAY_ROW + 6 : 0;
+  const top = (multi ? HEAD : 0) + allDayH;
+
+  // ---------- pinching ----------
+  const [pinching, setPinching] = useState(false);
+  const pinch = useRef<{ axis: "x" | "y" | null; columns: number; hour: number; y: number; focal: number; shown: number; at: number }>({ axis: null, columns, hour: HOUR, y: 0, focal: 0, shown: columns, at: HOUR });
+  const pendingY = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (pendingY.current === null) return;
+    scroll.current?.scrollTo({ y: pendingY.current, animated: false });
+    keep(pendingY.current);
+    pendingY.current = null;
+  }, [HOUR]);
+  const pinchGesture = usePinchGesture({
+    runOnJS: true,
+    onTouchesDown: (e) => {
+      if (e.allTouches.length !== 2) return;
+      // which way the fingers lie says what the pinch changes: side by side, the days; one above the other, the hours
+      const [a, b] = e.allTouches;
+      pinch.current.axis = Math.abs(a.x - b.x) >= Math.abs(a.y - b.y) ? "x" : "y";
+    },
+    onActivate: (e) => {
+      const l = live.current;
+      Object.assign(pinch.current, { columns: l.columns, hour: l.HOUR, y: y.current, focal: e.focalY - top, shown: l.columns, at: l.HOUR });
+      setPinching(true);
+    },
+    onUpdate: (e) => {
+      const s = pinch.current;
+      if (s.axis === "x") {
+        const n = pinchedColumns(s.columns, e.scale);
+        if (n === s.shown) return;
+        s.shown = n;
+        haptic.select();
+        live.current.p.onColumns(n);
+      } else if (s.axis === "y") {
+        const h = pinchedHour(s.hour, e.scale);
+        if (h === s.at) return;
+        s.at = h;
+        // the time under the fingers stays under them
+        const t = (s.y + s.focal) / s.hour;
+        pendingY.current = Math.max(0, t * h - s.focal);
+        live.current.p.onHour(h);
+      }
+    },
+    onFinalize: () => {
+      pinch.current.axis = null;
+      setPinching(false);
+    },
+  });
+
+  // ---------- dragging ----------
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const dragRef = useRef<Drag | null>(null);
+  const setDragBoth = (d: Drag | null) => {
+    dragRef.current = d;
+    setDrag(d);
+  };
+  const placedRef = useRef({ placed, lo });
+  placedRef.current = { placed, lo };
+  const dragGesture = usePanGesture({
+    runOnJS: true,
+    activateAfterLongPress: 300,
+    maxPointers: 1,
+    onActivate: (e) => {
+      const { colW: w, origin: o, HOUR: h, p: props } = live.current;
+      if (!w) return;
+      const col = Math.floor(e.x / w);
+      const day = addDays(o, col);
+      const inDay = placedRef.current.placed[col - placedRef.current.lo];
+      const hit = inDay ? chipAt(inDay.placed, e.x - col * w - 2, e.y, w - 4) : null;
+      if (hit) {
+        if (!props.canDrag(hit.p.e)) {
+          haptic.warning();
+          return;
+        }
+        const span = { start: hit.p.e.start, end: hit.p.e.end };
+        setDragBoth({ kind: hit.kind, e: hit.p.e, from: span, at: span, x0: e.x, y0: e.y, col0: col });
+      } else {
+        // over a "+N", or an empty slot: a new event there, an hour long until dragged
+        if (inDay?.more.some((m) => e.y >= m.top && e.y <= m.top + m.height && e.x - col * w >= 2 + m.x * (w - 4))) return;
+        const start = slotAt(day, e.y, h);
+        const span = { start, end: start + 3600_000 };
+        setDragBoth({ kind: "create", e: null, from: span, at: span, x0: e.x, y0: e.y, col0: col });
+      }
+      haptic.lifted();
+    },
+    onUpdate: (e) => {
+      const d = dragRef.current;
+      if (!d) return;
+      const { colW: w, HOUR: h } = live.current;
+      const days = d.kind === "move" ? Math.floor(e.x / w) - d.col0 : 0;
+      const at = dragged(d.kind === "create" ? "end" : d.kind, d.from, days, ((e.y - d.y0) / h) * 60);
+      if (at.start === d.at.start && at.end === d.at.end) return;
+      haptic.select();
+      setDragBoth({ ...d, at });
+    },
+    onDeactivate: (e) => {
+      const d = dragRef.current;
+      setDragBoth(null);
+      if (!d || e.canceled) return;
+      const props = live.current.p;
+      if (d.kind === "create") props.onCreate(d.at.start, d.at.end);
+      else if (d.e && (d.at.start !== d.from.start || d.at.end !== d.from.end)) props.onMove(d.e, d.at.start, d.at.end);
+    },
+    onFinalize: () => {
+      if (dragRef.current) setDragBoth(null);
+    },
+  });
+  const still = pinching || !!drag;
+
+  // where a drag would put it: its day's column, its new times
+  const ghost = drag && colW ? (() => {
+    const day = startOfDay(drag.at.start);
+    const i = dayIndex(origin, day);
+    const startH = clockHours(drag.at.start, day);
+    const endH = drag.at.end >= addDays(day, 1) ? 24 : clockHours(drag.at.end, day);
+    return { i, top: startH * HOUR, height: Math.max(22, (endH - startH) * HOUR) };
+  })() : null;
+
   return (
-    <View style={styles.root} onLayout={(ev) => setWidth(ev.nativeEvent.layout.width)}>
-      {multi ? (
-        <View style={styles.headRow}>
-          <View style={{ width: GUTTER }} />
-          {days.map((d) => {
-            const isToday = d === today;
-            const on = d === anchor;
-            return (
-              <Pressable key={d} style={styles.head} onPress={() => onDay?.(d)} accessibilityRole="button" accessibilityLabel={dayLabel(d, { weekday: "long", day: "numeric", month: "long" })}>
-                <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={styles.headDay}>{dayLabel(d, { weekday: "short" })}</Text>
-                <View style={[styles.headNum, isToday ? { backgroundColor: C.red } : on && { backgroundColor: C.fill }]}>
-                  <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={[styles.headNumText, isToday && { color: "white" }, d < today && !isToday && { color: C.secondary }]}>{new Date(d).getDate()}</Text>
-                </View>
-              </Pressable>
-            );
-          })}
-        </View>
-      ) : null}
-      {allDay.rows ? (
-        <View style={[styles.allDay, { height: allDay.rows * ALL_DAY_ROW + 6 }]}>
-          <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={styles.allDayLabel} numberOfLines={1} adjustsFontSizeToFit>
-            all-day
-          </Text>
-          {allDay.bars.map(({ e, a, b, row }) => {
-            const cal = calendarOf(cals, e);
-            const past = daySpan(e)[1] <= today;
-            return (
-              <EventChip
-                key={eventKey(e)}
-                e={e}
-                cal={cal}
-                past={past}
-                lines={1}
-                onPress={() => onEvent(e)}
-                style={{ top: 3 + row * ALL_DAY_ROW, height: ALL_DAY_ROW - 3, left: GUTTER + a * col + 2, width: (b - a) * col - 4, paddingVertical: 2 }}
-              />
-            );
-          })}
-          {allDay.more.map((m) => (
-            <Pressable
-              key={m.day}
-              onPress={() => onMore(m.events)}
-              accessibilityRole="button"
-              accessibilityLabel={`${m.count} more all-day on ${dayLabel(m.day, { weekday: "long" })}`}
-              style={({ pressed }) => [styles.more, { top: 3 + (allDay.rows - 1) * ALL_DAY_ROW, height: ALL_DAY_ROW - 3, left: GUTTER + m.index * col + 2, width: col - 4 }, pressed && { opacity: 0.5 }]}
-            >
-              <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={styles.moreText} numberOfLines={1}>
-                +{m.count} more
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-      ) : null}
-      <ScrollView
-        ref={scroll}
-        style={{ flex: 1 }}
-        contentOffset={{ x: 0, y: startY }}
-        onLayout={(ev) => {
-          viewHeight.current = ev.nativeEvent.layout.height;
-          // late in the evening, now sits under the last hour's bottom: rest at the bottom instead
-          const max = Math.max(0, contentHeight - viewHeight.current);
-          if ((kept.current ?? startY) > max) {
-            scroll.current?.scrollTo({ y: max, animated: false });
-            keep(max);
-          }
-        }}
-        contentContainerStyle={{ height: contentHeight }}
-        showsVerticalScrollIndicator={false}
-        scrollEventThrottle={100}
-        onScroll={(ev) => keep(ev.nativeEvent.contentOffset.y)}
-      >
-        <View style={[styles.hours, { height: 24 * HOUR }]}>
-          {Array.from({ length: 23 }, (_, h) => (
-            <View key={h} style={[styles.hourLine, { top: (h + 1) * HOUR - 7 }]}>
-              <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={[styles.hourLabel, showsToday && Math.abs(clockHours(now, today) - (h + 1)) < 0.3 && { opacity: 0 }]}>{hourLabel(h + 1)}</Text>
-              <View style={styles.hourRule} />
-            </View>
-          ))}
-        </View>
-        {days.map((d, i) => (
-          <View key={d} style={[styles.column, { left: GUTTER + i * col, width: col }, multi && i > 0 && styles.columnSep]}>
-            {/* an empty half hour: quick add from there */}
-            <Pressable
-              style={StyleSheet.absoluteFill}
-              onPress={(ev) => onEmpty(atClock(d, Math.min(47, Math.floor(ev.nativeEvent.locationY / (HOUR / 2))) * 30))}
-              accessibilityLabel={`New event on ${dayLabel(d, { weekday: "long" })}`}
-            />
-            {placed[i].placed.map((p) => {
-              const w = col - 4;
-              return (
-                <EventChip
-                  key={eventKey(p.e)}
-                  e={p.e}
-                  cal={calendarOf(cals, p.e)}
-                  past={p.e.end <= now}
-                  lines={Math.max(1, Math.floor((p.height - 6) / 14.5))}
-                  onPress={() => onEvent(p.e)}
-                  style={{ top: p.top + 1, height: p.height - 2, left: 2 + p.x * w + (p.col ? 1 : 0), width: p.w * w - (p.col ? 1 : 0) - (p.col + p.span < p.cols ? 1 : 0) }}
-                />
-              );
-            })}
-            {placed[i].more.map((m) => {
-              const w = col - 4;
-              // as many of the titles as the time they take has room for, under the count
-              const fit = Math.max(0, Math.floor((m.height - 6 - 15) / 14.5));
-              return (
-                <Pressable
-                  key={`more-${m.top}`}
-                  onPress={() => onMore(m.all)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${m.events.length} more: ${m.events.map(title).join(", ")}`}
-                  style={({ pressed }) => [styles.moreTimed, { top: m.top + 1, height: m.height - 2, left: 2 + m.x * w + 1, width: m.w * w - 1 }, pressed && { opacity: 0.4 }]}
-                >
-                  <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={styles.moreTimedText} numberOfLines={1}>
-                    +{m.events.length} more
-                  </Text>
-                  {m.events.slice(0, fit).map((e) => (
-                    <View key={eventKey(e)} style={styles.moreLine}>
-                      <View style={[styles.moreDot, { backgroundColor: colorOf(e, calendarOf(cals, e)) }]} />
-                      <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={styles.moreTitle} numberOfLines={1}>
-                        {title(e)}
-                      </Text>
+    <GestureDetector gesture={pinchGesture}>
+      <View style={styles.root} onLayout={(ev) => setWidth(ev.nativeEvent.layout.width)} collapsable={false}>
+        {multi ? (
+          <View style={styles.headRow}>
+            <Animated.View style={[styles.strip, headStyle]}>
+              {days.map((d, k) => {
+                const isToday = d === today;
+                return (
+                  <View key={d} style={[styles.head, { left: (lo + k) * colW, width: colW }]} accessible accessibilityRole="header" accessibilityLabel={dayLabel(d, { weekday: "long", day: "numeric", month: "long" })}>
+                    <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={styles.headDay} numberOfLines={1}>{dayLabel(d, { weekday: colW < 56 ? "narrow" : "short" })}</Text>
+                    <View style={[styles.headNum, isToday && { backgroundColor: C.red }]}>
+                      <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={[styles.headNumText, isToday && { color: "white" }, d < today && { color: C.secondary }]}>{new Date(d).getDate()}</Text>
                     </View>
-                  ))}
-                </Pressable>
-              );
-            })}
-            {d === today ? (
-              <View pointerEvents="none" style={[styles.now, { top: clockHours(now, d) * HOUR }]}>
-                <View style={styles.nowDot} />
-              </View>
-            ) : null}
-          </View>
-        ))}
-        {showsToday ? (
-          <View pointerEvents="none" style={[styles.nowLabel, { top: clockHours(now, today) * HOUR - 8 }]}>
-            <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={styles.nowText}>{new Date(now).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}</Text>
+                  </View>
+                );
+              })}
+            </Animated.View>
           </View>
         ) : null}
-      </ScrollView>
-    </View>
+        {allDay.rows ? (
+          <View style={[styles.allDay, { height: allDayH }]}>
+            <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={styles.allDayLabel} numberOfLines={1} adjustsFontSizeToFit>
+              all-day
+            </Text>
+            <View style={styles.allDayDays}>
+              <Animated.View style={[styles.strip, headStyle]}>
+                {allDay.bars.map(({ e, a, b, row }) => (
+                  <EventChip
+                    key={eventKey(e)}
+                    e={e}
+                    cal={calendarOf(cals, e)}
+                    past={daySpan(e)[1] <= today}
+                    lines={1}
+                    onPress={() => onEvent(e)}
+                    style={{ top: 3 + row * ALL_DAY_ROW, height: ALL_DAY_ROW - 3, left: (lo + a) * colW + 2, width: (b - a) * colW - 4, paddingVertical: 2 }}
+                  />
+                ))}
+                {allDay.more.map((m) => (
+                  <Pressable
+                    key={m.day}
+                    onPress={() => onMore(m.events)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${m.count} more all-day on ${dayLabel(m.day, { weekday: "long" })}`}
+                    style={({ pressed }) => [styles.more, { top: 3 + (allDay.rows - 1) * ALL_DAY_ROW, height: ALL_DAY_ROW - 3, left: (lo + m.index) * colW + 2, width: colW - 4 }, pressed && { opacity: 0.5 }]}
+                  >
+                    <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={styles.moreText} numberOfLines={1}>
+                      +{m.count}{colW > 70 ? " more" : ""}
+                    </Text>
+                  </Pressable>
+                ))}
+              </Animated.View>
+            </View>
+          </View>
+        ) : null}
+        <ScrollView
+          ref={scroll}
+          style={{ flex: 1 }}
+          scrollEnabled={!still}
+          contentOffset={{ x: 0, y: startY }}
+          onLayout={(ev) => {
+            viewHeight.current = ev.nativeEvent.layout.height;
+            // late in the evening, now sits under the last hour's bottom: rest at the bottom instead
+            const max = Math.max(0, contentHeight - viewHeight.current);
+            if ((kept.current ?? startY) > max) {
+              scroll.current?.scrollTo({ y: max, animated: false });
+              keep(max);
+            }
+          }}
+          contentContainerStyle={{ height: contentHeight }}
+          showsVerticalScrollIndicator={false}
+          scrollEventThrottle={32}
+          onScroll={(ev) => keep(ev.nativeEvent.contentOffset.y)}
+        >
+          <View style={[styles.gutter, { height: 24 * HOUR }]}>
+            {range(1, 24).map((h) => (
+              <Text key={h} maxFontSizeMultiplier={GRID_TEXT_MAX} style={[styles.hourLabel, { top: h * HOUR - 7 }, showsToday && Math.abs(clockHours(now, today) - h) < 0.3 && { opacity: 0 }]}>
+                {hourLabel(h)}
+              </Text>
+            ))}
+            {showsToday ? (
+              <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={[styles.nowText, { top: clockHours(now, today) * HOUR - 7 }]}>
+                {time(now)}
+              </Text>
+            ) : null}
+          </View>
+          {colW ? (
+            <Animated.ScrollView
+              ref={hScroll}
+              horizontal
+              style={[styles.days, { height: 24 * HOUR }]}
+              contentOffset={{ x: anchorI * colW, y: 0 }}
+              contentContainerStyle={{ width: TOTAL * colW, height: 24 * HOUR }}
+              snapToInterval={colW}
+              decelerationRate="fast"
+              // one day on screen: a swipe is a day, as paging is
+              disableIntervalMomentum={columns === 1}
+              scrollEnabled={!still}
+              showsHorizontalScrollIndicator={false}
+              scrollEventThrottle={16}
+              onScroll={onScroll}
+            >
+              <GestureDetector gesture={dragGesture}>
+                <View style={{ width: TOTAL * colW, height: 24 * HOUR }} collapsable={false}>
+                  <View pointerEvents="none" style={[styles.rules, { left: lo * colW, width: (hi - lo) * colW }]}>
+                    {range(1, 24).map((h) => (
+                      <View key={h} style={[styles.rule, { top: h * HOUR }]} />
+                    ))}
+                  </View>
+                  {days.map((d, k) => (
+                    <View key={d} style={[styles.column, { left: (lo + k) * colW, width: colW, height: 24 * HOUR }, k + lo > 0 && styles.columnSep]}>
+                      {/* an empty half hour: quick add from there */}
+                      <Pressable
+                        style={StyleSheet.absoluteFill}
+                        onPress={(ev) => onEmpty(atClock(d, Math.min(47, Math.floor(ev.nativeEvent.locationY / (HOUR / 2))) * 30))}
+                        accessibilityLabel={`New event on ${dayLabel(d, { weekday: "long" })}`}
+                      />
+                      {placed[k].placed.map((pl) => (
+                        <Chip key={eventKey(pl.e)} pl={pl} colW={colW} cals={cals} now={now} onEvent={onEvent} lifted={drag?.e ? eventKey(drag.e) === eventKey(pl.e) : false} />
+                      ))}
+                      {placed[k].more.map((m) => {
+                        const w = colW - 4;
+                        // as many of the titles as the time they take has room for, under the count
+                        const fit = Math.max(0, Math.floor((m.height - 6 - 15) / 14.5));
+                        return (
+                          <Pressable
+                            key={`more-${m.top}`}
+                            onPress={() => onMore(m.all)}
+                            accessibilityRole="button"
+                            accessibilityLabel={`${m.events.length} more: ${m.events.map(title).join(", ")}`}
+                            style={({ pressed }) => [styles.moreTimed, { top: m.top + 1, height: m.height - 2, left: 2 + m.x * w + 1, width: m.w * w - 1 }, pressed && { opacity: 0.4 }]}
+                          >
+                            <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={styles.moreTimedText} numberOfLines={1}>
+                              +{m.events.length}{colW > 70 ? " more" : ""}
+                            </Text>
+                            {m.events.slice(0, fit).map((e) => (
+                              <View key={eventKey(e)} style={styles.moreLine}>
+                                <View style={[styles.moreDot, { backgroundColor: colorOf(e, calendarOf(cals, e)) }]} />
+                                <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={styles.moreTitle} numberOfLines={1}>
+                                  {title(e)}
+                                </Text>
+                              </View>
+                            ))}
+                          </Pressable>
+                        );
+                      })}
+                      {d === today ? (
+                        <View pointerEvents="none" style={[styles.now, { top: clockHours(now, d) * HOUR }]}>
+                          <View style={styles.nowDot} />
+                        </View>
+                      ) : null}
+                    </View>
+                  ))}
+                  {drag && ghost ? (
+                    <View pointerEvents="none" style={[styles.ghost, { left: ghost.i * colW + 2, width: colW - 4, top: ghost.top + 1, height: ghost.height - 2 }]}>
+                      {drag.e ? (
+                        <EventChip e={drag.e} cal={calendarOf(cals, drag.e)} past={false} lines={Math.max(1, Math.floor((ghost.height - 6) / 14.5))} onPress={() => {}} style={StyleSheet.absoluteFill} />
+                      ) : (
+                        <View style={[StyleSheet.absoluteFill, styles.newGhost]}>
+                          <Text style={styles.newGhostTitle} numberOfLines={1}>New Event</Text>
+                        </View>
+                      )}
+                      <View style={styles.ghostTime}>
+                        <Text style={styles.ghostTimeText} numberOfLines={1}>
+                          {time(drag.at.start)} – {time(drag.at.end)}
+                        </Text>
+                      </View>
+                    </View>
+                  ) : null}
+                </View>
+              </GestureDetector>
+            </Animated.ScrollView>
+          ) : null}
+        </ScrollView>
+      </View>
+    </GestureDetector>
+  );
+}
+
+function Chip({ pl, colW, cals, now, onEvent, lifted }: { pl: Placed; colW: number; cals: Map<string, Calendar>; now: number; onEvent: (e: CalEvent) => void; lifted: boolean }) {
+  const w = colW - 4;
+  return (
+    <EventChip
+      e={pl.e}
+      cal={calendarOf(cals, pl.e)}
+      past={pl.e.end <= now}
+      lines={Math.max(1, Math.floor((pl.height - 6) / 14.5))}
+      onPress={() => onEvent(pl.e)}
+      style={{ top: pl.top + 1, height: pl.height - 2, left: 2 + pl.x * w + (pl.col ? 1 : 0), width: pl.w * w - (pl.col ? 1 : 0) - (pl.col + pl.span < pl.cols ? 1 : 0), ...(lifted && { opacity: 0.3 }) }}
+    />
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: C.bg },
-  headRow: { flexDirection: "row", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
-  head: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, height: 40 },
-  headDay: { fontSize: 13, color: C.secondary, fontWeight: "500" },
+  headRow: { height: HEAD, marginLeft: GUTTER, overflow: "hidden", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
+  strip: { position: "absolute", top: 0, bottom: 0, left: 0 },
+  head: { position: "absolute", top: 0, height: HEAD, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5 },
+  headDay: { fontSize: 13, color: C.secondary, fontWeight: "500", flexShrink: 1 },
   headNum: { minWidth: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center", paddingHorizontal: 4 },
   headNumText: { fontSize: 16, fontWeight: "600", color: C.label, fontVariant: ["tabular-nums"] },
   allDay: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
+  allDayDays: { position: "absolute", left: GUTTER, right: 0, top: 0, bottom: 0, overflow: "hidden" },
   allDayLabel: { position: "absolute", left: 2, width: GUTTER - 8, top: 6, textAlign: "right", fontSize: 10.5, color: C.secondary },
-  hours: { position: "absolute", left: 0, right: 0, top: 0 },
-  hourLine: { position: "absolute", left: 0, right: 0, flexDirection: "row", alignItems: "center", height: 14 },
-  hourLabel: { width: GUTTER - 6, textAlign: "right", fontSize: 10.5, color: C.secondary, fontVariant: ["tabular-nums"], marginRight: 6 },
-  hourRule: { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: C.separator },
-  column: { position: "absolute", top: 0, height: 24 * HOUR },
+  gutter: { position: "absolute", left: 0, top: 0, width: GUTTER },
+  hourLabel: { position: "absolute", left: 0, width: GUTTER - 6, textAlign: "right", fontSize: 10.5, lineHeight: 14, color: C.secondary, fontVariant: ["tabular-nums"] },
+  days: { position: "absolute", left: GUTTER, right: 0, top: 0 },
+  rules: { position: "absolute", top: 0, bottom: 0 },
+  rule: { position: "absolute", left: 0, right: 0, height: StyleSheet.hairlineWidth, backgroundColor: C.separator },
+  column: { position: "absolute", top: 0 },
   columnSep: { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: C.separator },
   now: { position: "absolute", left: 0, right: 0, height: 1.5, backgroundColor: C.red, zIndex: 50 },
   nowDot: { position: "absolute", left: -4, top: -3.25, width: 8, height: 8, borderRadius: 4, backgroundColor: C.red },
-  nowLabel: { position: "absolute", left: 0, width: GUTTER - 4, alignItems: "flex-end", zIndex: 60 },
-  nowText: { fontSize: 10.5, fontWeight: "600", color: C.red, backgroundColor: C.bg, paddingHorizontal: 2, fontVariant: ["tabular-nums"] },
+  nowText: { position: "absolute", left: 0, width: GUTTER - 4, textAlign: "right", fontSize: 10.5, lineHeight: 14, fontWeight: "600", color: C.red, fontVariant: ["tabular-nums"] },
   more: { position: "absolute", borderRadius: 6, backgroundColor: C.fill, justifyContent: "center", paddingHorizontal: 6 },
   moreText: { fontSize: 12, fontWeight: "600", color: C.secondary },
   // the same shape as an event, in a quiet grey with the count in the tint: a chip like the others that opens a list
@@ -234,4 +507,10 @@ const styles = StyleSheet.create({
   moreLine: { flexDirection: "row", alignItems: "center", gap: 4, height: 14.5 },
   moreDot: { width: 6, height: 6, borderRadius: 3 },
   moreTitle: { flex: 1, fontSize: 11, color: C.secondary },
+  // lifted off the grid: a shadow under it, its new times on a tag
+  ghost: { position: "absolute", zIndex: 100, borderRadius: 6, shadowColor: "#000", shadowOpacity: 0.25, shadowRadius: 10, shadowOffset: { width: 0, height: 4 } },
+  newGhost: { borderRadius: 6, backgroundColor: C.tint, paddingHorizontal: 7, paddingVertical: 3, borderCurve: "continuous" },
+  newGhostTitle: { fontSize: 12.5, lineHeight: 15, fontWeight: "600", color: "white" },
+  ghostTime: { position: "absolute", left: 0, top: -20, backgroundColor: C.label, borderRadius: 5, paddingHorizontal: 5, paddingVertical: 1 },
+  ghostTimeText: { fontSize: 11, fontWeight: "600", color: C.bg, fontVariant: ["tabular-nums"] },
 });

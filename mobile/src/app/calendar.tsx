@@ -6,23 +6,24 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Directions, GestureDetector, useFlingGesture } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Agenda } from "@/components/Calendar/Agenda";
+import { askScope } from "@/components/Calendar/askScope";
 import { DayGrid } from "@/components/Calendar/DayGrid";
 import { Notices } from "@/components/Calendar/Notices";
 import { WeekStrip } from "@/components/Calendar/WeekStrip";
 import { Empty } from "@/components/EmptyState";
 import { C } from "@/components/theme";
 import { UndoPill } from "@/components/UndoPill";
-import { addDays, daySpan, gridDays, startOfDay, startOfWeek, useCal } from "@/lib/calendar";
+import { addDays, calendarOf, canChange, COLUMN_CHOICES, daySpan, retimed, startOfDay, startOfWeek, useCal } from "@/lib/calendar";
 import { api, useAccounts } from "@/lib/client";
 import type { CalEvent } from "@/lib/types";
-import { useCalendarMap, useEvents, useNow } from "@/lib/useCalendar";
+import { changeEvent, useCalendarMap, useEvents, useNow, useWeeks } from "@/lib/useCalendar";
 import { useSizeClass } from "@/lib/useSizeClass";
 
 // its class typings predate React 19's: the component is the same
 const SegmentedControl = SegmentedControlClass as unknown as ComponentType<SegmentedControlProps>;
 
-const monthTitle = (days: number[]) => {
-  const a = new Date(days[0]), b = new Date(days[days.length - 1]);
+const monthTitle = (first: number, last: number) => {
+  const a = new Date(first), b = new Date(last);
   if (a.getMonth() === b.getMonth()) return a.toLocaleDateString(undefined, { month: "long", year: "numeric" });
   return `${a.toLocaleDateString(undefined, { month: "short" })} – ${b.toLocaleDateString(undefined, { month: "short", year: "numeric" })}`;
 };
@@ -33,33 +34,48 @@ export const openEvents = (events: CalEvent[]) => {
   router.push("/event");
 };
 
+const daysWord = (n: number) => (n === 1 ? "Day" : n === 7 ? "Week" : `${n} Days`);
+
 /**
- * Every calendar of every account. Folded: the agenda, or one day under its week. Unfolded: the agenda, or a work week
- * on the whole width. The day you're on is kept outside the screen (lib/calendar.ts useCal), so folding and unfolding
- * keep the same dates, and an open event's sheet stays open over either.
+ * Every calendar of every account: the agenda, or days side by side on an hour grid, as many as you pick from the
+ * view menu or by pinching (folded and unfolded each keep their own). The first day on screen is kept outside the
+ * screen (lib/calendar.ts useCal), so folding and unfolding keep the same dates, and an open event's sheet stays open
+ * over either.
  */
 export default function CalendarScreen() {
   const { left, right, bottom } = useSafeAreaInsets();
   const { sizeClass } = useSizeClass();
   const regular = sizeClass === "regular";
   const { anchor, mode, setAnchor, setMode } = useCal();
+  const posture = regular ? "regular" : "compact";
+  const columns = useCal((s) => s.columns[posture]);
+  const hour = useCal((s) => s.hour[posture]);
+  // a jump to a day knows whether it's already on screen
+  useEffect(() => useCal.getState().setShown(mode === "days" ? columns : 1), [columns, mode]);
   const now = useNow();
   const today = startOfDay(now);
   const cals = useCalendarMap();
   const accounts = useAccounts().data?.accounts ?? [];
 
-  const days = useMemo(() => (regular ? gridDays(anchor) : [anchor]), [regular, anchor]);
-  // the days mode fetches the whole week around the day (the strip's dots), and the unfolded grid's days
-  const weekFrom = Math.min(startOfWeek(anchor), days[0]);
-  const weekTo = Math.max(addDays(startOfWeek(anchor), 7), addDays(days[days.length - 1], 1));
-  // the agenda starts on the day you're on (earlier days are the day and week views') and grows as you scroll
+  const strip = mode === "days" && columns === 1 && !regular;
+  // the grid fetches the weeks of the days it has drawn (and the week strip's, for its dots), a week at a time
+  const [win, setWin] = useState(() => ({ from: addDays(anchor, -columns), to: addDays(anchor, columns * 2) }));
+  const gridFrom = strip ? Math.min(win.from, startOfWeek(anchor)) : win.from;
+  const gridTo = strip ? Math.max(win.to, addDays(startOfWeek(anchor), 7)) : win.to;
+  const weekQ = useWeeks(mode === "days" ? gridFrom : 0, mode === "days" ? gridTo : 0);
+  // the agenda starts on the day you're on (earlier days are the grid's) and grows as you scroll
   const [weeks, setWeeks] = useState(3);
   const agendaFrom = anchor;
   const agendaTo = addDays(agendaFrom, weeks * 7);
   useEffect(() => setWeeks(3), [agendaFrom]);
-  const [from, to] = mode === "agenda" ? [agendaFrom, agendaTo] : [weekFrom, weekTo];
-  const q = useEvents(from, to);
-  const events = useMemo(() => q.data?.events ?? [], [q.data]);
+  const agendaQ = useEvents(agendaFrom, agendaTo);
+  const q =
+    mode === "agenda"
+      ? { events: agendaQ.data?.events, loading: agendaQ.isFetching && !agendaQ.data, error: agendaQ.isError && !agendaQ.data ? agendaQ.error : null, fetching: agendaQ.isFetching, refetch: agendaQ.refetch }
+      : { events: weekQ.events, loading: weekQ.loading, error: weekQ.error, fetching: weekQ.fetching, refetch: weekQ.refetch };
+  const events = useMemo(() => q.events ?? [], [q.events]);
+  const weekFrom = startOfWeek(anchor);
+  const weekTo = addDays(weekFrom, 7);
   const busy = useMemo(() => {
     const s = new Set<number>();
     for (const e of events) {
@@ -72,13 +88,17 @@ export default function CalendarScreen() {
   // opening the calendar looks for changes now, rather than at the next minute's sync
   useEffect(() => void api.syncCalendars().catch(() => {}), []);
 
-  const step = regular ? 7 : 1;
   const go = (n: number) => {
     haptic.select();
     setAnchor(addDays(useCal.getState().anchor, n));
   };
-  const next = useFlingGesture({ direction: Directions.LEFT, runOnJS: true, onActivate: () => go(step) });
-  const prev = useFlingGesture({ direction: Directions.RIGHT, runOnJS: true, onActivate: () => go(-step) });
+  const pickColumns = (n: number) => {
+    haptic.select();
+    useCal.getState().setColumns(posture, n);
+    // a week starts on its Monday
+    if (n === 7) setAnchor(startOfWeek(useCal.getState().anchor));
+    if (mode === "agenda") setMode("days");
+  };
   // the week strip turns a week at a time, as Calendar's does
   const nextWeek = useFlingGesture({ direction: Directions.LEFT, runOnJS: true, onActivate: () => go(7) });
   const prevWeek = useFlingGesture({ direction: Directions.RIGHT, runOnJS: true, onActivate: () => go(-7) });
@@ -90,9 +110,19 @@ export default function CalendarScreen() {
     router.push("/new-event");
   };
   const toDay = (d: number) => {
-    setAnchor(d);
     if (mode === "agenda") setMode("days");
+    useCal.getState().showDay(d);
   };
+  const emailOf = (id: string) => accounts.find((a) => a.id === id)?.email;
+  const canDrag = (e: CalEvent) => canChange(e, calendarOf(cals, e), emailOf(e.account_id));
+  // a slot dragged out on the grid: quick add with its times
+  const onCreate = (start: number, end: number) => {
+    useCal.getState().setDraft({ start, end });
+    router.push("/new-event");
+  };
+  // an event dragged to new times (a repeating one asks which times), with Undo in the pill
+  const onMove = (e: CalEvent, start: number, end: number) =>
+    askScope(e, "Save", (scope) => void changeEvent(e, retimed(e, start, end), { start, end, allDay: false, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }, scope));
   // Today is always there, as in Calendar: on today already, it scrolls back to now
   const toToday = () => {
     haptic.select();
@@ -101,10 +131,20 @@ export default function CalendarScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: mode === "agenda" ? "Calendar" : monthTitle(days), headerLargeTitle: false, headerTransparent: false, headerBackTitle: "Inbox" }} />
+      <Stack.Screen options={{ title: mode === "agenda" ? "Calendar" : monthTitle(anchor, addDays(anchor, columns - 1)), headerLargeTitle: false, headerTransparent: false, headerBackTitle: "Inbox" }} />
       <Stack.Toolbar placement="right">
-        <Stack.Toolbar.Button hidden={mode === "agenda" || !regular} icon="arrow.left" onPress={() => go(-step)} accessibilityLabel="Previous week" />
-        <Stack.Toolbar.Button hidden={mode === "agenda" || !regular} icon="arrow.right" onPress={() => go(step)} accessibilityLabel="Next week" />
+        <Stack.Toolbar.Button hidden={mode === "agenda" || !regular} icon="chevron.left" onPress={() => go(-columns)} accessibilityLabel={`Previous ${daysWord(columns).toLowerCase()}`} />
+        <Stack.Toolbar.Button hidden={mode === "agenda" || !regular} icon="chevron.right" onPress={() => go(columns)} accessibilityLabel={`Next ${daysWord(columns).toLowerCase()}`} />
+        {/* how many days side by side: right on the calendar, as Fantastical has it; a pinch on the grid does the same */}
+        <Stack.Toolbar.Menu icon="rectangle.split.3x1" accessibilityLabel="Days Shown">
+          <Stack.Toolbar.Menu inline title={regular ? "Days Shown, Unfolded" : "Days Shown, Folded"}>
+            {COLUMN_CHOICES.map((n) => (
+              <Stack.Toolbar.MenuAction key={n} isOn={mode === "days" && columns === n} onPress={() => pickColumns(n)}>
+                {n === 1 ? "1 Day" : n === 7 ? "Week" : `${n} Days`}
+              </Stack.Toolbar.MenuAction>
+            ))}
+          </Stack.Toolbar.Menu>
+        </Stack.Toolbar.Menu>
         <Stack.Toolbar.Button icon="checklist" onPress={() => router.push("/calendars")} accessibilityLabel="Calendars" />
       </Stack.Toolbar>
       <Stack.Toolbar>
@@ -115,7 +155,7 @@ export default function CalendarScreen() {
         {/* the segmented control is its own pill: no second capsule round it */}
         <Stack.Toolbar.View hidesSharedBackground>
           <SegmentedControl
-            values={["Agenda", regular ? "Week" : "Day"]}
+            values={["Agenda", daysWord(columns)]}
             selectedIndex={mode === "agenda" ? 0 : 1}
             onChange={(e) => setMode(e.nativeEvent.selectedSegmentIndex === 0 ? "agenda" : "days")}
             style={{ width: 170 }}
@@ -127,7 +167,7 @@ export default function CalendarScreen() {
 
       <View style={[styles.root, { paddingLeft: left, paddingRight: right }]} collapsable={false}>
         <Notices />
-        {mode === "days" && !regular ? (
+        {strip ? (
           <GestureDetector gesture={nextWeek}>
             <GestureDetector gesture={prevWeek}>
               <View collapsable={false}>
@@ -136,39 +176,54 @@ export default function CalendarScreen() {
             </GestureDetector>
           </GestureDetector>
         ) : null}
-        {q.isError && !q.data ? (
+        {q.error && !q.events?.length ? (
           <View style={styles.center}>
             <View style={{ height: 220 }}>
               <Empty icon="calendar.badge.exclamationmark" title="Couldn't load the calendar" line={q.error.message} />
             </View>
-            <Pressable onPress={() => void q.refetch()} accessibilityRole="button" hitSlop={10} disabled={q.isFetching}>
-              <Text style={[styles.retry, q.isFetching && { color: C.secondary }]}>{q.isFetching ? "Trying…" : "Try Again"}</Text>
+            <Pressable onPress={() => void q.refetch()} accessibilityRole="button" hitSlop={10} disabled={q.fetching}>
+              <Text style={[styles.retry, q.fetching && { color: C.secondary }]}>{q.fetching ? "Trying…" : "Try Again"}</Text>
             </Pressable>
           </View>
         ) : mode === "agenda" ? (
           <Agenda
             // a new first day starts the list at its top
-            key={from}
-            from={from}
-            to={to}
+            key={agendaFrom}
+            from={agendaFrom}
+            to={agendaTo}
             events={events}
             cals={cals}
             accounts={accounts}
             now={now}
-            loading={q.isFetching && !q.data}
+            loading={q.loading}
             onEvent={(e) => openEvents([e])}
-            onEndReached={() => !q.isFetching && setWeeks((w) => Math.min(w + 3, 52))}
+            onEndReached={() => !q.fetching && setWeeks((w) => Math.min(w + 3, 52))}
             onDay={toDay}
           />
         ) : (
-          <GestureDetector gesture={next}>
-            <GestureDetector gesture={prev}>
-              <View style={{ flex: 1 }} collapsable={false}>
-                {!regular ? <Text style={styles.dayTitle} numberOfLines={1} maxFontSizeMultiplier={1.6}>{new Date(anchor).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}</Text> : null}
-                <DayGrid days={days} events={events} cals={cals} now={now} anchor={anchor} onEvent={(e) => openEvents([e])} onMore={openEvents} onEmpty={quickAdd} onDay={setAnchor} bottomInset={bottom + 64} kept={kept} />
-              </View>
-            </GestureDetector>
-          </GestureDetector>
+          <View style={{ flex: 1 }}>
+            {strip ? <Text style={styles.dayTitle} numberOfLines={1} maxFontSizeMultiplier={1.6}>{new Date(anchor).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}</Text> : null}
+            <DayGrid
+              columns={columns}
+              hour={hour}
+              anchor={anchor}
+              events={events}
+              cals={cals}
+              now={now}
+              onEvent={(e) => openEvents([e])}
+              onMore={openEvents}
+              onEmpty={quickAdd}
+              onFirst={setAnchor}
+              onWindow={(from, to) => setWin((w) => (w.from === from && w.to === to ? w : { from, to }))}
+              onColumns={(n) => useCal.getState().setColumns(posture, n)}
+              onHour={(h) => useCal.getState().setHour(posture, h)}
+              canDrag={canDrag}
+              onCreate={onCreate}
+              onMove={onMove}
+              bottomInset={bottom + 64}
+              kept={kept}
+            />
+          </View>
         )}
       </View>
       <UndoPill />
