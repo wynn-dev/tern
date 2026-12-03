@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { ApiError } from "./api";
-import { animatesRowChange, footOf, heldOpen, neighbours, nextAfter, orderOf, patchList, refreshFailure, refreshWait, rowIn, withOpen, type Page } from "./lists";
+import { animatesRowChange, footOf, heldOpen, listedAfter, neighbours, nextAfter, orderFor, orderOf, patchList, refreshFailure, refreshWait, rowIn, withOpen, type Page } from "./lists";
 import type { Thread } from "./types";
 import { useUi } from "./ui";
 
@@ -186,6 +186,24 @@ test("a thread archived since the reader opened leaves the order for good; the l
   const paged = list([row("t8", 90), row("t1", 50), row("t2", 40), row("t9", 10)]);
   expect(neighbours(paged, row("t2", 40), "a", "t2", order, readIn()).next?.thread_id).toBe("t9");
   expect(neighbours(paged, row("t1", 50), "a", "t1", order, readIn()).prev).toBeNull();
+});
+
+test("the next page's first thread, sent the same second as the order's last row, still comes after it", () => {
+  // the page break fell between two threads with one timestamp: the server lists them by account, then thread id (db.ts)
+  const order = orderOf(list([row("t0", 60), row("t1", 50), row("t2", 40)]), row("t1", 50));
+  const paged = list([row("t0", 60), row("t1", 50), row("t2", 40)], [row("s3", 40), row("s4", 30)]);
+  expect(neighbours(paged, row("t2", 40), "a", "t2", order, readIn()).next?.thread_id).toBe("s3");
+  // but one that lists before it, by the same tie-break, is new mail, not the next page
+  expect(listedAfter(row("s3", 40), row("t2", 40))).toBe(true);
+  expect(listedAfter(row("u3", 40), row("t2", 40))).toBe(false);
+  expect(listedAfter({ ...row("t2", 40), account_id: "0" }, row("t2", 40))).toBe(true);
+});
+
+test("a thread tapped while its search is still loading keeps no order, so the chevrons follow the results once they land", () => {
+  expect(orderFor("search\u0000q", undefined, row("t1", 50))).toBeNull();
+  expect(orderFor("search\u0000q", list([row("t1", 50), row("t2", 40)]), row("t1", 50))?.rows.map((t) => t.thread_id)).toEqual(["t1", "t2"]);
+  // the results land: down is the row under it
+  expect(neighbours(list([row("t1", 50), row("t2", 40)]), row("t1", 50), "a", "t1", null, readIn()).next?.thread_id).toBe("t2");
 });
 
 test("in Unread, up from the last unread thread comes back to the one just read, once the server's list is empty", () => {

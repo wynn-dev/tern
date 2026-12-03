@@ -3,6 +3,7 @@ import { applyToThread } from "./actions";
 import { ApiError, briefly } from "./api";
 import { stillListed } from "./mailboxes";
 import { threadKey, type Action, type Thread } from "./types";
+import type { Order } from "./ui";
 
 export type Page = { threads: Thread[]; next: string | null };
 
@@ -152,10 +153,28 @@ function rowsOf(data: InfiniteData<Page> | undefined): Thread[] {
   });
 }
 
+/**
+ * Does `a` come below `b` in a mail list? The server's order: newest first, then by account and thread, so threads
+ * sent the same millisecond keep one order across pages (db.ts threadCursor).
+ */
+export function listedAfter(a: Thread, b: Thread): boolean {
+  if (a.last_date !== b.last_date) return a.last_date < b.last_date;
+  if (a.account_id !== b.account_id) return a.account_id < b.account_id;
+  return a.thread_id < b.thread_id;
+}
+
 /** The order the reader's chevrons step through, for a thread opened from the list: the rows as it shows them now. */
 export function orderOf(data: InfiniteData<Page> | undefined, open: Thread): Thread[] {
   return withOpen(rowsOf(data), open);
 }
+
+/**
+ * The order to keep for a thread opened from `list`, or null while that list has no rows of its own yet: a search
+ * still loading shows the last one's results meanwhile, and an order of the tapped thread alone would leave the
+ * chevrons nowhere to go once the new results land. With none they follow the list as it loads.
+ */
+export const orderFor = (list: string, data: InfiniteData<Page> | undefined, open: Thread): Order | null =>
+  data ? { list, rows: orderOf(data, open) } : null;
 
 /**
  * The threads either side of the open one, for the reader's up and down chevrons (Mail's): `prev` is the one above
@@ -178,8 +197,8 @@ export function neighbours(
   if (order && data) {
     const listed = new Set(live.map(threadKey));
     const had = new Set(order.map(threadKey));
-    const end = order.at(-1)?.last_date ?? Infinity;
-    rows = [...order.filter((t) => listed.has(threadKey(t)) || kept(t)), ...live.filter((t) => !had.has(threadKey(t)) && t.last_date < end)];
+    const end = order.at(-1);
+    rows = [...order.filter((t) => listed.has(threadKey(t)) || kept(t)), ...live.filter((t) => !had.has(threadKey(t)) && (!end || listedAfter(t, end)))];
   }
   const shown = open && isRow(open, account, thread) ? withOpen(rows, open) : rows;
   const i = shown.findIndex((t) => isRow(t, account, thread));

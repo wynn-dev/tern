@@ -14,7 +14,7 @@ import { UndoPill } from "@/components/UndoPill";
 import { explainOffline } from "@/components/offline";
 import { C } from "@/components/theme";
 import { actMany, queryClient, threadsKey, useAccounts, useThreads } from "@/lib/client";
-import { orderOf, type Page } from "@/lib/lists";
+import { orderFor, type Page } from "@/lib/lists";
 import { useConnection } from "@/lib/connection";
 import { openDraft } from "@/lib/drafts";
 import { listColumnWidth, onSizeClassChange, sizeClass as sizeClassOf } from "@/lib/layout";
@@ -90,7 +90,7 @@ export default function Mail() {
     }
     // the chevrons step through the list as it shows now, as Mail's, while this thread's reader is open
     const ui = useUi.getState();
-    ui.openFrom({ account: t.account_id, thread: t.thread_id }, { list: threadsKey(ui).join("\u0000"), rows: orderOf(queryClient.getQueryData<InfiniteData<Page>>(threadsKey(ui)), t) });
+    ui.openFrom({ account: t.account_id, thread: t.thread_id }, orderFor(threadsKey(ui).join("\u0000"), queryClient.getQueryData<InfiniteData<Page>>(threadsKey(ui)), t));
     // a search's result opened beside the list: the keyboard goes, as Mail's, so it isn't over half the message (the
     // query and its results stay)
     searchBar.current?.blur();
