@@ -11,7 +11,7 @@ import { calendarAccount, eventsBetween, getCalendar, getEvent, listCalendars, t
 import { EFFORTS, type Effort, loadConfig, saveConfig, type Config } from "./config";
 import { randomId, seal, sign, verify } from "./crypto";
 import * as db from "./db";
-import { clientAddress, CODE_TTL, deviceFor, isLocal, knownHost, newCode, pair, PairError, pairingLink, reachableUrls, revoke, whenRevoked } from "./devices";
+import { browserOrigin, clientAddress, CODE_TTL, deviceFor, hostOf, isLocal, knownHost, newCode, pair, PairError, pairingHost, pairingLink, reachableUrls, revoke, whenRevoked } from "./devices";
 import { events } from "./events";
 import { authUrl, calendarGranted, exchangeCode, gmail, redirectUri } from "./gmail";
 import { stats } from "./stats";
@@ -84,24 +84,31 @@ export function createApp(opts: AppOptions) {
       return d ? "ok" : "sign-in";
     }
     const cfg = loadConfig();
-    if (cfg.passwordHash) {
-      const sid = verify(getCookie(c, "tern_session"));
-      return sid && db.hasSession(sid) ? "ok" : "sign-in";
-    }
+    if (cfg.passwordHash) return signedIn(c, cfg) ? "ok" : "sign-in";
     if (!isLocal(c.req.raw, c.env)) return "sign-in";
     return (await knownHost(c.req.raw, cfg)) ? "ok" : "wrong-host";
   };
-  const hostCheck = async (c: Context, next: () => Promise<void>) => {
-    if (!(await knownHost(c.req.raw, loadConfig()))) throw fail(403, "Open Tern at its own address to pair a phone.");
-    return next();
+  /** A password session: its cookie is SameSite=Strict and this name's own, so no page elsewhere can send it. */
+  const signedIn = (c: Context, cfg = loadConfig()) => {
+    const sid = cfg.passwordHash ? verify(getCookie(c, "tern_session")) : null;
+    return !!sid && db.hasSession(sid);
   };
+  /**
+   * Said to a browser on this computer that opened Tern by a name it doesn't go by, with no password to sign in with.
+   * It names no address of Tern's: a rebinding page reads it too.
+   */
+  const WRONG_HOST = "Tern answers at this address only with a password. Open it on the computer it runs on with `tern open`, or set a password with `tern password` and sign in.";
 
   app.use("/api/*", async (c, next) => {
     if (c.req.method !== "GET" && c.req.header("x-tern") !== "1") return c.json({ error: "Missing X-Tern header" }, 403);
     if (c.req.path === "/api/login" || c.req.path === "/api/session") return next();
-    if (c.req.path === "/api/pair") return hostCheck(c, next);
+    if (c.req.path === "/api/pair") {
+      // a phone trading the code: at a name Tern goes by, or the one a signed-in browser showed this code at
+      if (pairingHost(c.req.raw) || (await knownHost(c.req.raw, loadConfig()))) return next();
+      return c.json({ error: "This phone reached Tern at an address it doesn't know. Scan the QR code in Tern's Settings › Phone again." }, 403);
+    }
     const a = await access(c);
-    if (a === "wrong-host") return c.json({ error: "Open Tern at its own address." }, 403);
+    if (a === "wrong-host") return c.json({ error: WRONG_HOST }, 403);
     if (a === "sign-in") return c.json({ error: "Sign in first" }, 401);
     return next();
   });
@@ -149,9 +156,18 @@ export function createApp(opts: AppOptions) {
   app.get("/api/devices", (c) =>
     c.json({ devices: db.listDevices().map((d) => ({ id: d.id, name: d.name, createdAt: d.created_at, lastSeen: d.last_seen })) }),
   );
-  app.post("/api/devices/pair", hostCheck, async (c) => {
-    const { code, expires } = newCode();
-    const urls = await reachableUrls(loadConfig());
+  app.post("/api/devices/pair", async (c) => {
+    const cfg = loadConfig();
+    // a password session is signed in at whatever name it opened Tern by (tailscale serve, a LAN or short MagicDNS name):
+    // the QR offers it too, and the phone may pair there. It goes last: the phone keeps the first address that answers,
+    // and a LAN name stops answering once the phone leaves home, so the public URL and Tailscale addresses come first.
+    // Behind tailscale serve Tern knows none of those, so there it's the only one.
+    // Without a password, access let only this machine in, and only at a name Tern goes by.
+    const session = signedIn(c, cfg);
+    if (!session && !(await knownHost(c.req.raw, cfg))) throw fail(403, WRONG_HOST);
+    const via = session ? browserOrigin(c.req.raw) : null;
+    const { code, expires } = newCode(Date.now(), via && hostOf(via));
+    const urls = [...new Set([...(await reachableUrls(cfg)), ...(via ? [via] : [])])];
     return c.json({ code, expiresAt: expires, ttl: CODE_TTL, urls, link: pairingLink(urls, code) });
   });
   app.delete("/api/devices/:id", (c) => {

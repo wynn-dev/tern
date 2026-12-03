@@ -108,7 +108,7 @@ tern restart
 
 Open *Settings → Phone → Pair a phone* and scan the QR with the Tern app. The QR holds the addresses Tern can be reached at (your Tailscale name first) and a one-time code that works for 10 minutes. The app trades it for its own token. Each paired phone is listed with when it was last seen, and the trash button unpairs it at once.
 
-Anything that doesn't come from this computer needs a token (`Authorization: Bearer <token>`) or, if you've set one with `tern password`, the password. A request forwarded by a proxy on this computer, like `tern serve` behind `tailscale serve`, counts as remote too. Behind `tailscale serve`, set `tern config publicUrl https://<machine>.<tailnet>.ts.net` so the QR lists that address. Tern stores only a hash of each token and never logs them. Pairing allows five tries a minute, and five wrong codes kill the code on screen.
+Anything that doesn't come from this computer needs a token (`Authorization: Bearer <token>`) or, if you've set one with `tern password`, the password. A request forwarded by a proxy on this computer, like `tern serve` behind `tailscale serve`, counts as remote too. A browser signed in with the password can pair a phone too: the QR then also lists the address that browser opened Tern at, after your public URL and Tailscale addresses,, so pairing works behind `tailscale serve` or by a LAN name. To have that address listed when you pair on the computer itself, set `tern config publicUrl https://<machine>.<tailnet>.ts.net`. Tern stores only a hash of each token and never logs them. Pairing allows five tries a minute, and five wrong codes kill the code on screen.
 
 ## iPhone
 
