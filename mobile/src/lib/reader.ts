@@ -8,6 +8,8 @@ export type ReaderPlace = {
   opened: Set<string>;
   /** The reader's scroll offset, as last seen. */
   y: number;
+  /** The earlier messages of a long thread, folded into one row until you open them. */
+  unfolded: boolean;
   /** Takes in the thread's messages: ones new to this reader open if unread, and the newest stays open from now on. */
   see(messages: { id: string; labels: string[] }[]): void;
   toggle(id: string): void;
@@ -36,6 +38,7 @@ export function readerPlace(account: string, thread: string, now: () => number =
   p = {
     opened: new Set(),
     y: 0,
+    unfolded: false,
     see(messages) {
       for (const m of messages) {
         if (seen.has(m.id)) continue;
@@ -62,4 +65,15 @@ export function readerPlace(account: string, thread: string, now: () => number =
   places.set(key, p);
   if (places.size > KEEP) places.delete(places.keys().next().value!);
   return p;
+}
+
+/** Fewest messages folded into "Earlier messages": two read rows are quicker to scan than a fold. */
+const FOLD_MIN = 3;
+
+/**
+ * The messages a long thread folds into one "Earlier messages" row, as Gmail does: those between the first message
+ * (it says what the thread is) and the one just before the first expanded one (what's being answered). Null: none.
+ */
+export function foldRange(firstOpen: number, unfolded: boolean): { from: number; to: number } | null {
+  return !unfolded && firstOpen - 2 >= FOLD_MIN ? { from: 1, to: firstOpen - 1 } : null;
 }

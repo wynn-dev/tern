@@ -1,3 +1,4 @@
+import { router } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import * as WebBrowser from "expo-web-browser";
 import { useMemo, useState } from "react";
@@ -6,9 +7,10 @@ import { WebView } from "react-native-webview";
 import { hasRemoteContent, isDesigned, mailDocument, MEASURE_SCRIPT, splitQuote } from "@/lib/html";
 import { C } from "./theme";
 
-/** Opens a link from a mail: web pages in Safari's in-app view, mailto/tel and the rest with the system. */
+/** Opens a link from a mail: web pages in Safari's in-app view, a mail address in Tern's own composer, tel and the rest with the system. */
 export function openLink(url: string) {
   if (/^https?:/i.test(url)) void WebBrowser.openBrowserAsync(url, { presentationStyle: WebBrowser.WebBrowserPresentationStyle.PAGE_SHEET });
+  else if (/^mailto:/i.test(url)) router.push({ pathname: "/compose", params: { mode: "new", mailto: url } });
   else void Linking.openURL(url).catch(() => {});
 }
 

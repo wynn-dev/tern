@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { readerPlace } from "./reader";
+import { foldRange, readerPlace } from "./reader";
 
 const msg = (id: string, unread = false) => ({ id, labels: unread ? ["INBOX", "UNREAD"] : ["INBOX"] });
 
@@ -35,4 +35,14 @@ test("a reader carries on where the last one was only across a fold, not when th
   now += 60_000;
   expect(p.carried()).toBe(false);
   expect(readerPlace("a", "t3")).toBe(p);
+});
+
+test("a long thread folds the read messages between the first and the one before the first expanded", () => {
+  // 13 messages, the last two unread: the first shows, 2–10 fold, 11 (what's answered) shows collapsed
+  expect(foldRange(11, false)).toEqual({ from: 1, to: 10 });
+  expect(foldRange(11, true)).toBeNull();
+  // too few to be worth a fold
+  expect(foldRange(4, false)).toBeNull();
+  expect(foldRange(5, false)).toEqual({ from: 1, to: 4 });
+  expect(foldRange(0, false)).toBeNull();
 });

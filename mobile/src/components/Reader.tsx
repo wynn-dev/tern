@@ -1,26 +1,29 @@
 import type { InfiniteData } from "@tanstack/react-query";
 import { SymbolView } from "expo-symbols";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, type ScrollViewInstance } from "react-native";
+import { ActivityIndicator, LayoutAnimation, Pressable, ScrollView, StyleSheet, Text, View, type ScrollViewInstance } from "react-native";
 import { ApiError } from "@/lib/api";
 import { act, queryClient, useAccounts, useThread } from "@/lib/client";
 import { avatarColor, displayName, fullDate, initials, messageDate, recipientsLine, subjectOf, withoutQuote } from "@/lib/format";
 import { rowIn, type Page } from "@/lib/lists";
-import { readerPlace } from "@/lib/reader";
+import { foldRange, readerPlace } from "@/lib/reader";
 import type { Address, Message, Thread } from "@/lib/types";
 import { Attachments } from "./Attachments";
 import { MailBody, openLink, QuoteToggle } from "./MailBody";
 import { C } from "./theme";
 
-const URL_RE = /(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g;
+const EXPAND = LayoutAnimation.create(220, LayoutAnimation.Types.easeInEaseOut, LayoutAnimation.Properties.opacity);
+
+/** Web links and mail addresses in a plain-text message (one capture group, so split() keeps them at odd indexes). */
+const LINK_RE = /(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"]|[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,})/gi;
 
 function Linked({ text }: { text: string }) {
-  const parts = text.split(URL_RE);
+  const parts = text.split(LINK_RE);
   return (
     <Text style={styles.text} selectable>
       {parts.map((p, i) =>
         i % 2 ? (
-          <Text key={i} style={{ color: C.tint }} onPress={() => openLink(p)} accessibilityRole="link">
+          <Text key={i} style={{ color: C.tint }} onPress={() => openLink(p.includes("://") ? p : `mailto:${p}`)} accessibilityRole="link">
             {p}
           </Text>
         ) : (
@@ -215,6 +218,8 @@ function ThreadReader({ account, thread }: { account: string; thread: string }) 
   const { thread: t, messages } = q.data;
   place.see(messages);
   // a thread carries Gmail's label ids; only the user's own labels have names to show
+  const isOpen = (i: number) => i === messages.length - 1 || place.opened.has(messages[i].id);
+  const fold = foldRange(messages.findIndex((_, i) => isOpen(i)), place.unfolded);
   const labels = t.labels.flatMap((id) => {
     const name = accounts.data?.labels.find((l) => l.account_id === t.account_id && l.id === id)?.name;
     return name ? [name] : [];
@@ -268,19 +273,44 @@ function ThreadReader({ account, thread }: { account: string; thread: string }) 
           <Text style={styles.summaryText}>{t.summary}</Text>
         </View>
       ) : null}
-      {messages.map((m, i) => (
-        <MessageView
-          key={m.id}
-          m={m}
-          mine={mine}
-          last={i === messages.length - 1}
-          open={i === messages.length - 1 || place.opened.has(m.id)}
-          onToggle={() => {
-            place.toggle(m.id);
-            rerender();
-          }}
-        />
-      ))}
+      {messages.map((m, i) =>
+        fold && i >= fold.from && i < fold.to ? (
+          i === fold.from ? (
+            <Pressable
+              key="fold"
+              onPress={() => {
+                LayoutAnimation.configureNext(EXPAND);
+                place.unfolded = true;
+                rerender();
+              }}
+              style={({ pressed }) => [styles.fold, pressed && { opacity: 0.55 }]}
+              accessibilityRole="button"
+              accessibilityLabel={`${fold.to - fold.from} earlier messages`}
+              accessibilityHint="Shows them"
+            >
+              <View style={styles.foldCount}>
+                <Text style={styles.foldCountText} maxFontSizeMultiplier={1.4}>
+                  {fold.to - fold.from}
+                </Text>
+              </View>
+              <Text style={styles.foldText}>Earlier messages</Text>
+            </Pressable>
+          ) : null
+        ) : (
+          <MessageView
+            key={m.id}
+            m={m}
+            mine={mine}
+            last={i === messages.length - 1}
+            open={isOpen(i)}
+            onToggle={() => {
+              LayoutAnimation.configureNext(EXPAND);
+              place.toggle(m.id);
+              rerender();
+            }}
+          />
+        ),
+      )}
     </ScrollView>
   );
 }
@@ -312,6 +342,10 @@ const styles = StyleSheet.create({
   detailRow: { flexDirection: "row", gap: 10 },
   detailLabel: { width: 40, fontSize: 14, lineHeight: 19, color: C.secondary },
   detailValue: { fontSize: 14, lineHeight: 19, color: C.secondary },
+  fold: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 56, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
+  foldCount: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: C.fill },
+  foldCountText: { fontSize: 15, fontWeight: "600", color: C.secondary, fontVariant: ["tabular-nums"] },
+  foldText: { fontSize: 15, fontWeight: "500", color: C.tint },
   avatar: { alignItems: "center", justifyContent: "center" },
   avatarText: { color: "white", fontWeight: "600" },
   content: { marginTop: 14 },
