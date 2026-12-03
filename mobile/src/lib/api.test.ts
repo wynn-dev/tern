@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ApiError, createApi, pair } from "./api";
+import { ApiError, createApi, isTailscale, pair, UNREACHABLE, unreachableMessage } from "./api";
 
 type Call = { url: string; init?: RequestInit };
 const fake = (handler: (url: string, init?: RequestInit) => Response | Promise<Response>) => {
@@ -20,25 +20,62 @@ test("pair tries each address in order and keeps the first that answers", async 
   });
   const r = await pair({ urls: ["http://mac.ts.net:7420", "http://100.64.0.2:7420", "http://192.168.1.2:7420"], code: "ABCDEFGH" }, "iPhone", f);
   expect(r).toEqual({ server: "http://100.64.0.2:7420", token: "tok", deviceId: "dev1" });
-  expect(calls.map((c) => c.url)).toEqual(["http://mac.ts.net:7420/api/pair", "http://100.64.0.2:7420/api/pair"]);
-  expect(headers(calls[1])["x-tern"]).toBe("1");
-  expect(JSON.parse(String(calls[1].init?.body))).toEqual({ code: "ABCDEFGH", name: "iPhone" });
+  // the code goes only to the first address that answered
+  const posts = calls.filter((c) => c.init?.method === "POST");
+  expect(posts.map((c) => c.url)).toEqual(["http://100.64.0.2:7420/api/pair"]);
+  expect(headers(posts[0])["x-tern"]).toBe("1");
+  expect(JSON.parse(String(posts[0].init?.body))).toEqual({ code: "ABCDEFGH", name: "iPhone" });
 });
 
 test("pair stops at a refused code with the server's words, without burning tries elsewhere", async () => {
-  const { f, calls } = fake(() => json({ error: "That code expired. Show a new one in Tern's Settings." }, 401));
+  const { f, calls } = fake((url) => (url.endsWith("/api/session") ? json({ authed: false }) : json({ error: "That code expired. Show a new one in Tern's Settings." }, 401)));
   const e = await pair({ urls: ["http://a:1", "http://b:1"], code: "ABCDEFGH" }, "iPhone", f).catch((e) => e);
   expect(e).toBeInstanceOf(ApiError);
   expect(e.message).toContain("expired");
-  expect(calls).toHaveLength(1);
+  expect(calls.filter((c) => c.init?.method === "POST")).toHaveLength(1);
 });
 
-test("pair says which addresses it couldn't reach", async () => {
+test("pair asks every address at once, so dead ones cost one timeout rather than one each", async () => {
+  // Tailscale off: its name and address never answer, the Wi-Fi address does
+  const { f } = fake((url, init) =>
+    url.startsWith("http://192.168")
+      ? json(url.endsWith("/api/pair") ? { token: "tok", deviceId: "d" } : { authed: false })
+      : new Promise((_, reject) => init?.signal?.addEventListener("abort", () => reject(new Error("aborted")))),
+  );
+  const t0 = Date.now();
+  const r = await pair({ urls: ["http://mac.ts.net:7420", "http://100.64.0.2:7420", "http://192.168.1.2:7420"], code: "ABCDEFGH" }, "iPhone", f, 200);
+  expect(r.server).toBe("http://192.168.1.2:7420");
+  expect(Date.now() - t0).toBeLessThan(380);
+});
+
+test("pair moves past an address that answers as something other than Tern's pairing", async () => {
+  const { f } = fake((url) => {
+    if (url.startsWith("http://a")) return url.endsWith("/api/session") ? json({}) : new Response("<html>router</html>", { status: 404 });
+    return json(url.endsWith("/api/pair") ? { token: "tok", deviceId: "d" } : { authed: false });
+  });
+  expect((await pair({ urls: ["http://a:1", "http://b:1"], code: "ABCDEFGH" }, "iPhone", f)).server).toBe("http://b:1");
+});
+
+test("pair keeps what an address answered when none pairs", async () => {
+  const { f } = fake((url) => (url.endsWith("/api/session") ? json({}) : json({ error: "This phone reached Tern at an address it doesn't know." }, 403)));
+  const e = await pair({ urls: ["http://a:1"], code: "ABCDEFGH" }, "iPhone", f).catch((e) => e);
+  expect(e.message).toContain("address it doesn't know");
+});
+
+test("pair says which addresses it couldn't reach, and what to check", async () => {
   const { f } = fake(() => {
     throw new TypeError("Network request failed");
   });
   const e = await pair({ urls: ["http://a:1", "http://b:1"], code: "ABCDEFGH" }, "iPhone", f).catch((e) => e);
-  expect(e.message).toContain("http://a:1 or http://b:1");
+  expect(e.message).toBe("This iPhone can't reach Tern at a or b. Check that the computer is awake and that this iPhone is on the same Wi-Fi.");
+});
+
+test("an unreachable Tailscale address says to check Tailscale", () => {
+  expect(unreachableMessage(["http://mac.tail1.ts.net:7420", "http://100.101.2.3:7420", "http://192.168.1.5:7420"])).toBe(
+    "This iPhone can't reach Tern at mac.tail1.ts.net, 100.101.2.3 or 192.168.1.5. Check that the computer is awake, and that Tailscale is on, on this iPhone too.",
+  );
+  expect(isTailscale("http://100.64.0.1:1")).toBe(true);
+  expect(isTailscale("http://100.128.0.1:1")).toBe(false);
 });
 
 test("requests carry the token, and mutations the X-Tern header", async () => {
@@ -54,10 +91,26 @@ test("requests carry the token, and mutations the X-Tern header", async () => {
   expect(headers(calls[1]).authorization).toBe("Bearer tok");
 });
 
-test("a 401 tells the app the token is gone", async () => {
-  let gone = 0;
+test("a 401 tells the app which token is gone", async () => {
+  const gone: (string | null)[] = [];
   const { f } = fake(() => json({ error: "This phone isn't paired anymore" }, 401));
-  const api = createApi(() => ({ server: "http://s", token: "old" }), { fetch: f, onUnauthorized: () => gone++ });
+  const api = createApi(() => ({ server: "http://s", token: "old" }), { fetch: f, onUnauthorized: (t) => gone.push(t) });
   await expect(api.accounts()).rejects.toThrow("isn't paired");
-  expect(gone).toBe(1);
+  // the token the request carried, so an answer that lands after pairing again can't end the new pairing
+  expect(gone).toEqual(["old"]);
+});
+
+test("every request reports whether Tern answered", async () => {
+  const seen: boolean[] = [];
+  let up = true;
+  const { f } = fake(() => {
+    if (!up) throw new TypeError("Network request failed");
+    return json({ error: "No such conversation" }, 404);
+  });
+  const api = createApi(() => ({ server: "http://s", token: "t" }), { fetch: f, onReachable: (ok) => seen.push(ok) });
+  await api.thread("a", "t").catch(() => {});
+  up = false;
+  const e = await api.accounts().catch((e) => e);
+  expect(e.message).toBe(UNREACHABLE);
+  expect(seen).toEqual([true, false]);
 });

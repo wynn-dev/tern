@@ -65,9 +65,10 @@ const config: ExpoConfig = {
     "expo-secure-store",
     "expo-web-browser",
     ["expo-camera", { cameraPermission: "Tern scans the pairing code that Tern's Settings shows.", recordAudioAndroid: false }],
+    // the launch screen is the app's own white or black (systemBackground), so its fade into the inbox shows no step
     [
       "expo-splash-screen",
-      { image: "./assets/splash-icon.png", imageWidth: 96, backgroundColor: "#fdfdfd", dark: { image: "./assets/splash-icon-dark.png", backgroundColor: "#121214" } },
+      { image: "./assets/splash-icon.png", imageWidth: 96, backgroundColor: "#ffffff", dark: { image: "./assets/splash-icon-dark.png", backgroundColor: "#000000" } },
     ],
     ["expo-build-properties", { ios: { deploymentTarget: "17.0" } }],
   ],

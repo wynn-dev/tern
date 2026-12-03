@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { draftEdited, initials, listDate, participantsLine, replyRecipients, replySubject, withoutQuote } from "./format";
+import { attachmentKind, draftEdited, initials, linkify, listDate, participantsLine, recipientsLine, replyRecipients, replySubject, withoutQuote } from "./format";
 import type { Message } from "./types";
 
 const now = new Date(2026, 11, 2, 15, 0);
@@ -60,4 +60,45 @@ test("a reply counts as written in only once it differs from how it started", ()
   expect(draftEdited({ ...reply, subject: "Re: Lunch tomorrow" }, reply)).toBe(true);
   expect(draftEdited({ ...blank, to: "ada@x.dev" }, blank)).toBe(true);
   expect(draftEdited({ ...blank, subject: "Hi" }, blank)).toBe(true);
+});
+
+test("withoutQuote takes the attribution Gmail wraps onto two lines, and keeps a message that's only a quote", () => {
+  const wrapped = "Love it.\n\n-- \nAna\n\nOn Tue, Dec 2, 2026 at 9:41 AM, Studio K <\nhello@studiok.dev> wrote:\n> Hi Ana,\n>\n> Attached.\n";
+  expect(withoutQuote(wrapped)).toEqual({ body: "Love it.\n\n-- \nAna", quoted: true });
+  expect(withoutQuote("> only\n> quoted\n")).toEqual({ body: "> only\n> quoted", quoted: false });
+});
+
+test("recipientsLine: names, me for my own addresses, Cc after To", () => {
+  const a = (name: string, email: string) => ({ name, email });
+  expect(recipientsLine({ to: [a("Sam Rivera", "Sam@northwind.io"), a("", "dana@x.dev")], cc: [a("Priya N", "p@x.dev")] }, ["sam@northwind.io"])).toBe("To: me, dana  Cc: Priya N");
+  expect(recipientsLine({ to: [], cc: [] })).toBe("To: undisclosed recipients");
+  expect(recipientsLine({ to: [], cc: [a("Ada", "ada@x.dev")] })).toBe("Cc: Ada");
+});
+
+test("attachmentKind by type, or by name when the type is generic", () => {
+  expect(attachmentKind({ filename: "receipt.pdf", mimeType: "application/pdf" })).toBe("pdf");
+  expect(attachmentKind({ filename: "IMG_2041.HEIC", mimeType: "application/octet-stream" })).toBe("image");
+  expect(attachmentKind({ filename: "Q4.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" })).toBe("spreadsheet");
+  expect(attachmentKind({ filename: "notes.docx", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" })).toBe("document");
+  expect(attachmentKind({ filename: "invite.ics", mimeType: "text/calendar" })).toBe("calendar");
+  expect(attachmentKind({ filename: "blob", mimeType: "application/octet-stream" })).toBe("file");
+});
+
+test("linkify: web and mail addresses, and international phone numbers, but not order numbers or dates", () => {
+  const links = (t: string) =>
+    linkify(t)
+      .filter((p) => p.href)
+      .map((p) => [p.text, p.href]);
+  expect(links("see https://lumenhotels.com/spa. Or mail ana+web@lumenhotels.com")).toEqual([
+    ["https://lumenhotels.com/spa", "https://lumenhotels.com/spa"],
+    ["ana+web@lumenhotels.com", "mailto:ana+web@lumenhotels.com"],
+  ]);
+  expect(links("Call me on +34 612 345 678 if easier.")).toEqual([["+34 612 345 678", "tel:+34612345678"]]);
+  expect(links("+1 (415) 555-0100 | northwind.io")).toEqual([["+1 (415) 555-0100", "tel:+14155550100"]]);
+  expect(links("Receipt #2381-0042, paid 2026-12-03, up +18% on Q3, ref 0612 345 678")).toEqual([]);
+  expect(
+    linkify("Call +34 612 345 678.")
+      .map((p) => p.text)
+      .join(""),
+  ).toBe("Call +34 612 345 678.");
 });

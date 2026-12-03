@@ -20,9 +20,11 @@ type UiState = {
   setUnreadOnly: (v: boolean) => void;
   setQuery: (q: string) => void;
   select: (s: Selected | null) => void;
+  /** Back to how the app opens, for a fresh pairing. */
+  reset: () => void;
 };
 
-export const useUi = create<UiState>((set) => ({
+const initial = {
   view: "inbox",
   account: null,
   // Tern's Inbox opens on Unread, so reading everything empties it (docs/DESIGN.md)
@@ -30,10 +32,15 @@ export const useUi = create<UiState>((set) => ({
   query: "",
   selected: null,
   threadPushed: false,
+};
+
+export const useUi = create<UiState>((set) => ({
+  ...initial,
   setThreadPushed: (threadPushed) => set({ threadPushed }),
   setView: (view) => set({ view, selected: null }),
   setAccount: (account) => set({ account, selected: null }),
   setUnreadOnly: (unreadOnly) => set({ unreadOnly }),
   setQuery: (query) => set({ query }),
   select: (selected) => set({ selected }),
+  reset: () => set(initial),
 }));
