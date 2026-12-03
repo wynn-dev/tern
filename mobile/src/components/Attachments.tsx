@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { ActivityIndicator, Image, Modal, Pressable, ScrollView, Share, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
-import { attachmentKind, fileSize } from "@/lib/format";
+import { attachmentKind, fileSize, isSvg } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import type { Attachment } from "@/lib/types";
 import { openLink } from "./MailBody";
@@ -112,7 +112,7 @@ function Viewer({ target, onClose }: { target: Target; onClose: () => void }) {
             <SymbolView name="square.and.arrow.up" size={20} tintColor={C.tint} />
           </Pressable>
         </View>
-        {file && attachmentKind(target.a) === "image" ? (
+        {file && attachmentKind(target.a) === "image" && !isSvg(target.a) ? (
           <Photo uri={file.uri} />
         ) : file ? (
           <WebView
