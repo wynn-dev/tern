@@ -47,6 +47,22 @@ export function edgeScroll(y: number, top: number, bottom: number, edge = 56, ma
   return 0;
 }
 
+/**
+ * Where the list may be scrolled to: no further down than its foot above the toolbar, and no further up than its top.
+ * The top is wherever the list rests when it is further up than its content's top: on iOS the bars' and large title's
+ * room sits outside the inset the scroll events report, so the list rests at a negative offset there, and a bound of
+ * 0 would yank it under the large title.
+ */
+export function clampScroll(
+  y: number,
+  now: number,
+  v: { top: number; height: number; insetBottom: number },
+  contentHeight: number,
+): number {
+  const top = Math.min(0 - v.top, now);
+  return Math.max(top, Math.min(y, Math.max(top, contentHeight - v.height + v.insetBottom)));
+}
+
 /** The title while picking: how many, as Mail's "3 Selected"; before the first pick, what to do. */
 export const pickTitle = (n: number) => (n ? `${n} Selected` : "Select Messages");
 
