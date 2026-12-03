@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { adding, answered, asNew, fromMailto, fromSaved, invalid, leftNote, listOf, opening, pick, recipientsOf, resolve, sendInput, settle, shownAs, suggest, toSaved, typed, without, type ComposeDraft, type DraftFile } from "./compose";
+import { adding, noRecipients, parseAddress, breakable, moved, oneLine, answered, asNew, fromMailto, fromSaved, invalid, leftNote, listOf, opening, pick, recipientsOf, resolve, sendInput, settle, shownAs, suggest, toSaved, typed, without, type ComposeDraft, type DraftFile } from "./compose";
 import type { Message } from "./types";
 
 const msg = (id: string, from: string, labels: string[], extra: Partial<Message> = {}): Message => ({
@@ -187,4 +187,45 @@ test("a draft carried to another Tern goes as a new message, and says which file
   expect(leftNote(["plan.pdf"])).toBe("plan.pdf stayed on the Tern this was written on. Attach it again to send it.");
   expect(leftNote(["plan.pdf", "map.png"])).toBe("plan.pdf and map.png stayed on the Tern this was written on. Attach them again to send them.");
   expect(leftNote(["a", "b", "c"])).toBe("3 attachments stayed on the Tern this was written on. Attach them again to send them.");
+});
+
+test("someone added to one line leaves the others, as in Mail", () => {
+  const f = { to: recipientsOf("Ada <ada@x.com>, bob@x.com"), cc: recipientsOf("cy@x.com"), bcc: recipientsOf("dee@x.com") };
+  // typed into Cc: moves out of To
+  const a = moved(f, "cc", typed(f.cc, "ADA@x.com, "));
+  expect(a.to.entries).toEqual(["bob@x.com"]);
+  expect(a.cc.entries).toEqual(["cy@x.com", "ADA@x.com"]);
+  expect(a.bcc).toBe(f.bcc);
+  // moved back to To, from Bcc too
+  const b = moved(a, "to", settle({ ...a.to, typing: "dee@x.com" }));
+  expect(b.to.entries).toEqual(["bob@x.com", "dee@x.com"]);
+  expect(b.bcc.entries).toEqual([]);
+  // only what's gained moves: removing someone, or typing, leaves the other lines be
+  const c = moved(f, "to", without(f.to, 0));
+  expect(c.cc).toBe(f.cc);
+  const d = moved(f, "cc", typed(f.cc, "bob@x"));
+  expect(d.to).toBe(f.to);
+});
+
+test("a long address may break after its @", () => {
+  expect(breakable("accounts.receivable@northwind.example.com")).toBe("accounts.receivable@​northwind.example.com");
+  expect(breakable("Ada Lovelace")).toBe("Ada Lovelace");
+});
+
+test("a subject stays one line", () => {
+  expect(oneLine("Lunch \non Friday")).toBe("Lunch on Friday");
+  expect(oneLine("a\r\n\nb")).toBe("a b");
+  expect(oneLine("Re: plans")).toBe("Re: plans");
+});
+
+test("replying to a name with a quote and a comma in it addresses one person", () => {
+  const m = msg("m1", "bob@x.io", ["INBOX"], { from_name: 'Bob "B, Jr' });
+  const o = opening("reply", "Hi", [m], ["me@x.io"]);
+  const to = recipientsOf(o.to);
+  expect(to.entries).toHaveLength(1);
+  expect(invalid(to)).toEqual([]);
+  expect(parseAddress(to.entries[0])).toEqual({ name: 'Bob "B, Jr', email: "bob@x.io" });
+  // and as it's typed or pasted, and as it goes to Tern
+  expect(typed(noRecipients, `${to.entries[0]}, `).entries).toEqual(to.entries);
+  expect(listOf(to)).toBe(o.to);
 });

@@ -35,9 +35,13 @@ export function splitList(v: string): string[] {
   const out: string[] = [];
   let depth = 0;
   let quote = false;
+  let esc = false;
   let cur = "";
   for (const ch of v) {
-    if (ch === '"') quote = !quote;
+    // inside quotes a backslash escapes the next character: `"Bob \"B, Jr" <bob@x>` is one address
+    if (esc) esc = false;
+    else if (quote && ch === "\\") esc = true;
+    else if (ch === '"') quote = !quote;
     else if (!quote && ch === "<") depth++;
     else if (!quote && ch === ">") depth--;
     if ((ch === "," || ch === ";") && !quote && depth === 0) {
@@ -49,10 +53,16 @@ export function splitList(v: string): string[] {
   return out;
 }
 
+/** A display name as written in an address: a quoted one loses its quotes and backslash escapes. */
+const unquote = (name: string) => {
+  const q = /^"(.*)"$/s.exec(name);
+  return (q ? q[1].replace(/\\(.)/gs, "$1") : name.replace(/^"|"$/g, "").replace(/\\"/g, '"')).trim();
+};
+
 export function parseAddress(s: string): Address {
   s = s.trim();
   const m = s.match(/^(.*?)\s*<([^>]+)>$/);
-  if (m) return { name: m[1].replace(/^"|"$/g, "").replace(/\\"/g, '"').trim(), email: m[2].trim().toLowerCase() };
+  if (m) return { name: unquote(m[1].trim()), email: m[2].trim().toLowerCase() };
   return { name: "", email: s.replace(/^<|>$/g, "").toLowerCase() };
 }
 
@@ -90,10 +100,14 @@ export const listOf = (r: Recipients) => adding(r.entries, splitList(r.typing)).
 export function typed(r: Recipients, text: string): Recipients {
   let depth = 0;
   let quote = false;
+  let esc = false;
   let cut = -1;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
-    if (ch === '"') quote = !quote;
+    // inside quotes a backslash escapes the next character: `"Bob \"B, Jr" <bob@x>` is one address
+    if (esc) esc = false;
+    else if (quote && ch === "\\") esc = true;
+    else if (ch === '"') quote = !quote;
     else if (!quote && ch === "<") depth++;
     else if (!quote && ch === ">") depth--;
     else if ((ch === "," || ch === ";") && !quote && depth === 0) cut = i;
@@ -114,6 +128,35 @@ export const settle = (r: Recipients): Recipients => (r.typing.trim() ? { entrie
 export const pick = (r: Recipients, c: Address): Recipients => ({ entries: adding(r.entries, [formatRecipient(c)]), typing: "" });
 
 export const without = (r: Recipients, i: number): Recipients => ({ ...r, entries: r.entries.filter((_, j) => j !== i) });
+
+/** A subject is one line: a line break pasted into it (or typed, where it wraps at large text) becomes a space. */
+export const oneLine = (s: string) => s.replace(/[ \t]*[\r\n\u2028\u2029]+[ \t]*/g, " ");
+
+/** To, Cc and Bcc together. */
+export type Fields = Record<"to" | "cc" | "bcc", Recipients>;
+
+/**
+ * One field changed to `next`. A person is on one line only, as in Mail: anyone it gained who was on another line
+ * moves here, so typing or pasting someone into Cc who's already in To takes them out of To.
+ */
+export function moved(fields: Fields, which: keyof Fields, next: Recipients): Fields {
+  const had = new Set(fields[which].entries.map(keyOf));
+  const gained = new Set(next.entries.map(keyOf).filter((k) => !had.has(k)));
+  const out = { ...fields, [which]: next };
+  if (!gained.size) return out;
+  for (const other of ["to", "cc", "bcc"] as const) {
+    if (other === which) continue;
+    const entries = fields[other].entries.filter((e) => !gained.has(keyOf(e)));
+    if (entries.length !== fields[other].entries.length) out[other] = { ...fields[other], entries };
+  }
+  return out;
+}
+
+/**
+ * How a recipient's name or address breaks when it's too long for the line: an address may break after its @, so a
+ * long one reads as its name and its domain on two lines rather than ending in "…".
+ */
+export const breakable = (shown: string) => shown.replace("@", "@​");
 
 /** What a recipient shows as: its name, else the name your mail knows it by, else the address. */
 export function shownAs(entry: string, names: Map<string, string>) {
