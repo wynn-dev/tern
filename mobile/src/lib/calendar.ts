@@ -573,6 +573,33 @@ export function rowsShown(l: ReturnType<typeof layoutAllDay>, a: number, b: numb
   return l.bars.reduce((n, x) => (x.a < b && x.b > a ? Math.max(n, x.row + 1) : n), 0);
 }
 
+/** The day the strip rests on at offset x, with days colW wide; null while it's between two. */
+export function dayAt(x: number, colW: number) {
+  "worklet";
+  if (colW <= 0) return null;
+  const i = Math.round(x / colW);
+  return Math.abs(x - i * colW) < 0.5 ? i : null;
+}
+
+/**
+ * A finger lets go of the strip at offset x with speed vx: the day it comes to rest on, when nothing will say so later,
+ * or null when it glides on to a day (the glide's end settles it then). iOS's target may or may not be snapped to a
+ * day yet when the event reads it (the snapping and the event are two delegates called in no set order), so the snap
+ * is done here again, the way React Native's snapToInterval does it: from the target, or from where the finger let go
+ * when a swipe is a day (no momentum past it), the next day edge the way it was going, the nearest one when it wasn't.
+ * A target already on a day edge stays there. A flick that lands back where the strip already is gets no glide, so
+ * no glide's end: it settles now.
+ */
+export function letGoAt(x: number, target: { x: number } | undefined, vx: number, colW: number, noMomentum = false) {
+  "worklet";
+  if (colW <= 0) return null;
+  if (!target) return Math.abs(vx) < 0.01 ? Math.round(x / colW) : null;
+  const f = (noMomentum ? x : target.x) / colW;
+  const r = Math.round(f);
+  const i = Math.abs(f - r) < 1e-3 ? r : vx > 0 ? Math.ceil(f) : vx < 0 ? Math.floor(f) : r;
+  return Math.abs(vx) < 0.01 || Math.abs(i * colW - x) < 0.5 ? i : null;
+}
+
 /**
  * How far a swipe goes from the day the strip's drawn days are centred on before they're drawn again round where it
  * is: a screenful, three days at least. A swipe draws the screen again that seldom, not at every day it crosses.
