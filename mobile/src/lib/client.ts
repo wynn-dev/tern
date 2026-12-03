@@ -178,6 +178,8 @@ export function useLiveEvents() {
     let retry: ReturnType<typeof setTimeout> | null = null;
     let misses = 0;
     let opened = false;
+    // Tern went unanswered since the stream last opened (or before it ever did): what's on screen is stale or a failure
+    let missed = !useConnection.getState().online;
     let live = false;
     const flush = () => {
       timer = null;
@@ -233,9 +235,12 @@ export function useLiveEvents() {
       es.addEventListener("open", () => {
         live = true;
         useConnection.getState().report(true);
-        // the stream reopened: whatever happened meanwhile was missed, so refresh what's on screen
-        if (opened) void queryClient.invalidateQueries();
+        // the stream reopened, or opened only once Tern answered again: whatever happened meanwhile was missed (a
+        // first load included), so refresh what's on screen; a first open on launch refreshes only what failed
+        if (opened || missed) void queryClient.invalidateQueries();
+        else void queryClient.invalidateQueries({ predicate: (q) => q.state.status === "error" });
         opened = true;
+        missed = false;
       });
       es.addEventListener("error", (e) => {
         if (e.type !== "error") return;
@@ -250,7 +255,10 @@ export function useLiveEvents() {
     };
     open();
     const offline = useConnection.subscribe((s, prev) => {
-      if (!s.online) return probe();
+      if (!s.online) {
+        missed = true;
+        return probe();
+      }
       if (prev.online) return;
       misses = 0;
       if (retry) clearTimeout(retry);

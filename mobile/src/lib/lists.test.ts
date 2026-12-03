@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { ApiError } from "./api";
-import { animatesRowChange, nextAfter, patchList, refreshFailure, rowIn, withOpen, type Page } from "./lists";
+import { animatesRowChange, heldOpen, nextAfter, patchList, refreshFailure, rowIn, withOpen, type Page } from "./lists";
 import type { Thread } from "./types";
 
 const base = { account_id: "a", thread_id: "", subject: "", snippet: "", last_date: 0, participants: [], count: 1, unread: 1, starred: 0, in_inbox: 1, in_sent: 0, in_trash: 0, in_spam: 0, has_attachments: 0, labels: [], category: null, priority: null, summary: null, needs_reply: null, ai_at: null } satisfies Thread;
@@ -91,4 +91,18 @@ test("Unread keeps the open thread listed, read, in its place by date; one alrea
   expect(withOpen(rows, row("t1", 50))).toBe(rows);
   expect(withOpen(rows, null)).toBe(rows);
   expect(rows.map((t) => t.thread_id)).toEqual(["t1", "t3"]);
+});
+
+test("only Unread keeps the open thread once it has left the list; a search, Restore from Trash or Unstar lets it go", () => {
+  const open = row("t2", 40);
+  const undone = row("t9", 90);
+  const back = () => undone;
+  // Unread: the one read here, while it's still open; else one opened again by an Undo
+  expect(heldOpen(true, "a:t2", open, back)).toBe(open);
+  expect(heldOpen(true, "a:t5", open, back)).toBe(undone);
+  expect(heldOpen(true, null, open, back)).toBeNull();
+  // anywhere else nothing is put back, even the thread that's still open beside the list
+  expect(heldOpen(false, "a:t2", open, back)).toBeNull();
+  expect(heldOpen(false, "a:t9", null, back)).toBeNull();
+  expect(withOpen([row("t1", 50)], heldOpen(false, "a:t2", open, back)).map((t) => t.thread_id)).toEqual(["t1"]);
 });

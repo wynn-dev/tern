@@ -4,7 +4,7 @@ import { ActivityIndicator, FlatList, KeyboardAvoidingView, LayoutAnimation, Ref
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import { api, queryClient, threadsKey, useAccounts, useThreads, useToast } from "@/lib/client";
 import { sizeClass } from "@/lib/layout";
-import { animatesRowChange, refreshFailure, withOpen, type Shown } from "@/lib/lists";
+import { animatesRowChange, heldOpen, refreshFailure, withOpen, type Shown } from "@/lib/lists";
 import { emptyCopy, mailboxTitle, searchScope, stillListed } from "@/lib/mailboxes";
 import { threadKey, type Thread } from "@/lib/types";
 import { useUi } from "@/lib/ui";
@@ -53,7 +53,7 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
       return list;
     }
     // in Unread, the open thread stays listed: the one you read here, or one opened again (an Undo) that's read
-    held.current = held.current && sel === threadKey(held.current) ? held.current : unreadList && selected ? openThread(selected, view) : null;
+    held.current = heldOpen(unreadList, sel, held.current, () => openThread(selected!, view));
     return withOpen(list, held.current);
   }, [q.data, selected, unreadList, view]);
 

@@ -507,7 +507,8 @@ function Composer() {
           scrollEnabled={false}
           textAlignVertical="top"
         />
-        {original && mode !== "new" ? <Original m={original} mode={mode} /> : null}
+        {/* a draft from Gmail has the quote in its body already */}
+        {original && mode !== "new" && !pinned.original ? <Original m={original} mode={mode} /> : null}
         {/* a draft from Gmail or the web brings its files: they go with it */}
         {mode !== "forward" && pinned.files?.length ? (
           <View style={[styles.files, styles.draftFiles]} accessibilityLabel={`Attached: ${pinned.files.map((f) => f.filename).join(", ")}`}>
