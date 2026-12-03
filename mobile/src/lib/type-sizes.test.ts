@@ -1,0 +1,29 @@
+import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const component = (f: string) => readFileSync(join(import.meta.dir, "..", "components", f), "utf8");
+const styleOf = (src: string, name: string) => src.match(new RegExp(`\\n  ${name}: \\{[^\\n]*`))?.[0] ?? "";
+
+// The attachment viewer's and the full-size mail's bars were 56 pt tall with a 64 × 44 Done button: at the larger
+// Dynamic Type sizes "Done" broke in two and the title outgrew the bar. The bars grow with their text, which stops
+// growing where UIKit's bars do.
+test("a sheet's own bar grows with its text, which stops where UIKit's bars do", () => {
+  for (const f of ["Attachments.tsx", "MailBody.tsx"]) {
+    const src = component(f);
+    expect(styleOf(src, "bar"), f).toContain("minHeight: 56");
+    expect(styleOf(src, "bar"), f).not.toMatch(/[{ ]height:/);
+    expect(styleOf(src, "barButton"), f).toContain("minWidth: 64");
+    expect(styleOf(src, "barButton"), f).not.toMatch(/[{ ](width|height):/);
+    expect(src, f).toMatch(/<Text style=\{styles\.done\} numberOfLines=\{1\} maxFontSizeMultiplier=\{BAR_TEXT_MAX\}>Done<\/Text>/);
+  }
+});
+
+// A swipe button is 78 pt wide: "Archive" at the accessibility sizes broke into "Archiv" and "e".
+test("a swipe button's word stays on one line in its button", () => {
+  const src = component("ThreadRow.tsx");
+  const labels = src.match(/<Text style=\{styles\.actionText\}[^>]*>/g) ?? [];
+  expect(labels.length).toBe(2);
+  for (const l of labels) expect(l).toContain("{...ACTION_TEXT}");
+  expect(src).toMatch(/ACTION_TEXT = \{[^}]*maxFontSizeMultiplier: 1\.4[^}]*numberOfLines: 1/);
+});

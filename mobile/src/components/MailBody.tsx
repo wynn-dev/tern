@@ -9,7 +9,7 @@ import { WebView, type WebViewMessageEvent, type WebViewProps } from "react-nati
 import { textDirection, withoutQuote } from "@/lib/format";
 import { bringsOwnDark, hasRemoteContent, isDesigned, mailDocument, MEASURE_SCRIPT, pageOf, splitQuote } from "@/lib/html";
 import { drawn, firstPage, HANDOFF_MS, stacked, want } from "@/lib/pages";
-import { C } from "./theme";
+import { BAR_TEXT_MAX, C } from "./theme";
 
 /** Opens a link from a mail: web pages in Safari's in-app view, a mail address in Tern's own composer, tel and the rest with the system. */
 export function openLink(url: string) {
@@ -287,9 +287,9 @@ function FullSize({ title, html, opts, onClose }: { title?: string; html: string
       <View style={[styles.sheet, { paddingLeft: left, paddingRight: right }]}>
         <View style={styles.bar}>
           <Pressable onPress={onClose} hitSlop={10} style={styles.barButton} accessibilityRole="button" accessibilityLabel="Done">
-            <Text style={styles.done}>Done</Text>
+            <Text style={styles.done} numberOfLines={1} maxFontSizeMultiplier={BAR_TEXT_MAX}>Done</Text>
           </Pressable>
-          <Text style={styles.title} numberOfLines={1} accessibilityRole="header">
+          <Text style={styles.title} numberOfLines={1} maxFontSizeMultiplier={BAR_TEXT_MAX} accessibilityRole="header">
             {title ?? ""}
           </Text>
           <View style={styles.barButton} />
@@ -331,8 +331,9 @@ const styles = StyleSheet.create({
   below: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   pill: { alignItems: "center", justifyContent: "center", marginTop: 10, width: 44, height: 26, borderRadius: 13, backgroundColor: C.fill },
   sheet: { flex: 1, backgroundColor: C.groupedBg },
-  bar: { flexDirection: "row", alignItems: "center", gap: 8, height: 56, paddingHorizontal: 16, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
-  barButton: { width: 64, height: 44, justifyContent: "center" },
+  bar: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 56, paddingVertical: 4, paddingHorizontal: 16, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
+  // at least 64 wide, so the title stays centred; wider for a large "Done"
+  barButton: { minWidth: 64, minHeight: 44, justifyContent: "center" },
   done: { fontSize: 17, fontWeight: "600", color: C.tint },
   title: { flex: 1, textAlign: "center", fontSize: 17, fontWeight: "600", color: C.label },
 });

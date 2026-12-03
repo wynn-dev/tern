@@ -46,6 +46,11 @@ const DOT = 10;
 const CHECK = 22;
 
 const ACTION_W = 78;
+/**
+ * A swipe button's word grows with Dynamic Type only as far as the largest standard size, as Mail's: past it,
+ * "Archive" was wider than its 78 pt button and broke mid-word.
+ */
+const ACTION_TEXT = { maxFontSizeMultiplier: 1.4, numberOfLines: 1, adjustsFontSizeToFit: true, minimumFontScale: 0.8 } as const;
 /** How far the row moves right before letting go toggles read. */
 const LEFT_THRESHOLD = 70;
 const RIGHT = ACTION_W * 3;
@@ -64,7 +69,7 @@ function SwipeAction({ icon, label, color, progress, index, count, onPress }: { 
     <Animated.View style={[styles.action, { backgroundColor: color }, style]}>
       <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={styles.actionHit}>
         <SymbolView name={icon} tintColor="white" size={22} weight="medium" />
-        <Text style={styles.actionText}>{label}</Text>
+        <Text style={styles.actionText} {...ACTION_TEXT}>{label}</Text>
       </Pressable>
     </Animated.View>
   );
@@ -106,7 +111,7 @@ function RightActions({ t, progress, translation, rowWidth, onArm, run }: {
       <Animated.View style={[styles.layer, { backgroundColor: C.purple }, full]} pointerEvents="none">
         <View style={styles.actionHit}>
           <SymbolView name={primary.icon} tintColor="white" size={22} weight="medium" />
-          <Text style={styles.actionText}>{primary.label}</Text>
+          <Text style={styles.actionText} {...ACTION_TEXT}>{primary.label}</Text>
         </View>
       </Animated.View>
     </View>

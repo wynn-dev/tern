@@ -25,3 +25,9 @@ export const C = {
  * capsules. Every grouped screen uses it, so Settings, the calendars list and the event sheets match.
  */
 export const GROUP_RADIUS = 26;
+
+/**
+ * The most a sheet's own bar (Done, its title) grows with Dynamic Type, as UIKit's bars stop growing: past it "Done"
+ * outgrew its button and broke in two, and the title its 56 pt bar.
+ */
+export const BAR_TEXT_MAX = 1.6;
