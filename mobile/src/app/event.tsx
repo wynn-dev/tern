@@ -1,0 +1,245 @@
+import * as WebBrowser from "expo-web-browser";
+import { SymbolView, type SymbolViewProps } from "expo-symbols";
+import { useState } from "react";
+import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Rsvp } from "@/components/Calendar/Rsvp";
+import { C } from "@/components/theme";
+import { answerable, busyOnly, calendarOf, calName, colorOf, eventKey, guestTally, KIND_LABEL, plain, RESPONSE_WORD, time, title, useCal, viewOnlyReason, whenText } from "@/lib/calendar";
+import { useAccounts } from "@/lib/client";
+import { displayName } from "@/lib/format";
+import type { Attendee, CalEvent, Response } from "@/lib/types";
+import { useAnswer, useCalendarMap, useFresh } from "@/lib/useCalendar";
+
+const open = (url: string) => {
+  if (/^https?:/i.test(url)) void WebBrowser.openBrowserAsync(url, { presentationStyle: WebBrowser.WebBrowserPresentationStyle.PAGE_SHEET });
+  else void Linking.openURL(url).catch(() => {});
+};
+
+const ANSWER_ICON: Record<Response, { name: SymbolViewProps["name"]; color: string }> = {
+  accepted: { name: "checkmark.circle.fill", color: "#30d158" },
+  tentative: { name: "questionmark.circle.fill", color: "#ff9f0a" },
+  declined: { name: "xmark.circle.fill", color: "#ff453a" },
+  needsAction: { name: "circle", color: "#8e8e93" },
+};
+
+/**
+ * The sheet over the calendar: one event, or everything at a busy time to pick from. A sheet rather than a pane, so the
+ * grid keeps its width unfolded, and the same sheet folded.
+ */
+export default function EventSheet() {
+  const sheet = useCal((s) => s.sheet) ?? [];
+  const events = useFresh(sheet);
+  const [picked, setPicked] = useState<string | null>(null);
+  const one = events.length === 1 ? events[0] : events.find((e) => eventKey(e) === picked);
+
+  if (!events.length) return <View style={styles.page} />;
+  if (one) return <Detail e={one} back={events.length > 1 ? () => setPicked(null) : undefined} />;
+  return <List events={events} onPick={(e) => setPicked(eventKey(e))} />;
+}
+
+function List({ events, onPick }: { events: CalEvent[]; onPick: (e: CalEvent) => void }) {
+  const cals = useCalendarMap();
+  return (
+    <ScrollView style={styles.page} contentContainerStyle={styles.content}>
+      <Text style={styles.listHead}>{events.length} at the same time</Text>
+      <View style={styles.group}>
+        {events.map((e, i) => {
+          const cal = calendarOf(cals, e);
+          const r = e.self_response;
+          return (
+            <Pressable key={eventKey(e)} onPress={() => onPick(e)} style={({ pressed }) => [styles.listRow, pressed && { backgroundColor: C.selected }]} accessibilityRole="button">
+              <View style={[styles.listBar, { backgroundColor: colorOf(e, cal) }, r === "needsAction" && { backgroundColor: "transparent", borderWidth: 1.5, borderColor: colorOf(e, cal) }]} />
+              <View style={[styles.listInner, i < events.length - 1 && styles.sep]}>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={[styles.listTitle, r === "declined" && styles.struck]} numberOfLines={2}>
+                    {title(e)}
+                  </Text>
+                  <Text style={styles.listSub} numberOfLines={1}>
+                    {e.all_day ? "All day" : `${time(e.start)} – ${time(e.end)}`}
+                    {r && r !== "accepted" ? ` · ${RESPONSE_WORD[r]}` : ""}
+                    {cal ? ` · ${cal.name}` : ""}
+                  </Text>
+                </View>
+                <SymbolView name="chevron.right" size={13} weight="semibold" tintColor={C.tertiary} />
+              </View>
+            </Pressable>
+          );
+        })}
+      </View>
+    </ScrollView>
+  );
+}
+
+function Detail({ e, back }: { e: CalEvent; back?: () => void }) {
+  const cals = useCalendarMap();
+  const cal = calendarOf(cals, e);
+  const account = useAccounts().data?.accounts.find((a) => a.id === e.account_id);
+  const answer = useAnswer({ inSheet: true });
+  const reason = cal ? viewOnlyReason(cal) : "";
+  const guests = [...e.attendees].sort((a, b) => Number(!!b.organizer) - Number(!!a.organizer) || Number(!!b.self) - Number(!!a.self));
+  const [allGuests, setAllGuests] = useState(false);
+  const shownGuests = allGuests ? guests : guests.slice(0, 8);
+  const description = e.description ? plain(e.description) : "";
+  const declined = e.self_response === "declined" || e.status === "cancelled";
+
+  return (
+    <ScrollView style={styles.page} contentContainerStyle={styles.content}>
+      {back ? (
+        <Pressable onPress={back} style={styles.back} accessibilityRole="button" hitSlop={8}>
+          <SymbolView name="chevron.left" size={14} weight="semibold" tintColor={C.tint} />
+          <Text style={styles.backText}>All at this time</Text>
+        </Pressable>
+      ) : null}
+
+      <View style={styles.head}>
+        <View style={[styles.headBar, { backgroundColor: colorOf(e, cal) }]} />
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={[styles.title, declined && { color: C.secondary }, declined && styles.struck]} selectable>
+            {title(e)}
+          </Text>
+          <Text style={styles.when}>{whenText(e, true)}</Text>
+          {e.recurring_id ? (
+            <View style={styles.inline}>
+              <SymbolView name="repeat" size={12} tintColor={C.secondary} />
+              <Text style={styles.small}>Repeats</Text>
+            </View>
+          ) : null}
+          {e.status === "cancelled" ? <Text style={[styles.small, { color: C.red }]}>The organizer cancelled this event</Text> : null}
+        </View>
+      </View>
+
+      {busyOnly(e, cal) ? <Text style={styles.note}>{cal?.name ?? "They"} shared only when they're busy, not what.</Text> : null}
+
+      {e.self_response && answerable(e, cal) && e.status !== "cancelled" ? (
+        <View style={styles.block}>
+          <Text style={styles.label}>Going?</Text>
+          <Rsvp value={e.self_response} pending={answer.pending} onChange={(r) => void answer.event(e, r)} />
+          {e.recurring_id ? <Text style={styles.foot}>Your answer goes for every time it repeats.</Text> : null}
+        </View>
+      ) : null}
+
+      {e.meet || e.location ? (
+        <View style={styles.group}>
+          {e.meet ? (
+            <Item icon="video.fill" onPress={() => open(e.meet)} last={!e.location} tint>
+              Join with Google Meet
+            </Item>
+          ) : null}
+          {e.location ? (
+            <Item icon="mappin.and.ellipse" last onPress={/^https?:/i.test(e.location) ? () => open(e.location) : () => open(`https://maps.apple.com/?q=${encodeURIComponent(e.location)}`)}>
+              {e.location}
+            </Item>
+          ) : null}
+        </View>
+      ) : null}
+
+      {guests.length ? (
+        <View style={styles.block}>
+          <Text style={styles.label}>
+            {guests.length} {guests.length === 1 ? "guest" : "guests"}
+            <Text style={{ fontWeight: "400" }}> · {guestTally(guests)}</Text>
+          </Text>
+          <View style={styles.group}>
+            {shownGuests.map((g, i) => (
+              <Guest key={g.email} g={g} last={i === shownGuests.length - 1 && (allGuests || guests.length <= 8)} />
+            ))}
+            {!allGuests && guests.length > 8 ? (
+              <Item icon="person.2" onPress={() => setAllGuests(true)} last tint>
+                Show all {guests.length}
+              </Item>
+            ) : null}
+          </View>
+        </View>
+      ) : null}
+
+      {description ? (
+        <Text style={styles.description} selectable>
+          {description}
+        </Text>
+      ) : null}
+
+      <View style={styles.footer}>
+        <View style={styles.inline}>
+          <View style={[styles.dot, { backgroundColor: colorOf(e, cal) }]} />
+          <Text style={styles.small} numberOfLines={1}>
+            {cal ? `${calName(cal, account)} · ${KIND_LABEL[cal.kind]}` : "Calendar"}
+            {account ? ` · ${account.email}` : ""}
+          </Text>
+        </View>
+        {reason ? (
+          <View style={[styles.inline, { alignItems: "flex-start" }]}>
+            <SymbolView name={cal?.kind === "subscribed" ? "dot.radiowaves.up.forward" : "lock.fill"} size={12} tintColor={C.secondary} style={{ marginTop: 2 }} />
+            <Text style={[styles.small, { flex: 1 }]}>View only. {reason}.</Text>
+          </View>
+        ) : null}
+        {e.link ? (
+          <Pressable onPress={() => open(e.link)} accessibilityRole="link" style={styles.inline} hitSlop={6}>
+            <Text style={[styles.small, { color: C.tint }]}>Open in Google Calendar</Text>
+            <SymbolView name="arrow.up.right" size={11} tintColor={C.tint} />
+          </Pressable>
+        ) : null}
+      </View>
+    </ScrollView>
+  );
+}
+
+function Item({ icon, children, onPress, last, tint }: { icon: SymbolViewProps["name"]; children: React.ReactNode; onPress?: () => void; last?: boolean; tint?: boolean }) {
+  return (
+    <Pressable onPress={onPress} disabled={!onPress} style={({ pressed }) => [styles.item, pressed && { backgroundColor: C.selected }]} accessibilityRole={onPress ? "button" : "text"}>
+      <SymbolView name={icon} size={17} tintColor={tint ? C.tint : C.secondary} style={{ width: 22 }} />
+      <View style={[styles.itemInner, !last && styles.sep]}>
+        <Text style={[styles.itemText, tint && { color: C.tint }]} numberOfLines={3}>
+          {children}
+        </Text>
+      </View>
+    </Pressable>
+  );
+}
+
+function Guest({ g, last }: { g: Attendee; last: boolean }) {
+  const icon = ANSWER_ICON[g.response];
+  return (
+    <View style={styles.item} accessibilityLabel={`${g.self ? "You" : displayName(g)}, ${RESPONSE_WORD[g.response]}${g.organizer ? ", organizer" : ""}`}>
+      <SymbolView name={icon.name} size={17} tintColor={icon.color} style={{ width: 22 }} />
+      <View style={[styles.itemInner, !last && styles.sep]}>
+        <Text style={styles.itemText} numberOfLines={1}>
+          {g.self ? "You" : displayName(g)}
+          {g.organizer ? <Text style={{ color: C.secondary }}> · organizer</Text> : null}
+          {g.optional ? <Text style={{ color: C.secondary }}> · optional</Text> : null}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  page: { flex: 1, backgroundColor: C.groupedBg },
+  content: { padding: 20, paddingTop: 24, paddingBottom: 48, gap: 18 },
+  back: { flexDirection: "row", alignItems: "center", gap: 4, marginBottom: -6 },
+  backText: { fontSize: 16, color: C.tint },
+  head: { flexDirection: "row", gap: 12 },
+  headBar: { width: 5, borderRadius: 3 },
+  title: { fontSize: 22, fontWeight: "700", color: C.label, letterSpacing: -0.4 },
+  when: { fontSize: 15, color: C.label, marginTop: 4 },
+  inline: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 4 },
+  small: { fontSize: 13, color: C.secondary },
+  note: { fontSize: 14, color: C.secondary },
+  block: { gap: 8 },
+  label: { fontSize: 13, fontWeight: "600", color: C.secondary, textTransform: "none", marginLeft: 4 },
+  foot: { fontSize: 13, color: C.secondary, marginLeft: 4 },
+  group: { backgroundColor: C.cell, borderRadius: 12, overflow: "hidden", borderCurve: "continuous" },
+  item: { flexDirection: "row", alignItems: "center", paddingLeft: 14, gap: 10, minHeight: 44 },
+  itemInner: { flex: 1, minHeight: 44, justifyContent: "center", paddingRight: 14, paddingVertical: 10 },
+  itemText: { fontSize: 16, color: C.label },
+  sep: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
+  description: { fontSize: 15, lineHeight: 21, color: C.label },
+  footer: { gap: 2, marginTop: 4 },
+  dot: { width: 9, height: 9, borderRadius: 3 },
+  struck: { textDecorationLine: "line-through" },
+  listHead: { fontSize: 20, fontWeight: "700", color: C.label, letterSpacing: -0.3 },
+  listRow: { flexDirection: "row", alignItems: "stretch", paddingLeft: 14, gap: 12 },
+  listBar: { width: 4, borderRadius: 2, marginVertical: 10 },
+  listInner: { flex: 1, flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 10, paddingRight: 14 },
+  listTitle: { fontSize: 16, fontWeight: "500", color: C.label },
+  listSub: { fontSize: 13, color: C.secondary, marginTop: 2 },
+});

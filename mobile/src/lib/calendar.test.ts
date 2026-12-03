@@ -1,0 +1,156 @@
+import { expect, test } from "bun:test";
+import { addDays, atClock, defaultCalendar, gridDays, guestTally, inviteEvent, isoDay, layoutAllDay, layoutDay, newEvent, nextSlot, overlapsText, plain, withResponse } from "./calendar";
+import type { CalEvent, Calendar } from "./types";
+
+const DAY0 = new Date(2026, 11, 2).getTime(); // a Wednesday
+const ev = (id: string, from: [number, number], to: [number, number], extra: Partial<CalEvent> = {}): CalEvent => ({
+  account_id: "a1", calendar_id: "primary", id, ical_uid: `${id}@x`, recurring_id: null, summary: id, description: "", location: "",
+  start: atClock(DAY0, from[0] * 60 + from[1]), end: atClock(DAY0, to[0] * 60 + to[1]), all_day: 0, start_date: "", end_date: "",
+  status: "confirmed", busy: 1, organizer: null, self_response: null, attendees: [], link: "", meet: "", color: null, updated: 0, ...extra,
+});
+const allDay = (id: string, first: string, afterLast: string): CalEvent => ({ ...ev(id, [0, 0], [0, 0]), all_day: 1, start_date: first, end_date: afterLast });
+const HOUR = 60;
+
+test("the unfolded grid shows the day's work week, or Thursday to Monday around a weekend", () => {
+  expect(gridDays(DAY0).map(isoDay)).toEqual(["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"]);
+  expect(gridDays(new Date(2026, 11, 6).getTime()).map(isoDay)).toEqual(["2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06", "2026-12-07"]);
+  // any day keeps its own place among them: folding to that day and back shows the same dates
+  for (let i = 0; i < 14; i++) expect(gridDays(addDays(DAY0, i)).map(isoDay)).toContain(isoDay(addDays(DAY0, i)));
+});
+
+test("events that don't overlap each get the whole width", () => {
+  const { placed, more } = layoutDay(DAY0, [ev("a", [9, 0], [10, 0]), ev("b", [10, 0], [11, 0])], { hour: HOUR });
+  expect(placed.map((p) => [p.e.id, p.col, p.span, p.cols])).toEqual([["a", 0, 1, 1], ["b", 0, 1, 1]]);
+  expect(more).toEqual([]);
+});
+
+test("overlapping events sit side by side, and one widens into a column it has to itself", () => {
+  const { placed } = layoutDay(DAY0, [ev("long", [9, 0], [12, 0]), ev("a", [9, 0], [10, 0]), ev("b", [9, 30], [10, 30]), ev("c", [11, 0], [11, 30])], { hour: HOUR });
+  const at = (id: string) => placed.find((p) => p.e.id === id)!;
+  expect(at("long")).toMatchObject({ col: 0, span: 1, cols: 3 });
+  expect(at("a")).toMatchObject({ col: 1, span: 1 });
+  expect(at("b")).toMatchObject({ col: 2, span: 1 });
+  // at 11:00 only the long one is there: c takes both columns to its right
+  expect(at("c")).toMatchObject({ col: 1, span: 2 });
+});
+
+test("back-to-back short events get room to tap, side by side rather than on top of each other", () => {
+  const { placed } = layoutDay(DAY0, [ev("a", [9, 0], [9, 10]), ev("b", [9, 10], [9, 20])], { hour: HOUR, minHeight: 24 });
+  expect(placed.every((p) => p.height >= 24)).toBe(true);
+  expect(placed.map((p) => p.col).sort()).toEqual([0, 1]);
+});
+
+test("a day too busy to fit keeps readable columns and a +N that lists everything at that time", () => {
+  const busy = ["a", "b", "c", "d", "e"].map((id) => ev(id, [14, 0], [15, 0]));
+  const { placed, more } = layoutDay(DAY0, [...busy, ev("later", [16, 0], [17, 0])], { hour: HOUR, maxCols: 3 });
+  const at14 = placed.filter((p) => p.e.id !== "later");
+  expect(at14).toHaveLength(2);
+  expect(at14.every((p) => p.cols === 3 && p.col < 2)).toBe(true);
+  expect(more).toHaveLength(1);
+  expect(more[0]).toMatchObject({ col: 2, cols: 3, top: 14 * HOUR, height: HOUR });
+  expect(more[0].events.map((e) => e.id)).toEqual(["c", "d", "e"]);
+  expect(more[0].all.map((e) => e.id).sort()).toEqual(["a", "b", "c", "d", "e"]);
+  // the busy hour doesn't squeeze the rest of the day
+  expect(placed.find((p) => p.e.id === "later")).toMatchObject({ col: 0, span: 1, cols: 1 });
+});
+
+test("past the columns, an event alone at its time keeps its own place instead of hiding behind a +1", () => {
+  // a long busy block, a standup beside it, and later two meetings at once beside it too
+  const day = [ev("busy", [9, 0], [13, 0]), ev("standup", [9, 0], [9, 30]), ev("y", [11, 0], [12, 0]), ev("z", [11, 0], [12, 0])];
+  const { placed, more } = layoutDay(DAY0, day, { hour: HOUR, maxCols: 2 });
+  expect(placed.find((p) => p.e.id === "standup")).toMatchObject({ col: 1, span: 1, cols: 2 });
+  expect(more).toHaveLength(1);
+  expect(more[0].events.map((e) => e.id)).toEqual(["y", "z"]);
+  // everything is either shown or in the +N
+  const seen = [...placed.map((p) => p.e.id), ...more.flatMap((m) => m.events.map((e) => e.id))].sort();
+  expect(seen).toEqual(["busy", "standup", "y", "z"]);
+});
+
+test("a long block beside a stack of short meetings takes the smaller share of the width", () => {
+  const day = [ev("busy", [9, 0], [12, 0]), ev("standup", [9, 30], [10, 0]), ev("x", [10, 0], [11, 0]), ev("y", [10, 0], [11, 0])];
+  const { placed, more } = layoutDay(DAY0, day, { hour: HOUR, maxCols: 2 });
+  const busy = placed.find((p) => p.e.id === "busy")!;
+  const standup = placed.find((p) => p.e.id === "standup")!;
+  expect(busy).toMatchObject({ x: 0 });
+  expect(busy.w).toBeCloseTo(0.4);
+  expect(standup.x).toBeCloseTo(0.4);
+  expect(standup.w).toBeCloseTo(0.6);
+  expect(more[0].x).toBeCloseTo(0.4);
+  expect(more[0].w).toBeCloseTo(0.6);
+  // two meetings side by side, one each: an even split
+  const even = layoutDay(DAY0, [ev("a", [9, 0], [10, 0]), ev("b", [9, 0], [10, 0])], { hour: HOUR }).placed;
+  expect(even.map((p) => p.w)).toEqual([0.5, 0.5]);
+});
+
+test("all-day events pack into rows, and past the rows a +N says how many more each day has", () => {
+  const days = gridDays(DAY0);
+  const events = [allDay("week", "2026-11-30", "2026-12-05"), allDay("wed1", "2026-12-02", "2026-12-03"), allDay("wed2", "2026-12-02", "2026-12-03"), allDay("thu", "2026-12-03", "2026-12-04")];
+  const fits = layoutAllDay(days, events, 3);
+  expect(fits.rows).toBe(3);
+  expect(fits.more).toEqual([]);
+  const tight = layoutAllDay(days, events, 2);
+  expect(tight.bars.map((b) => b.e.id)).toEqual(["week"]);
+  expect(tight.more.map((m) => [isoDay(m.day), m.count])).toEqual([["2026-12-02", 2], ["2026-12-03", 1]]);
+});
+
+test("quick add sends an all-day event's days with the last one included, and an end past midnight on the next day", () => {
+  const base = { summary: "  Offsite ", accountId: "a1", calendarId: "primary" };
+  expect(newEvent({ ...base, allDay: true, start: atClock(DAY0, 600), end: 0, lastDay: addDays(DAY0, 2) })).toMatchObject({
+    summary: "Offsite", allDay: true, startDate: "2026-12-02", endDate: "2026-12-04",
+  });
+  const late = newEvent({ ...base, allDay: false, start: atClock(DAY0, 23 * 60), end: atClock(DAY0, 30), lastDay: DAY0 }, "Europe/Paris");
+  expect(late.end - late.start).toBe(90 * 60_000);
+  expect(late.timeZone).toBe("Europe/Paris");
+});
+
+test("quick add starts at the next half hour today, at 9 on another day, on the last calendar used", () => {
+  const now = atClock(DAY0, 10 * 60 + 7);
+  expect(nextSlot(DAY0, now).start).toBe(atClock(DAY0, 10 * 60 + 30));
+  expect(nextSlot(addDays(DAY0, 1), now).start).toBe(atClock(addDays(DAY0, 1), 9 * 60));
+  const cal = (id: string, kind: Calendar["kind"], writable: boolean) => ({ account_id: "a1", id, kind, writable }) as Calendar;
+  const cals = [cal("holidays", "holiday", false), cal("work", "own", true), cal("me", "primary", true)];
+  expect(defaultCalendar(cals, null)?.id).toBe("me");
+  expect(defaultCalendar(cals, "a1\u0001work")?.id).toBe("work");
+  expect(defaultCalendar(cals, "a1\u0001holidays")?.id).toBe("me");
+});
+
+test("an answer goes on every time of a repeating event, and only on that calendar's copies", () => {
+  const series = [ev("s_1", [9, 0], [10, 0], { recurring_id: "s" }), ev("s_2", [9, 0], [10, 0], { recurring_id: "s" }), ev("s_3", [9, 0], [10, 0], { recurring_id: "s", calendar_id: "colleague" }), ev("x", [9, 0], [10, 0])];
+  const next = withResponse(series, series[0], "tentative");
+  expect(next.map((e) => e.self_response)).toEqual(["tentative", "tentative", null, null]);
+});
+
+test("your answer shows on your own row of the guest list too, and nobody else's changes", () => {
+  const guests = [
+    { name: "Priya", email: "priya@x", response: "accepted" as const, organizer: true },
+    { name: "Sam", email: "sam@x", response: "accepted" as const, self: true },
+  ];
+  const [e] = withResponse([ev("m", [10, 0], [11, 0], { self_response: "accepted", attendees: guests })], { account_id: "a1", calendar_id: "primary", id: "m", recurring_id: null }, "tentative");
+  expect(e.attendees.map((a) => a.response)).toEqual(["accepted", "tentative"]);
+  expect(guestTally(e.attendees)).toBe("1 yes, 1 maybe");
+});
+
+test("a description sent as HTML reads as text, its links kept", () => {
+  expect(plain("Agenda:<br>1. Plans<br/>2. <b>Budget</b>")).toBe("Agenda:\n1. Plans\n2. Budget");
+  expect(plain('<p>Notes &amp; doc: <a href="https://x.test/d">the doc</a></p><p></p><p></p><p>Bye</p>')).toBe("Notes & doc: the doc (https://x.test/d)\n\nBye");
+  expect(plain("  just text  ")).toBe("just text");
+});
+
+test("guests' answers in a line, and what an invite overlaps", () => {
+  expect(guestTally([{ response: "accepted" }, { response: "accepted" }, { response: "needsAction" }, { response: "declined" }])).toBe("2 yes, 1 no, 1 awaiting");
+  const a = ev("a", [10, 0], [11, 0], { summary: "Standup" });
+  const b = ev("b", [10, 30], [11, 30], { summary: "", account_id: "work" });
+  const email = (id: string) => (id === "work" ? "me@work.test" : undefined);
+  expect(overlapsText([a], "acc", email)).toMatch(/^Overlaps Standup [^,]+–[^,]+$/);
+  expect(overlapsText([a, b], "acc", email)).toMatch(/^Overlaps Standup .+ and busy time .+ \(me@work\.test\)$/);
+  expect(overlapsText([a, a, a, b, b], "acc", email)).toMatch(/ and 2 more$/);
+});
+
+test("an invite with no calendar copy shows what it says, your answer in it", () => {
+  const e = inviteEvent({
+    event: null,
+    response: "tentative",
+    ics: { method: "REQUEST", uid: "u1", sequence: 0, summary: "Review", description: "", location: "Room 2", start: 1, end: 2, all_day: false, start_date: "", end_date: "", organizer: { name: "Ann", email: "ann@x.test" }, attendees: [], rrule: "", status: "CONFIRMED" },
+  });
+  expect(e).toMatchObject({ id: "u1", summary: "Review", location: "Room 2", all_day: 0, status: "confirmed", self_response: "tentative" });
+});

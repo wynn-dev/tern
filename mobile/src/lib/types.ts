@@ -1,7 +1,11 @@
 /** The shapes Tern's server sends (src/server in the repo root; the web app's src/web/lib/api.ts has the same). */
 export type Address = { name: string; email: string };
 export type Attachment = { id: string; filename: string; mimeType: string; size: number };
-export type Account = { id: string; email: string; name: string; color: string; status: string; error: string | null; connected: boolean };
+export type Account = {
+  id: string; email: string; name: string; color: string; status: string; error: string | null; connected: boolean;
+  /** The account's calendar: whether it was granted (mail works either way), and its sync state. Absent on an older Tern. */
+  calendar?: { granted: boolean; status: string; error: string | null };
+};
 export type Thread = {
   account_id: string; thread_id: string; subject: string; snippet: string; last_date: number; participants: Address[];
   count: number; unread: number; starred: number; in_inbox: number; in_sent: number; in_trash: number; in_spam: number;
@@ -26,6 +30,42 @@ export type TernEvent =
   | { type: "threads"; keys: [string, string][] }
   | { type: "account"; accountId: string }
   | { type: "ai"; keys: [string, string][] }
-  | { type: "sync"; accountId: string; status: string; progress?: number };
+  | { type: "sync"; accountId: string; status: string; progress?: number }
+  | { type: "calendar"; accountId: string };
 
 export const threadKey = (t: { account_id: string; thread_id: string }) => `${t.account_id}:${t.thread_id}`;
+
+// ---------- calendar (src/server/calendar-db.ts, calendar.ts and ics.ts have the same) ----------
+
+export type Access = "owner" | "writer" | "reader" | "freeBusyReader";
+/** A subscribed one is an iCal/URL feed (Outlook, iCloud, …) Google imports. */
+export type CalendarKind = "primary" | "own" | "shared" | "subscribed" | "holiday" | "birthdays";
+export type Response = "needsAction" | "accepted" | "tentative" | "declined";
+export type Calendar = {
+  account_id: string; id: string; name: string; description: string; color: string; access: Access; kind: CalendarKind;
+  time_zone: string; shown: number; synced_at: number | null; error: string | null; writable: boolean;
+};
+export type Person = { name: string; email: string };
+export type Attendee = Person & { response: Response; self?: boolean; organizer?: boolean; optional?: boolean };
+export type CalEvent = {
+  account_id: string; calendar_id: string; id: string; ical_uid: string; recurring_id: string | null; summary: string;
+  description: string; location: string;
+  /** ms; an all-day event's days are `start_date` and `end_date` (end exclusive). */
+  start: number; end: number; all_day: number; start_date: string; end_date: string; status: string; busy: number;
+  organizer: Person | null; self_response: Response | null; attendees: Attendee[]; link: string; meet: string;
+  color: string | null; updated: number;
+};
+export type IcsEvent = {
+  method: string; uid: string; sequence: number; summary: string; description: string; location: string; start: number;
+  end: number; all_day: boolean; start_date: string; end_date: string; organizer: Person | null; attendees: Attendee[];
+  rrule: string; status: string;
+};
+export type Invite = {
+  message_id: string; ics: IcsEvent; event: CalEvent | null; calendar: Omit<Calendar, "writable"> | null;
+  response: Response | null; conflicts: CalEvent[]; granted: boolean;
+};
+export type NewEvent = {
+  accountId: string; calendarId: string; summary: string; start: number; end: number; allDay?: boolean;
+  /** All-day: the first and last day (YYYY-MM-DD), end inclusive. */
+  startDate?: string; endDate?: string; location?: string; timeZone?: string;
+};

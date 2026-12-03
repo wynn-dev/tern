@@ -1,0 +1,52 @@
+import { Pressable, StyleSheet, Text, View, type ViewStyle } from "react-native";
+import { busyOnly, colorOf, RESPONSE_WORD, time, tint, title, whenText } from "@/lib/calendar";
+import type { CalEvent, Calendar } from "@/lib/types";
+import { C } from "../theme";
+
+/**
+ * An event on the grid: its calendar's colour as a tint and a bar down its side, the title first and then the time
+ * when there's room. One that's over keeps its text readable, in grey on a paler tint. Your answer shows in it: an outline only while you haven't answered, fainter for a maybe, struck
+ * through for a no.
+ */
+export function EventChip({ e, cal, past, style, onPress, lines }: { e: CalEvent; cal?: Calendar; past: boolean; style: ViewStyle; onPress: () => void; /** Lines of text it has room for. */ lines: number }) {
+  const color = colorOf(e, cal);
+  const r = e.self_response;
+  const busy = busyOnly(e, cal);
+  const unanswered = r === "needsAction";
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={`${title(e)}, ${whenText(e, true)}${cal ? `, ${cal.name}` : ""}${r && r !== "accepted" ? `, ${RESPONSE_WORD[r]}` : ""}`}
+      style={({ pressed }) => [
+        styles.chip,
+        // not answered yet: an outline only (a dashed border takes one width all round on iOS)
+        unanswered && { borderColor: color, borderStyle: "dashed", borderWidth: 1 },
+        r === "declined" && { opacity: 0.55 },
+        pressed && { opacity: 0.4 },
+        style,
+      ]}
+    >
+      {/* the tint, over an opaque chip: one beside or over another never shows the other through */}
+      <View style={[StyleSheet.absoluteFill, { backgroundColor: unanswered ? "transparent" : tint(color, (r === "tentative" || busy ? 0.12 : r === "declined" ? 0.08 : 0.22) * (past ? 0.6 : 1)) }]} />
+      <View style={[styles.bar, { backgroundColor: color }, (unanswered || past) && { opacity: 0.5 }]} />
+      <Text style={[styles.title, past && { color: C.secondary }, r === "declined" && styles.struck]} numberOfLines={Math.max(1, lines - (lines > 1 && !e.all_day ? 1 : 0))}>
+        {title(e)}
+      </Text>
+      {lines > 1 && !e.all_day ? (
+        <Text style={styles.time} numberOfLines={1}>
+          {time(e.start)}
+          {r === "tentative" ? " · Maybe" : unanswered ? " · Not answered" : ""}
+        </Text>
+      ) : null}
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  chip: { position: "absolute", overflow: "hidden", backgroundColor: C.bg, borderRadius: 6, paddingLeft: 8, paddingRight: 5, paddingVertical: 3, borderCurve: "continuous" },
+  bar: { position: "absolute", left: 0, top: 0, bottom: 0, width: 3 },
+  title: { fontSize: 12.5, lineHeight: 15, fontWeight: "600", color: C.label },
+  struck: { textDecorationLine: "line-through" },
+  time: { fontSize: 11, lineHeight: 14, color: C.secondary, fontVariant: ["tabular-nums"] },
+});
