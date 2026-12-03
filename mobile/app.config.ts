@@ -14,6 +14,23 @@ const config: ExpoConfig = {
   orientation: "default",
   icon: "./assets/icon.png",
   userInterfaceStyle: "automatic",
+  // a hash of everything native (modules, config plugins, this config): JS-only changes keep it, so they reach phones
+  // as over-the-air updates from the paired Tern, and only a change to it needs a new TestFlight build
+  runtimeVersion: { policy: "fingerprint" },
+  updates: {
+    // each phone fetches from its own paired Tern: src/lib/updates.ts points it there at pairing. Until then this
+    // address answers nothing, and the app runs the code it was built with.
+    url: "http://tern.invalid/api/app/update",
+    // looks on launch without waiting for the answer; a new update starts on the next launch
+    checkAutomatically: "ON_LOAD",
+    fallbackToCacheTimeout: 0,
+    // updates are signed in CI with the key whose certificate this is; anything else is refused
+    codeSigningCertificate: "./updates/certificate.pem",
+    codeSigningMetadata: { keyid: "main", alg: "rsa-v1_5-sha256" },
+    // lets the app set the paired server's address at runtime; patches/expo-updates*.patch keeps the built-in
+    // code as the fallback even so
+    disableAntiBrickingMeasures: true,
+  },
   ios: {
     bundleIdentifier: process.env.TERN_BUNDLE_ID || "dev.wynn.tern",
     buildNumber,
@@ -31,6 +48,7 @@ const config: ExpoConfig = {
   },
   plugins: [
     "expo-router",
+    "expo-updates",
     "expo-secure-store",
     "expo-web-browser",
     ["expo-camera", { cameraPermission: "Tern scans the pairing code that Tern's Settings shows.", recordAudioAndroid: false }],

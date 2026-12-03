@@ -1,0 +1,44 @@
+diff --git a/ios/EXUpdates/UpdatesConfig.swift b/ios/EXUpdates/UpdatesConfig.swift
+index bfb41a2bc265cda2d616fc527a841d786672f3f8..2ec4fa7db499542ae62fa9bbec35851dab310e55 100644
+--- a/ios/EXUpdates/UpdatesConfig.swift
++++ b/ios/EXUpdates/UpdatesConfig.swift
+@@ -425,9 +425,8 @@ public final class UpdatesConfig: NSObject {
+     fromDictionary config: [String: Any],
+     configOverride: UpdatesConfigOverride?
+   ) -> Bool {
+-    if getDisableAntiBrickingMeasures(fromDictionary: config) && configOverride != nil {
+-      return false
+-    }
++    // Tern: the override only points this same app at the user's own server, so the embedded update stays a
++    // launchable fallback (a bad or missing download, or a newer TestFlight build)
+     return getOriginalHasEmbeddedUpdate(fromDictionary: config)
+   }
+ 
+diff --git a/utils/build/createManifestForBuildAsync.js b/utils/build/createManifestForBuildAsync.js
+index 2eb3031e099fd8a1e6882afe9b7483a899264d4b..e32f9a6d0bfe2732e8e901e2790b85c6276b4b03 100644
+--- a/utils/build/createManifestForBuildAsync.js
++++ b/utils/build/createManifestForBuildAsync.js
+@@ -80,7 +80,8 @@ async function createManifestForBuildAsync(platform, projectRoot, destinationDir
+     }
+     const manifest = {
+         id: _crypto().default.randomUUID(),
+-        commitTime: new Date().getTime(),
++        // Tern: the commit's time, so a build and an update of the same main compare by commit, not by when each was built
++        commitTime: Number(process.env.EXPO_UPDATES_COMMIT_TIME) || new Date().getTime(),
+         assets: []
+     };
+     assets.forEach(function(asset) {
+diff --git a/utils/src/createManifestForBuildAsync.ts b/utils/src/createManifestForBuildAsync.ts
+index 4e86c74c4f4b2287f0590c9a845571bbcdc7f790..b8ba80decae19bbb36446a36ebf795cf8ef1aed6 100644
+--- a/utils/src/createManifestForBuildAsync.ts
++++ b/utils/src/createManifestForBuildAsync.ts
+@@ -54,7 +54,8 @@ export async function createManifestForBuildAsync(
+ 
+   const manifest: EmbeddedManifest = {
+     id: crypto.randomUUID(),
+-    commitTime: new Date().getTime(),
++    // Tern: the commit's time, so a build and an update of the same main compare by commit, not by when each was built
++    commitTime: Number(process.env.EXPO_UPDATES_COMMIT_TIME) || new Date().getTime(),
+     assets: [],
+   };
+ 

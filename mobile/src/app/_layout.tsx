@@ -6,6 +6,7 @@ import { useColorScheme } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { queryClient, useLiveEvents } from "@/lib/client";
 import { useSession } from "@/lib/session";
+import { useAppUpdates } from "@/lib/updates";
 
 void SplashScreen.preventAutoHideAsync();
 
@@ -17,6 +18,7 @@ function Live() {
 export default function RootLayout() {
   const scheme = useColorScheme();
   const { loaded, pairing, load } = useSession();
+  useAppUpdates(pairing);
   useEffect(() => {
     void load().finally(() => SplashScreen.hide());
   }, [load]);

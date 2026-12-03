@@ -1,5 +1,6 @@
 import * as SecureStore from "expo-secure-store";
 import { create } from "zustand";
+import { fetchUpdateQuietly, pointUpdatesAt } from "./updates";
 
 /** This phone's pairing with a Tern server. The token lives in the Keychain, this device only. */
 export type Pairing = { server: string; token: string | null; deviceId: string | null };
@@ -29,14 +30,20 @@ export const useSession = create<SessionState>((set) => ({
     } catch {
       pairing = null;
     }
+    // the app's updates come from the paired Tern (a reinstall keeps the Keychain's pairing but not where updates come from)
+    pointUpdatesAt(pairing);
     set({ loaded: true, pairing });
   },
   async save(p) {
     await SecureStore.setItemAsync(KEY, JSON.stringify(p), opts);
+    pointUpdatesAt(p);
     set({ pairing: p, ended: null });
+    // just paired: fetch this Tern's version of the app now, for the next launch
+    void fetchUpdateQuietly();
   },
   async forget(why) {
     await SecureStore.deleteItemAsync(KEY, opts).catch(() => {});
+    pointUpdatesAt(null);
     set({ pairing: null, ended: why ?? null });
   },
 }));

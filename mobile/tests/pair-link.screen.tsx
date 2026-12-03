@@ -63,9 +63,11 @@ mock.module("expo-glass-effect", () => ({ GlassView: () => null, isLiquidGlassAv
 mock.module("expo-haptics", () => ({ notificationAsync: async () => {}, impactAsync: async () => {}, NotificationFeedbackType: { Success: 0, Error: 1 }, ImpactFeedbackStyle: { Medium: 1 } }));
 mock.module("expo-symbols", () => ({ SymbolView: () => null }));
 mock.module("expo-secure-store", () => ({ AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 0, getItemAsync: async () => null, setItemAsync: async () => {}, deleteItemAsync: async () => {} }));
+mock.module("expo-updates", () => ({ isEnabled: false }));
 mock.module("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ left: 0, right: 0 }) }));
 mock.module("react-native", () => ({
   ActivityIndicator: () => null,
+  AppState: { addEventListener: () => ({ remove: () => {} }) },
   Alert: { alert: (title: string, _msg: string, buttons: { text: string; onPress?: () => void }[]) => alerts.push({ title, buttons }) },
   KeyboardAvoidingView: ({ children }: { children: unknown }) => children,
   PlatformColor: (n: string) => n,

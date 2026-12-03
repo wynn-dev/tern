@@ -18,9 +18,14 @@ import { authUrl, calendarGranted, exchangeCode, gmail, redirectUri } from "./gm
 import { stats } from "./stats";
 import { syncAccount, syncSoon } from "./sync";
 import { checkForUpdate, demoUpdateStatus, installUpdate, UpdateError, updateStatus } from "./update";
+import { appInfo, assetResponse, DEV_DIR, filesIn, loadUpdate, manifestResponse, type PhoneUpdate } from "./updates-phone";
 import { installedBin, serviceControl } from "../cli/service";
 
-export type AppOptions = { demo: boolean; assets?: Record<string, string> };
+/**
+ * `phoneUpdate`: the iPhone app's update files embedded in the binary (scripts/embed.ts); without them, the ones
+ * scripts/phone-update.ts wrote to dist/phone-update, if any.
+ */
+export type AppOptions = { demo: boolean; assets?: Record<string, string>; phoneUpdate?: Record<string, string> };
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
@@ -502,6 +507,18 @@ export function createApp(opts: AppOptions) {
     const r = await installUpdate(serviceControl, installedBin());
     return c.json({ ...r, status: updateStatus() });
   });
+
+  // ---------- the iPhone app's own updates (updates-phone.ts) ----------
+  // checked once, on first ask: a signature or a file that doesn't match means no update, never a broken one
+  let phoneUpdate: Promise<PhoneUpdate | null> | null = null;
+  const currentPhoneUpdate = () =>
+    (phoneUpdate ??= loadUpdate(opts.phoneUpdate ?? filesIn(DEV_DIR)).then(({ update, problem }) => {
+      if (problem) console.error(`[phone-update] not offering the iPhone app's update: ${problem}`);
+      return update;
+    }));
+  app.get("/api/app", async (c) => c.json(appInfo(await currentPhoneUpdate())));
+  app.get("/api/app/update", async (c) => manifestResponse(await currentPhoneUpdate(), c.req.raw));
+  app.get("/api/app/assets/:key", async (c) => assetResponse(await currentPhoneUpdate(), c.req.param("key")));
 
   // ---------- live updates ----------
   app.get("/api/events", (c) =>
