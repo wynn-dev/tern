@@ -244,6 +244,14 @@ export function fromSaved(s: SavedDraft): ComposeDraft {
   };
 }
 
+/**
+ * A draft kept on the phone as the pairing ended, opened on another Tern: there, the thread it answered and its files
+ * aren't, so it carries on as a new message with what was written.
+ */
+export function asNew(d: ComposeDraft): ComposeDraft {
+  return { id: newDraftId(), mode: "new", from: null, to: d.to, cc: d.cc, bcc: d.bcc, subject: d.subject, body: d.body };
+}
+
 /** What a save would keep, to tell whether there's anything new to save. */
 export const savedForm = (d: ComposeDraft) => JSON.stringify(toSaved(d));
 
@@ -269,4 +277,112 @@ export function fromMailto(url: string): Pick<ComposeDraft, "to" | "cc" | "bcc" 
   }
   out.to = splitList(to.join(",")).join(", ");
   return { ...out, cc: splitList(out.cc).join(", "), bcc: splitList(out.bcc).join(", ") };
+}
+
+// ---------- lists in the body ----------
+
+/** Where the cursor is, or what's selected, in the body. */
+export type Selection = { start: number; end: number };
+export type ListKind = "bullet" | "number";
+
+const BULLET = /^(\s*)• /;
+const NUMBER = /^(\s*)(\d+)\. /;
+const prefixOf = (line: string) => BULLET.exec(line)?.[0] ?? NUMBER.exec(line)?.[0] ?? "";
+const kindOf = (line: string): ListKind | null => (BULLET.test(line) ? "bullet" : NUMBER.test(line) ? "number" : null);
+
+/** The list a line is in, if any: what's before the cursor's line decides. */
+export function listAt(text: string, at: number): ListKind | null {
+  const start = text.lastIndexOf("\n", at - 1) + 1;
+  return kindOf(text.slice(start));
+}
+
+/**
+ * The bar's list button: the lines the selection touches become a bulleted or numbered list, or stop being one when
+ * they all are already. The body is plain text, so a list is what it looks like: "• " or "1. " at each line's start.
+ */
+export function toggleList(text: string, sel: Selection, kind: ListKind): { text: string; selection: Selection } {
+  const from = text.lastIndexOf("\n", sel.start - 1) + 1;
+  const nl = text.indexOf("\n", Math.max(sel.end, sel.start));
+  const to = nl < 0 ? text.length : nl;
+  const lines = text.slice(from, to).split("\n");
+  const off = lines.every((l) => kindOf(l) === kind);
+  let n = 0;
+  const next = lines.map((l) => {
+    const bare = l.slice(prefixOf(l).length);
+    if (off) return bare;
+    return kind === "bullet" ? `• ${bare}` : `${++n}. ${bare}`;
+  });
+  const out = next.join("\n");
+  // the cursor stays by the words it was by, after the line's new bullet or number
+  const shift = (at: number) => {
+    const li = text.slice(from, at).split("\n").length - 1;
+    const col = at - from - lines.slice(0, li).reduce((s, l) => s + l.length + 1, 0);
+    const was = prefixOf(lines[li]).length;
+    const now = prefixOf(next[li]).length;
+    return from + next.slice(0, li).reduce((s, l) => s + l.length + 1, 0) + now + Math.max(0, col - was);
+  };
+  return { text: text.slice(0, from) + out + text.slice(to), selection: { start: shift(sel.start), end: shift(sel.end) } };
+}
+
+/**
+ * A return typed in a list carries it on, as Notes and Mail do: the new line starts with the next bullet or number.
+ * A return on an empty item ends the list instead. Null when the change wasn't one return typed in a list. `hint`
+ * is where the cursor was: iOS may say where it went before or after the text changes, so either is tried.
+ */
+export function continueList(before: string, after: string, hint: number): { text: string; selection: Selection } | null {
+  if (after.length !== before.length + 1) return null;
+  let first = 0;
+  while (first < before.length && before[first] === after[first]) first++;
+  // a return beside another is the same text wherever it went: the place that's in a list wins
+  for (const at of [hint, hint - 1, first]) {
+    if (at < 0 || after[at] !== "\n" || after.slice(0, at) !== before.slice(0, at) || after.slice(at + 1) !== before.slice(at)) continue;
+    const r = returnAt(before, after, at);
+    if (r) return r;
+  }
+  return null;
+}
+
+function returnAt(before: string, after: string, at: number): { text: string; selection: Selection } | null {
+  const start = before.lastIndexOf("\n", at - 1) + 1;
+  const line = before.slice(start, at);
+  const prefix = prefixOf(line);
+  if (!prefix) return null;
+  if (line.length === prefix.length) {
+    // an empty item: it goes, and the cursor sits on a plain line
+    const text = before.slice(0, start) + before.slice(at);
+    return { text, selection: { start, end: start } };
+  }
+  const num = NUMBER.exec(line);
+  const nextPrefix = num ? `${num[1]}${Number(num[2]) + 1}. ` : prefix;
+  const text = `${after.slice(0, at + 1)}${nextPrefix}${after.slice(at + 1)}`;
+  const cursor = at + 1 + nextPrefix.length;
+  return { text, selection: { start: cursor, end: cursor } };
+}
+
+// ---------- attachments ----------
+
+/** What Gmail takes in one message, all its files together. */
+export const MAX_ATTACHMENTS = 25 * 1024 * 1024;
+
+/** Of the files picked, the ones that still fit beside those already attached, and the ones that don't. */
+export function fitting<T extends { size: number }>(have: number, picked: T[]): { fit: T[]; over: T[] } {
+  const fit: T[] = [];
+  const over: T[] = [];
+  let total = have;
+  for (const f of picked) {
+    if (total + f.size > MAX_ATTACHMENTS) over.push(f);
+    else {
+      fit.push(f);
+      total += f.size;
+    }
+  }
+  return { fit, over };
+}
+
+/** A photo's name as it's attached: Photos' own (IMG_0042), with the extension of what it was turned into. */
+export function photoName(name: string | null | undefined, mimeType: string | undefined, n: number): string {
+  const ext = mimeType === "image/jpeg" ? "jpg" : mimeType === "image/png" ? "png" : mimeType === "video/quicktime" ? "mov" : mimeType === "video/mp4" ? "mp4" : null;
+  const base = (name ?? "").replace(/\.[a-z0-9]+$/i, "") || (mimeType?.startsWith("video/") ? `Video ${n}` : `Photo ${n}`);
+  const own = /\.([a-z0-9]+)$/i.exec(name ?? "")?.[1];
+  return `${base}.${ext ?? own ?? "jpg"}`;
 }

@@ -1,14 +1,17 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { Stack, ThemeProvider } from "expo-router";
+import { Stack, ThemeProvider, useRootNavigationState } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { useEffect } from "react";
-import { useColorScheme } from "react-native";
+import { AppState, useColorScheme } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { navigationTheme } from "@/components/navigationTheme";
 import { PairLinkPrompt } from "@/components/PairLinkPrompt";
 import { queryClient, useLiveEvents } from "@/lib/client";
 import { useIncomingPair } from "@/lib/incoming";
 import { keepLaunchInbox } from "@/lib/launch";
+import { openAgain } from "@/lib/drafts";
+import { takeKeptDraft } from "@/lib/kept";
+import { reconcileSends } from "@/lib/outbox";
 import { useSession } from "@/lib/session";
 import { useAppUpdates } from "@/lib/updates";
 
@@ -17,6 +20,23 @@ keepLaunchInbox();
 
 function Live() {
   useLiveEvents();
+  const server = useSession((s) => s.pairing?.server);
+  const ready = !!useRootNavigationState()?.key;
+  // a send held for Undo as the app closed or was put away says how it went once the app's back
+  useEffect(() => {
+    void reconcileSends();
+    const sub = AppState.addEventListener("change", (s) => s === "active" && void reconcileSends());
+    return () => sub.remove();
+  }, [server]);
+  // the draft open when the pairing ended opens again, once paired, over the inbox
+  useEffect(() => {
+    if (!ready || !server) return;
+    const t = setTimeout(() => {
+      const d = takeKeptDraft(server);
+      if (d) openAgain(d);
+    }, 350);
+    return () => clearTimeout(t);
+  }, [ready, server]);
   return null;
 }
 

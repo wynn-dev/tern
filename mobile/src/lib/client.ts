@@ -28,6 +28,9 @@ export const queryClient = new QueryClient({
   },
 });
 
+/** What has to be kept before the pairing ends: an open composer keeps its draft on the phone (lib/kept.ts). */
+export const beforeSignOut = new Set<() => void>();
+
 /** Forgets where you were with the paired computer: the open thread and the list's place, the calendar's place. */
 function forgetPlace() {
   useUi.getState().reset();
@@ -38,6 +41,9 @@ function forgetPlace() {
 
 /** Ends this phone's pairing: forgets the token and everything shown with it, back to the pairing screen. */
 export async function signOut(why?: string) {
+  for (const keep of beforeSignOut) keep();
+  // a composer that kept its draft lets its sheet go (it no longer asks to save) before the screens are taken down
+  if (beforeSignOut.size) await new Promise((r) => setTimeout(r, 0));
   queryClient.clear();
   forgetPlace();
   await useSession.getState().forget(why);

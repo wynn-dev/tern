@@ -1,5 +1,6 @@
 import type { AccountsResponse, Address, Action, CalEvent, Calendar, Invite, Message, NewEvent, Response as Answer, SendInput, Session, Stats, Thread } from "./types";
 import type { PairingOffer } from "./pairing";
+import type { OutboxSend } from "./sends";
 
 export class ApiError extends Error {
   constructor(
@@ -153,6 +154,10 @@ export function createApi(
     stats: (account: string | null) => req<Stats>("GET", `/api/stats${account ? `?account=${encodeURIComponent(account)}` : ""}`),
     /** Take back a send still held for Undo; refused (409) once it has gone. */
     cancelSend: (id: string) => req<{ ok: true }>("DELETE", `/api/send/${encodeURIComponent(id)}`),
+    /** Held sends, and how the last ones went: for when the app wasn't listening as they settled. */
+    outbox: () => req<{ sends: OutboxSend[] }>("GET", "/api/outbox").then((r) => r.sends),
+    /** A failed send that's been dealt with (its draft opened, or closed): Tern stops keeping it. */
+    dismissSend: (id: string) => req<{ ok: true }>("DELETE", `/api/outbox/${encodeURIComponent(id)}`),
     contacts: () => req<{ contacts: (Address & { score: number })[] }>("GET", "/api/contacts"),
     /** Keep the composer's draft in Drafts, copied on to Gmail's (`now`: at once). 409 once it's been sent or deleted. */
     saveDraft: (id: string, m: SendInput, draft: unknown, now = false) => req<{ ok: true }>("PUT", `/api/drafts/${encodeURIComponent(id)}${now ? "?now=1" : ""}`, { ...m, draft }),
