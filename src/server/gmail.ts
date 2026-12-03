@@ -100,7 +100,7 @@ export class GmailError extends Error {
 export const quota = { unitsPerMinute: 12_000, burst: 250, minuteMs: 60_000 };
 
 /** Gmail's quota units per call (developers.google.com/workspace/gmail/api/reference/quota). */
-const COST = { profile: 1, labels: 1, history: 2, get: 5, list: 5, modifyMessage: 5, attachment: 5, modifyThread: 10, trash: 10, send: 100 };
+const COST = { profile: 1, labels: 1, history: 2, get: 5, list: 5, modifyMessage: 5, attachment: 5, modifyThread: 10, trash: 10, send: 100, draftList: 5, draftGet: 5, draftCreate: 10, draftUpdate: 15, draftDelete: 10 };
 
 const RATE_LIMIT_REASONS = new Set(["rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded", "RATE_LIMIT_EXCEEDED"]);
 export const RATE_LIMITED = "Gmail is rate-limiting Tern. Try again in a minute.";
@@ -265,6 +265,24 @@ export const gmail = {
   },
   attachment: (a: string, messageId: string, id: string) =>
     api<{ data: string; size: number }>(a, `messages/${messageId}/attachments/${id}`, COST.attachment),
+  /** Create the draft, or with `id` replace what it holds (Gmail gives it a new message each time). */
+  saveDraft: (a: string, mime: string, threadId?: string, id?: string) => {
+    const small = mime.length < SMALL_MESSAGE;
+    const meta = { id, message: { threadId } };
+    const { body, type } = small
+      ? { body: JSON.stringify({ id, message: { raw: Buffer.from(mime).toString("base64url"), threadId } }), type: "application/json" }
+      : related(meta, mime);
+    return api<{ id: string; message: { id: string; threadId: string } }>(
+      a, `${small ? "" : "upload/"}drafts${id ? `/${id}` : ""}`, id ? COST.draftUpdate : COST.draftCreate,
+      { method: id ? "PUT" : "POST", body, headers: { "content-type": type }, query: { uploadType: small ? undefined : "multipart" } },
+    );
+  },
+  deleteDraft: (a: string, id: string) => api<void>(a, `drafts/${id}`, COST.draftDelete, { method: "DELETE" }),
+  listDrafts: (a: string, pageToken?: string) =>
+    api<{ drafts?: { id: string; message: { id: string; threadId: string } }[]; nextPageToken?: string }>(a, "drafts", COST.draftList, {
+      query: { pageToken, maxResults: "500" },
+    }),
+  getDraft: (a: string, id: string) => api<{ id: string; message: GmailMessage }>(a, `drafts/${id}`, COST.draftGet, { query: { format: "full" } }),
 };
 
 /** Past this, a message goes up as a multipart upload: a JSON body with the message in it is capped at 5 MB. */

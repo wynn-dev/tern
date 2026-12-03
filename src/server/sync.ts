@@ -64,8 +64,10 @@ async function fullSync(accountId: string) {
   } while (pageToken && ids.length < cfg.sync.maxInitial);
   // Gmail leaves spam out of listings; pull in the recent part of it, apart so it can't crowd out real mail
   const spam = await gmail.list(accountId, { labelIds: ["SPAM"], includeSpamTrash: true, maxResults: 200 });
-  ids.splice(cfg.sync.maxInitial, Infinity, ...(spam.messages ?? []).map((m) => m.id));
-  const missing = ids.filter((id) => !hasMessage(accountId, id));
+  // and every draft, however old: Drafts lists the ones written in Gmail too
+  const drafts = await gmail.list(accountId, { labelIds: ["DRAFT"], maxResults: 500 });
+  ids.splice(cfg.sync.maxInitial, Infinity, ...(spam.messages ?? []).map((m) => m.id), ...(drafts.messages ?? []).map((m) => m.id));
+  const missing = [...new Set(ids)].filter((id) => !hasMessage(accountId, id));
   await fetchAndStore(accountId, missing, (done) => {
     if (done % 20 === 0 || done === missing.length)
       events.emit({ type: "sync", accountId, status: "syncing", progress: missing.length ? done / missing.length : 1 });

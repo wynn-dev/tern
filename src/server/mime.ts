@@ -65,7 +65,7 @@ export function parseAddress(s: string): Address {
   return { name: "", email: s.replace(/^<|>$/g, "").toLowerCase() };
 }
 
-const header = (p: GmailPart | undefined, name: string) =>
+export const header = (p: GmailPart | undefined, name: string) =>
   p?.headers?.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value ?? "";
 
 function walk(part: GmailPart, acc: { text: string[]; html: string[]; attachments: Attachment[] }) {

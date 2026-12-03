@@ -26,6 +26,7 @@ const { SettingsDialog } = await import("../src/web/components/settings");
 const { TooltipProvider } = await import("../src/web/components/ui/tooltip");
 const { useStore } = await import("../src/web/lib/store");
 const { undoLastSend } = await import("../src/web/lib/outbox");
+const drafts = await import("../src/web/lib/drafts");
 
 /** Uploads, each answered by the test: `ok` or `fail`. */
 const uploads: { fail: (status: number) => void; ok: (id: string) => void }[] = [];
@@ -61,6 +62,9 @@ const posted: Record<string, unknown>[] = [];
 /** The next send is refused, as the server refuses one it can't send (files over 25 MB, say). */
 let refuse = false;
 const patched: { path: string; body: unknown }[] = [];
+/** What opening a draft from Drafts answers, and the drafts saved. */
+let gmailDraft: Record<string, unknown> = {};
+const saves: Record<string, unknown>[] = [];
 const json = (b: unknown) => new Response(JSON.stringify(b), { headers: { "content-type": "application/json" } });
 g.fetch = async (url: string, init?: RequestInit) => {
   const path = new URL(url, "http://localhost").pathname;
@@ -73,6 +77,8 @@ g.fetch = async (url: string, init?: RequestInit) => {
     return json({ id: "s1", sendAt: Date.now() + 5000 });
   }
   if (path === "/api/contacts") return json({ contacts: [] });
+  if (path === "/api/drafts/open") return json({ draft: gmailDraft });
+  if (init?.method === "PUT" && path.startsWith("/api/drafts/")) saves.push(JSON.parse(String(init.body)));
   if (init?.method === "PATCH") patched.push({ path, body: JSON.parse(String(init.body)) });
   return json({});
 };
@@ -105,6 +111,7 @@ async function render(what: "composer" | "settings" = "composer") {
 }
 beforeEach(() => {
   uploads.length = 0;
+  saves.length = 0;
   posted.length = 0;
   refuse = false;
   useStore.setState({ compose: null, account: null });
@@ -273,4 +280,78 @@ test("removing the file a send is waiting on stops the send, rather than sending
   await act(async () => sendButton().click());
   await flush();
   expect(posted).toHaveLength(1);
+});
+
+// a draft as Gmail's web client writes it: a colour, an inline image, a table
+const GMAIL_HTML = '<div dir="ltr">Hi Dana,<div><br></div><div><span style="color:rgb(255,0,0)">Budget is final</span></div><div><img src="cid:ii_logo" alt="logo.png" width="120"></div><table><tr><td>Q1</td><td>$40k</td></tr></table></div>';
+const fromGmail = (html?: string) => ({ id: crypto.randomUUID(), accountId: "a", mode: "new", to: "dana@x.io", cc: "", bcc: "", subject: "Budget", text: "Hi Dana,\n\nBudget is final\n\nQ1 $40k", html, original: { html, text: "Hi Dana,\n\nBudget is final\n\nQ1 $40k" } });
+/** The saves of the draft opened from Gmail: another test's draft may still be saving. */
+const mine = () => saves.filter((x) => (x.draft as { id?: string }).id === gmailDraft.id);
+const wait = (ms: number) => act(() => new Promise<void>((r) => setTimeout(r, ms)));
+
+test("a draft written in Gmail, opened and closed untouched, isn't saved, so Gmail's copy stays as it was", async () => {
+  accounts.accounts[0].signature = "Best,\nSam";
+  try {
+    await render();
+    for (const html of [GMAIL_HTML, undefined]) {
+      gmailDraft = fromGmail(html);
+      await act(async () => drafts.openFromDrafts("a", { messageId: "dm1" }));
+      expect(useStore.getState().compose?.id).toBe(gmailDraft.id as string);
+      // shown cut down, as the composer writes; a plain one without this account's signature
+      expect(document.body.innerHTML).not.toContain("Best,");
+      await wait(drafts.SAVE_MS + 100);
+      expect(drafts.unsavedEdits()).toBe(false);
+      await act(async () => useStore.getState().putAwayCompose());
+      await wait(20);
+      expect(mine()).toEqual([]);
+    }
+  } finally {
+    delete (accounts.accounts[0] as { signature?: string }).signature;
+  }
+});
+
+test("a Gmail draft keeps Gmail's body when only its subject or recipients change, and the editor's once the body is edited", async () => {
+  await render();
+  gmailDraft = fromGmail(GMAIL_HTML);
+  await act(async () => drafts.openFromDrafts("a", { messageId: "dm1" }));
+  const editor = document.querySelector("[contenteditable]") as unknown as HTMLElement;
+  expect(editor.innerHTML).not.toContain("<img");
+  // the subject changed: what's saved still has Gmail's image, colour and table
+  const field = [...document.querySelectorAll("input")].find((i) => i.value === "Budget")! as unknown as HTMLInputElement;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!.call(field, "Budget for Q1");
+    field.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+  });
+  expect(drafts.unsavedEdits()).toBe(true);
+  await wait(drafts.SAVE_MS + 100);
+  expect(mine()).toHaveLength(1);
+  expect(mine()[0].subject).toBe("Budget for Q1");
+  expect(mine()[0].html).toBe(GMAIL_HTML);
+  expect(drafts.unsavedEdits()).toBe(false);
+  // the body typed in: from then on it's the composer's
+  await act(async () => {
+    editor.innerHTML = "<div>Budget is final, signed off</div>";
+    editor.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+  });
+  await act(async () => useStore.getState().putAwayCompose());
+  await wait(20);
+  expect(mine()).toHaveLength(2);
+  expect(mine()[1].html).toBe("<div>Budget is final, signed off</div>");
+  expect((mine()[1].draft as { original?: unknown }).original).toBeUndefined();
+});
+
+test("Esc keeps an address still being typed in To, with the rest of the draft", async () => {
+  await render();
+  await act(async () => useStore.getState().openCompose({ id: "esc1", accountId: "a" }));
+  const to = document.querySelector("input[role=combobox]") as unknown as HTMLInputElement;
+  const set = (x: HTMLInputElement, v: string) => {
+    Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!.call(x, v);
+    x.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+  };
+  await act(async () => set(to, "alice@x.io"));
+  await act(async () => void to.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }) as unknown as Event));
+  await wait(20);
+  const put = saves.filter((x) => (x.draft as { id?: string }).id === "esc1");
+  expect(put).toHaveLength(1);
+  expect(put[0].to).toBe("alice@x.io");
 });

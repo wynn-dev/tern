@@ -3,6 +3,7 @@ import {
   deleteUploads, dropSend, getAccount, getMessage, getOutbox, getThread, getUpload, holdSend, listOutbox, moveSend, pruneOutbox, setMessageLabels, threadMessages,
   upsertMessages, type Account, type Attachment, type Message,
 } from "./db";
+import { closeDraftFor } from "./drafts";
 import { events } from "./events";
 import { gmail } from "./gmail";
 import { recordAction } from "./stats";
@@ -92,25 +93,32 @@ export const MAX_ATTACHMENTS = 25 * 1024 * 1024;
 /** The longest a send can be held for Undo. */
 export const MAX_DELAY_MS = 30_000;
 
-type Ready = { acc: Account; out: Omit<Outgoing, "attachments">; threadId?: string; files: (AttachmentRef & { meta: Attachment })[] };
+export type Ready = { acc: Account; out: Omit<Outgoing, "attachments">; threadId?: string; files: (AttachmentRef & { meta: Attachment })[] };
 
 const notAddresses = (bad: string[]) => `${bad.map((b) => `“${b}”`).join(", ")} ${bad.length > 1 ? "aren't email addresses" : "isn't an email address"}`;
 
 const mb = (n: number) => `${Math.round((n / 1024 / 1024) * 10) / 10} MB`;
 
-/** Everything about a send that can be refused, checked before it's queued, so a held send can't fail on a typo. */
-function prepare(input: SendInput): Ready {
+/**
+ * Everything about a send that can be refused, checked before it's queued, so a held send can't fail on a typo.
+ * A `draft` is only half written: it may have no one to send to yet, or an address still being typed, and what it
+ * points at that's gone (a file, the message it quoted) is left out rather than refused.
+ */
+export function prepare(input: SendInput, draft = false): Ready {
   const acc = getAccount(input.accountId);
   if (!acc) throw new Error("No such account");
   for (const field of ["to", "cc", "bcc"] as const) {
     if (input[field] !== undefined && typeof input[field] !== "string") throw new SendError(`${field} must be a list of addresses`);
     const bad = invalidAddresses(input[field]);
-    if (bad.length) throw new SendError(notAddresses(bad));
+    if (bad.length && !draft) throw new SendError(notAddresses(bad));
   }
   let inReplyTo: string | undefined, references: string | undefined, messages: Message[] = [];
-  if (input.threadId) {
-    const t = getThread(input.accountId, input.threadId);
-    if (!t) throw new SendError(`This conversation isn't in ${acc.email}, so the reply can't be sent from it`);
+  const t = input.threadId ? getThread(input.accountId, input.threadId) : null;
+  if (input.threadId && !t) {
+    if (!draft) throw new SendError(`This conversation isn't in ${acc.email}, so the reply can't be sent from it`);
+    input = { ...input, threadId: undefined };
+  }
+  if (t) {
     messages = t.messages;
     const last = t.messages.findLast((m) => !m.labels.includes("DRAFT"));
     inReplyTo = last?.message_id || undefined;
@@ -120,26 +128,29 @@ function prepare(input: SendInput): Ready {
   const find = (id: string) => messages.find((m) => m.id === id) ?? getMessage(acc.id, id) ?? undefined;
   const quoted = input.quote ? find(input.quote) : undefined;
   const forwarded = input.forward ? find(input.forward) : undefined;
-  if (input.quote && !quoted) throw new SendError("The message this replies to isn't in Tern any more");
-  if (input.forward && !forwarded) throw new SendError("The message to forward isn't in Tern any more");
+  if (input.quote && !quoted && !draft) throw new SendError("The message this replies to isn't in Tern any more");
+  if (input.forward && !forwarded && !draft) throw new SendError("The message to forward isn't in Tern any more");
   // answering a message that isn't the thread's last: it's that one the reply goes under
   if (quoted?.message_id) [inReplyTo, references] = [quoted.message_id, quoted.references || undefined];
 
-  const files = (Array.isArray(input.attachments) ? input.attachments : []).map((ref) => {
+  const files = (Array.isArray(input.attachments) ? input.attachments : []).flatMap((ref): Ready["files"] => {
     if (ref && "upload" in ref && typeof ref.upload === "string") {
       const u = getUpload(ref.upload);
+      if (!u && draft) return [];
       if (!u) throw new SendError("An attachment didn't finish uploading. Attach it again.");
-      return { ...ref, meta: { id: u.id, filename: u.filename, mimeType: u.mimeType, size: u.size } };
+      return [{ ...ref, meta: { id: u.id, filename: u.filename, mimeType: u.mimeType, size: u.size } }];
     }
     if (ref && "message" in ref && typeof ref.message === "string" && typeof ref.id === "string") {
       const meta = find(ref.message)?.attachments.find((a) => a.id === ref.id);
+      if (!meta && draft) return [];
       if (!meta) throw new SendError("An attachment from the original message isn't in Tern any more");
-      return { message: ref.message, id: ref.id, meta };
+      return [{ message: ref.message, id: ref.id, meta }];
     }
+    if (draft) return [];
     throw new SendError("Unknown attachment");
   });
   const total = files.reduce((n, f) => n + f.meta.size, 0);
-  if (total > MAX_ATTACHMENTS) throw new SendError(`Attachments come to ${mb(total)}; Gmail takes up to 25 MB`);
+  if (total > MAX_ATTACHMENTS && !draft) throw new SendError(`Attachments come to ${mb(total)}; Gmail takes up to 25 MB`);
 
   const added = quoted ? quoteFor(quoted) : forwarded ? forwardFor(forwarded) : { text: "", html: "" };
   const html = typeof input.html === "string" && input.html.trim() ? input.html : undefined;
@@ -155,7 +166,7 @@ function prepare(input: SendInput): Ready {
     inReplyTo,
     references,
   };
-  if (!out.to.length && !out.cc?.length && !out.bcc?.length) throw new SendError("Add at least one recipient");
+  if (!out.to.length && !out.cc?.length && !out.bcc?.length && !draft) throw new SendError("Add at least one recipient");
   return { acc, out, threadId: input.threadId, files };
 }
 
@@ -172,15 +183,7 @@ async function deliver({ acc, out, threadId, files }: Ready, demo: boolean) {
     deleteUploads(files.flatMap((f) => ("upload" in f ? [f.upload] : [])));
     return { id, threadId: threadId ?? id };
   }
-  const loaded: OutgoingFile[] = await Promise.all(
-    files.map(async (f) => {
-      const { filename, mimeType } = f.meta;
-      if ("upload" in f) return { filename, mimeType, data: getUpload(f.upload)!.data };
-      const { data } = await gmail.attachment(acc.id, f.message, f.id);
-      return { filename, mimeType, data: Buffer.from(data, "base64url") };
-    }),
-  );
-  const sent = await gmail.sendMime(acc.id, buildMime({ ...out, attachments: loaded }), threadId);
+  const sent = await gmail.sendMime(acc.id, buildMime({ ...out, attachments: await loadFiles(acc.id, files) }), threadId);
   deleteUploads(files.flatMap((f) => ("upload" in f ? [f.upload] : [])));
   // it's sent: failing to fetch it back only means it shows up at the next sync
   try {
@@ -189,6 +192,17 @@ async function deliver({ acc, out, threadId, files }: Ready, demo: boolean) {
   } catch {}
   return sent;
 }
+
+/** The files' bytes: an upload's from here, an original's from Gmail. */
+export const loadFiles = (accountId: string, files: Ready["files"]): Promise<OutgoingFile[]> =>
+  Promise.all(
+    files.map(async (f) => {
+      const { filename, mimeType } = f.meta;
+      if ("upload" in f) return { filename, mimeType, data: getUpload(f.upload)!.data };
+      const { data } = await gmail.attachment(accountId, f.message, f.id);
+      return { filename, mimeType, data: Buffer.from(data, "base64url") };
+    }),
+  );
 
 /** The timers of sends held for Undo, by id. What they send, and where each stands, is in the outbox table. */
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -208,6 +222,7 @@ function release(id: string, demo: boolean, ready?: Ready) {
       // held since before a restart: what it refers to is checked again
       const sent = await deliver(ready ?? prepare(JSON.parse(row.input) as SendInput), demo);
       moveSend(id, "sending", "sent", { threadId: sent.threadId });
+      void draftGone(row.draft, demo);
       events.emit({ type: "send", id, status: "sent", accountId: row.accountId, threadId: sent.threadId });
     } catch (e) {
       const error = (e as Error).message;
@@ -234,6 +249,7 @@ export async function send(input: SendInput, demo: boolean, draft?: unknown): Pr
   const delay = Math.min(Math.max(0, Number(input.delayMs) || 0), MAX_DELAY_MS);
   if (!delay) {
     const sent = await deliver(ready, demo);
+    void draftGone(draft, demo);
     events.emit({ type: "send", id: sent.id, status: "sent", accountId: ready.acc.id, threadId: sent.threadId });
     return sent;
   }
@@ -243,6 +259,14 @@ export async function send(input: SendInput, demo: boolean, draft?: unknown): Pr
   holdSend({ id, accountId: ready.acc.id, input: JSON.stringify(kept), draft: draft === undefined ? undefined : JSON.stringify(draft), sendAt });
   schedule(id, sendAt, demo, ready);
   return { id, sendAt };
+}
+
+/** The send's draft (the composer's copy, as given or as kept) went: it leaves Drafts, here and in Gmail. */
+function draftGone(draft: unknown, demo: boolean) {
+  try {
+    const d = typeof draft === "string" ? JSON.parse(draft) : draft;
+    if (d && typeof d.id === "string") return closeDraftFor(d.id, demo);
+  } catch {}
 }
 
 /** Take back a held send. False when it has already gone to Gmail (or never was). */

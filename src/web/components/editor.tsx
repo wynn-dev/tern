@@ -43,7 +43,8 @@ export const Editor = forwardRef<
   EditorHandle,
   {
     initialHtml: string;
-    onChange: (html: string, text: string) => void;
+    /** What it holds now; `typed` is false for the report it makes as it opens, which isn't an edit. */
+    onChange: (html: string, text: string, typed: boolean) => void;
     onFiles: (files: File[]) => void;
     onFormats: (f: Formats) => void;
     onLinkKey: () => void;
@@ -53,7 +54,7 @@ export const Editor = forwardRef<
   const el = useRef<HTMLDivElement>(null);
   const empty = useRef<HTMLSpanElement>(null);
 
-  const report = () => {
+  const report = (typed = true) => {
     const box = el.current!;
     const html = box.innerHTML;
     const text = composedText(html);
@@ -61,13 +62,13 @@ export const Editor = forwardRef<
     const sig = box.querySelector("[data-signature]")?.textContent ?? "";
     const own = (box.textContent ?? "").replace(sig, "").trim();
     if (empty.current) empty.current.hidden = !!own || !!box.querySelector("li, a");
-    onChange(html, text);
+    onChange(html, text, typed);
   };
 
   useLayoutEffect(() => {
     el.current!.innerHTML = initialHtml;
     exec("defaultParagraphSeparator", "div");
-    report();
+    report(false);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // the toolbar's buttons light up for what the caret is in
@@ -229,7 +230,7 @@ export const Editor = forwardRef<
         contentEditable
         suppressContentEditableWarning
         spellCheck
-        onInput={report}
+        onInput={() => report()}
         onKeyDown={onKeyDown}
         onPaste={onPaste}
         // files dropped on the text are the composer's to attach, not the editor's to inline

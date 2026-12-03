@@ -31,10 +31,12 @@ export type ComposeDraft = {
   note?: string;
   /** Why it came back unsent, shown as the composer opens. */
   problem?: string;
-  /** Written for you (an AI draft): work you'd lose from the start, so closing it asks like an edited one. */
+  /** Written for you (an AI draft): work you'd lose from the start, so it's kept in Drafts like an edited one. */
   generated?: boolean;
   /** What it held once the composer set it up (the signature in, say): edits are measured from here. */
   base?: string;
+  /** A draft written in Gmail: its body as Gmail has it, which is what's saved and sent until the body is edited. */
+  original?: { html?: string; text: string };
 };
 
 /** What the Inbox lists: only unread threads, or all of them. */
@@ -58,11 +60,14 @@ type State = {
   setQuery: (q: string) => void;
   select: (key: string | null) => void;
   setCursor: (i: number) => void;
-  /** Open a draft. One with edits is never dropped without asking: say no and it stays, in view. */
+  /** Open a draft. The one open is put away in Drafts, unless it's the same draft, or a reply to the same thread. */
   openCompose: (d?: Partial<ComposeDraft>) => void;
+  /** Close it, nothing more: it's been sent, or handed on. */
   closeCompose: () => void;
-  /** Close the draft, asking first if it has edits. False when the person keeps it. */
-  discardCompose: () => boolean;
+  /** Close it, keeping what's written in Drafts (Esc, X). */
+  putAwayCompose: () => void;
+  /** Close it and throw it away, with an Undo (the bin). */
+  discardCompose: () => void;
   minimizeCompose: (min: boolean) => void;
   /** Switch the Inbox you're looking at between Unread and All, and remember it for that account. */
   toggleInboxShows: () => void;
@@ -85,7 +90,23 @@ export const draftFields = (d: ComposeDraft) =>
 export const isDirty = (opened: ComposeDraft | null) =>
   !!opened && !!live && live.id === opened.id && (!!opened.generated || draftFields(live) !== (live.base ?? draftFields(opened)));
 
-const confirmDiscard = () => confirm("Discard the draft you're writing?");
+/**
+ * What happens to a draft as it leaves the composer: lib/drafts saves it to Drafts or deletes it, each with its toast.
+ * `edited` says whether it has edits of its own; one already in Drafts is kept (or deleted) either way.
+ */
+export type Leaving = {
+  putAway: (d: ComposeDraft, edited: boolean) => void;
+  discard: (d: ComposeDraft, edited: boolean) => void;
+  /** The reply carries on as a new draft (reply all over reply): it takes the old one's place in Drafts. */
+  moved: (from: ComposeDraft, to: ComposeDraft) => void;
+};
+let leaving: Leaving = { putAway: () => {}, discard: () => {}, moved: () => {} };
+/** Set what happens to drafts leaving the composer; returns what was set before. */
+export const onLeaving = (l: Leaving) => {
+  const was = leaving;
+  leaving = l;
+  return was;
+};
 
 const SHOWS_KEY = "tern-inbox-shows";
 /** The Unread / All choices as saved, which a reload starts from. */
@@ -123,17 +144,21 @@ export const useStore = create<State>((set, get) => ({
       // From is pinned as it opens: the account you're looking at (the composer falls back to the first), so moving
       // around the sidebar while you write never changes who it's from
       if (!opened.accountId && s.account) opened.accountId = s.account;
+      // the draft that's open already (opened again from Drafts, say): show it
+      if (s.compose && s.compose.id === opened.id) return { composeMinimized: false };
       if (isDirty(s.compose)) {
         const cur = s.compose!;
         // r or a on the thread you're already answering brings that reply back,
         // with the recipients just asked for and what you've written kept
-        if (!d?.text && d?.mode === cur.mode && !!d.threadId && d.threadId === cur.threadId) {
+        if (!d?.id && !d?.text && d?.mode === cur.mode && !!d.threadId && d.threadId === cur.threadId) {
           if (d.to === cur.to && (d.cc ?? "") === cur.cc) return { composeMinimized: false };
-          live = { ...live!, id: opened.id, to: opened.to, cc: opened.cc };
+          const was = live!;
+          live = { ...was, id: opened.id, to: opened.to, cc: opened.cc };
+          leaving.moved(was, live);
           return { compose: opened, composeMinimized: false };
         }
-        if (!confirmDiscard()) return { composeMinimized: false };
       }
+      if (s.compose && live) leaving.putAway(live, isDirty(s.compose));
       live = opened;
       return { compose: opened, composeMinimized: false };
     }),
@@ -141,10 +166,15 @@ export const useStore = create<State>((set, get) => ({
     live = null;
     set({ compose: null, composeMinimized: false });
   },
+  putAwayCompose: () => {
+    const { compose, closeCompose } = get();
+    if (compose && live) leaving.putAway(live, isDirty(compose));
+    closeCompose();
+  },
   discardCompose: () => {
-    if (isDirty(get().compose) && !confirmDiscard()) return false;
-    get().closeCompose();
-    return true;
+    const { compose, closeCompose } = get();
+    if (compose && live) leaving.discard(live, isDirty(compose));
+    closeCompose();
   },
   minimizeCompose: (composeMinimized) => set({ composeMinimized }),
   toggleInboxShows: () => {
