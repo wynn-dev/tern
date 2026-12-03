@@ -497,6 +497,9 @@ export function DayGrid(p: Props) {
           {colW ? (
             <Animated.ScrollView
               ref={hScroll}
+              // a new day width (a fold, a pinch) is a new strip, opening on the day kept: moved in place, the scroll
+              // events of the old width set the days drawn far from the ones shown, and the grid went blank
+              key={colW}
               horizontal
               style={[styles.days, { height: 24 * HOUR }]}
               contentOffset={{ x: anchorI * colW, y: 0 }}
