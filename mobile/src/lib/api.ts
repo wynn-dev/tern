@@ -108,7 +108,7 @@ export function createApi(
 ) {
   const f = opts.fetch ?? ((url, init) => fetch(url, init));
 
-  async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
+  async function req<T>(method: string, path: string, body?: unknown, timeoutMs?: number): Promise<T> {
     const { server, token } = conn();
     let res: Response;
     try {
@@ -120,7 +120,7 @@ export function createApi(
           ...(body !== undefined && { "content-type": "application/json" }),
         },
         body: body === undefined ? undefined : JSON.stringify(body),
-      }, method === "GET" ? GET_TIMEOUT : SEND_TIMEOUT);
+      }, timeoutMs ?? (method === "GET" ? GET_TIMEOUT : SEND_TIMEOUT));
     } catch {
       opts.onReachable?.(false, token);
       throw new ApiError(0, UNREACHABLE);
@@ -148,7 +148,8 @@ export function createApi(
     act: (account: string, thread: string, action: Action, undo = false) => req<{ ok: true }>("POST", `/api/threads/${account}/${thread}/${action}${undo ? "?undo=1" : ""}`),
     /** `draft`: the composer's copy, which leaves Drafts once it's sent and is kept with a send that fails. */
     send: (m: SendInput, draft?: unknown) => req<{ id: string; threadId?: string; sendAt?: number }>("POST", "/api/send", { ...m, draft }),
-    syncAll: () => req("POST", "/api/sync"),
+    /** Ask Tern to check every account now. It answers at once (the checking goes on after), so `timeoutMs` can be short. */
+    syncAll: (timeoutMs?: number) => req("POST", "/api/sync", undefined, timeoutMs),
     stats: (account: string | null) => req<Stats>("GET", `/api/stats${account ? `?account=${encodeURIComponent(account)}` : ""}`),
     /** Take back a send still held for Undo; refused (409) once it has gone. */
     cancelSend: (id: string) => req<{ ok: true }>("DELETE", `/api/send/${encodeURIComponent(id)}`),

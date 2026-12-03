@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { rowActions, rowLabel } from "./row";
+import { listDate } from "./format";
+import { draftTo, fullSwipeAt, rowActions, rowLabel, stacksDate } from "./row";
 import type { Thread } from "./types";
 
 const now = new Date(2026, 11, 3, 15, 0);
@@ -10,12 +11,12 @@ const t = {
 } satisfies Thread;
 
 test("VoiceOver reads a row as Mail does: flags, who, subject, when, then the preview", () => {
-  expect(rowLabel(t, undefined, undefined, now)).toBe("Linda Rivera, Sunday dinner?, Yesterday, Are you still coming Sunday?");
+  expect(rowLabel(t, { now })).toBe("Linda Rivera, Sunday dinner?, Yesterday, Are you still coming Sunday?");
 });
 
 test("the row's marks are read too: unread, starred, messages, attachment, the account in a mixed list", () => {
   const busy = { ...t, unread: 2, starred: 1, count: 3, has_attachments: 1, summary: "Mom asks about Sunday" };
-  expect(rowLabel(busy, undefined, "sam@northwind.io", now)).toBe(
+  expect(rowLabel(busy, { account: "sam@northwind.io", now })).toBe(
     "Unread, Starred, Linda Rivera, Sunday dinner?, Yesterday, 3 messages, Attachment, In sam@northwind.io, Mom asks about Sunday",
   );
 });
@@ -23,4 +24,30 @@ test("the row's marks are read too: unread, starred, messages, attachment, the a
 test("a row's swipe actions are offered to VoiceOver, worded for the thread's state", () => {
   expect(rowActions(t).map((a) => a.label)).toEqual(["Archive", "Trash", "Star", "Mark as Unread"]);
   expect(rowActions({ unread: 1, starred: 1, in_inbox: 0 }).map((a) => a.name)).toEqual(["inbox", "trash", "unstar", "read"]);
+});
+
+test("a search result says where it is; a draft in Drafts reads as who it's to, never as unread", () => {
+  expect(rowLabel(t, { place: "Archived", now })).toBe("Linda Rivera, Sunday dinner?, Yesterday, In Archived, Are you still coming Sunday?");
+  const draft = { ...t, unread: 1, draft: { to: [{ name: "Marco Bellini", email: "marco@lumen.com" }], snippet: "", date: new Date(2026, 11, 3, 9, 30).getTime() } };
+  // the draft's own date, not the conversation's
+  expect(rowLabel(draft, { now })).toBe(`Draft to Marco Bellini, Sunday dinner?, ${listDate(draft.draft.date, now)}, Nothing written yet`);
+});
+
+test("a draft is to the one name, or first names, or no one yet", () => {
+  const a = { name: "Marco Bellini", email: "m@x.com" }, b = { name: "", email: "jo@y.com" };
+  expect(draftTo({ to: [a], snippet: "", date: 0 })).toBe("Marco Bellini");
+  expect(draftTo({ to: [a, b], snippet: "", date: 0 })).toBe("Marco, jo");
+  expect(draftTo({ to: [], snippet: "", date: 0 })).toBe("no one yet");
+});
+
+test("the date goes under the sender only at the accessibility text sizes", () => {
+  expect(stacksDate(1)).toBe(false);
+  expect(stacksDate(1.35)).toBe(false); // the largest size short of the accessibility ones
+  expect(stacksDate(1.65)).toBe(true);
+  expect(stacksDate(3.12)).toBe(true);
+});
+
+test("a full swipe is past the buttons and over half the row, so showing the buttons never archives", () => {
+  expect(fullSwipeAt(375, 234)).toBe(250); // folded: just past the three buttons, two thirds of the row
+  expect(fullSwipeAt(600, 234)).toBe(360); // a wide list column: over half of it
 });
