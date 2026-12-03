@@ -102,6 +102,15 @@ export default function Mail() {
     }
   }, []);
 
+  // opening where you were after iOS ended the app (lib/launch.ts): folded, the open thread is pushed over the list at
+  // once, as it was; unfolded it's in the reader beside it already
+  useEffect(() => {
+    const s = useUi.getState();
+    if (!s.selected || s.threadPushed || sizeClassOf(Dimensions.get("window").width) !== "compact") return;
+    s.setThreadPushed(true);
+    router.push({ pathname: "/thread/[account]/[thread]", params: { account: s.selected.account, thread: s.selected.thread, instant: "1" } });
+  }, []);
+
   // folding with a thread in the reader pane pushes it, so it stays what you're looking at
   const last = useRef(sizeClass);
   useEffect(() => {
