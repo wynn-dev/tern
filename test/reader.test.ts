@@ -16,13 +16,21 @@ test("recipients without a display name show their full address", () => {
   expect(addressLabel({ name: "Mom", email: "linda.rivera@gmail.com" })).toBe("Mom");
 });
 
-test("forwarding a message with attachments says they aren't included", () => {
+test("a forward carries the original's files and says what it forwards", () => {
   const files = [
     { id: "a1", filename: "Receipt-2381-0042.pdf", mimeType: "application/pdf", size: 48213 },
     { id: "a2", filename: "invoice.pdf", mimeType: "application/pdf", size: 1000 },
   ];
-  expect(forwardDraft(thread, msg({ attachments: files })).note).toBe("Attachments aren't included: Receipt-2381-0042.pdf, invoice.pdf");
-  expect(forwardDraft(thread, msg()).note).toBeUndefined();
+  const d = forwardDraft(thread, msg({ attachments: files }));
+  expect(d.forward).toBe("1");
+  expect(d.subject).toBe("Fwd: Your receipt");
+  expect(d.text).toBe("");
+  expect(d.forwarded).toMatchObject({ from: "Stripe <receipts@stripe.com>", subject: "Your receipt", text: "Thanks" });
+  expect(d.files).toEqual([
+    { kind: "original", key: "1/a1", message: "1", id: "a1", filename: "Receipt-2381-0042.pdf", size: 48213, mimeType: "application/pdf" },
+    { kind: "original", key: "1/a2", message: "1", id: "a2", filename: "invoice.pdf", size: 1000, mimeType: "application/pdf" },
+  ]);
+  expect(forwardDraft(thread, msg()).files).toEqual([]);
 });
 
 test("an open thread is marked read again for new mail, not after Mark unread", () => {

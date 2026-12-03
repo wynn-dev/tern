@@ -146,7 +146,8 @@ test("f forwards the open conversation", async () => {
   const d = useStore.getState().compose;
   expect(d?.mode).toBe("forward");
   expect(d?.subject).toBe("Fwd: first");
-  expect(d?.text).toContain("Hello");
+  expect(d?.forwarded?.text).toContain("Hello");
+  expect(d?.forward).toBe(message(t).id);
 });
 
 test("z undoes the last archive, once", async () => {

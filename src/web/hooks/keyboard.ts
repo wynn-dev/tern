@@ -1,12 +1,14 @@
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
-import { forwardDraft, replyDraft } from "@/components/reader";
+import { forwardDraft, replyDraft, sentMessages } from "@/components/reader";
 import { useVisibleThreads } from "@/components/thread-list";
 import { type Account, type Action, api, threadKey, type Message, type Thread } from "@/lib/api";
 import { unreadView, useStore } from "@/lib/store";
 import { prefetchThread, staysInView, undoLast, useAccounts, useActions } from "./data";
+import { openFromDrafts } from "@/lib/drafts";
+import { undoLastSend } from "@/lib/outbox";
 
-const GOTO: Record<string, string> = { i: "inbox", r: "needs-reply", s: "starred", t: "sent", a: "all", "!": "spam", "#": "trash", c: "calendar" };
+const GOTO: Record<string, string> = { i: "inbox", r: "needs-reply", s: "starred", t: "sent", d: "drafts", a: "all", "!": "spam", "#": "trash", c: "calendar" };
 
 export const SHORTCUTS: [string, string][] = [
   ["J / K", "Next / previous conversation"],
@@ -26,7 +28,7 @@ export const SHORTCUTS: [string, string][] = [
   ["C", "New message"],
   ["/", "Search"],
   ["⌘ K", "Command menu"],
-  ["G then I · R · S · T · A · ! · #", "Go to Inbox, Needs reply, Starred, Sent, All, Spam, Trash"],
+  ["G then I · R · S · T · D · A · ! · #", "Go to Inbox, Needs reply, Starred, Sent, Drafts, All, Spam, Trash"],
   ["G then C", "Go to Calendar"],
   ["← / →", "Calendar: previous / next week"],
   ["T · W · A", "Calendar: today, week, agenda"],
@@ -103,10 +105,13 @@ export function keyHandler(get: () => Ctx) {
       void act([current], action);
     };
     // `o` on a focused row opens that row, not the first one
+    // in Drafts, opening one resumes it in the composer
     const open = () => {
       const key = el.closest<HTMLElement>("[data-thread]")?.dataset.thread;
+      const t = key ? threads.find((x) => threadKey(x) === key) : current;
       if (key) s.select(key);
-      else if (!current) move(1);
+      else if (!current) return move(1);
+      if (s.view === "drafts" && t) void openFromDrafts(t.account_id, { threadId: t.thread_id });
     };
 
     if (Date.now() - pendingG < 900 && GOTO[e.key]) {
@@ -129,8 +134,9 @@ export function keyHandler(get: () => Ctx) {
     const compose = async (draft: (t: { thread: Thread; messages: Message[] }) => Parameters<typeof s.openCompose>[0]) => {
       if (!current) return;
       const t = qc.getQueryData<{ thread: Thread; messages: Message[] }>(["thread", threadKey(current)]) ?? (await api.thread(current.account_id, current.thread_id));
-      // nothing to reply to or forward
-      if (t.messages.length) s.openCompose(draft(t));
+      // nothing to reply to or forward: no messages, or only a draft
+      const messages = sentMessages(t.messages);
+      if (messages.length) s.openCompose(draft({ thread: t.thread, messages }));
     };
     const me = () => accounts?.find((a) => a.id === current?.account_id)?.email;
 
@@ -149,7 +155,8 @@ export function keyHandler(get: () => Ctx) {
       "!": () => removeAndAdvance(current?.in_spam ? "notspam" : "spam"),
       s: () => current && void act([current], current.starred ? "unstar" : "star"),
       u: () => current && void act([current], current.unread ? "read" : "unread"),
-      z: () => void undoLast(),
+      // a send still waiting comes back first; otherwise the last archive, delete or move
+      z: () => void (undoLastSend() || undoLast()),
       v: () => s.view === "inbox" && !s.query && s.toggleInboxShows(),
       r: () => void compose((t) => replyDraft(t.thread, t.messages, me(), false)),
       a: () => void compose((t) => replyDraft(t.thread, t.messages, me(), true)),

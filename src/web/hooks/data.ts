@@ -2,6 +2,8 @@ import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData, type Que
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { api, ApiError, onSignedOut, threadKey, type AccountsResponse, type Action, type Counts, type Session, type Stats, type Thread } from "@/lib/api";
+import { draftEvent, restoreOpenDraft } from "@/lib/drafts";
+import { reconcile, sendEvent } from "@/lib/outbox";
 import { unreadView, useStore } from "@/lib/store";
 
 export const useAccounts = () => useQuery({ queryKey: ["accounts"], queryFn: api.accounts, staleTime: 10_000 });
@@ -157,8 +159,9 @@ function recount(c: Counts, from: Thread, to: Thread): Counts {
   if ((!di && !du && !dr) || !acc) return c;
   const cat = to.category;
   const bump = (m: Record<string, number>) => (cat && du ? { ...m, [cat]: Math.max(0, (m[cat] ?? 0) + du) } : m);
+  // the rest of the account's counts (Drafts) don't change with these
   return {
-    accounts: { ...c.accounts, [to.account_id]: { inbox: Math.max(0, (acc.inbox ?? 0) + di), inboxUnread: Math.max(0, acc.inboxUnread + du), needsReply: Math.max(0, acc.needsReply + dr), categories: bump(acc.categories) } },
+    accounts: { ...c.accounts, [to.account_id]: { ...acc, inbox: Math.max(0, (acc.inbox ?? 0) + di), inboxUnread: Math.max(0, acc.inboxUnread + du), needsReply: Math.max(0, acc.needsReply + dr), categories: bump(acc.categories) } },
     categories: bump(c.categories),
   };
 }
@@ -403,9 +406,17 @@ export function useLiveUpdates() {
     es.onopen = () => {
       if (dropped) void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "session" });
       dropped = false;
+      // sends that went (or didn't) while this page wasn't listening
+      void reconcile(qc);
+      // and the draft that was open when the page last went away (once)
+      void restoreOpenDraft();
     };
     es.onmessage = (ev) => {
       const e = JSON.parse(ev.data) as { type: string; keys?: [string, string][] };
+      // a send held for Undo went out (or didn't): its toast says so
+      if (e.type === "send") sendEvent(e as unknown as Parameters<typeof sendEvent>[0]);
+      // a draft's copy reached Gmail, or didn't
+      if (e.type === "draft") draftEvent(e as unknown as Parameters<typeof draftEvent>[0]);
       for (const [a, t] of e.keys ?? []) pendingThreads.add(`${a}:${t}`);
       if (e.type === "calendar") calendar = true;
       else mail = true;

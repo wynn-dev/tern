@@ -123,6 +123,16 @@ export function seedDemo() {
     });
     if (!s.spam) ai.push([acc.id, threadId, s]);
   });
+  // two drafts written in Gmail, as Drafts lists them: one new, one a reply in a conversation
+  const draft = (acc: number, id: string, threadId: string, to: [string, string], subject: string, text: string, ago: number): Message => ({
+    id, account_id: accounts[acc].id, thread_id: threadId, internal_date: now - ago * H, from_name: accounts[acc].name, from_email: accounts[acc].email,
+    to: [{ name: to[0], email: to[1] }], cc: [], subject, snippet: text.replace(/\s+/g, " ").slice(0, 140), text, html: textToHtml(text),
+    labels: ["DRAFT"], message_id: "", references: "", attachments: [],
+  });
+  msgs.push(
+    draft(1, "demo-draft-offsite", "demo-draft-offsite", ["Dana Kim", "dana@northwind.io"], "Offsite agenda", "Hi Dana,\n\nA first pass at the agenda for the offsite:\n\n- Search quality review\n- Latency budget for Q1\n- Hiring\n\nAnything missing?", 20),
+    draft(2, "demo-3-draft", "demo-3", ["Marco Bellini", "marco@lumenhotels.com"], "Re: Website redesign proposal", "Hi Marco,\n\nThanks for the notes. I can have the revised homepage to you by", 2),
+  );
   upsertMessages(msgs);
   for (const [a, t, s] of ai) setThreadAi(a, t, { category: s.category, priority: s.priority, summary: s.summary, needs_reply: !!s.reply });
   const invite = seeds.findIndex((s) => s.subject.startsWith("Invitation:"));
