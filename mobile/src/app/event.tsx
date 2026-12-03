@@ -4,13 +4,14 @@ import { askScope } from "@/components/Calendar/askScope";
 import * as WebBrowser from "expo-web-browser";
 import { SymbolView, type SymbolViewProps } from "expo-symbols";
 import { useState } from "react";
-import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { type ColorValue, Linking, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { Rsvp } from "@/components/Calendar/Rsvp";
 import { addressMenu } from "@/components/address";
 import { C, GROUP_RADIUS } from "@/components/theme";
 import { answerable, busyOnly, calendarOf, canChange, calName, colorOf, eventKey, guestTally, KIND_LABEL, linkParts, plain, RESPONSE_WORD, time, title, useCal, viewOnlyReason, whenText } from "@/lib/calendar";
 import { useAccounts } from "@/lib/client";
 import { displayName } from "@/lib/format";
+import { linesAt } from "@/lib/reader";
 import type { Attendee, CalEvent, Response } from "@/lib/types";
 import { removeEvent, useAnswer, useCalendarMap, useFresh } from "@/lib/useCalendar";
 
@@ -19,11 +20,12 @@ const open = (url: string) => {
   else void Linking.openURL(url).catch(() => {});
 };
 
-const ANSWER_ICON: Record<Response, { name: SymbolViewProps["name"]; color: string }> = {
-  accepted: { name: "checkmark.circle.fill", color: "#30d158" },
-  tentative: { name: "questionmark.circle.fill", color: "#ff9f0a" },
-  declined: { name: "xmark.circle.fill", color: "#ff453a" },
-  needsAction: { name: "circle", color: "#8e8e93" },
+// the system's colours, which follow light and dark: dark mode's own greens and reds were too pale on a light sheet
+const ANSWER_ICON: Record<Response, { name: SymbolViewProps["name"]; color: ColorValue }> = {
+  accepted: { name: "checkmark.circle.fill", color: C.green },
+  tentative: { name: "questionmark.circle.fill", color: C.orange },
+  declined: { name: "xmark.circle.fill", color: C.red },
+  needsAction: { name: "circle", color: C.gray },
 };
 
 /**
@@ -87,6 +89,7 @@ function Detail({ e, back }: { e: CalEvent; back?: () => void }) {
   const reason = cal ? viewOnlyReason(cal) : "";
   const guests = [...e.attendees].sort((a, b) => Number(!!b.organizer) - Number(!!a.organizer) || Number(!!b.self) - Number(!!a.self));
   const [allGuests, setAllGuests] = useState(false);
+  const { fontScale } = useWindowDimensions();
   const shownGuests = allGuests ? guests : guests.slice(0, 8);
   const description = e.description ? plain(e.description) : "";
   const declined = e.self_response === "declined" || e.status === "cancelled";
@@ -195,7 +198,7 @@ function Detail({ e, back }: { e: CalEvent; back?: () => void }) {
       <View style={styles.footer}>
         <View style={styles.inline}>
           <View style={[styles.dot, { backgroundColor: colorOf(e, cal) }]} />
-          <Text style={styles.small} numberOfLines={1}>
+          <Text style={[styles.small, { flex: 1 }]} numberOfLines={linesAt(1, fontScale)}>
             {cal ? `${calName(cal, account)} · ${KIND_LABEL[cal.kind]}` : "Calendar"}
             {account ? ` · ${account.email}` : ""}
           </Text>
@@ -239,6 +242,7 @@ function Item({ icon, children, onPress, last, tint }: { icon: SymbolViewProps["
 /** A guest, and a tap offering to write to them or copy their address, as Calendar's guest list leads to their card. */
 function Guest({ g, last }: { g: Attendee; last: boolean }) {
   const icon = ANSWER_ICON[g.response];
+  const { fontScale } = useWindowDimensions();
   return (
     <Pressable
       onPress={g.self || !g.email ? undefined : () => addressMenu(g)}
@@ -249,7 +253,7 @@ function Guest({ g, last }: { g: Attendee; last: boolean }) {
     >
       <SymbolView name={icon.name} size={17} tintColor={icon.color} style={{ width: 22 }} />
       <View style={[styles.itemInner, !last && styles.sep]}>
-        <Text style={styles.itemText} numberOfLines={1}>
+        <Text style={styles.itemText} numberOfLines={linesAt(1, fontScale)}>
           {g.self ? "You" : displayName(g)}
           {g.organizer ? <Text style={{ color: C.secondary }}> · organizer</Text> : null}
           {g.optional ? <Text style={{ color: C.secondary }}> · optional</Text> : null}

@@ -27,3 +27,13 @@ test("a swipe button's word stays on one line in its button", () => {
   for (const l of labels) expect(l).toContain("{...ACTION_TEXT}");
   expect(src).toMatch(/ACTION_TEXT = \{[^}]*maxFontSizeMultiplier: 1\.4[^}]*numberOfLines: 1/);
 });
+
+// The guests' answer marks were dark mode's own hexes (#30d158 and the like), too pale on the light sheet; and a
+// guest's name and the calendar line were held to one line at every size, "Alexandra Whitfield-Mo…" at the largest.
+test("the event sheet's answer marks follow light and dark, and its names get more lines at larger sizes", () => {
+  const src = readFileSync(join(import.meta.dir, "..", "app", "event.tsx"), "utf8");
+  const icons = src.match(/const ANSWER_ICON[\s\S]*?\n\};/)?.[0] ?? "";
+  expect(icons).toContain("C.green");
+  expect(icons).not.toMatch(/#[0-9a-f]{3,8}\b/i);
+  expect(src).toMatch(/<Text style=\{styles\.itemText\} numberOfLines=\{linesAt\(1, fontScale\)\}>\s*\{g\.self \? "You"/);
+});

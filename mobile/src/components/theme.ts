@@ -17,6 +17,7 @@ export const C = {
   orange: PlatformColor("systemOrange"),
   purple: PlatformColor("systemIndigo"),
   red: PlatformColor("systemRed"),
+  green: PlatformColor("systemGreen"),
   gray: PlatformColor("systemGray"),
 };
 
