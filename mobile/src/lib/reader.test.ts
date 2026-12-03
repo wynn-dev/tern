@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { foldRange, readerPlace } from "./reader";
+import { foldRange, newest, readerPlace } from "./reader";
 
 const msg = (id: string, unread = false) => ({ id, labels: unread ? ["INBOX", "UNREAD"] : ["INBOX"] });
 
@@ -45,4 +45,14 @@ test("a long thread folds the read messages between the first and the one before
   expect(foldRange(4, false)).toBeNull();
   expect(foldRange(5, false)).toEqual({ from: 1, to: 4 });
   expect(foldRange(0, false)).toBeNull();
+});
+
+test("a draft below the thread isn't its newest message: the last one sent stays open", () => {
+  const draft = { id: "d", labels: ["DRAFT"] };
+  expect(newest([msg("1"), msg("2"), draft])).toBe(1);
+  expect(newest([draft])).toBe(0);
+  expect(newest([])).toBe(-1);
+  const p = readerPlace("a", "t-draft");
+  p.see([msg("1"), msg("2"), draft]);
+  expect([...p.opened]).toEqual(["2"]);
 });

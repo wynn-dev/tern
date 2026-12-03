@@ -46,8 +46,8 @@ export function readerPlace(account: string, thread: string, now: () => number =
         if (m.labels.includes("UNREAD")) this.opened.add(m.id);
       }
       // a reply arriving while you read doesn't fold away the message you were reading
-      const last = messages.at(-1);
-      if (last) this.opened.add(last.id);
+      const i = newest(messages);
+      if (i >= 0) this.opened.add(messages[i].id);
     },
     toggle(id) {
       if (this.opened.has(id)) this.opened.delete(id);
@@ -65,6 +65,17 @@ export function readerPlace(account: string, thread: string, now: () => number =
   places.set(key, p);
   if (places.size > KEEP) places.delete(places.keys().next().value!);
   return p;
+}
+
+export const isDraft = (m: { labels: string[] }) => m.labels.includes("DRAFT");
+
+/**
+ * The thread's newest message, always open: the newest one sent, since a draft you've begun below it isn't something
+ * to read (it shows as a row you tap to go on writing, as in Mail). -1: none.
+ */
+export function newest(messages: { labels: string[] }[]): number {
+  const i = messages.findLastIndex((m) => !isDraft(m));
+  return i < 0 ? messages.length - 1 : i;
 }
 
 /** Fewest messages folded into "Earlier messages": two read rows are quicker to scan than a fold. */

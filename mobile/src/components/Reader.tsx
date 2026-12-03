@@ -1,4 +1,5 @@
 import type { InfiniteData } from "@tanstack/react-query";
+import { router } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { ActivityIndicator, LayoutAnimation, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ScrollViewInstance } from "react-native";
@@ -6,7 +7,7 @@ import { ApiError } from "@/lib/api";
 import { act, queryClient, useAccounts, useThread } from "@/lib/client";
 import { avatarColor, displayName, fullDate, initials, messageDate, recipientsLine, subjectOf, withoutQuote } from "@/lib/format";
 import { rowIn, type Page } from "@/lib/lists";
-import { foldRange, readerPlace } from "@/lib/reader";
+import { foldRange, isDraft, newest, readerPlace } from "@/lib/reader";
 import type { Address, Message, Thread } from "@/lib/types";
 import { Attachments } from "./Attachments";
 import { MailBody, openLink, QuoteToggle } from "./MailBody";
@@ -77,7 +78,7 @@ function Details({ m }: { m: Message }) {
   );
 }
 
-function MessageView({ m, open, onToggle, last, mine }: { m: Message; open: boolean; onToggle: () => void; last: boolean; mine: string[] }) {
+function MessageView({ m, open, onToggle, last, sep, mine }: { m: Message; open: boolean; onToggle: () => void; last: boolean; sep: boolean; mine: string[] }) {
   const recipients = useMemo(() => recipientsLine(m, mine), [m, mine]);
   const plain = useMemo(() => (m.html ? null : withoutQuote(m.text)), [m.html, m.text]);
   const [showQuote, setShowQuote] = useState(false);
@@ -89,7 +90,7 @@ function MessageView({ m, open, onToggle, last, mine }: { m: Message; open: bool
   // the newest message is always open, so its header isn't a button (and VoiceOver doesn't call it dimmed)
   const toggle = last ? undefined : onToggle;
   return (
-    <View style={[styles.message, !last && styles.messageSep]}>
+    <View style={[styles.message, sep && styles.messageSep]}>
       <View style={styles.head}>
         <Pressable onPress={toggle} accessible={false}>
           <Avatar name={m.from_name} email={m.from_email} />
@@ -149,6 +150,42 @@ function MessageView({ m, open, onToggle, last, mine }: { m: Message; open: bool
         </View>
       ) : null}
     </View>
+  );
+}
+
+/** Goes on writing a draft in the composer, which loads it from Tern (one begun here, on the web or in Gmail). */
+const editDraft = (m: Message) => router.push({ pathname: "/compose", params: { draft: m.id, account: m.account_id } });
+
+/** A draft begun in this conversation, as Mail shows one: a row to tap and go on writing, not a mail to read. */
+function DraftRow({ m, sep, onEdit }: { m: Message; sep: boolean; onEdit: () => void }) {
+  const to = m.to.map((a) => displayName(a)).join(", ");
+  return (
+    <Pressable
+      onPress={onEdit}
+      style={({ pressed }) => [styles.message, sep && styles.messageSep, pressed && { opacity: 0.55 }]}
+      accessibilityRole="button"
+      accessibilityLabel={`Draft${to ? ` to ${to}` : ""}, ${messageDate(m.internal_date)}${m.snippet ? `, ${m.snippet}` : ""}`}
+      accessibilityHint="Opens it to go on writing"
+    >
+      <View style={styles.head}>
+        <View style={styles.draftIcon}>
+          <SymbolView name="pencil" size={17} weight="semibold" tintColor={C.red} />
+        </View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <View style={styles.headTop}>
+            <Text style={[styles.from, { color: C.red }]} numberOfLines={1}>
+              Draft
+            </Text>
+            <Text style={styles.date} numberOfLines={1}>
+              {messageDate(m.internal_date)}
+            </Text>
+          </View>
+          <Text style={[styles.snippet, !m.snippet && { fontStyle: "italic" }]} numberOfLines={2}>
+            {m.snippet || "Nothing written yet"}
+          </Text>
+        </View>
+      </View>
+    </Pressable>
   );
 }
 
@@ -220,7 +257,8 @@ function ThreadReader({ account, thread }: { account: string; thread: string }) 
   const { thread: t, messages } = q.data;
   place.see(messages);
   // a thread carries Gmail's label ids; only the user's own labels have names to show
-  const isOpen = (i: number) => i === messages.length - 1 || place.opened.has(messages[i].id);
+  const top = newest(messages);
+  const isOpen = (i: number) => !isDraft(messages[i]) && (i === top || place.opened.has(messages[i].id));
   const fold = foldRange(messages.findIndex((_, i) => isOpen(i)), place.unfolded);
   const labels = t.labels.flatMap((id) => {
     const name = accounts.data?.labels.find((l) => l.account_id === t.account_id && l.id === id)?.name;
@@ -298,12 +336,15 @@ function ThreadReader({ account, thread }: { account: string; thread: string }) 
               <Text style={styles.foldText}>Earlier messages</Text>
             </Pressable>
           ) : null
+        ) : isDraft(m) ? (
+          <DraftRow key={m.id} m={m} sep={i < messages.length - 1} onEdit={() => editDraft(m)} />
         ) : (
           <MessageView
             key={m.id}
             m={m}
             mine={mine}
-            last={i === messages.length - 1}
+            last={i === top}
+            sep={i < messages.length - 1}
             open={isOpen(i)}
             onToggle={() => {
               LayoutAnimation.configureNext(EXPAND);
@@ -332,6 +373,7 @@ const styles = StyleSheet.create({
   summary: { flexDirection: "row", gap: 8, padding: 12, marginTop: 8, borderRadius: 14, backgroundColor: C.fill },
   summaryText: { flex: 1, fontSize: 15, lineHeight: 20, color: C.label },
   message: { paddingTop: 16, paddingBottom: 14 },
+  draftIcon: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: C.fill },
   messageSep: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
   head: { flexDirection: "row", gap: 12, alignItems: "center" },
   headTop: { flexDirection: "row", alignItems: "baseline", gap: 8 },
