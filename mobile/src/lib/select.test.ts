@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { DEFAULT_LINES, densityName, pinchPassed, pinchStep } from "./density";
-import { bulkOffer, clampScroll, doneMany, dragPick, edgeScroll, inBatches, pickTitle, pinchHolds, rowAt } from "./select";
+import { bulkOffer, clampScroll, doneMany, dragPick, edgeScroll, holding, inBatches, pickTitle, pinchHolds, rowAt, type Hold } from "./select";
 
 const frames = [
   { y: 40, height: 90 },
@@ -100,9 +100,33 @@ test("dragging two fingers down at the foot never scrolls the list back up", () 
 });
 
 test("a pinch at the top of the list keeps the top; scrolled down, it holds the row under the fingers", () => {
-  expect(pinchHolds(-140)).toBe(false);
-  expect(pinchHolds(0)).toBe(false);
-  expect(pinchHolds(320)).toBe(true);
+  // folded on the iPhone Duo, the bars and the large title take 82: the list rests at -82
+  expect(pinchHolds(-82, 82)).toBe(false);
+  expect(pinchHolds(-81.67, 82)).toBe(false);
+  expect(pinchHolds(320, 82)).toBe(true);
+});
+
+test("a pinch on a list scrolled a little, its first rows half under the title, holds the row under the fingers", () => {
+  // round 4 left these alone (offset at or below 0), so the denser rows slid up under the title
+  expect(pinchHolds(-40, 82)).toBe(true);
+  expect(pinchHolds(0, 82)).toBe(true);
+  // the title collapsed and the bar minimised: the bars take 24, and the list's top moves with them
+  expect(pinchHolds(-13, 24)).toBe(true);
+  expect(pinchHolds(-24, 24)).toBe(false);
+});
+
+test("a two-finger pick ending in the middle of a pinch leaves the list held until the pinch ends too", () => {
+  let held: ReadonlySet<Hold> = new Set();
+  held = holding(held, "pinch", true);
+  held = holding(held, "pick", true);
+  held = holding(held, "pick", false);
+  // round 4 turned scrolling back on here, under the pinch
+  expect(held.size).toBe(1);
+  held = holding(held, "pinch", false);
+  expect(held.size).toBe(0);
+  // ending what never started changes nothing, and is the same set, so the list doesn't render again
+  const none = held;
+  expect(holding(none, "pick", false)).toBe(none);
 });
 
 test("the title counts what's picked", () => {

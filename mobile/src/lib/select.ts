@@ -65,10 +65,23 @@ export function clampScroll(
 
 /**
  * Whether a pinch holds the row under the fingers in place, or leaves the list where it is: a list resting at its top
- * (at or above its content's top, under the large title) stays at its top, so the first rows never slide under the
- * title, and the list could not be scrolled back above 0 for them anyway.
+ * (scrolled to `-top`, the bars' and large title's room above its content) stays at its top, so the first rows never
+ * slide under the title. Scrolled down even a little, even while its first rows are still in view, it holds the row
+ * under the fingers. A point's give, as the offset a list settles at is fractional.
  */
-export const pinchHolds = (offset: number) => offset > 0;
+export const pinchHolds = (offset: number, top: number) => offset > -top + 1;
+
+/** What holds the list still: a two-finger pick, or a pinch. */
+export type Hold = "pick" | "pinch";
+
+/** The holds once one starts or ends: the same set when nothing changes, so the list doesn't render again for it. */
+export function holding(was: ReadonlySet<Hold>, h: Hold, on: boolean): ReadonlySet<Hold> {
+  if (was.has(h) === on) return was;
+  const next = new Set(was);
+  if (on) next.add(h);
+  else next.delete(h);
+  return next;
+}
 
 /** The title while picking: how many, as Mail's "3 Selected"; before the first pick, what to do. */
 export const pickTitle = (n: number) => (n ? `${n} Selected` : "Select Messages");
