@@ -106,27 +106,26 @@ export function DayGrid(p: Props) {
     settledI.current = i;
     live.current.p.onFirst(addDays(live.current.origin, i));
   };
-  const onScroll = useAnimatedScrollHandler(
-    {
-      onScroll: (e) => {
-        scrollX.value = e.contentOffset.x;
-        if (colW <= 0) return;
-        const i = Math.round(e.contentOffset.x / colW);
-        if (i !== lastI.value) {
-          lastI.value = i;
-          scheduleOnRN(setFirst, i);
-        }
-      },
-      onMomentumEnd: (e) => {
-        if (colW > 0) scheduleOnRN(settle, Math.round(e.contentOffset.x / colW));
-      },
-      onEndDrag: (e) => {
-        // let go without a flick, right on a day's edge: no momentum follows to settle it
-        if (colW > 0 && Math.abs(e.velocity?.x ?? 0) < 0.01) scheduleOnRN(settle, Math.round(e.contentOffset.x / colW));
-      },
+  // no dependency list: on iOS Reanimated ignores one (and warns), and builds the handler again whenever what it
+  // closes over (colW) changes
+  const onScroll = useAnimatedScrollHandler({
+    onScroll: (e) => {
+      scrollX.value = e.contentOffset.x;
+      if (colW <= 0) return;
+      const i = Math.round(e.contentOffset.x / colW);
+      if (i !== lastI.value) {
+        lastI.value = i;
+        scheduleOnRN(setFirst, i);
+      }
     },
-    [colW],
-  );
+    onMomentumEnd: (e) => {
+      if (colW > 0) scheduleOnRN(settle, Math.round(e.contentOffset.x / colW));
+    },
+    onEndDrag: (e) => {
+      // let go without a flick, right on a day's edge: no momentum follows to settle it
+      if (colW > 0 && Math.abs(e.velocity?.x ?? 0) < 0.01) scheduleOnRN(settle, Math.round(e.contentOffset.x / colW));
+    },
+  });
   // a new first day from outside (Today, the week strip, an arrow, an event added), or a new width (a fold, a pinch):
   // the strip goes there, sliding if it's near, at once if it's far or the days changed width
   const laidFor = useRef(0);
@@ -667,7 +666,7 @@ function AllDayBar({ e, cals, past, onPress, left, width, top, colW, scrollX, fa
   const titleStyle = useAnimatedStyle(() => {
     const by = titleShift(scrollX.value, left, width, colW);
     return { transform: [{ translateX: by }], width: Math.max(0, room - by) };
-  }, [left, width, colW, room]);
+  });
   return (
     <EventChip
       e={e}
@@ -703,7 +702,7 @@ function MoreTimed({ m, slop, colW, cals, onMore, scrollY }: {
   // as many of the titles as the time they take has room for, under the count
   const fit = slim ? 0 : Math.max(0, Math.floor((m.height - 6 - 15) / 14.5));
   const content = useSharedValue(height);
-  const sticky = useAnimatedStyle(() => ({ transform: [{ translateY: stickyShift(scrollY.value, top, height, content.value) }] }), [top, height]);
+  const sticky = useAnimatedStyle(() => ({ transform: [{ translateY: stickyShift(scrollY.value, top, height, content.value) }] }));
   return (
     <Pressable
       onPress={() => onMore(m.all)}
@@ -741,7 +740,7 @@ function Chip({ pl, slop, colW, cals, now, onEvent, lifted, canDrag, onMove, scr
   // the text's own height, padding included, once it's laid out
   const content = useSharedValue(height);
   const top = pl.top + 1;
-  const sticky = useAnimatedStyle(() => ({ transform: [{ translateY: stickyShift(scrollY.value, top, height, content.value) }] }), [top, height]);
+  const sticky = useAnimatedStyle(() => ({ transform: [{ translateY: stickyShift(scrollY.value, top, height, content.value) }] }));
   // what a drag does, for VoiceOver: one that can be dragged can be stepped from the actions rotor
   const steps = canDrag(pl.e) ? eventSteps(pl.e) : [];
   return (
