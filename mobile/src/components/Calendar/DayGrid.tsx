@@ -4,8 +4,8 @@ import { GestureDetector, usePanGesture, usePinchGesture } from "react-native-ge
 import Animated, { Easing, useAnimatedRef, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import {
-  addDays, allDayAt, atClock, calendarOf, edgeSpeed, chipAt, clockHours, colorOf, dayIndex, dayLabel, dragged, eventKey, hourLabel, layoutAllDay, layoutDay,
-  hoursScrollMax, allDaySpan, tapSlops, fitsLine, focusHour, onScreen, stickyShift, pinchedColumns, pinchedFirst, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, slotAt, stripMoves, stripWindow, startOfDay, time, title, useCal, daySpan, titleShift, type DragKind, type Placed, type More,
+  addDays, allDayAt, atClock, calendarOf, edgeSpeed, chipAt, clockHours, colorOf, dayAt, dayIndex, dayLabel, dragged, eventKey, hourLabel, layoutAllDay, layoutDay,
+  hoursScrollMax, letGoAt, allDaySpan, tapSlops, fitsLine, focusHour, onScreen, stickyShift, pinchedColumns, pinchedFirst, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, slotAt, stripMoves, stripWindow, startOfDay, time, title, useCal, daySpan, titleShift, type DragKind, type Placed, type More,
 } from "@/lib/calendar";
 import { eventSteps, stepDays, stepped } from "@/lib/a11y";
 import { haptic } from "@/lib/haptics";
@@ -140,10 +140,20 @@ export function DayGrid(p: Props) {
       if (colW > 0) scheduleOnRN(settle, Math.round(e.contentOffset.x / colW));
     },
     onEndDrag: (e) => {
-      // let go without a flick, right on a day's edge: no momentum follows to settle it
-      if (colW > 0 && Math.abs(e.velocity?.x ?? 0) < 0.01) scheduleOnRN(settle, Math.round(e.contentOffset.x / colW));
+      // let go without a glide to follow (no flick, or one iOS sends back to the day it's on): no glide's end settles it
+      const i = letGoAt(e.contentOffset.x, e.targetContentOffset, e.velocity?.x ?? 0, colW);
+      if (i !== null) scheduleOnRN(settle, i);
     },
   });
+  // a pinch took the strip from a finger mid-swipe, and iOS sends no end for that drag: it goes on to the nearest day
+  // and settles there, or the all-day row would keep the height it had when the finger first took it
+  const letGo = () => {
+    const w = live.current.colW;
+    if (!moving.current || w <= 0) return;
+    const at = dayAt(scrollX.value, w);
+    if (at !== null) settle(at);
+    else hScroll.current?.scrollTo({ x: Math.round(scrollX.value / w) * w, animated: true });
+  };
   // the days drawn, centred on a day the strip has gone to by other means than a swipe
   const centreOn = (i: number) => {
     centreI.value = i;
@@ -165,6 +175,10 @@ export function DayGrid(p: Props) {
     settledI.current = i;
     centreOn(i);
     setFirst(i);
+    // whatever a finger was doing with the strip is over: a new width is a new strip, whose old one sends no end, and
+    // a jump takes it to where it rests; the all-day row takes that day's height
+    moving.current = false;
+    setRests((n) => n + 1);
   }, [anchor, colW, origin]);
   // where a new strip (one per day width) opens: set once as it mounts, never again, or a render that came in late
   // would put the strip back where it was while a finger has it somewhere else
@@ -305,6 +319,7 @@ export function DayGrid(p: Props) {
     onFinalize: () => {
       pinch.current.axis = null;
       setPinching(false);
+      letGo();
     },
   });
 

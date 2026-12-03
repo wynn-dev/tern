@@ -573,6 +573,26 @@ export function rowsShown(l: ReturnType<typeof layoutAllDay>, a: number, b: numb
   return l.bars.reduce((n, x) => (x.a < b && x.b > a ? Math.max(n, x.row + 1) : n), 0);
 }
 
+/** The day the strip rests on at offset x, with days colW wide; null while it's between two. */
+export function dayAt(x: number, colW: number) {
+  "worklet";
+  if (colW <= 0) return null;
+  const i = Math.round(x / colW);
+  return Math.abs(x - i * colW) < 0.5 ? i : null;
+}
+
+/**
+ * A finger lets go of the strip at offset x with speed vx: the day it comes to rest on, when nothing will say so later,
+ * or null when it glides on to a day (the glide's end settles it then). iOS says where it's going (target, already
+ * snapped to a day): a flick it sends back to where the strip already is has no glide, so no end, to settle it.
+ */
+export function letGoAt(x: number, target: { x: number } | undefined, vx: number, colW: number) {
+  "worklet";
+  if (colW <= 0) return null;
+  const to = target?.x ?? x;
+  return Math.abs(vx) < 0.01 || (target && Math.abs(to - x) < 0.5) ? Math.round(to / colW) : null;
+}
+
 /**
  * How far a swipe goes from the day the strip's drawn days are centred on before they're drawn again round where it
  * is: a screenful, three days at least. A swipe draws the screen again that seldom, not at every day it crosses.

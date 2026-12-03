@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { addDays, addMonths, busyDays, allDaySpan, chipSlop, fitsLine, focusHour, monthWeeks, onScreen, sameMonth, stickyShift, tapSlops, textWidth, titleFit, dayLabel, time, allDayAt, agendaWhen, changedText, edgeSpeed, movedAllDay, pinchedFirst, shiftedDays, timesOf, undoEdit, weeksOf, titleShift, atClock, canChange, chipAt, defaultCalendar, draftOf, dragged, eventEdit, firstShown, hoursScrollMax, linkParts, nearestColumns, pinchedColumns, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, stripMoves, stripWindow, slotAt, startOfWeek, guestTally, hourLabel, inviteEvent, isoDay, layoutAllDay, layoutDay, newEvent, nextSlot, overlapsText, plain, withResponse } from "./calendar";
+import { addDays, addMonths, busyDays, allDaySpan, chipSlop, fitsLine, focusHour, monthWeeks, onScreen, sameMonth, stickyShift, tapSlops, textWidth, titleFit, dayLabel, time, allDayAt, agendaWhen, changedText, edgeSpeed, movedAllDay, pinchedFirst, shiftedDays, timesOf, undoEdit, weeksOf, titleShift, atClock, canChange, chipAt, dayAt, defaultCalendar, draftOf, dragged, eventEdit, firstShown, hoursScrollMax, letGoAt, linkParts, nearestColumns, pinchedColumns, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, stripMoves, stripWindow, slotAt, startOfWeek, guestTally, hourLabel, inviteEvent, isoDay, layoutAllDay, layoutDay, newEvent, nextSlot, overlapsText, plain, withResponse } from "./calendar";
 import type { CalEvent, Calendar } from "./types";
 
 const DAY0 = new Date(2026, 11, 2).getTime(); // a Wednesday
@@ -190,6 +190,28 @@ test("all-day events pack into rows, and past the rows a +N says how many more e
   expect(rowsShown(tight, 3, 4)).toBe(2);
   expect(rowsShown(tight, 4, 5)).toBe(1);
   expect(rowsShown(layoutAllDay(days, [allDay("sat", "2026-12-04", "2026-12-05")], 3), 0, 3)).toBe(0);
+});
+
+test("the strip rests on a day only on its edge, and a finger let go settles it there unless a glide follows", () => {
+  expect(dayAt(3 * 160, 160)).toBe(3);
+  expect(dayAt(3 * 160 + 0.3, 160)).toBe(3);
+  expect(dayAt(3 * 160 - 0.3, 160)).toBe(3);
+  expect(dayAt(3 * 160 + 40, 160)).toBe(null);
+  expect(dayAt(480, 0)).toBe(null);
+  // iOS's own word on where it goes: nowhere (settles now, on that day), or on to another day (the glide's end settles)
+  expect(letGoAt(480, { x: 480 }, 0.8, 160)).toBe(3);
+  expect(letGoAt(480.2, { x: 480 }, 0, 160)).toBe(3);
+  expect(letGoAt(500, { x: 640 }, 0.8, 160)).toBe(null);
+  expect(letGoAt(500, { x: 480 }, -0.2, 160)).toBe(null);
+  // no speed: it eases to the day iOS snapped it to, which is where it rests
+  expect(letGoAt(500, { x: 480 }, 0, 160)).toBe(3);
+  // a flick that iOS sends back onto the day it left still settles: no glide end would come for it
+  expect(letGoAt(480, { x: 480 }, -2, 160)).toBe(3);
+  // no target: speed alone says
+  expect(letGoAt(480, undefined, 0, 160)).toBe(3);
+  expect(letGoAt(470, undefined, 0.005, 160)).toBe(3);
+  expect(letGoAt(480, undefined, 0.5, 160)).toBe(null);
+  expect(letGoAt(480, { x: 480 }, 0, 0)).toBe(null);
 });
 
 test("a swipe draws the strip's days again once a screenful (three days at least) from where they were centred, never at every day", () => {
