@@ -25,7 +25,8 @@ const RATE = 5;
 // no 0/O, 1/I/L: easy to read off a screen and type
 const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 
-let pending: { code: string; expires: number; misses: number } | null = null;
+/** `via`: the name a signed-in browser showed the code at, which the phone may pair at too (see `pairingHost`). */
+let pending: { code: string; expires: number; misses: number; via: string | null } | null = null;
 const attempts = new Map<string, number[]>();
 
 const hash = (token: string) => createHash("sha256").update(token).digest();
@@ -35,9 +36,9 @@ const same = (a: string, b: string) => {
 };
 
 /** A fresh pairing code; it replaces the one before it. */
-export function newCode(now = Date.now()) {
+export function newCode(now = Date.now(), via: string | null = null) {
   const code = Array.from({ length: 8 }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join("");
-  pending = { code, expires: now + CODE_TTL, misses: 0 };
+  pending = { code, expires: now + CODE_TTL, misses: 0, via };
   return pending;
 }
 
@@ -137,7 +138,7 @@ export function clientAddress(req: Request, env: unknown): string {
   return req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || req.headers.get("x-real-ip") || ip || "local";
 }
 
-const hostOf = (u: string) => {
+export const hostOf = (u: string) => {
   try {
     return bare(new URL(u).hostname.replace(/^\[|\]$/g, ""));
   } catch {
@@ -163,6 +164,29 @@ export async function knownHost(req: Request, cfg: Config): Promise<boolean> {
   if (isLoopbackHost(h) || ownAddresses().has(h) || ownNames().includes(h)) return true;
   const names = [cfg.host, serveAddress()?.hostname, ...(cfg.publicUrl ? [hostOf(cfg.publicUrl)] : []), ...(await reachableUrls(cfg)).map(hostOf)];
   return names.some((n) => n && bare(n) === h);
+}
+
+/**
+ * Was this request addressed to the name the code on screen was shown at by a signed-in password browser?
+ * Behind `tailscale serve`, or opened by a LAN or short MagicDNS name, that's a name Tern can't know by
+ * itself, yet the one sure to reach it. It's good while that code is: a rebinding page can't have shown it,
+ * as it can't send the password session's SameSite=Strict cookie.
+ */
+export function pairingHost(req: Request, now = Date.now()): boolean {
+  const via = pending && now <= pending.expires ? pending.via : null;
+  return !!via && via === hostOf(`http://${req.headers.get("host") ?? new URL(req.url).host}`);
+}
+
+/**
+ * The browser's own origin when it reached Tern by a name a phone could use too: its Origin names the very
+ * Host it sent, and that's not loopback. Null otherwise.
+ */
+export function browserOrigin(req: Request): string | null {
+  const o = URL.parse(req.headers.get("origin") ?? "");
+  if (!o || (o.protocol !== "http:" && o.protocol !== "https:")) return null;
+  if (o.host !== req.headers.get("host")?.toLowerCase()) return null;
+  const h = hostOf(o.href);
+  return h && !isLoopbackHost(h) ? o.origin : null;
 }
 
 // an address, not a name: `127.rebind.attacker.example` is a DNS name like any other
