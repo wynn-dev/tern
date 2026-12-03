@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import { Linking, Modal, Pressable, StyleSheet, Text, useColorScheme, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewProps } from "react-native-webview";
+import { withoutQuote } from "@/lib/format";
 import { hasRemoteContent, isDesigned, mailDocument, MEASURE_SCRIPT, splitQuote } from "@/lib/html";
 import { C } from "./theme";
 
@@ -52,6 +53,18 @@ const PAGE: Partial<WebViewProps> = {
   automaticallyAdjustContentInsets: false,
 };
 
+/**
+ * Each mail's height as last drawn, by how it was shown (quote, text size, screen width): opened again, after a fold
+ * or from the list, it takes its place at once instead of growing from nothing.
+ */
+const heights = new Map<string, number>();
+const HEIGHTS = 300;
+function remember(key: string, h: number) {
+  heights.delete(key);
+  heights.set(key, h);
+  if (heights.size > HEIGHTS) heights.delete(heights.keys().next().value!);
+}
+
 /** Under this, a mail scaled to fit (a 680 px receipt on the folded Duo) is too small to read: it offers its own size. */
 const SMALL = 0.7;
 
@@ -62,12 +75,15 @@ const loaded = new Set<string>();
  * One message's HTML, in a WebView as tall as its content (the reader scrolls, not the mail), with remote images
  * held back until you ask, like the web app, and the history a reply quotes folded under •••.
  */
-export function MailBody({ id, html, title }: { id: string; html: string; title?: string }) {
+export function MailBody({ id, html, text, title }: { id: string; html: string; text?: string; title?: string }) {
   const dark = useColorScheme() === "dark";
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, width } = useWindowDimensions();
   const [remote, setRemote] = useState(() => loaded.has(id));
   const [showQuote, setShowQuote] = useState(false);
-  const [height, setHeight] = useState(60);
+  const key = `${id}:${showQuote ? "q" : ""}:${fontScale}:${Math.round(width)}`;
+  const [height, setHeight] = useState(() => heights.get(key) ?? 0);
+  // WebKit takes a moment to start and draw a page; until it has, the message's own text stands in for it
+  const [drawn, setDrawn] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [full, setFull] = useState(false);
   const hasRemote = useMemo(() => hasRemoteContent(html), [html]);
@@ -75,6 +91,8 @@ export function MailBody({ id, html, title }: { id: string; html: string; title?
   // decided on the whole mail, so showing the quote doesn't turn the page light or dark
   const designed = useMemo(() => isDesigned(html), [html]);
   const shown = showQuote ? html : split.body;
+  // a written mail's plain text reads nearly as it will draw; a designed one's doesn't, so it gets its card's place
+  const stand = useMemo(() => (designed || !text?.trim() ? null : showQuote ? text.trim() : withoutQuote(text).body), [designed, text, showQuote]);
   const source = useMemo(
     () => ({ html: mailDocument(shown, { remote, dark, scale: fontScale, designed }), baseUrl: "about:blank" }),
     [shown, remote, dark, fontScale, designed],
@@ -93,10 +111,18 @@ export function MailBody({ id, html, title }: { id: string; html: string; title?
           </Text>
         </Pressable>
       ) : null}
+      {drawn ? null : stand ? (
+        <Text style={styles.stand}>
+          {stand}
+        </Text>
+      ) : (
+        <View style={[styles.card, { height: height || 220 }]} accessibilityLabel="Loading the message" />
+      )}
       <WebView
         {...PAGE}
         source={source}
-        style={{ height, backgroundColor: "transparent" }}
+        // drawn off to the side until its first height, so the stand-in holds its place and nothing flashes blank
+        style={[{ height: height || 60, backgroundColor: "transparent" }, !drawn && styles.offstage]}
         containerStyle={{ backgroundColor: "transparent" }}
         opaque={false}
         scrollEnabled={false}
@@ -105,7 +131,11 @@ export function MailBody({ id, html, title }: { id: string; html: string; title?
             const m = JSON.parse(e.nativeEvent.data) as { height?: number; zoom?: number; pinch?: boolean };
             if (m.pinch) setFull(true);
             if (m.zoom) setZoom(m.zoom);
-            if (m.height && m.height > 0 && Math.abs(m.height - height) > 1) setHeight(m.height);
+            if (m.height && m.height > 0) {
+              remember(key, m.height);
+              if (Math.abs(m.height - height) > 1) setHeight(m.height);
+              setDrawn(true);
+            }
           } catch {}
         }}
         contentInsetAdjustmentBehavior="never"
@@ -169,6 +199,9 @@ const styles = StyleSheet.create({
   remote: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 9, paddingHorizontal: 12, marginBottom: 12, borderRadius: 10, backgroundColor: C.fill },
   remoteText: { flex: 1, fontSize: 13, lineHeight: 17, color: C.secondary },
   quoteToggle: { alignSelf: "flex-start", alignItems: "center", justifyContent: "center", marginTop: 10, width: 44, height: 26, borderRadius: 13, backgroundColor: C.fill },
+  stand: { fontSize: 16, lineHeight: 23, color: C.label },
+  card: { borderRadius: 12, backgroundColor: C.fill },
+  offstage: { position: "absolute", left: 0, right: 0, top: 0, opacity: 0 },
   below: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   pill: { alignItems: "center", justifyContent: "center", marginTop: 10, width: 44, height: 26, borderRadius: 13, backgroundColor: C.fill },
   sheet: { flex: 1, backgroundColor: C.groupedBg },

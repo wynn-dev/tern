@@ -196,12 +196,26 @@ export const MEASURE_SCRIPT = `(function(){
     for(var k=el.firstElementChild;k;k=k.nextElementSibling)adapt(k,painted);
   }
   if(root.hasAttribute('data-dark'))adapt(root,false);
-  // a page colour the mail's stylesheet gives its body is the card's, as one the body's own attributes give is
-  var tb=document.getElementById('tern-body'),pb=tb&&rgb(getComputedStyle(tb).backgroundColor);
+  // a designed mail's page colour is its card's: the body's, or that of the box that wraps the whole mail (a
+  // newsletter's outer 100% table), else the mail's grey page sat square-cornered inside the white rounded card
   var full=root.hasAttribute('data-full');
-  if(pb&&pb[3]>0.5&&root.hasAttribute('data-designed')){
-    if(full)document.documentElement.style.setProperty('background',getComputedStyle(tb).backgroundColor,'important');
-    else root.style.backgroundColor=getComputedStyle(tb).backgroundColor;
+  function pageColour(){
+    var el=document.getElementById('tern-body');
+    while(el){
+      var c=getComputedStyle(el).backgroundColor,v=rgb(c);
+      if(v&&v[3]>0.5)return c;
+      var k=el.firstElementChild;
+      while(k&&!k.offsetHeight)k=k.nextElementSibling;
+      // only a box as wide as the mail and nearly as tall: not a coloured header bar
+      if(!k||k.offsetWidth<el.clientWidth-2||k.offsetHeight<el.scrollHeight*0.9)return null;
+      el=k;
+    }
+    return null;
+  }
+  var page=root.hasAttribute('data-designed')&&pageColour();
+  if(page){
+    if(full)document.documentElement.style.setProperty('background',page,'important');
+    else root.style.backgroundColor=page;
   }
   function widen(){
     var w=document.documentElement.clientWidth;

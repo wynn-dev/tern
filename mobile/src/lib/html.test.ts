@@ -107,7 +107,8 @@ test("a mail's own <body> becomes a box in the card, so its page colour can't pa
   const doc = mailDocument('<body bgcolor="#f2f4f7"><table width="600"><tr><td>x</td></tr></table></body>', { remote: false, dark: true });
   expect(doc).toContain("#tern-mail{padding:0;background:#f2f4f7;border-radius:12px;");
   expect(doc).toContain("html,body{margin:0;padding:0;background:transparent!important;");
-  expect(MEASURE_SCRIPT).toContain("root.style.backgroundColor=getComputedStyle(tb).backgroundColor");
+  // or the colour of the box wrapping the whole mail, a newsletter's outer table, as the script finds it
+  expect(MEASURE_SCRIPT).toContain("var page=root.hasAttribute('data-designed')&&pageColour();");
   // a page colour given only in a stylesheet makes it designed
   expect(isDesigned("<style>body { background-color: #eeeeee; }</style><p>x</p>")).toBe(true);
   expect(isDesigned("<style>.body { background: #eee }</style><p>x</p>")).toBe(false);

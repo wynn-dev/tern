@@ -155,8 +155,8 @@ function MessageView({ m, open, onToggle, last, sep, mine }: { m: Message; open:
             onPress={() => answer(m, mine)}
             style={({ pressed }) => [styles.answer, pressed && { opacity: 0.4 }]}
             accessibilityRole="button"
-            accessibilityLabel={`Reply to ${from}`}
-            accessibilityHint="Reply, reply all or forward this message"
+            accessibilityLabel={mine.some((e) => e.toLowerCase() === m.from_email.toLowerCase()) ? "Reply to your message" : `Reply to ${from}`}
+            accessibilityHint={offersReplyAll(m, mine) ? "Reply, reply all or forward this message" : "Reply to or forward this message"}
           >
             <SymbolView name="arrowshape.turn.up.left" size={18} weight="medium" tintColor={C.tint} />
           </Pressable>
@@ -166,7 +166,7 @@ function MessageView({ m, open, onToggle, last, sep, mine }: { m: Message; open:
         <View style={styles.content}>
           {details ? <Details m={m} /> : null}
           {m.html ? (
-            <MailBody id={`${m.account_id}:${m.id}`} html={m.html} title={from} />
+            <MailBody id={`${m.account_id}:${m.id}`} html={m.html} text={m.text} title={from} />
           ) : (
             <>
               <Linked text={showQuote ? m.text.trim() : plain!.body} />
