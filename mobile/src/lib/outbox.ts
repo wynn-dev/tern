@@ -1,10 +1,12 @@
 import { haptic } from "./haptics";
 import { Alert } from "react-native";
-import { api, queryClient, reopenListeners, sendListeners, useToast } from "./client";
-import { fromSaved, sendInput, toSaved, type ComposeDraft, type SavedDraft } from "./compose";
+import type { Connection } from "./api";
+import { api, apiAt, beforeSignOut, queryClient, reopenListeners, sendListeners, useToast } from "./client";
+import { asNew, fromSaved, sendInput, toSaved, type ComposeDraft, type SavedDraft } from "./compose";
 import { openAgain, returned, saveDraft, sending } from "./drafts";
+import { keepOpenDraft } from "./kept";
 import { readLocal, writeLocal } from "./local";
-import { outcome, sentWhileAway, type Pending } from "./sends";
+import { outcome, sentWhileAway, type OutboxSend, type Pending } from "./sends";
 import { useSession } from "./session";
 import type { SendEvent } from "./types";
 
@@ -14,7 +16,8 @@ import type { SendEvent } from "./types";
  */
 export const HOLD_MS = 7_000;
 
-type Held = { draft: ComposeDraft; toast: number };
+/** `conn`: the pairing it was sent with, to ask that Tern how it went should the pairing end during the hold. */
+type Held = { draft: ComposeDraft; toast: number; conn: Connection; sendAt: number };
 /** Sends the server is holding or handing to Gmail, by its id, until it says how they went. */
 const held = new Map<string, Held>();
 
@@ -25,9 +28,16 @@ const held = new Map<string, Held>();
 const FILE = "held-sends.json";
 const pending = () => readLocal<Pending[]>(FILE) ?? [];
 const remember = (p: Pending) => writeLocal(FILE, [...pending().filter((x) => x.id !== p.id), p]);
+/** Stops keeping it, once told: false when it had already been told (by the stream, the outbox or a follow-up). */
 const forget = (id: string) => {
-  const left = pending().filter((x) => x.id !== id);
+  const all = pending();
+  const left = all.filter((x) => x.id !== id);
   writeLocal(FILE, left.length ? left : null);
+  return left.length < all.length;
+};
+const connNow = (): Connection => {
+  const p = useSession.getState().pairing;
+  return { server: p?.server ?? "", token: p?.token ?? null };
 };
 
 const toastShowing = (id: number) => {
@@ -41,9 +51,9 @@ const refresh = (accountId: string, threadId?: string) => {
 };
 
 /** The pill while Tern holds it: Undo takes it back into the composer. */
-function hold(id: string, draft: ComposeDraft) {
+function hold(id: string, draft: ComposeDraft, sendAt: number) {
   useToast.getState().show("Sending…", () => void undo(id));
-  held.set(id, { draft, toast: useToast.getState().id });
+  held.set(id, { draft, toast: useToast.getState().id, conn: connNow(), sendAt });
 }
 
 /**
@@ -67,8 +77,8 @@ export async function send(draft: ComposeDraft) {
     refresh(input.accountId, r.threadId);
     return;
   }
-  remember({ id: r.id, server: useSession.getState().pairing?.server ?? "", subject: draft.subject });
-  hold(r.id, draft);
+  remember({ id: r.id, server: connNow().server, subject: draft.subject, at: Date.now() });
+  hold(r.id, draft, r.sendAt);
 }
 
 async function undo(id: string) {
@@ -90,11 +100,11 @@ async function undo(id: string) {
 }
 
 /** Gmail refused it: say so by its subject, with the way back to the draft. Either answer and Tern stops keeping it. */
-function refused(id: string, draft: ComposeDraft, error: string | null | undefined) {
+function refused(id: string, draft: ComposeDraft, error: string | null | undefined, there = api, open = openAgain) {
   // it's still in Drafts: the server only takes it out once it's sent
   returned(draft.id);
   haptic.error();
-  const dealt = () => void api.dismissSend(id).catch(() => {});
+  const dealt = () => void there.dismissSend(id).catch(() => {});
   Alert.alert(draft.subject.trim() ? `“${draft.subject.trim()}” wasn't sent` : "Your message wasn't sent", error ?? "Gmail refused it.", [
     { text: "Close", style: "cancel", onPress: dealt },
     {
@@ -102,7 +112,7 @@ function refused(id: string, draft: ComposeDraft, error: string | null | undefin
       isPreferred: true,
       onPress: () => {
         dealt();
-        openAgain(draft);
+        open(draft);
       },
     },
   ]);
@@ -129,19 +139,66 @@ reopenListeners.add(() => void reconcileSends());
 
 const draftOf = (d: unknown): ComposeDraft | null => (d && typeof d === "object" && typeof (d as SavedDraft).id === "string" ? fromSaved(d as SavedDraft) : null);
 
+/**
+ * The pairing ended during the hold (switched to another Tern, or signed out): the Undo pill went with that Tern's
+ * stream, which would have said how it went. So that Tern is asked, with the pairing it was sent with, once the send
+ * has had time to go: it went (the pill says so), or Gmail refused it (the alert, with the way back to what was
+ * written, as a new message on the Tern paired now). A Tern that can't be asked tells it once paired with it again.
+ */
+const FOLLOW_MS = 2_000;
+async function followUp(id: string, h: Held) {
+  const there = apiAt(h.conn);
+  for (let i = 1; i <= 5; i++) {
+    await new Promise((r) => setTimeout(r, Math.max(h.sendAt - Date.now(), 0) + FOLLOW_MS * i));
+    let s: OutboxSend | undefined;
+    try {
+      s = (await there.outbox()).find((x) => x.id === id);
+    } catch {
+      return;
+    }
+    if (s?.status === "held" || s?.status === "sending") continue;
+    // told already: paired with that Tern again, whose outbox said
+    if (!forget(id) || !s) return;
+    if (s.status === "sent") useToast.getState().show(sentWhileAway([h.draft.subject]));
+    else refused(id, h.draft, s.error, there, (d) => {
+      const now = useSession.getState().pairing?.server;
+      // signed out: it opens once the phone is paired again, as an open draft would have
+      if (!now) keepOpenDraft(h.conn.server, d);
+      else openAgain(now === h.conn.server ? d : asNew(d));
+    });
+    return;
+  }
+}
+beforeSignOut.add(() => {
+  for (const [id, h] of held) {
+    held.delete(id);
+    void followUp(id, h);
+  }
+});
+
 let asking = false;
+/** The pairing (its token) whose Tern was last asked about other Terns' sends: once per pairing, not each time the app's back. */
+let looked: string | null = null;
 /**
  * Catch up with Tern's outbox as the app opens or comes back: a send held when the app closed says it went (or why
  * it didn't, with its draft); one still held gets its Undo back. Nothing is said twice: each is forgotten once told.
  */
 export async function reconcileSends() {
-  const server = useSession.getState().pairing?.server;
+  const { server, token } = connNow();
   const mine = pending();
   if (!server || !mine.length || asking) return;
+  if (looked === token && !mine.some((p) => p.server === server)) return;
   asking = true;
   try {
-    const r = outcome(mine, server, await api.outbox());
-    writeLocal(FILE, r.keep.length ? r.keep : null);
+    const sends = await api.outbox();
+    // as they are now, not as they were asked about: the stream may have told one meanwhile (which mustn't be said
+    // twice, or come back as held), and a send made meanwhile isn't in the answer, so it's kept as it is
+    const asked = new Set(mine.map((p) => p.id));
+    const now = pending();
+    const r = outcome(now.filter((p) => asked.has(p.id)), server, sends);
+    const keep = [...r.keep, ...now.filter((p) => !asked.has(p.id))];
+    writeLocal(FILE, keep.length ? keep : null);
+    looked = token;
     const away: string[] = [];
     for (const [p, s] of r.sent) {
       if (held.has(s.id)) settled({ id: s.id, accountId: s.accountId, threadId: s.threadId ?? undefined, status: "sent" });
@@ -161,7 +218,7 @@ export async function reconcileSends() {
       const d = draftOf(s.draft);
       if (d && !held.has(s.id) && s.sendAt > Date.now()) {
         sending(d.id);
-        hold(s.id, d);
+        hold(s.id, d, s.sendAt);
       }
     }
   } catch {

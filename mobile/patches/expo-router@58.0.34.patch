@@ -1,0 +1,21 @@
+diff --git a/ios/Toolbar/RouterToolbarHostView.swift b/ios/Toolbar/RouterToolbarHostView.swift
+index b10810d4207786561e53aa93e77cfa0adb2d8d3f..9430bb3e8dc5e7ba76a9105b735c2a06b6dac05d 100644
+--- a/ios/Toolbar/RouterToolbarHostView.swift
++++ b/ios/Toolbar/RouterToolbarHostView.swift
+@@ -112,10 +112,14 @@ class RouterToolbarHostView: RouterViewWithLogger, LinkPreviewMenuUpdatable {
+           return nil
+         }
+ 
+-        controller.setToolbarItems(items, animated: true)
++        // Tern: a toolbar that's already showing animates its change; the first items (a cold launch, a screen
++        // appearing) show at once rather than fading in one by one after the screen is up
++        let showing = !(controller.toolbarItems ?? []).isEmpty
++          && controller.navigationController?.isToolbarHidden == false
++        controller.setToolbarItems(items, animated: showing)
+         controller.navigationController?.setToolbarHidden(
+           false,
+-          animated: true
++          animated: showing
+         )
+         return
+       }

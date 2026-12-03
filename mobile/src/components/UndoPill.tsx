@@ -8,7 +8,8 @@ import { C } from "./theme";
 
 /**
  * "Archived · Undo", floating above the toolbar on Liquid Glass for a few seconds after an action. `column` keeps it
- * to one pane of a split view (the list's, where Undo puts the thread back), off the divider between the panes.
+ * to one pane of a split view (the list's, where Undo puts the thread back), off the divider between the panes. Else it
+ * keeps to the list's width too: the iPhone Duo's bars are a rail along the right edge, inside the safe area's inset.
  */
 export function UndoPill({ bottom = 64, column }: { bottom?: number; column?: { left: number; width: number } }) {
   const { text, undo, id, hide } = useToast();
@@ -31,7 +32,7 @@ export function UndoPill({ bottom = 64, column }: { bottom?: number; column?: { 
   const glass = isLiquidGlassAvailable();
   const Body = glass ? GlassView : View;
   return (
-    <Animated.View key={id} entering={FadeInDown.duration(200)} exiting={FadeOutDown.duration(160)} style={[styles.wrap, column && { left: column.left, width: column.width, right: undefined }, { bottom: insets.bottom + bottom }]} pointerEvents="box-none">
+    <Animated.View key={id} entering={FadeInDown.duration(200)} exiting={FadeOutDown.duration(160)} style={[styles.wrap, column ? { left: column.left, width: column.width } : { left: insets.left, right: insets.right }, { bottom: insets.bottom + bottom }]} pointerEvents="box-none">
       <Body style={[styles.pill, !glass && styles.fallback]} {...(glass ? { glassEffectStyle: "regular" as const, isInteractive: true } : {})}>
         <Text style={styles.text} numberOfLines={2}>
           {text}
@@ -47,7 +48,7 @@ export function UndoPill({ bottom = 64, column }: { bottom?: number; column?: { 
 }
 
 const styles = StyleSheet.create({
-  wrap: { position: "absolute", left: 0, right: 0, alignItems: "center", paddingHorizontal: 16 },
+  wrap: { position: "absolute", alignItems: "center", paddingHorizontal: 16 },
   pill: { flexDirection: "row", alignItems: "center", gap: 18, paddingHorizontal: 20, paddingVertical: 13, borderRadius: 999, maxWidth: 420 },
   fallback: { backgroundColor: C.cell, shadowColor: "#000", shadowOpacity: 0.15, shadowRadius: 16, shadowOffset: { width: 0, height: 4 } },
   text: { fontSize: 15, fontWeight: "500", color: C.label, flexShrink: 1 },

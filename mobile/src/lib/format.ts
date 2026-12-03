@@ -72,25 +72,55 @@ export const subjectOf = (s: string | null | undefined) => s?.trim() || "(no sub
 /** "Re: " once, however many the subject already has. */
 export const replySubject = (s: string) => (/^re:/i.test(s.trim()) ? s.trim() : `Re: ${s.trim()}`);
 
-/** Who a reply goes to: the last message's sender, or, replying to your own, its recipients. `all` adds everyone else but you. */
+/** An address as it goes in a list: a name with a comma or quote in it is quoted, so the list still splits right. */
+export function formatRecipient(a: Address) {
+  if (!a.name || a.name.toLowerCase() === a.email) return a.email;
+  const name = /[",;<>@()[\]\\:]/.test(a.name) ? `"${a.name.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"` : a.name;
+  return `${name} <${a.email}>`;
+}
+
+/**
+ * Whether answering this one message offers Reply All, as Mail and Gmail do: when it has more than one person on it
+ * besides you. Answering your own message to two people, Reply already reaches both; Reply All is still there, as in
+ * Mail and Gmail, so a group conversation always shows it.
+ */
+export function offersReplyAll(m: Pick<Message, "from_email" | "to" | "cc">, myEmails: string[]): boolean {
+  const mine = new Set(myEmails.map((e) => e.toLowerCase()));
+  const others = new Set([m.from_email, ...m.to.map((a) => a.email), ...m.cc.map((a) => a.email)].map((e) => e.toLowerCase()).filter((e) => e && !mine.has(e)));
+  return others.size > 1;
+}
+
+/** The title of the sheet that answers one message: whose it is and when, and the start of what it says. */
+export function answerTitle(m: Pick<Message, "from_name" | "from_email" | "internal_date" | "snippet">, myEmails: string[], now = new Date()): { title: string; message?: string } {
+  const own = myEmails.some((e) => e.toLowerCase() === m.from_email.toLowerCase());
+  const who = own ? "You" : displayName({ name: m.from_name, email: m.from_email });
+  const words = m.snippet.replace(/\s+/g, " ").trim();
+  const message = words.length > 90 ? `${words.slice(0, 89).replace(/[\s,.;:]+\S*$/, "")}…` : words;
+  return { title: `${who} · ${messageDate(m.internal_date, now)}`, ...(message && { message }) };
+}
+
+/**
+ * Who a reply goes to: the last message's sender, or, replying to your own, its recipients. `all` adds everyone else
+ * but you. Each keeps its name, as Mail's replies do, so the mail (and Drafts' row) says "Mom", not an address.
+ */
 export function replyRecipients(messages: Message[], myEmails: string[], all: boolean): { to: string; cc: string } {
   const mine = new Set(myEmails.map((e) => e.toLowerCase()));
   const last = [...messages].reverse().find((m) => !mine.has(m.from_email.toLowerCase())) ?? messages.at(-1);
   if (!last) return { to: "", cc: "" };
   const fromMe = mine.has(last.from_email.toLowerCase());
-  const to = fromMe ? last.to.map((a) => a.email) : [last.from_email];
-  const seen = new Set([...to.map((e) => e.toLowerCase()), ...mine]);
-  const cc: string[] = [];
+  const to = fromMe ? last.to : [{ name: last.from_name, email: last.from_email }];
+  const seen = new Set([...to.map((a) => a.email.toLowerCase()), ...mine]);
+  const cc: Address[] = [];
   if (all) {
     for (const a of [...last.to, ...last.cc]) {
       const e = a.email.toLowerCase();
       if (!seen.has(e)) {
         seen.add(e);
-        cc.push(a.email);
+        cc.push(a);
       }
     }
   }
-  return { to: to.join(", "), cc: cc.join(", ") };
+  return { to: to.map(formatRecipient).join(", "), cc: cc.map(formatRecipient).join(", ") };
 }
 
 /**

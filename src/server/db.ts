@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { join } from "node:path";
 import { migrateCalendar } from "./calendar-db";
 import { ensureDataDir } from "./config";
+import { draftPreview } from "./mime";
 
 export type Account = {
   id: string;
@@ -467,10 +468,11 @@ export function queryThreads({ view, account, q, unread, cursor, limit = 60 }: T
 /** A thread's newest draft, as Drafts lists it: who it's to, how it starts, when it was saved. */
 function newestDraft(accountId: string, threadId: string): Thread["draft"] {
   const r = db
-    .query(`SELECT to_json, snippet, internal_date FROM messages WHERE account_id = ? AND thread_id = ?
+    .query(`SELECT to_json, snippet, text, internal_date FROM messages WHERE account_id = ? AND thread_id = ?
       AND EXISTS (SELECT 1 FROM json_each(labels) WHERE value = 'DRAFT') ORDER BY internal_date DESC LIMIT 1`)
-    .get(accountId, threadId) as { to_json: string; snippet: string; internal_date: number } | null;
-  return r ? { to: JSON.parse(r.to_json), snippet: r.snippet, date: r.internal_date } : undefined;
+    .get(accountId, threadId) as { to_json: string; snippet: string; text: string; internal_date: number } | null;
+  // what you wrote: a reply's draft holds its quote, which Gmail's snippet (and the demo's) starts on when it's new
+  return r ? { to: JSON.parse(r.to_json), snippet: draftPreview(r.text, r.snippet), date: r.internal_date } : undefined;
 }
 
 /** Turn free text into a safe FTS5 prefix query: `foo bar` → `"foo"* "bar"*`. */

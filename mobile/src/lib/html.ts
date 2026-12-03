@@ -17,6 +17,7 @@ export function isDesigned(html: string): boolean {
   return (
     /<(body|table|center)\b[^>]*\bbgcolor\s*=/i.test(html) ||
     /<body\b[^>]*\bstyle\s*=\s*["'][^"']*\bbackground(-color)?\s*:\s*(?!transparent|none|inherit)/i.test(html) ||
+    /<style\b[^>]*>(?:[^<]*[\s,}])?body\s*\{[^}]*\bbackground(-color)?\s*:\s*(?!transparent|none|inherit)/i.test(html) ||
     /<table\b[^>]*\bwidth\s*=\s*["']?[4-9]\d\d\b(?!%)/i.test(html)
   );
 }
@@ -58,6 +59,45 @@ export function splitQuote(html: string): { body: string; quote: boolean } {
   body = body.replace(/(?:<hr\b[^>]*>|<br\s*\/?>|<div>\s*(?:<br\s*\/?>)?\s*<\/div>|&nbsp;|\s)+$/i, "");
   return { body, quote: true };
 }
+/** A colour from a mail's attribute, only if it looks like one (it goes into a style). */
+const colour = (v: string | undefined) => (v && /^[#\w(),.%\s-]{1,40}$/.test(v.trim()) ? v.trim() : undefined);
+
+/**
+ * A mail is a page of its own, with its own <html>, <head> and <body>. Put inside the reader's page, the browser
+ * merges those tags into the page's own: a mail's page colour (`<body bgcolor>`, a `body {}` rule) painted the whole
+ * WebView, out to its square corners, around the rounded card. Its body becomes a box inside the card instead, its
+ * stylesheet's `body` rules aimed at that box, and its page colour is the card's (`page`).
+ */
+export function unwrapDocument(html: string): { html: string; page?: string } {
+  let page: string | undefined;
+  let out = html.replace(/<!doctype[^>]*>/gi, "").replace(/<\/?(html|head)\b[^>]*>/gi, "");
+  let opened = false;
+  out = out.replace(/<body\b([^>]*)>/gi, (_, attrs: string) => {
+    if (opened) return "";
+    opened = true;
+    let style = "";
+    const kept: string[] = [];
+    for (const [, name, raw = ""] of attrs.matchAll(/([\w:-]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]+))?/g)) {
+      const value = raw.replace(/^["']|["']$/g, "");
+      const n = name.toLowerCase();
+      if (n === "bgcolor" && colour(value)) {
+        page = colour(value);
+        style = `background-color:${page};${style}`;
+      } else if (n === "text" && colour(value)) style += `color:${colour(value)};`;
+      else if (n === "style") {
+        style += value.replace(/"/g, "'").replace(/;?\s*$/, ";");
+        const bg = /(?:^|;)\s*background(?:-color)?\s*:\s*([^;]+)/i.exec(value)?.[1];
+        if (colour(bg) && !/^(transparent|none|inherit|initial)$/i.test(colour(bg)!)) page = colour(bg);
+      } else if (/^(class|dir|lang)$/.test(n)) kept.push(` ${n}="${value.replace(/"/g, "")}"`);
+    }
+    return `<div id="tern-body"${kept.join("")}${style ? ` style="${style}"` : ""}>`;
+  });
+  out = out.replace(/<\/body\s*>/gi, "");
+  // `body {…}`, `body .x`, `@media … { body …`: not `tbody`, a `.body` class or `#body`
+  out = out.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style\s*>)/gi, (_, a: string, css: string, b: string) => a + css.replace(/(^|[\s,{}>+~(])body(?![\w-])/g, "$1#tern-body") + b);
+  return { html: opened ? `${out}</div>` : `<div id="tern-body">${out}</div>`, page };
+}
+
 const csp = (remote: boolean) =>
   [
     "default-src 'none'",
@@ -82,27 +122,36 @@ export function sanitize(html: string): string {
  * The page a mail is shown in. `scale` is Dynamic Type's (the mail's own sizes stay as written, as in Mail).
  * Written mail is dark in dark mode, its near-black inline colours lifted by the script (`data-dark`); designed mail
  * keeps its light page and is scaled to fit (`data-designed`), where a written mail's wide table scrolls on its own.
+ * `full` is the page a mail scaled to fit is read on at its own size: never scaled, its page colour edge to edge,
+ * panned and pinched like a web page (`data-full`).
  */
-export function mailDocument(html: string, opts: { remote: boolean; dark: boolean; scale?: number; designed?: boolean }): string {
+export function mailDocument(html: string, opts: { remote: boolean; dark: boolean; scale?: number; designed?: boolean; full?: boolean }): string {
   const designed = opts.designed ?? isDesigned(html);
   const scheme = designed ? "light" : opts.dark ? "dark" : "light";
   const fg = scheme === "dark" ? "#f2f2f7" : "#1c1c1e";
   const link = scheme === "dark" ? "#64a8ff" : "#0a66d8";
   const size = Math.round(16 * Math.min(Math.max(opts.scale ?? 1, 0.8), 3.2) * 10) / 10;
+  const mail = unwrapDocument(sanitize(html));
+  const page = designed ? (mail.page ?? "#fff") : "transparent";
+  const card = opts.full
+    ? `padding:${designed ? "12px" : "16px"};`
+    : designed
+      ? `background:${page};border-radius:12px;padding:${opts.dark ? "12px" : "8px 0"};`
+      : "";
   return `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${csp(opts.remote)}">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=4">
+<meta name="viewport" content="width=device-width, initial-scale=1, ${opts.full ? "minimum-scale=0.25, maximum-scale=5" : "maximum-scale=4"}">
 <meta name="color-scheme" content="${scheme}">
 <style>
-html,body{margin:0;padding:0;background:transparent;-webkit-text-size-adjust:100%;}
+html,body{margin:0;padding:0;background:${opts.full ? page : "transparent"}!important;-webkit-text-size-adjust:100%;}
 body{font:${size}px/1.45 -apple-system,system-ui,sans-serif;color:${fg};overflow-wrap:break-word;word-break:normal;}
-#tern-mail{padding:0;${designed ? `background:#fff;border-radius:12px;padding:${opts.dark ? "12px" : "8px 0"};` : ""}}
+#tern-mail{padding:0;${card}}
 a{color:${link};}
 img{max-width:100%;height:auto;}
 blockquote{margin:0 0 0 .5em;padding-left:.8em;border-left:2px solid ${scheme === "dark" ? "#48484a" : "#d1d1d6"};color:${scheme === "dark" ? "#aeaeb2" : "#636366"};}
 pre{white-space:pre-wrap;}
-${designed ? "table{max-width:100%;}" : ".tern-wide{overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%;}"}
-</style></head><body><div id="tern-mail"${designed ? " data-designed" : ""}${scheme === "dark" ? " data-dark" : ""}>${sanitize(html)}</div></body></html>`;
+${opts.full ? "" : designed ? "table{max-width:100%;}" : ".tern-wide{overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%;}"}
+</style></head><body><div id="tern-mail"${designed ? " data-designed" : ""}${scheme === "dark" ? " data-dark" : ""}${opts.full ? " data-full" : ""}>${mail.html}</div></body></html>`;
 }
 
 /**
@@ -147,6 +196,27 @@ export const MEASURE_SCRIPT = `(function(){
     for(var k=el.firstElementChild;k;k=k.nextElementSibling)adapt(k,painted);
   }
   if(root.hasAttribute('data-dark'))adapt(root,false);
+  // a designed mail's page colour is its card's: the body's, or that of the box that wraps the whole mail (a
+  // newsletter's outer 100% table), else the mail's grey page sat square-cornered inside the white rounded card
+  var full=root.hasAttribute('data-full');
+  function pageColour(){
+    var el=document.getElementById('tern-body');
+    while(el){
+      var c=getComputedStyle(el).backgroundColor,v=rgb(c);
+      if(v&&v[3]>0.5)return c;
+      var k=el.firstElementChild;
+      while(k&&!k.offsetHeight)k=k.nextElementSibling;
+      // only a box as wide as the mail and nearly as tall: not a coloured header bar
+      if(!k||k.offsetWidth<el.clientWidth-2||k.offsetHeight<el.scrollHeight*0.9)return null;
+      el=k;
+    }
+    return null;
+  }
+  var page=root.hasAttribute('data-designed')&&pageColour();
+  if(page){
+    if(full)document.documentElement.style.setProperty('background',page,'important');
+    else root.style.backgroundColor=page;
+  }
   function widen(){
     var w=document.documentElement.clientWidth;
     Array.prototype.forEach.call(root.querySelectorAll('table'),function(t){
@@ -155,6 +225,8 @@ export const MEASURE_SCRIPT = `(function(){
     });
   }
   function fit(){
+    // read at its own size: nothing is scaled or wrapped
+    if(full)return;
     if(!root.hasAttribute('data-designed'))widen();
     root.style.zoom='';
     var w=document.documentElement.clientWidth, sw=root.scrollWidth;
@@ -167,8 +239,19 @@ export const MEASURE_SCRIPT = `(function(){
   // already: scaling it again cut a fitted newsletter off at half its height)
   function post(){
     var h=Math.ceil(document.body.getBoundingClientRect().height);
-    window.ReactNativeWebView.postMessage(JSON.stringify({height:h}));
+    if(window.ReactNativeWebView)window.ReactNativeWebView.postMessage(JSON.stringify({height:h,zoom:parseFloat(root.style.zoom)||1}));
   }
+  // pinching a mail scaled to fit opens it at its own size (the app's full page), as its words are too small to read;
+  // the reader can't zoom one message in place, in a page that doesn't scroll
+  var pinched=false;
+  function fitted(){return !full&&(parseFloat(root.style.zoom)||1)<0.98;}
+  document.addEventListener('gesturestart',function(e){if(fitted())e.preventDefault();});
+  document.addEventListener('gesturechange',function(e){
+    if(!fitted())return;
+    e.preventDefault();
+    if(!pinched&&e.scale>1.12&&window.ReactNativeWebView){pinched=true;window.ReactNativeWebView.postMessage(JSON.stringify({pinch:true}));}
+  });
+  document.addEventListener('gestureend',function(){pinched=false;});
   function update(){fit();post();}
   update();
   var ro=new ResizeObserver(post);ro.observe(root);ro.observe(document.body);

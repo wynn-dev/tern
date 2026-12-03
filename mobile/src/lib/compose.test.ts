@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { answered, fromMailto, fromSaved, invalid, listOf, opening, pick, recipientsOf, resolve, sendInput, settle, shownAs, suggest, toSaved, typed, without, type ComposeDraft } from "./compose";
+import { adding, answered, asNew, fromMailto, fromSaved, invalid, leftNote, listOf, opening, pick, recipientsOf, resolve, sendInput, settle, shownAs, suggest, toSaved, typed, without, type ComposeDraft, type DraftFile } from "./compose";
 import type { Message } from "./types";
 
 const msg = (id: string, from: string, labels: string[], extra: Partial<Message> = {}): Message => ({
@@ -139,4 +139,52 @@ test("a mailto: link opens as a new message, addressed, with what it carries", (
   });
   expect(fromMailto("MAILTO:?to=ada+tern@x.dev&bcc=z@x.dev")).toMatchObject({ to: "ada+tern@x.dev", bcc: "z@x.dev" });
   expect(fromMailto("https://x.dev").to).toBe("");
+});
+
+test("the same person isn't added to a field twice, however they're typed, pasted or picked", () => {
+  let r = typed({ entries: ["Ada <ada@x.dev>"], typing: "" }, "ADA@x.dev,");
+  expect(r.entries).toEqual(["Ada <ada@x.dev>"]);
+  r = typed(r, "bob@x.dev, bob@x.dev; Bob Stone <BOB@x.dev>, cy@x.dev ");
+  expect(r).toEqual({ entries: ["Ada <ada@x.dev>", "bob@x.dev", "cy@x.dev"], typing: "" });
+  expect(settle({ entries: ["cy@x.dev"], typing: "cy@x.dev" }).entries).toEqual(["cy@x.dev"]);
+  expect(recipientsOf("a@x.dev, A <a@x.dev>, b@x.dev").entries).toEqual(["a@x.dev", "b@x.dev"]);
+  // what isn't an address is told apart by what was typed
+  expect(adding(["ada"], ["Ada", "bob"])).toEqual(["ada", "bob"]);
+  // nor sent twice when it's typed again after the field already has it
+  expect(listOf({ entries: ["Ada <ada@x.dev>"], typing: "ADA@x.dev" })).toBe("Ada <ada@x.dev>");
+});
+
+test("a reply or forward put away before its message loaded is pinned when it opens again, with a forward's files", () => {
+  const original = msg("m2", "ada@x.dev", ["INBOX"], { attachments: [{ id: "f1", filename: "a.pdf", mimeType: "application/pdf", size: 3 }] });
+  const reply: ComposeDraft = { id: "d1", mode: "reply", from: "a1", account: "a1", thread: "t1", to: "", cc: "", bcc: "", subject: "", body: "On my way" };
+  // not loaded: it's kept as waiting, with the message it was begun on
+  const early = resolve(reply, undefined, false, "m2");
+  expect(early.pending).toEqual({ at: "m2" });
+  const back = fromSaved(JSON.parse(JSON.stringify(toSaved(early))));
+  expect(back.pending).toEqual({ at: "m2" });
+  // opened again, it's pinned once the thread has loaded, and waits no more
+  const later = resolve(back, original, true);
+  expect(later.quote).toBe("m2");
+  expect(later.pending).toBeUndefined();
+  expect(sendInput(later)).toMatchObject({ threadId: "t1", quote: "m2" });
+  // a forward carries the message and its files, beside one attached before it had loaded
+  const photo = { key: "u1", kind: "upload" as const, upload: "u1", filename: "b.png", size: 1, mimeType: "image/png" };
+  const fwd = fromSaved(toSaved(resolve({ ...reply, mode: "forward", files: [photo] }, undefined)));
+  const f = resolve(fwd, original, true);
+  expect(f.forward).toBe("m2");
+  expect(f.files?.map((x) => x.key)).toEqual(["f1", "u1"]);
+  // and the files it already carries aren't added twice as it re-renders
+  expect(resolve({ ...reply, mode: "forward", files: f.files }, original).files?.map((x) => x.key)).toEqual(["f1", "u1"]);
+});
+
+test("a draft carried to another Tern goes as a new message, and says which files stayed behind", () => {
+  const f = (name: string): DraftFile => ({ key: name, kind: "upload", upload: name, filename: name, size: 1, mimeType: "text/plain" });
+  const d = asNew({ id: "d1", mode: "reply", from: "a1", account: "a1", thread: "t1", to: "ada@x.dev", cc: "", bcc: "", subject: "Re: Plans", body: "Hi", quote: "m1", files: [f("plan.pdf"), f("map.png")] });
+  expect(d.mode).toBe("new");
+  expect(d.files).toBeUndefined();
+  expect(d.left).toEqual(["plan.pdf", "map.png"]);
+  expect(asNew({ ...d, files: undefined }).left).toBeUndefined();
+  expect(leftNote(["plan.pdf"])).toBe("plan.pdf stayed on the Tern this was written on. Attach it again to send it.");
+  expect(leftNote(["plan.pdf", "map.png"])).toBe("plan.pdf and map.png stayed on the Tern this was written on. Attach them again to send them.");
+  expect(leftNote(["a", "b", "c"])).toBe("3 attachments stayed on the Tern this was written on. Attach them again to send them.");
 });

@@ -5,7 +5,7 @@ import { haptic } from "@/lib/haptics";
 import { useLocalSearchParams } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { AccessibilityInfo, ActivityIndicator, Alert, Image, Keyboard, KeyboardAvoidingView, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type ScrollViewInstance, type TextInputInstance, type ViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { C } from "@/components/theme";
 import { ApiError, createApi, pair } from "@/lib/api";
@@ -17,7 +17,7 @@ import { useSession } from "@/lib/session";
  * The system Camera works too: the code is a tern:// link, which opens this screen with it.
  */
 export default function Pair() {
-  const { left, right } = useSafeAreaInsets();
+  const { top, left, right } = useSafeAreaInsets();
   const window = useWindowDimensions();
   // the viewfinder leaves room on the folded panel for what it says back (an error) and the way in without it
   const side = Math.min(window.width - 48 - left - right, 472, Math.round(window.height * 0.42));
@@ -37,6 +37,28 @@ export default function Pair() {
   }, [error]);
   // after a code that didn't pair, the camera stops until a tap, so the error stays readable
   const [paused, setPaused] = useState(false);
+
+  // with the keyboard up, the fields and Pair both show above it: the folded panel has room for them, not the heading
+  // too. Where they sit is measured as laid out (an error between them moves Pair down).
+  const scroller = useRef<ScrollViewInstance>(null);
+  const codeField = useRef<TextInputInstance>(null);
+  // the keyboard comes up over Pair: the page scrolls just enough to show it, keeping the fields below the status bar
+  const formRef = useRef<ViewInstance>(null);
+  const pairRef = useRef<ViewInstance>(null);
+  const offset = useRef(0);
+  useEffect(() => {
+    const sub = Keyboard.addListener("keyboardDidShow", (e) => {
+      const keyboardTop = e.endCoordinates.screenY;
+      formRef.current?.measureInWindow((_x, formTop) => {
+        pairRef.current?.measureInWindow((_x2, pairTop, _w, pairHeight) => {
+          const under = pairTop + pairHeight + 16 - keyboardTop;
+          const by = Math.min(under, formTop - top - 12);
+          if (by > 0) scroller.current?.scrollTo({ y: offset.current + by, animated: true });
+        });
+      });
+    });
+    return () => sub.remove();
+  }, [top]);
 
   const go = async (offer: PairingOffer) => {
     if (busy) return;
@@ -107,16 +129,24 @@ export default function Pair() {
     setError("Enter the 8-letter code that Tern shows next to the QR code.");
   };
 
+  const linkIsOffer = !!parseOffer(link);
+
   const glass = isLiquidGlassAvailable();
   const Card = glass ? GlassView : View;
 
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: C.groupedBg }}>
-      <ScrollView contentContainerStyle={[styles.page, { paddingLeft: 24 + left, paddingRight: 24 + right }]} keyboardShouldPersistTaps="handled" contentInsetAdjustmentBehavior="automatic">
+      <ScrollView
+        ref={scroller}
+        onScroll={(e) => void (offset.current = e.nativeEvent.contentOffset.y)}
+        scrollEventThrottle={64}
+        contentContainerStyle={[styles.page, { paddingLeft: 24 + left, paddingRight: 24 + right }]}
+        keyboardShouldPersistTaps="handled"
+        contentInsetAdjustmentBehavior="automatic"
+      >
         <View style={styles.hero}>
-          <View style={styles.mark} accessibilityElementsHidden>
-            <SymbolView name="envelope.fill" size={30} tintColor="white" />
-          </View>
+          {/* Tern's own mark, as on its icon */}
+          <Image source={require("../../assets/icon.png")} style={styles.mark} accessibilityElementsHidden />
           <Text style={styles.title}>Pair with Tern</Text>
           <Text style={styles.lede}>On the computer running Tern, open Settings › Phone › Pair a phone, then scan the code.</Text>
         </View>
@@ -171,6 +201,7 @@ export default function Pair() {
             ) : null}
           </View>
         ) : (
+          <View ref={formRef} collapsable={false}>
           <Card style={[styles.form, !glass && { backgroundColor: C.cell }]}>
             <TextInput
               style={styles.input}
@@ -183,11 +214,16 @@ export default function Pair() {
               keyboardType="url"
               textContentType="URL"
               accessibilityLabel="Pairing link or server address"
+              // a whole link pairs from here; an address goes on to its code, the keyboard staying up
+              returnKeyType={linkIsOffer ? "go" : "next"}
+              submitBehavior={linkIsOffer ? "blurAndSubmit" : "submit"}
+              onSubmitEditing={() => (linkIsOffer ? void submitManual() : codeField.current?.focus())}
               // only when chosen with a tap: opening this way (a simulator), the keyboard would cover why
               autoFocus={Device.isDevice}
             />
             <View style={styles.sep} />
             <TextInput
+              ref={codeField}
               style={styles.input}
               value={code}
               onChangeText={setCode}
@@ -200,12 +236,19 @@ export default function Pair() {
               returnKeyType="go"
             />
           </Card>
+          </View>
         )}
 
         {error ? <Text style={styles.error}>{error}</Text> : null}
 
         {manual ? (
-          <Pressable style={({ pressed }) => [styles.primary, pressed && { opacity: 0.7 }, busy && { opacity: 0.5 }]} onPress={submitManual} disabled={busy} accessibilityRole="button">
+          <Pressable
+            style={({ pressed }) => [styles.primary, pressed && { opacity: 0.7 }, busy && { opacity: 0.5 }]}
+            ref={pairRef}
+            onPress={submitManual}
+            disabled={busy}
+            accessibilityRole="button"
+          >
             {busy ? <ActivityIndicator color="white" /> : <Text style={styles.primaryText}>Pair</Text>}
           </Pressable>
         ) : null}
@@ -221,7 +264,7 @@ export default function Pair() {
 const styles = StyleSheet.create({
   page: { padding: 24, paddingTop: 48, gap: 16, alignItems: "stretch", maxWidth: 520, width: "100%", alignSelf: "center" },
   hero: { alignItems: "center", gap: 10, marginBottom: 8 },
-  mark: { width: 64, height: 64, borderRadius: 16, backgroundColor: "#18181b", alignItems: "center", justifyContent: "center", borderCurve: "continuous" },
+  mark: { width: 64, height: 64, borderRadius: 15, borderCurve: "continuous" },
   title: { fontSize: 28, fontWeight: "700", color: C.label, letterSpacing: -0.6, textAlign: "center" },
   lede: { fontSize: 16, lineHeight: 22, color: C.secondary, textAlign: "center" },
   scanner: { aspectRatio: 1, alignSelf: "center", borderRadius: 28, overflow: "hidden", backgroundColor: C.cell, borderCurve: "continuous" },

@@ -3,15 +3,15 @@ import { router, Stack, useLocalSearchParams, useNavigation, usePreventRemove } 
 import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect";
 import { SymbolView, type SFSymbol } from "expo-symbols";
 import { haptic } from "@/lib/haptics";
-import { forwardRef, useEffect, useMemo, useRef, useState } from "react";
-import { ActionSheetIOS, ActivityIndicator, Alert, Image, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputInstance } from "react-native";
+import { createContext, forwardRef, use, useEffect, useMemo, useRef, useState } from "react";
+import { ActionSheetIOS, ActivityIndicator, Alert, Image, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type ScrollViewInstance, type TextInputInstance } from "react-native";
 import Animated, { useAnimatedKeyboard, useAnimatedStyle } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { C } from "@/components/theme";
 import { pickFiles, pickPhotos, upload, type Picked } from "@/lib/attach";
 import { api, beforeSignOut, useAccounts, useThread, useToast } from "@/lib/client";
 import {
-  answered, continueList, fitting, fromMailto, invalid, isDraft, listAt, listOf, newDraftId, noRecipients, opening, parseAddress, pick, recipientsOf, resolve, savedForm, settle, shownAs, suggest, toggleList, typed, without,
+  adding, answered, continueList, fitting, fromMailto, invalid, isDraft, leftNote, listAt, listOf, newDraftId, noRecipients, opening, parseAddress, pick, recipientsOf, resolve, savedForm, settle, shownAs, suggest, toggleList, typed, without,
   type ComposeDraft, type Contact, type DraftFile, type ListKind, type Mode, type Recipients, type Selection,
 } from "@/lib/compose";
 import { discardDraft, isKept, openDraft, SAVE_MS, saveDraft, takeDraft } from "@/lib/drafts";
@@ -24,10 +24,20 @@ import { useUi } from "@/lib/ui";
 
 type Which = "to" | "cc" | "bcc";
 
+/**
+ * At the accessibility text sizes the fields' labels sit over what's in them, which then has the row's width and
+ * wraps rather than being cut off; and the fields grow no further than twice their size, so with the keyboard up
+ * the folded screen still shows what you're writing under them. The message itself grows as far as it's asked.
+ */
+const Big = createContext(false);
+export const HEAD_SCALE = 2;
+export const stacksFields = (fontScale: number) => fontScale >= 1.6;
+
 function Field({ label, children, onPress, a11y }: { label: string; children: React.ReactNode; onPress?: () => void; a11y?: { label: string; hint?: string } }) {
+  const big = use(Big);
   return (
     <Pressable
-      style={styles.field}
+      style={[styles.field, big && styles.fieldBig]}
       onPress={onPress}
       disabled={!onPress}
       // a row holding a text field mustn't be one VoiceOver element, or the field inside can't be reached
@@ -36,10 +46,10 @@ function Field({ label, children, onPress, a11y }: { label: string; children: Re
       accessibilityLabel={a11y?.label}
       accessibilityHint={a11y?.hint}
     >
-      <Text style={styles.label} importantForAccessibility="no" accessibilityElementsHidden>
+      <Text style={[styles.label, big && styles.labelBig]} maxFontSizeMultiplier={HEAD_SCALE} importantForAccessibility="no" accessibilityElementsHidden>
         {label}
       </Text>
-      <View style={styles.fieldBody}>{children}</View>
+      <View style={[styles.fieldBody, big && styles.fieldBodyBig]}>{children}</View>
     </Pressable>
   );
 }
@@ -59,6 +69,7 @@ const RecipientField = forwardRef<TextInputInstance, {
   autoFocus?: boolean;
 }>(function RecipientField({ label, value, onChange, names, onFocus, onBlur, onSubmit, autoFocus }, ref) {
   const [chosen, setChosen] = useState<number | null>(null);
+  const big = use(Big);
   const input = useRef<TextInputInstance>(null);
   const focus = () => input.current?.focus();
   return (
@@ -83,7 +94,7 @@ const RecipientField = forwardRef<TextInputInstance, {
               style={[styles.chip, on && styles.chipOn]}
               hitSlop={{ top: 6, bottom: 6 }}
             >
-              <Text style={[styles.chipText, bad && styles.chipBad, on && styles.chipTextOn]} numberOfLines={1}>
+              <Text style={[styles.chipText, bad && styles.chipBad, on && styles.chipTextOn]} numberOfLines={big ? 2 : 1} maxFontSizeMultiplier={HEAD_SCALE}>
                 {name}
                 {on ? "" : ","}
               </Text>
@@ -97,7 +108,8 @@ const RecipientField = forwardRef<TextInputInstance, {
             else if (ref) ref.current = r;
           }}
           accessibilityLabel={label}
-          style={[styles.input, styles.recipientInput]}
+          style={[styles.input, styles.recipientInput, big && styles.inputBig]}
+          maxFontSizeMultiplier={HEAD_SCALE}
           value={value.typing}
           onChangeText={(t) => {
             setChosen(null);
@@ -348,6 +360,8 @@ function OpenDraft({ account, which }: { account: string; which: { messageId: st
 
 function Composer() {
   const { left, right } = useSafeAreaInsets();
+  const { fontScale } = useWindowDimensions();
+  const big = stacksFields(fontScale);
   const p = useLocalSearchParams<{ mode?: Mode; account?: string; thread?: string; message?: string; restore?: string; mailto?: string }>();
   // a draft opened again (from Drafts, after Undo, or a send Gmail refused) is as it was, reply or not
   // so is a mailto: link tapped in a message, as a new one addressed from it
@@ -357,6 +371,8 @@ function Composer() {
   const [pinned] = useState(() => ({ quote: restored?.quote, forward: restored?.forward, original: restored?.original }));
   // the files it carries: a forward's (once what it forwards has loaded), a draft's, and the ones attached here
   const [files, setFiles] = useState<DraftFile[] | undefined>(restored?.files);
+  // carried from another Tern without its files: said over where they'd be, till closed or sent
+  const [stayed, setStayed] = useState(restored?.left);
   // files picked here on their way to Tern, with how far each has got, or why it didn't
   const [uploads, setUploads] = useState<{ p: Picked; progress: number; error?: string; stop: AbortController }[]>([]);
   // a photo attached here shows its own picture, by its upload
@@ -369,7 +385,7 @@ function Composer() {
   const source = useThread(mode === "new" ? undefined : srcAccount, mode === "new" ? undefined : srcThread);
   // a reopened draft answers the message it did, even if the thread has moved on since; a reply begun on one message
   // of the thread (the reader's Reply on it) answers that one rather than the newest
-  const at = pinned.quote ?? pinned.forward ?? (restored ? undefined : p.message);
+  const at = pinned.quote ?? pinned.forward ?? (restored ? restored.pending?.at : p.message);
   const original = useMemo(() => {
     const ms = source.data?.messages;
     return ms && ((at && ms.find((m) => m.id === at && !isDraft(m))) || answered(ms));
@@ -389,6 +405,12 @@ function Composer() {
   const [choosing, setChoosing] = useState(false);
   const [inBody, setInBody] = useState(false);
   const room = useKeyboardRoom();
+  // the sheet's scrolling: what of it shows (it ends at the keyboard), and where the files are in it
+  const scroller = useRef<ScrollViewInstance>(null);
+  const view = useRef({ offset: 0, height: 0 });
+  const filesAt = useRef({ y: 0, height: 0 });
+  const bodyAt = useRef({ y: 0, height: 0 });
+  const reveal = useRef(0);
   // where the cursor is in the body, and a place to put it after the body's changed for it (a list carried on)
   const cursor = useRef<Selection>({ start: 0, end: 0 });
   // set once the new text is on screen: a controlled `selection` races it, and iOS's own cursor stays put
@@ -397,7 +419,8 @@ function Composer() {
   const navigation = useNavigation();
   // set when the sheet may close (deleted or sent): what to do once the draft no longer holds it open
   const [leaving, setLeaving] = useState<null | (() => void)>(null);
-  const filled = useRef(!!restored);
+  // a reopened draft is as it was saved, unless it was put away before what it answers had loaded
+  const filled = useRef(!!restored && !restored.pending);
   // the draft as it opened (a reply's address and subject): what it holds beyond that is what's been written
   const start = useRef({ to: "", cc: "", bcc: "", subject: "", body: "" });
   const bodyRef = useRef<TextInputInstance>(null);
@@ -412,23 +435,24 @@ function Composer() {
     if (scoped && scoped !== from) setFrom(scoped);
   }, [scoped, from]);
 
-  // a reply starts addressed and titled; what it answers shows under the body
+  // a reply starts addressed and titled; what it answers shows under the body. Anyone added, or a subject typed,
+  // before it loaded stays.
   useEffect(() => {
     if (filled.current || mode === "new" || !source.data || !list.length) return;
     filled.current = true;
     const o = opening(mode, source.data.thread.subject, source.data.messages, list.map((a) => a.email), at);
-    start.current = { to: o.to, cc: o.cc, bcc: "", subject: o.subject, body: "" };
-    setTo(recipientsOf(o.to));
-    setCc(recipientsOf(o.cc));
+    if (!restored) start.current = { to: o.to, cc: o.cc, bcc: "", subject: o.subject, body: "" };
+    setTo((r) => ({ ...r, entries: adding(recipientsOf(o.to).entries, r.entries) }));
+    setCc((r) => ({ ...r, entries: adding(recipientsOf(o.cc).entries, r.entries) }));
     if (o.cc) setShowCc(true);
-    setSubject(o.subject);
-  }, [mode, source.data, list, at]);
+    setSubject((s) => (s.trim() ? s : o.subject));
+  }, [mode, source.data, list, at]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const account = list.find((a) => a.id === from);
   // a reply or forward goes from the thread's account: the message it quotes or carries, and its thread, are only there
   const fromLocked = mode !== "new";
   const draft = (): ComposeDraft =>
-    resolve({ id: id.current, mode, from, account: srcAccount, thread: srcThread, to: listOf(to), cc: listOf(cc), bcc: listOf(bcc), subject, body, files, ...pinned }, original, !!restored);
+    resolve({ id: id.current, mode, from, account: srcAccount, thread: srcThread, to: listOf(to), cc: listOf(cc), bcc: listOf(bcc), subject, body, files, ...pinned, pending: restored?.pending }, original, !!restored, at);
   // a file attached counts as much as a word written: the draft is kept, and closing it asks first
   const dirty = draftEdited({ to: listOf(to), cc: listOf(cc), bcc: listOf(bcc), subject, body }, start.current) || uploads.length > 0 || (files !== restored?.files && !!files?.some((f) => f.kind === "upload"));
   const anyone = !!(listOf(to) || listOf(cc) || listOf(bcc));
@@ -459,8 +483,19 @@ function Composer() {
   };
 
   // ---------- attachments ----------
+  // a file just attached comes into view, with how far it's got, even with the cursor further up and the keyboard up
+  const showFiles = () => {
+    if (Date.now() - reveal.current > 1_200) return;
+    const { y, height } = filesAt.current;
+    const v = view.current;
+    if (!height || !v.height) return;
+    const end = y + height + 16;
+    if (end > v.offset + v.height) scroller.current?.scrollTo({ y: Math.max(0, Math.min(y - 8, end - v.height)), animated: true });
+    else if (y < v.offset) scroller.current?.scrollTo({ y: Math.max(0, y - 8), animated: true });
+  };
   const startUpload = (p: Picked) => {
     const stop = new AbortController();
+    reveal.current = Date.now();
     setUploads((u) => [...u.filter((x) => x.p.key !== p.key), { p, progress: 0, stop }]);
     let shown = 0;
     upload(
@@ -545,6 +580,22 @@ function Composer() {
     bodyRef.current?.setSelection(at.start, at.end);
   };
   useEffect(putCursor, [body]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the text size changed while writing (Control Centre's slider): everything above the cursor grew or shrank, and
+  // the body doesn't scroll itself (the sheet does), so once the new sizes are laid out the sheet brings the cursor's
+  // line back into view: where it is in the text says how far down the body it is
+  const scale = useRef(fontScale);
+  useEffect(() => {
+    if (scale.current === fontScale) return;
+    scale.current = fontScale;
+    if (!bodyRef.current?.isFocused()) return;
+    const t = setTimeout(() => {
+      const v = view.current;
+      const b = bodyAt.current;
+      const at = b.y + 12 + (b.height - 24) * (body.length ? cursor.current.end / body.length : 0);
+      if (at < v.offset + 40 || at > v.offset + v.height - 40) scroller.current?.scrollTo({ y: Math.max(0, at - v.height * 0.6), animated: true });
+    }, 300);
+    return () => clearTimeout(t);
+  }, [fontScale]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Drafts: what's written is saved a moment after each change (to Gmail's Drafts too), so nothing is lost to a
   // crash, a dead battery or closing the app, and it's there on the computer. One opened and left as it was isn't saved.
@@ -717,11 +768,19 @@ function Composer() {
       {/* the content ends above the keyboard (and the bar), so the caret is scrolled into view as you write */}
       <View style={{ flex: 1, backgroundColor: C.bg }}>
         <ScrollView
+          ref={scroller}
           style={{ flex: 1 }}
+          onLayout={({ nativeEvent }) => {
+            view.current.height = nativeEvent.layout.height;
+            showFiles();
+          }}
+          onScroll={({ nativeEvent }) => void (view.current.offset = nativeEvent.contentOffset.y)}
+          scrollEventThrottle={32}
           contentContainerStyle={{ flexGrow: 1, paddingLeft: left, paddingRight: right }}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="interactive"
         >
+          <Big value={big}>
           {/* as in Mail, tapping a field's label puts the cursor in it, and return moves to the next field */}
           {recipient("to", "To", () => (showCc ? refs.cc : subjectRef).current?.focus(), first === "to")}
           {showCc ? (
@@ -738,7 +797,7 @@ function Composer() {
               >
                 <View style={styles.fromRow}>
                   {account ? <View style={[styles.dot, { backgroundColor: account.color }]} /> : null}
-                  <Text style={[styles.value, { flexShrink: 1 }]} numberOfLines={1}>
+                  <Text style={[styles.value, { flexShrink: 1 }, big && styles.valueBig]} numberOfLines={big ? 2 : 1} maxFontSizeMultiplier={HEAD_SCALE}>
                     {fromLabel}
                   </Text>
                   {!fromLocked && list.length > 1 ? <SymbolView name={choosing ? "chevron.up" : "chevron.down"} size={12} weight="semibold" tintColor={C.tertiary} /> : null}
@@ -755,7 +814,7 @@ function Composer() {
               }}
               a11y={{ label: `Cc, Bcc, From ${fromLabel}`, hint: "Double tap to add Cc or Bcc" }}
             >
-              <Text style={styles.value} numberOfLines={1}>
+              <Text style={[styles.value, big && styles.valueBig]} numberOfLines={big ? 2 : 1} maxFontSizeMultiplier={HEAD_SCALE}>
                 {fromLabel}
               </Text>
             </Field>
@@ -767,15 +826,21 @@ function Composer() {
               returnKeyType="next"
               submitBehavior="submit"
               onSubmitEditing={() => bodyRef.current?.focus()}
-              style={styles.input}
+              style={[styles.input, big && styles.inputBig]}
+              maxFontSizeMultiplier={HEAD_SCALE}
+              // a long subject wraps at the large sizes, rather than scrolling out of sight; return still moves on
+              multiline={big}
+              scrollEnabled={false}
               value={subject}
               onChangeText={setSubject}
               onFocus={() => setChoosing(false)}
               autoFocus={first === "subject"}
             />
           </Field>
+          </Big>
           <TextInput
             ref={bodyRef}
+            onLayout={({ nativeEvent }) => void (bodyAt.current = { y: nativeEvent.layout.y, height: nativeEvent.layout.height })}
             accessibilityLabel="Message"
             style={styles.body}
             value={body}
@@ -795,9 +860,28 @@ function Composer() {
             scrollEnabled={false}
             textAlignVertical="top"
           />
+          {stayed?.length ? (
+            <View style={styles.left}>
+              <SymbolView name="paperclip" size={17} tintColor={C.secondary} />
+              <Text style={styles.leftText} accessibilityRole="text">
+                {leftNote(stayed)}
+              </Text>
+              <Pressable onPress={() => setStayed(undefined)} style={styles.remove} accessibilityRole="button" accessibilityLabel="Close" hitSlop={4}>
+                <SymbolView name="xmark.circle.fill" size={20} tintColor={C.tertiary} />
+              </Pressable>
+            </View>
+          ) : null}
           {/* its files: attached here, or a draft's from Gmail or the web; a forward's own show with what it forwards */}
           {shownFiles.length || uploads.length ? (
-            <View style={styles.attached} accessibilityRole="list" accessibilityLabel="Attachments">
+            <View
+              style={styles.attached}
+              accessibilityRole="list"
+              accessibilityLabel="Attachments"
+              onLayout={({ nativeEvent }) => {
+                filesAt.current = { y: nativeEvent.layout.y, height: nativeEvent.layout.height };
+                showFiles();
+              }}
+            >
               {shownFiles.map((f) => (
                 <FileRow key={f.key} name={f.filename} size={f.size} mimeType={f.mimeType} preview={previews.current.get(f.key)} onRemove={() => removeFile(f.key)} />
               ))}
@@ -817,7 +901,15 @@ function Composer() {
             </View>
           ) : null}
           {/* a draft opened again shows only what it quotes or carries; one quoted in its own body (from Gmail) shows none */}
-          {original && mode !== "new" && (!restored || pinned.quote || pinned.forward) ? <Original m={original} mode={mode} /> : null}
+          {original && mode !== "new" && (!restored || pinned.quote || pinned.forward || restored.pending) ? (
+            <Original m={original} mode={mode} />
+          ) : !ready ? (
+            // Send waits for it: say so, rather than a grey Send with no why
+            <View style={styles.waiting} accessible accessibilityLabel={mode === "forward" ? "Loading the message to forward" : "Loading the message you're replying to"}>
+              <ActivityIndicator size="small" />
+              <Text style={styles.originalHead}>{mode === "forward" ? "Loading the message to forward…" : "Loading the message you're replying to…"}</Text>
+            </View>
+          ) : null}
         </ScrollView>
         {inBody ? <ComposeBar list={listHere} inset={{ left, right }} onPhotos={() => void attach(pickPhotos)} onFiles={() => void attach(pickFiles)} onList={onList} /> : null}
         <Animated.View style={room} />
@@ -829,6 +921,11 @@ function Composer() {
 const styles = StyleSheet.create({
   field: { flexDirection: "row", alignItems: "flex-start", minHeight: 44, marginLeft: 16, paddingRight: 16, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
   fieldBody: { flex: 1, minHeight: 44, justifyContent: "center" },
+  fieldBig: { flexDirection: "column", alignItems: "stretch" },
+  fieldBodyBig: { flex: 0, minHeight: 0 },
+  labelBig: { paddingTop: 8, paddingBottom: 0 },
+  inputBig: { paddingTop: 2, paddingBottom: 8 },
+  valueBig: { paddingTop: 2, paddingBottom: 8 },
   label: { fontSize: 16, lineHeight: 22, color: C.secondary, marginRight: 6, paddingVertical: 11 },
   // no lineHeight: on a one-line field iOS keeps it as Dynamic Type grows the font, and cuts the text's top off
   input: { fontSize: 16, color: C.label, paddingVertical: 11 },
@@ -866,6 +963,9 @@ const styles = StyleSheet.create({
   barButtonOn: { backgroundColor: C.fill },
   barRule: { width: StyleSheet.hairlineWidth, height: 24, backgroundColor: C.separator, marginHorizontal: 4 },
   original: { marginHorizontal: 16, paddingTop: 4, paddingBottom: 40 },
+  left: { flexDirection: "row", alignItems: "center", gap: 10, marginHorizontal: 16, marginBottom: 16, paddingLeft: 12, borderRadius: 12, backgroundColor: C.fill },
+  leftText: { flex: 1, fontSize: 14, lineHeight: 19, color: C.secondary, paddingVertical: 10 },
+  waiting: { flexDirection: "row", alignItems: "center", gap: 8, marginHorizontal: 16, paddingTop: 4, paddingBottom: 40 },
   originalHead: { fontSize: 14, lineHeight: 19, color: C.secondary, marginBottom: 6 },
   originalMeta: { fontSize: 14, lineHeight: 19, color: C.secondary, marginBottom: 8 },
   quote: { borderLeftWidth: 2, borderLeftColor: C.separator, paddingLeft: 10 },

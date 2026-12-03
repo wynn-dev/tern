@@ -4,7 +4,7 @@ import { AppState, Dimensions } from "react-native";
 import EventSource from "react-native-sse";
 import { create } from "zustand";
 import { applyToThread, DONE, UNDO } from "./actions";
-import { ApiError, createApi, pair } from "./api";
+import { ApiError, briefly, createApi, pair, type Connection } from "./api";
 import { useCal } from "./calendar";
 import { quietWatch, retryDelay, STREAM_QUIET_MS, useConnection } from "./connection";
 import { haptic } from "./haptics";
@@ -28,7 +28,10 @@ export const queryClient = new QueryClient({
   },
 });
 
-/** What has to be kept before the pairing ends: an open composer keeps its draft on the phone (lib/kept.ts). */
+/**
+ * What has to be kept before the pairing ends: an open composer keeps its draft on the phone (lib/kept.ts), and a send
+ * held for Undo is followed up with the Tern it was sent on (lib/outbox.ts).
+ */
 export const beforeSignOut = new Set<() => void>();
 
 /** Forgets where you were with the paired computer: the open thread and the list's place, the calendar's place. */
@@ -88,8 +91,15 @@ export const api = createApi(
     onReachable: (ok, token) => {
       if (useSession.getState().pairing?.token === token) useConnection.getState().report(ok);
     },
+    offline: () => !useConnection.getState().online,
   },
 );
+
+/**
+ * Tern's API with a pairing that has ended (switched away from, or signed out of during a send's hold), to ask that Tern
+ * how the send went. Its answers say nothing about the pairing now, so they don't mark it offline or unpaired.
+ */
+export const apiAt = (conn: Connection) => createApi(() => conn);
 
 export const threadsKey = (p: { view: string; account: string | null; unreadOnly: boolean; query: string }) =>
   ["threads", p.query ? searchScope(p.view) : p.view, p.account ?? "", p.query ? "search" : p.unreadOnly && p.view === "inbox" ? "unread" : "all", p.query] as const;
@@ -199,7 +209,7 @@ export async function act(account: string, thread: string, action: Action, opts:
     await api.act(account, thread, action, !!opts.undo);
   } catch (e) {
     restore();
-    useToast.getState().show(e instanceof Error ? e.message : "That didn't work");
+    useToast.getState().show(briefly(e, "That didn't work"));
     haptic.error();
   } finally {
     void queryClient.invalidateQueries({ queryKey: ["accounts"] });

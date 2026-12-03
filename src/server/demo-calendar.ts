@@ -76,7 +76,7 @@ export function seedDemoCalendar(accounts: Account[], inviteMessageId: string | 
     {
       id: "plan", iCalUID: PLAN_UID, summary: "Search infra planning", start: { dateTime: new Date(plan.start).toISOString() }, end: { dateTime: new Date(plan.end).toISOString() },
       organizer: { email: priya.email, displayName: priya.displayName }, attendees: [...team, me(work, "needsAction")], location: "Room 4.2",
-      hangoutLink: "https://meet.google.com/dmo-plan-ing", description: "Agenda\n1. Index sharding: where we landed\n2. Q1 capacity\n3. On-call rotation for the new cluster",
+      hangoutLink: "https://meet.google.com/dmo-plan-ing", description: "Agenda\n1. Index sharding: where we landed\n2. Q1 capacity\n3. On-call rotation for the new cluster\n\nNotes: https://docs.northwind.io/search/planning-q1",
     },
     { id: "oneone", summary: "Dana / Sam", start: at(1, 14), end: at(1, 14, 30), attendees: [{ ...dana, organizer: true }, me(work)], hangoutLink: "https://meet.google.com/dmo-one-one" },
     { id: "latency", summary: "Latency review", location: "Room 4.2", start: at(2, 11), end: at(2, 12), attendees: [priya, dana, me(work)] },
@@ -107,6 +107,8 @@ export function seedDemoCalendar(accounts: Account[], inviteMessageId: string | 
     { id: "dinner", summary: "Dinner at Ana's", location: "Ana's place", start: at(4, 19, 30), end: at(4, 22) },
     { id: "run", summary: "Run club", location: "Vondelpark", start: at(5, 8, 30), end: at(5, 9, 30) },
     { id: "brunch", summary: "Brunch with Noor & Ana", start: at(6, 11), end: at(6, 13) },
+    // overnight: the agenda says when it starts on Friday and when it ends on Saturday
+    { id: "nighttrain", summary: "Night train to Vienna", location: "Amsterdam Centraal, platform 14b", start: at(4, 22, 45), end: at(5, 9, 30) },
     { id: "lisbon", summary: "Flight to Lisbon", location: "AMS → LIS, TP 671", start: at(10, 7, 15), end: at(10, 10, 5) },
   ]);
   cal(personal, { id: "fam8s0d7f6g5h4@group.calendar.google.com", name: "Family", color: "#f691b2", access: "writer", kind: "shared", position: 1 }, [

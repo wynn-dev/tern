@@ -94,18 +94,31 @@ const path = (...parts: string[]) => parts.map(encodeURIComponent).join("/");
 /** What a request that got no answer says: the computer is asleep or off, or this phone is on another network. */
 export const UNREACHABLE = "Can't reach Tern. Check that the computer running it is awake, and that this iPhone is on its Wi-Fi or on Tailscale.";
 
+/**
+ * What a toast says about a request that failed. A toast has a line or two, and the whole why of an unanswered
+ * request is the toolbar's offline button's to tell: cut to two lines, the advice was lost under an ellipsis.
+ */
+export const briefly = (e: unknown, otherwise: string) =>
+  e instanceof ApiError && e.status === 0 ? "Can't reach Tern right now." : e instanceof Error ? e.message : otherwise;
+
 // a read that hasn't answered in 10 s won't; a send may be carrying attachments over a slow link
 const GET_TIMEOUT = 10_000;
 const SEND_TIMEOUT = 30_000;
+/**
+ * How long a read waits. Once Tern is known not to answer, a list opened meanwhile (All Mail, a label) says so after
+ * 3 s rather than spinning for the full 10: long enough still for the first answer over a Tailscale link waking up.
+ */
+export const readWait = (offline: boolean) => (offline ? 3_000 : GET_TIMEOUT);
 
 /**
  * Tern's HTTP API, as the web app uses it, with this phone's token. `onUnauthorized`: the token it sent was refused
  * (revoked). `onReachable`: whether Tern answered at all, after every request, with the token it was asked with, so an
- * answer that comes back after unpairing or pairing again can be told apart.
+ * answer that comes back after unpairing or pairing again can be told apart. `offline`: Tern is known not to answer
+ * right now, so a read gives up sooner.
  */
 export function createApi(
   conn: () => Connection,
-  opts: { fetch?: Fetch; onUnauthorized?: (token: string | null) => void; onReachable?: (ok: boolean, token: string | null) => void } = {},
+  opts: { fetch?: Fetch; onUnauthorized?: (token: string | null) => void; onReachable?: (ok: boolean, token: string | null) => void; offline?: () => boolean } = {},
 ) {
   const f = opts.fetch ?? ((url, init) => fetch(url, init));
 
@@ -121,7 +134,7 @@ export function createApi(
           ...(body !== undefined && { "content-type": "application/json" }),
         },
         body: body === undefined ? undefined : JSON.stringify(body),
-      }, timeoutMs ?? (method === "GET" ? GET_TIMEOUT : SEND_TIMEOUT));
+      }, timeoutMs ?? (method === "GET" ? readWait(!!opts.offline?.()) : SEND_TIMEOUT));
     } catch {
       opts.onReachable?.(false, token);
       throw new ApiError(0, UNREACHABLE);

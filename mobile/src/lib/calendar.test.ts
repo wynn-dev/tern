@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { addDays, atClock, defaultCalendar, gridDays, guestTally, inviteEvent, isoDay, layoutAllDay, layoutDay, newEvent, nextSlot, overlapsText, plain, withResponse } from "./calendar";
+import { addDays, agendaWhen, atClock, defaultCalendar, linkParts, scrollYFor, gridDays, guestTally, hourLabel, inviteEvent, isoDay, layoutAllDay, layoutDay, newEvent, nextSlot, overlapsText, plain, withResponse } from "./calendar";
 import type { CalEvent, Calendar } from "./types";
 
 const DAY0 = new Date(2026, 11, 2).getTime(); // a Wednesday
@@ -153,4 +153,47 @@ test("an invite with no calendar copy shows what it says, your answer in it", ()
     ics: { method: "REQUEST", uid: "u1", sequence: 0, summary: "Review", description: "", location: "Room 2", start: 1, end: 2, all_day: false, start_date: "", end_date: "", organizer: { name: "Ann", email: "ann@x.test" }, attendees: [], rrule: "", status: "CONFIRMED" },
   });
   expect(e).toMatchObject({ id: "u1", summary: "Review", location: "Room 2", all_day: 0, status: "confirmed", self_response: "tentative" });
+});
+
+test("the agenda says when an event runs over several days, as Calendar's list does", () => {
+  const night = ev("night", [21, 0], [21, 0], { end: atClock(addDays(DAY0, 2), 2 * 60) });
+  expect(agendaWhen(night, DAY0)).toEqual({ kind: "starts", at: night.start });
+  expect(agendaWhen(night, addDays(DAY0, 1))).toEqual({ kind: "allDay" });
+  expect(agendaWhen(night, addDays(DAY0, 2))).toEqual({ kind: "ends", at: night.end });
+  const one = ev("one", [9, 0], [10, 0]);
+  expect(agendaWhen(one, DAY0)).toEqual({ kind: "times", start: one.start, end: one.end });
+  // ending at midnight still ends on its own day
+  const late = ev("late", [22, 0], [22, 0], { end: addDays(DAY0, 1) });
+  expect(agendaWhen(late, DAY0).kind).toBe("times");
+  expect(agendaWhen(allDay("off", "2026-12-02", "2026-12-04"), DAY0)).toEqual({ kind: "allDay" });
+});
+
+test("the grid scrolls to show a moment with an hour and a half above it, never above midnight", () => {
+  expect(scrollYFor(atClock(DAY0, 10 * 60), HOUR)).toBe(8.5 * HOUR);
+  expect(scrollYFor(atClock(DAY0, 30), HOUR)).toBe(0);
+});
+
+test("a description's web addresses come out to tap, without the sentence's full stop", () => {
+  expect(linkParts("Join at https://zoom.us/j/123. Notes: www.example.com/doc, thanks")).toEqual([
+    { text: "Join at " },
+    { text: "https://zoom.us/j/123", url: "https://zoom.us/j/123" },
+    { text: ". Notes: " },
+    { text: "www.example.com/doc", url: "https://www.example.com/doc" },
+    { text: ", thanks" },
+  ]);
+  expect(linkParts("no links here")).toEqual([{ text: "no links here" }]);
+  expect(linkParts("Doc (https://en.wikipedia.org/wiki/Foo_(bar))")).toEqual([{ text: "Doc (" }, { text: "https://en.wikipedia.org/wiki/Foo_(bar)", url: "https://en.wikipedia.org/wiki/Foo_(bar)" }, { text: ")" }]);
+});
+
+test("quick add sends the location when there is one", () => {
+  const d = { summary: " Coffee ", location: " Café Winkel ", allDay: false, start: atClock(DAY0, 600), end: atClock(DAY0, 660), lastDay: DAY0, accountId: "a1", calendarId: "c" };
+  expect(newEvent(d).location).toBe("Café Winkel");
+  expect("location" in newEvent({ ...d, location: "  " })).toBe(false);
+});
+
+test("hour labels: the hour and its period on a 12-hour clock, hours and minutes on a 24-hour one", () => {
+  expect(hourLabel(16, "en-US")).toBe("4 PM");
+  expect(hourLabel(9, "en-US")).toBe("9 AM");
+  expect(hourLabel(16, "en-GB")).toBe("16:00");
+  expect(hourLabel(9, "nl-NL")).toMatch(/^0?9:00$/);
 });
