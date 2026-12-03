@@ -32,14 +32,17 @@ export function QuoteToggle({ shown, onPress }: { shown: boolean; onPress: () =>
   );
 }
 
+/** Messages whose images you loaded: they stay loaded while the app runs, through a fold or unfold and opening it again. */
+const loaded = new Set<string>();
+
 /**
  * One message's HTML, in a WebView as tall as its content (the reader scrolls, not the mail), with remote images
  * held back until you ask, like the web app, and the history a reply quotes folded under •••.
  */
-export function MailBody({ html }: { html: string }) {
+export function MailBody({ id, html }: { id: string; html: string }) {
   const dark = useColorScheme() === "dark";
   const { fontScale } = useWindowDimensions();
-  const [remote, setRemote] = useState(false);
+  const [remote, setRemote] = useState(() => loaded.has(id));
   const [showQuote, setShowQuote] = useState(false);
   const [height, setHeight] = useState(60);
   const hasRemote = useMemo(() => hasRemoteContent(html), [html]);
@@ -54,7 +57,10 @@ export function MailBody({ html }: { html: string }) {
   return (
     <View>
       {hasRemote && !remote ? (
-        <Pressable onPress={() => setRemote(true)} style={({ pressed }) => [styles.remote, pressed && { opacity: 0.6 }]} accessibilityRole="button" accessibilityHint="Loads the mail's images">
+        <Pressable onPress={() => {
+            loaded.add(id);
+            setRemote(true);
+          }} style={({ pressed }) => [styles.remote, pressed && { opacity: 0.6 }]} accessibilityRole="button" accessibilityHint="Loads the mail's images">
           <SymbolView name="photo" size={15} tintColor={C.secondary} />
           <Text style={styles.remoteText}>
             Images are hidden to protect your privacy. <Text style={{ color: C.tint, fontWeight: "600" }}>Load</Text>

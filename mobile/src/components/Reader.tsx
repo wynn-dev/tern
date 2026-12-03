@@ -165,7 +165,7 @@ function MessageView({ m, open, onToggle, last, sep, mine }: { m: Message; open:
         <View style={styles.content}>
           {details ? <Details m={m} /> : null}
           {m.html ? (
-            <MailBody html={m.html} />
+            <MailBody id={`${m.account_id}:${m.id}`} html={m.html} />
           ) : (
             <>
               <Linked text={showQuote ? m.text.trim() : plain!.body} />
