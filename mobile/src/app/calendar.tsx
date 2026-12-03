@@ -139,8 +139,6 @@ export default function CalendarScreen() {
     <>
       <Stack.Screen options={{ title: mode === "agenda" ? "Calendar" : monthTitle(anchor, addDays(anchor, columns - 1)), headerLargeTitle: false, headerTransparent: false, headerBackTitle: "Inbox" }} />
       <Stack.Toolbar placement="right">
-        <Stack.Toolbar.Button hidden={mode === "agenda" || !regular} icon="chevron.left" onPress={() => go(-columns)} accessibilityLabel={`Previous ${daysWord(columns).toLowerCase()}`} />
-        <Stack.Toolbar.Button hidden={mode === "agenda" || !regular} icon="chevron.right" onPress={() => go(columns)} accessibilityLabel={`Next ${daysWord(columns).toLowerCase()}`} />
         {/* how many days side by side: right on the calendar, as Fantastical has it; a pinch on the grid does the same */}
         <Stack.Toolbar.Menu icon="rectangle.split.3x1" accessibilityLabel="Days Shown">
           <Stack.Toolbar.Menu inline title={regular ? "Days Shown, Unfolded" : "Days Shown, Folded"}>
@@ -153,10 +151,14 @@ export default function CalendarScreen() {
         </Stack.Toolbar.Menu>
         <Stack.Toolbar.Button icon="checklist" onPress={() => router.push("/calendars")} accessibilityLabel="Calendars" />
       </Stack.Toolbar>
+      {/* unfolded, the days step back and on either side of Today, in one pill as on iPad: up in the rail they sat
+          under the back chevron, two "<" one above the other */}
       <Stack.Toolbar>
+        <Stack.Toolbar.Button hidden={mode === "agenda" || !regular} icon="chevron.left" onPress={() => go(-columns)} accessibilityLabel={`Previous ${daysWord(columns).toLowerCase()}`} />
         <Stack.Toolbar.Button onPress={toToday} accessibilityLabel="Today">
           Today
         </Stack.Toolbar.Button>
+        <Stack.Toolbar.Button hidden={mode === "agenda" || !regular} icon="chevron.right" onPress={() => go(columns)} accessibilityLabel={`Next ${daysWord(columns).toLowerCase()}`} />
         <Stack.Toolbar.Spacer />
         {/* the segmented control is its own pill: no second capsule round it */}
         <Stack.Toolbar.View hidesSharedBackground>
