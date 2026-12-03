@@ -91,6 +91,7 @@ ${table}
         { id: "a1", filename: "Regional revenue Q1-Q4 2026 (board, confidential) v3 FINAL.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", size: 2_481_904 },
         { id: "a2", filename: "Board deck notes.pdf", mimeType: "application/pdf", size: 184_220 },
         { id: "a3", filename: "chart.png", mimeType: "image/png", size: 92_118 },
+        { id: "a4", filename: "Revenue by region.svg", mimeType: "image/svg+xml", size: 1_204 },
       ],
     });
     ai.push({ account: work.id, thread, summary: "Margaret sent regional revenue by quarter for the board deck; Q4 is a forecast", category: "work", priority: 3 });
@@ -118,6 +119,85 @@ ${story("market", "Food", "What to cook from a January market", "Bitter leaves, 
       text: "Forty-eight hours in Porto, in the rain.", html, labels: ["INBOX"], message_id: `<${thread}-0@demo>`, references: "", attachments: [],
     });
     ai.push({ account: personal.id, thread, summary: "Travel newsletter: Porto in winter, night trains, January recipes", category: "newsletters", priority: 0 });
+  }
+
+  // ---- newsletters as their senders build them: a responsive two-column one, a fixed-width receipt, a Substack post ----
+  {
+    const pic = (seed: string, w: number, h: number, style = "") =>
+      `<img src="https://picsum.photos/seed/${seed}/${w * 2}/${h * 2}" width="${w}" height="${h}" alt="" style="display:block;border:0;${style}">`;
+    const letter = (thread: string, acc: Account, ago: number, from: [string, string], subject: string, snippet: string, html: string, summary: string) => {
+      messages.push({
+        id: `${thread}-0`, account_id: acc.id, thread_id: thread, internal_date: now - ago * H, from_name: from[0], from_email: from[1],
+        to: [me(acc)], cc: [], subject, snippet, text: snippet, html, labels: ["INBOX"], message_id: `<${thread}-0@demo>`, references: "", attachments: [],
+      });
+      ai.push({ account: acc.id, thread, summary, category: "newsletters", priority: 0 });
+    };
+
+    // a product update in the email builders' shape: 600 px, and media queries that stack it on a phone
+    const card = (seed: string, title: string, body: string) =>
+      `<td class="col" width="282" valign="top" style="padding:0 9px 18px">${pic(seed, 264, 150, "width:100%;height:auto;border-radius:8px")}<h3 style="margin:12px 0 4px;font:600 17px/1.3 Helvetica,Arial,sans-serif;color:#101828">${title}</h3><p style="margin:0;font:14px/1.5 Helvetica,Arial,sans-serif;color:#475467">${body}</p></td>`;
+    letter("demo-news-linear", work, 20, ["Linear", "changelog@linear.app"], "Linear changelog: Projects timeline, faster search, and Asks",
+      "Plan projects on a timeline, find anything with search that's twice as fast, and turn Slack messages into issues with Asks.",
+      `<!doctype html><html><head><style>
+.container{width:600px}
+@media only screen and (max-width:620px){.container{width:100%!important}.col{display:block!important;width:100%!important;box-sizing:border-box}.hero{font-size:26px!important}.pad{padding-left:18px!important;padding-right:18px!important}}
+</style></head><body bgcolor="#f2f4f7" style="margin:0;padding:0">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#f2f4f7"><tr><td align="center" style="padding:32px 0">
+<table role="presentation" class="container" width="600" cellpadding="0" cellspacing="0" bgcolor="#ffffff" style="border-radius:12px">
+<tr><td class="pad" style="padding:32px 40px 8px"><span style="font:600 13px/1 Helvetica,Arial,sans-serif;letter-spacing:.5px;color:#5e6ad2">CHANGELOG · DECEMBER 2026</span>
+<h1 class="hero" style="margin:12px 0 10px;font:700 32px/1.2 Helvetica,Arial,sans-serif;color:#101828">Projects, now on a timeline</h1>
+<p style="margin:0 0 24px;font:16px/1.6 Helvetica,Arial,sans-serif;color:#475467">See every project laid out across the quarter, drag to change dates, and spot the ones that overlap before they collide.</p>
+<a href="https://example.com/changelog" style="display:inline-block;padding:12px 20px;border-radius:8px;background:#5e6ad2;color:#ffffff;font:600 15px/1 Helvetica,Arial,sans-serif;text-decoration:none">See what's new</a></td></tr>
+<tr><td style="padding:28px 31px 6px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+${card("timeline", "Timeline view", "Every project across the quarter, with milestones you can drag.")}
+${card("search", "Search, twice as fast", "Results as you type, across issues, docs and comments.")}
+</tr><tr>
+${card("asks", "Asks", "Turn a Slack message into an issue without leaving the thread.")}
+${card("keys", "New shortcuts", "Press G then T to jump to your team's triage queue.")}
+</tr></table></td></tr>
+<tr><td class="pad" style="padding:8px 40px 32px;font:12px/1.6 Helvetica,Arial,sans-serif;color:#98a2b3">You're receiving this because you're a member of Northwind on Linear. <a href="https://example.com/unsubscribe" style="color:#5e6ad2">Unsubscribe</a><br>Linear Orbit, Inc. · 548 Market St, San Francisco, CA</td></tr>
+</table></td></tr></table></body></html>`,
+      "Linear's December changelog: project timeline, faster search, Asks from Slack");
+
+    // a receipt laid out at a fixed 680 px with small type, as the big stores send them: no media queries at all
+    const line = (item: string, sub: string, price: string) =>
+      `<tr><td width="64" style="padding:14px 0;border-bottom:1px solid #e5e5ea"><div style="width:48px;height:48px;border-radius:10px;background:#f2f2f7"></div></td><td style="padding:14px 0;border-bottom:1px solid #e5e5ea;font:12px/1.5 Helvetica,Arial,sans-serif;color:#1d1d1f"><b>${item}</b><br><span style="color:#86868b">${sub}</span></td><td align="right" style="padding:14px 0;border-bottom:1px solid #e5e5ea;font:600 12px/1.5 Helvetica,Arial,sans-serif;color:#1d1d1f">${price}</td></tr>`;
+    letter("demo-news-receipt", personal, 30, ["Bolt Store", "no_reply@email.boltstore.com"], "Your receipt from Bolt Store",
+      "Order W1928374650 · Billed to Sam Rivera · Total €1,247.00",
+      `<!doctype html><html><body style="margin:0;background:#ffffff">
+<table width="680" align="center" cellpadding="0" cellspacing="0" style="font:12px/1.5 Helvetica,Arial,sans-serif;color:#1d1d1f">
+<tr><td colspan="2" style="padding:24px 0 18px"><span style="font:600 26px/1 Helvetica,Arial,sans-serif">Bolt</span></td><td align="right" style="padding:24px 0 18px;font:600 24px/1 Helvetica,Arial,sans-serif;color:#86868b">Receipt</td></tr>
+<tr><td colspan="3" bgcolor="#f5f5f7" style="padding:12px 16px;border-radius:8px"><table width="100%" cellpadding="0" cellspacing="0" style="font:10px/1.5 Helvetica,Arial,sans-serif;color:#86868b"><tr>
+<td valign="top">ORDER ID<br><span style="font-size:12px;color:#0066cc">W1928374650</span></td><td valign="top">DATE<br><span style="font-size:12px;color:#1d1d1f">2 Dec 2026</span></td><td valign="top">BILLED TO<br><span style="font-size:12px;color:#1d1d1f">Sam Rivera<br>Keizersgracht 123<br>1015 CJ Amsterdam</span></td><td valign="top" align="right">TOTAL<br><span style="font:600 14px/1.5 Helvetica,Arial,sans-serif;color:#1d1d1f">€1,247.00</span></td>
+</tr></table></td></tr>
+<tr><td colspan="3" style="padding:22px 0 4px;font:600 14px/1 Helvetica,Arial,sans-serif">Items</td></tr>
+${line("Bolt Air 13-inch", "Midnight · 16 GB · 512 GB", "€1,149.00")}
+${line("USB-C to MagSafe Cable (2 m)", "Silver", "€49.00")}
+${line("Bolt Care+ for Air", "Monthly, renews 2 Jan 2027", "€49.00")}
+<tr><td></td><td align="right" style="padding:14px 12px 4px;color:#86868b">Subtotal</td><td align="right" style="padding:14px 0 4px">€1,247.00</td></tr>
+<tr><td></td><td align="right" style="padding:4px 12px;color:#86868b">VAT (21%, included)</td><td align="right" style="padding:4px 0">€216.42</td></tr>
+<tr><td></td><td align="right" style="padding:8px 12px;font-weight:600">Total</td><td align="right" style="padding:8px 0;font:600 16px/1.2 Helvetica,Arial,sans-serif">€1,247.00</td></tr>
+<tr><td colspan="3" style="padding:28px 0;font:10px/1.6 Helvetica,Arial,sans-serif;color:#86868b">Questions about this order? Visit <a href="https://example.com/support" style="color:#0066cc">Bolt Support</a>. You can return eligible items within 14 days. Bolt Distribution International Ltd., Hollyhill Industrial Estate, Cork, Ireland. VAT ID IE9700053D.</td></tr>
+</table></body></html>`,
+      "Bolt Store receipt for a Bolt Air laptop and cable, €1,247 total");
+
+    // a writer's post, as Substack sends one: one narrow column of big serif text, a wide image, a button
+    letter("demo-news-post", personal, 44, ["Field Notes", "fieldnotes@substack.com"], "The maps we draw in our heads",
+      "Why you can find your way around a city you lived in twenty years ago, and still get lost in the one you live in now.",
+      `<!doctype html><html><body style="margin:0;background:#ffffff">
+<div style="max-width:550px;margin:0 auto;padding:24px 16px;font:18px/1.6 Georgia,'Times New Roman',serif;color:#363737">
+<p style="margin:0 0 6px;font:13px/1.4 -apple-system,Helvetica,sans-serif;color:#868787">Field Notes · Dec 1</p>
+<h1 style="margin:0 0 8px;font:700 32px/1.2 -apple-system,Helvetica,sans-serif;color:#363737">The maps we draw in our heads</h1>
+<h3 style="margin:0 0 20px;font:400 20px/1.4 -apple-system,Helvetica,sans-serif;color:#757575">Why you can find your way around a city you left twenty years ago, and still get lost in the one you live in now</h3>
+${pic("maps", 550, 330, "width:100%;max-width:550px;height:auto;margin:0 0 6px")}
+<p style="margin:0 0 24px;font:13px/1.4 -apple-system,Helvetica,sans-serif;color:#868787;text-align:center">Amsterdam, as a cartographer drew it in 1649</p>
+<p>My grandmother could walk you from the station to her childhood school in a town she hadn't seen since 1961. She'd tell you where the baker was, which corner flooded, where the dog lived that chased bicycles.</p>
+<p>I have lived in my current neighbourhood for six years, and last week I walked ten minutes in the wrong direction looking for a pharmacy I pass every day.</p>
+<p>The difference, it turns out, isn't memory. It's attention.</p>
+<p style="text-align:center;margin:32px 0"><a href="https://example.com/subscribe" style="display:inline-block;padding:12px 22px;border-radius:6px;background:#ff6719;color:#ffffff;font:600 15px/1 -apple-system,Helvetica,sans-serif;text-decoration:none">Subscribe to Field Notes</a></p>
+<p style="margin:32px 0 0;font:12px/1.5 -apple-system,Helvetica,sans-serif;color:#868787;text-align:center">© 2026 Field Notes · <a href="https://example.com/unsubscribe" style="color:#868787">Unsubscribe</a></p>
+</div></body></html>`,
+      "Essay on mental maps: why old cities stay with us and attention matters more than memory");
   }
 
   // ---- plain text: a wrapped attribution line, a signature, and an image and a document attached ----
@@ -148,9 +228,19 @@ ${story("market", "Food", "What to cook from a January market", "Bitter leaves, 
  */
 export function demoAttachment(name: string, type: string): { body: string | Uint8Array<ArrayBuffer>; type: string } | null {
   if (type === "application/pdf") return { body: onePagePdf(name.replace(/\.pdf$/i, "")), type };
+  if (type === "image/svg+xml") return { body: barsSvg(), type };
   // a real PNG: a phone opens a file by its name, so SVG text in a .png or .jpg shows as a broken image
   if (type.startsWith("image/")) return { body: gradientPng(600, 400), type: "image/png" };
   return null;
+}
+
+/** A small bar chart, as a mailed SVG is: a drawing a native image view can't show. */
+function barsSvg(): string {
+  const bars = [["EMEA", 182], ["Americas", 240], ["APAC", 131], ["LatAm", 74]] as const;
+  const rows = bars
+    .map(([name, v], i) => `<text x="0" y="${38 + i * 44}" font-size="15" fill="#555">${name}</text><rect x="90" y="${22 + i * 44}" width="${v}" height="22" rx="4" fill="#2f6fde"/><text x="${98 + v}" y="${38 + i * 44}" font-size="14" fill="#222">${v}k</text>`)
+    .join("");
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200" viewBox="0 0 400 200" font-family="-apple-system, Helvetica, sans-serif"><rect width="400" height="200" fill="#fff"/>${rows}</svg>`;
 }
 
 /** A warm diagonal gradient, written as an uncompressed-filter RGB PNG. */
