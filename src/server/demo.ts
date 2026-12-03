@@ -1,4 +1,4 @@
-import { listAccounts, replaceLabels, setThreadAi, upsertAccount, upsertMessages, type Message } from "./db";
+import { listAccounts, replaceLabels, setThreadAi, updateAccount, upsertAccount, upsertMessages, type Message } from "./db";
 import { demoInviteTime, demoInviteWords, seedDemoCalendar } from "./demo-calendar";
 import { demoBulkMail, demoEdgeMail, demoReadingMail } from "./demo-mail";
 import { textToHtml } from "./mime";
@@ -17,6 +17,10 @@ export function seedDemo() {
       ? [upsertAccount({ id: "consulting", email: "alexandra.konstantinopoulou@consultancy-partners-international.example", name: "Alexandra Konstantinopoulou-Wetherington", token: null })]
       : []),
   ];
+  // signatures, as set in Settings: the composer ends a message with its account's (Studio K's has two lines)
+  updateAccount("personal", { signature: "Sam" });
+  updateAccount("work", { signature: "Sam Rivera\nStaff Engineer, Search · Northwind" });
+  updateAccount("studio", { signature: "Studio K\nstudiok.dev" });
   // user labels; like Gmail's, their ids are only unique within an account
   const labelNames = [["Family", "Trips"], ["Search infra", "Receipts"], ["Clients", "Receipts"]];
   labelNames.forEach((names, i) => replaceLabels(accounts[i].id, names.map((name, j) => ({ id: `Label_${j + 1}`, name, type: "user" }))));

@@ -3,7 +3,7 @@ import { haptic } from "@/lib/haptics";
 import { router, Stack } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { AppState, Pressable, StyleSheet, Text, View } from "react-native";
 import { Directions, GestureDetector, useFlingGesture } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Agenda } from "@/components/Calendar/Agenda";
@@ -14,7 +14,7 @@ import { WeekStrip } from "@/components/Calendar/WeekStrip";
 import { Empty } from "@/components/EmptyState";
 import { C } from "@/components/theme";
 import { UndoPill } from "@/components/UndoPill";
-import { addDays, busyDays, calendarOf, canChange, COLUMN_CHOICES, movedAllDay, retimed, startOfDay, startOfWeek, useCal } from "@/lib/calendar";
+import { addDays, busyDays, calendarOf, noCalendarYet, canChange, COLUMN_CHOICES, movedAllDay, retimed, startOfDay, startOfWeek, useCal } from "@/lib/calendar";
 import { api, useAccounts } from "@/lib/client";
 import type { CalEvent } from "@/lib/types";
 import { changeEvent, useCalendarMap, useEvents, useNow, useWeeks } from "@/lib/useCalendar";
@@ -78,7 +78,10 @@ export default function CalendarScreen() {
   const now = useNow();
   const today = startOfDay(now);
   const cals = useCalendarMap();
-  const accounts = useAccounts().data?.accounts ?? [];
+  const accountsQ = useAccounts();
+  const accounts = accountsQ.data?.accounts ?? [];
+  // no account yet: nothing to show or add to, and the screen says so
+  const none = noCalendarYet(accountsQ.data?.accounts);
 
   const strip = mode === "days" && columns === 1 && !regular;
   // the grid fetches the weeks of the days it has drawn (and the week strip's, for its dots), a week at a time
@@ -103,6 +106,17 @@ export default function CalendarScreen() {
 
   // opening the calendar looks for changes now, rather than at the next minute's sync
   useEffect(() => void api.syncCalendars().catch(() => {}), []);
+  // opened, or the app brought back, after a while away: on today, at now, as Calendar does; a fold or a quick look
+  // elsewhere keeps the place. Leaving it (or the app) marks when it was last looked at.
+  useEffect(() => {
+    const cal = useCal.getState;
+    cal().cameBack(Date.now());
+    const sub = AppState.addEventListener("change", (st) => (st === "active" ? cal().cameBack(Date.now()) : cal().setSeen(Date.now())));
+    return () => {
+      sub.remove();
+      cal().setSeen(Date.now());
+    };
+  }, []);
 
   const go = (n: number) => {
     haptic.select();
@@ -170,7 +184,7 @@ export default function CalendarScreen() {
       />
       <Stack.Toolbar placement="right">
         {/* how many days side by side: right on the calendar, as Fantastical has it; a pinch on the grid does the same */}
-        <Stack.Toolbar.Menu icon="rectangle.split.3x1" accessibilityLabel="Days Shown">
+        <Stack.Toolbar.Menu hidden={!!none} icon="rectangle.split.3x1" accessibilityLabel="Days Shown">
           <Stack.Toolbar.Menu inline title={regular ? "Days Shown, Unfolded" : "Days Shown, Folded"}>
             {COLUMN_CHOICES.map((n) => (
               <Stack.Toolbar.MenuAction key={n} isOn={mode === "days" && columns === n} onPress={() => pickColumns(n)}>
@@ -179,19 +193,19 @@ export default function CalendarScreen() {
             ))}
           </Stack.Toolbar.Menu>
         </Stack.Toolbar.Menu>
-        <Stack.Toolbar.Button icon="checklist" onPress={() => router.push("/calendars")} accessibilityLabel="Calendars" />
+        <Stack.Toolbar.Button hidden={!!none} icon="checklist" onPress={() => router.push("/calendars")} accessibilityLabel="Calendars" />
       </Stack.Toolbar>
       {/* unfolded, the days step back and on either side of Today, in one pill as on iPad: up in the rail they sat
           under the back chevron, two "<" one above the other */}
       <Stack.Toolbar>
         <Stack.Toolbar.Button hidden={mode === "agenda" || !regular} icon="chevron.left" onPress={() => go(-columns)} accessibilityLabel={`Previous ${daysWord(columns).toLowerCase()}`} />
-        <Stack.Toolbar.Button onPress={toToday} accessibilityLabel="Today">
+        <Stack.Toolbar.Button hidden={!!none} onPress={toToday} accessibilityLabel="Today">
           Today
         </Stack.Toolbar.Button>
         <Stack.Toolbar.Button hidden={mode === "agenda" || !regular} icon="chevron.right" onPress={() => go(columns)} accessibilityLabel={`Next ${daysWord(columns).toLowerCase()}`} />
         <Stack.Toolbar.Spacer />
         {/* the segmented control is its own pill: no second capsule round it */}
-        <Stack.Toolbar.View hidesSharedBackground>
+        <Stack.Toolbar.View hidden={!!none} hidesSharedBackground>
           <SegmentedControl
             values={["Agenda", daysWord(columns)]}
             selectedIndex={mode === "agenda" ? 0 : 1}
@@ -200,12 +214,14 @@ export default function CalendarScreen() {
           />
         </Stack.Toolbar.View>
         <Stack.Toolbar.Spacer />
-        <Stack.Toolbar.Button icon="plus" onPress={() => quickAdd()} accessibilityLabel="New Event" />
+        <Stack.Toolbar.Button icon="plus" disabled={!!none} onPress={() => quickAdd()} accessibilityLabel="New Event" />
       </Stack.Toolbar>
 
       <View style={[styles.root, { paddingLeft: left, paddingRight: right }]} collapsable={false}>
         <Notices />
-        {strip ? (
+        {none ? (
+          <Empty icon={none.icon} title={none.title} line={none.line} />
+        ) : strip ? (
           <GestureDetector gesture={nextWeek}>
             <GestureDetector gesture={prevWeek}>
               <View collapsable={false}>
@@ -214,7 +230,7 @@ export default function CalendarScreen() {
             </GestureDetector>
           </GestureDetector>
         ) : null}
-        {q.error && !q.events?.length ? (
+        {none ? null : q.error && !q.events?.length ? (
           <View style={styles.center}>
             <View style={{ height: 220 }}>
               <Empty icon="calendar.badge.exclamationmark" title="Couldn't Load the Calendar" line={q.error.message} />
