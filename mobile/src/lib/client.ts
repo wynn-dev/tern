@@ -248,7 +248,12 @@ export async function act(account: string, thread: string, action: Action, opts:
   try {
     await inTurn(account, thread, () => api.act(account, thread, action, !!opts.undo));
   } catch (e) {
-    restore();
+    // an Undo's lists were taken with the thread already gone, and whether the action it takes back reached Tern
+    // isn't known here (it goes first, and may have failed too): the lists come back as Tern has them instead
+    if (opts.undo) {
+      void queryClient.invalidateQueries({ queryKey: ["threads"] });
+      void queryClient.invalidateQueries({ queryKey: ["thread", account, thread] });
+    } else restore();
     useToast.getState().show(briefly(e, "That didn't work"));
     haptic.error();
   } finally {

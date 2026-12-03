@@ -254,3 +254,40 @@ test("Undo of several picked threads keeps them listed through a refresh while t
   await archiving;
   off();
 });
+
+test("offline: archive then Undo, both failing, leave the thread listed", async () => {
+  window.width = 900;
+  let fail!: (e: Error) => void;
+  globalThis.fetch = (async (url: string) => {
+    if (String(url).endsWith("/t1/archive")) return new Promise((_, j) => (fail = j));
+    throw new TypeError("Network request failed");
+  }) as unknown as typeof fetch;
+  const listed = () => queryClient.getQueryData<InfiniteData<Page>>(threadsKey(useUi.getState()))!.pages.flatMap((p) => p.threads.map((t) => t.thread_id));
+  const archiving = act("a1", "t1", "archive");
+  await new Promise((r) => setTimeout(r, 0));
+  useToast.getState().undo!();
+  await new Promise((r) => setTimeout(r, 0));
+  fail(new TypeError("Network request failed"));
+  await archiving;
+  await new Promise((r) => setTimeout(r, 50));
+  expect(listed()).toEqual(["t1", "t2", "t3"]);
+});
+
+test("an Undo that fails after its archive went through leaves the list as Tern has it, without the thread", async () => {
+  window.width = 900;
+  const archived = new Set<string>();
+  globalThis.fetch = (async (url: string) => {
+    const u = String(url);
+    if (u.endsWith("/t1/archive")) {
+      archived.add("t1");
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response(JSON.stringify({ error: "Gmail said no" }), { status: 502, headers: { "content-type": "application/json" } });
+  }) as unknown as typeof fetch;
+  const { off, listed } = await listFromTern(archived);
+  await act("a1", "t1", "archive");
+  useToast.getState().undo!();
+  await new Promise((r) => setTimeout(r, 50));
+  expect(listed()).toEqual(["t2", "t3"]);
+  off();
+});
