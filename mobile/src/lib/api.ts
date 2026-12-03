@@ -1,4 +1,4 @@
-import type { AccountsResponse, Action, Message, SendInput, Session, Stats, Thread } from "./types";
+import type { AccountsResponse, Address, Action, Message, SendInput, Session, Stats, Thread } from "./types";
 import type { PairingOffer } from "./pairing";
 
 export class ApiError extends Error {
@@ -95,9 +95,12 @@ export function createApi(conn: () => Connection, opts: { fetch?: Fetch; onUnaut
     },
     thread: (account: string, thread: string) => req<{ thread: Thread; messages: Message[] }>("GET", `/api/threads/${account}/${thread}`),
     act: (account: string, thread: string, action: Action, undo = false) => req<{ ok: true }>("POST", `/api/threads/${account}/${thread}/${action}${undo ? "?undo=1" : ""}`),
-    send: (m: SendInput) => req<{ id: string; threadId: string }>("POST", "/api/send", m),
+    send: (m: SendInput) => req<{ id: string; threadId?: string; sendAt?: number }>("POST", "/api/send", m),
     syncAll: () => req("POST", "/api/sync"),
     stats: (account: string | null) => req<Stats>("GET", `/api/stats${account ? `?account=${encodeURIComponent(account)}` : ""}`),
+    /** Take back a send still held for Undo; refused (409) once it has gone. */
+    cancelSend: (id: string) => req<{ ok: true }>("DELETE", `/api/send/${encodeURIComponent(id)}`),
+    contacts: () => req<{ contacts: (Address & { score: number })[] }>("GET", "/api/contacts"),
   };
 }
 

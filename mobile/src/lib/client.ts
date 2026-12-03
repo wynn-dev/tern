@@ -8,7 +8,7 @@ import { applyToThread, DONE, UNDO } from "./actions";
 import { ApiError, createApi } from "./api";
 import { patchList, rowIn, type Page } from "./lists";
 import { useSession } from "./session";
-import type { Action, Thread, TernEvent } from "./types";
+import type { Action, SendEvent, Thread, TernEvent } from "./types";
 import { useUi } from "./ui";
 
 export const queryClient = new QueryClient({
@@ -132,6 +132,9 @@ export async function act(account: string, thread: string, action: Action, opts:
   }
 }
 
+/** Who hears how a send held for Undo went (lib/outbox.ts), kept here so the two modules don't import each other. */
+export const sendListeners = new Set<(e: SendEvent) => void>();
+
 /**
  * Tern's live events (one SSE stream), batched for 250 ms and turned into cache invalidations, as the web app does,
  * so new mail and changes from other devices show without polling. Reconnects when the app comes back.
@@ -153,6 +156,7 @@ export function useLiveEvents() {
           lists = true;
           for (const [a, t] of e.keys) void queryClient.invalidateQueries({ queryKey: ["thread", a, t] });
         } else if (e.type === "account" || e.type === "sync") lists = true;
+        else if (e.type === "send") for (const l of sendListeners) l(e);
       }
       if (lists) {
         void queryClient.invalidateQueries({ queryKey: ["threads"] });

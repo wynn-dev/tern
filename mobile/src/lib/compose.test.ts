@@ -1,0 +1,69 @@
+import { expect, test } from "bun:test";
+import { answered, invalid, listOf, opening, pick, recipientsOf, sendInput, settle, shownAs, suggest, typed, without, type ComposeDraft } from "./compose";
+import type { Message } from "./types";
+
+const msg = (id: string, from: string, labels: string[], extra: Partial<Message> = {}): Message => ({
+  id, account_id: "a1", thread_id: "t1", internal_date: 1, from_name: "", from_email: from, to: [{ name: "", email: "me@x.dev" }], cc: [],
+  subject: "Plans", snippet: "", text: `text of ${id}`, html: "", labels, message_id: `<${id}>`, references: "", attachments: [], ...extra,
+});
+
+test("a reply, reply all or forward is about the last message that was sent, never a draft at the end", () => {
+  const ms = [msg("m1", "ada@x.dev", ["INBOX"]), msg("d1", "me@x.dev", ["DRAFT"], { to: [{ name: "", email: "zed@x.dev" }] })];
+  expect(answered(ms)?.id).toBe("m1");
+  for (const mode of ["reply", "replyAll", "forward"] as const) expect(opening(mode, "Plans", ms, ["me@x.dev"]).original?.id).toBe("m1");
+  // the draft's recipients aren't the reply's
+  expect(opening("replyAll", "Plans", ms, ["me@x.dev"])).toMatchObject({ to: "ada@x.dev", cc: "", subject: "Re: Plans" });
+  expect(opening("forward", "Plans", ms, ["me@x.dev"])).toMatchObject({ to: "", subject: "Fwd: Plans" });
+  expect(answered([msg("d1", "me@x.dev", ["DRAFT"])])).toBeUndefined();
+});
+
+test("typing recipients: a comma or a space after a whole address finishes it; a name with spaces stays typing", () => {
+  let r = typed({ entries: [], typing: "" }, "ada@x.dev,");
+  expect(r).toEqual({ entries: ["ada@x.dev"], typing: "" });
+  r = typed(r, "bob@x.dev ");
+  expect(r).toEqual({ entries: ["ada@x.dev", "bob@x.dev"], typing: "" });
+  r = typed(r, "Ada Love");
+  expect(r.typing).toBe("Ada Love");
+  // a pasted list is its addresses at once, quoted commas kept
+  expect(typed({ entries: [], typing: "" }, '"Doe, Jane" <jane@x.dev>; bob@x.dev, ca')).toEqual({ entries: ['"Doe, Jane" <jane@x.dev>', "bob@x.dev"], typing: "ca" });
+  expect(listOf({ entries: ["a@x.dev"], typing: " b@x.dev " })).toBe("a@x.dev, b@x.dev");
+  expect(settle({ entries: ["a@x.dev"], typing: "b@x.dev" })).toEqual({ entries: ["a@x.dev", "b@x.dev"], typing: "" });
+  expect(without({ entries: ["a@x.dev", "b@x.dev"], typing: "" }, 0).entries).toEqual(["b@x.dev"]);
+  expect(recipientsOf("a@x.dev, Bob <b@x.dev>").entries).toEqual(["a@x.dev", "Bob <b@x.dev>"]);
+});
+
+test("a picked suggestion replaces what was typed, once, with its name", () => {
+  const r = pick({ entries: ["a@x.dev"], typing: "ad" }, { name: "Ada Lovelace", email: "ada@x.dev" });
+  expect(r).toEqual({ entries: ["a@x.dev", "Ada Lovelace <ada@x.dev>"], typing: "" });
+  expect(pick(r, { name: "Ada", email: "ADA@x.dev" }).entries).toHaveLength(2);
+  expect(pick({ entries: [], typing: "d" }, { name: "Doe, Jane", email: "j@x.dev" }).entries).toEqual(['"Doe, Jane" <j@x.dev>']);
+});
+
+test("recipients show as names; what isn't an address is caught before sending", () => {
+  const names = new Map([["bob@x.dev", "Bob Stone"]]);
+  expect(shownAs("Ada <ada@x.dev>", names)).toBe("Ada");
+  expect(shownAs("bob@x.dev", names)).toBe("Bob Stone");
+  expect(shownAs("cy@x.dev", names)).toBe("cy@x.dev");
+  expect(invalid({ entries: ["ada@x.dev", "ada"], typing: "" }, { entries: [], typing: "bob@" })).toEqual(["ada", "bob@"]);
+});
+
+test("suggestions: starts-with beats contains, every word must match, taken addresses are left out", () => {
+  const cs = [
+    { name: "Ada Lovelace", email: "ada@x.dev", score: 1 },
+    { name: "Grace Hopper", email: "grace@navy.mil", score: 5 },
+    { name: "Canada Post", email: "post@canada.ca", score: 9 },
+  ];
+  expect(suggest(cs, "ada", new Set()).map((c) => c.email)).toEqual(["ada@x.dev", "post@canada.ca"]);
+  expect(suggest(cs, "grace hop", new Set()).map((c) => c.email)).toEqual(["grace@navy.mil"]);
+  expect(suggest(cs, "ada", new Set(["ada@x.dev"])).map((c) => c.email)).toEqual(["post@canada.ca"]);
+  expect(suggest(cs, "  ", new Set())).toEqual([]);
+});
+
+test("what's sent: a reply quotes in its thread, a forward carries the message and its files", () => {
+  const original = msg("m1", "ada@x.dev", ["INBOX"], { attachments: [{ id: "f1", filename: "a.pdf", mimeType: "application/pdf", size: 3 }] });
+  const d: ComposeDraft = { mode: "reply", from: "a1", account: "a1", thread: "t1", to: "ada@x.dev", cc: "", bcc: "", subject: " Re: Plans ", body: "Yes" };
+  expect(sendInput(d, original)).toEqual({ accountId: "a1", to: "ada@x.dev", cc: undefined, bcc: undefined, subject: "Re: Plans", text: "Yes", threadId: "t1", quote: "m1" });
+  expect(sendInput({ ...d, mode: "forward" }, original)).toMatchObject({ forward: "m1", attachments: [{ message: "m1", id: "f1" }] });
+  expect(sendInput({ ...d, mode: "forward" }, original).threadId).toBeUndefined();
+  expect(sendInput({ ...d, mode: "new" }, original)).not.toHaveProperty("quote");
+});
