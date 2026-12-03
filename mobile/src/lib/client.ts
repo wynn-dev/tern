@@ -246,7 +246,7 @@ export function useLiveEvents() {
     const quiet = quietWatch(STREAM_QUIET_MS, () => {
       es?.close();
       live = false;
-      void api.session().catch(() => {}).then(() => {
+      void api.reconnect().catch(() => {}).then(() => {
         if (!ended && !live && useConnection.getState().online && AppState.currentState === "active") open();
       });
     });
@@ -277,7 +277,7 @@ export function useLiveEvents() {
     const probe = () => {
       if (ended || retry || AppState.currentState !== "active") return;
       retry = setTimeout(async () => {
-        await api.session().catch(() => {});
+        await api.reconnect().catch(() => {});
         retry = null;
         if (ended || useConnection.getState().online) return;
         misses++;

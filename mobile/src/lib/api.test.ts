@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ApiError, briefly, createApi, isTailscale, pair, readWait, UNREACHABLE, unreachableMessage } from "./api";
+import { ApiError, briefly, createApi, isTailscale, pair, readWait, RECONNECT_WAIT, UNREACHABLE, unreachableMessage } from "./api";
 
 type Call = { url: string; init?: RequestInit };
 const fake = (handler: (url: string, init?: RequestInit) => Response | Promise<Response>) => {
@@ -129,7 +129,7 @@ test("a late answer is reported with the token it was asked with, not the one he
   expect(seen).toEqual([[false, "old"]]);
 });
 
-test("once Tern is known not to answer, a read gives up sooner, and a send waits as long as ever", async () => {
+test("once Tern is known not to answer, a read gives up sooner, and a send and the reconnect check wait as long as ever", async () => {
   expect(readWait(true)).toBeLessThan(readWait(false));
   const waits: number[] = [];
   const realTimeout = globalThis.setTimeout;
@@ -146,8 +146,11 @@ test("once Tern is known not to answer, a read gives up sooner, and a send waits
     offline = true;
     const e = await api.threads({ view: "all" }).catch((e) => e);
     await api.act("a", "t", "archive").catch(() => {});
+    // the check for Tern coming back waits as long as ever: on a slow link it's what brings the phone back online
+    await api.reconnect().catch(() => {});
     expect(e.message).toBe(UNREACHABLE);
-    expect(waits).toEqual([readWait(false), readWait(true), 30_000]);
+    expect(waits).toEqual([readWait(false), readWait(true), 30_000, RECONNECT_WAIT]);
+    expect(RECONNECT_WAIT).toBeGreaterThan(readWait(true));
   } finally {
     globalThis.setTimeout = realTimeout;
   }

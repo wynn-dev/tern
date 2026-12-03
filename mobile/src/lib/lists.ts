@@ -1,6 +1,6 @@
 import type { InfiniteData } from "@tanstack/react-query";
 import { applyToThread } from "./actions";
-import { ApiError } from "./api";
+import { ApiError, briefly } from "./api";
 import { stillListed } from "./mailboxes";
 import type { Action, Thread } from "./types";
 
@@ -97,19 +97,48 @@ export const refreshWait = (online: boolean) => (online ? 5_000 : 2_500);
 
 /**
  * A pull to refresh: asks Tern to check every account for new mail, then loads the list again. Returns what to tell
- * you when it didn't work, or null. Tern out of reach stops at the first step rather than waiting on the second too;
- * an account Tern couldn't check (Gmail down, a sign-in expired) still loads the list, which shows that account's state.
+ * you when it didn't work, in a toast's few words as a failed action has them, or null. Tern out of reach stops at
+ * the first step rather than waiting on the second too; an account Tern couldn't check (Gmail down, a sign-in
+ * expired) still loads the list, which shows that account's state.
  */
 export async function refreshFailure(sync: () => Promise<unknown>, reload: () => Promise<void>): Promise<string | null> {
   try {
     await sync();
   } catch (e) {
-    if (e instanceof ApiError && e.status === 0) return e.message;
+    if (e instanceof ApiError && e.status === 0) return briefly(e, "");
   }
   try {
     await reload();
     return null;
   } catch (e) {
-    return e instanceof Error ? e.message : "Couldn't load your mail.";
+    return briefly(e, "Couldn't load your mail.");
   }
 }
+
+/** What the foot of the list shows: nothing, the next page loading, or that it couldn't load (`held`: loading again in its place). */
+export type Foot = "none" | "loading" | "held" | "failed";
+
+/**
+ * The foot of the list, and whether to ask for the next page now. `stuck` is how many pages were loaded when the next
+ * one last failed (null: none has), and comes back as it now is. A failed page keeps its row's place until the next
+ * page lands, so the rows don't move under a tap: while it's asked again (Try Again, `trying`, held a moment so a
+ * quick failure still shows it tried), and while the list reloads once Tern answers again, after which the next page
+ * is asked for at once, as the end of the list is still where you are.
+ */
+export function footOf(
+  s: { pages: number; hasNext: boolean; fetchingNext: boolean; nextFailed: boolean; failed: boolean; fetching: boolean; trying: boolean },
+  stuck: number | null,
+): { foot: Foot; stuck: number | null; fetchNext: boolean } {
+  const now = s.nextFailed ? s.pages : stuck !== null && (s.pages > stuck || !s.hasNext) ? null : stuck;
+  const foot: Foot =
+    s.trying ? "held"
+    : s.fetchingNext ? (now !== null ? "held" : "loading")
+    : s.nextFailed ? "failed"
+    : now === null ? "none"
+    : s.failed && !s.fetching ? "failed"
+    : "held";
+  return { foot, stuck: now, fetchNext: now !== null && !s.trying && !s.fetching && !s.failed && s.hasNext };
+}
+
+/** How long Try Again shows it's trying, at least: a request that fails at once (no route to Tern) still shows it went. */
+export const TRYING_MS = 600;

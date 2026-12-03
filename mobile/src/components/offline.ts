@@ -14,6 +14,6 @@ export function explainOffline(opts?: { settings?: () => void }) {
   Alert.alert("Can't Reach Tern", offlineMessage(server, useConnection.getState().lastSeen), [
     { text: "OK", style: "cancel" },
     ...(settings ? [{ text: "Settings", onPress: settings }] : []),
-    { text: "Try Again", isPreferred: true, onPress: () => void api.session().catch(() => {}) },
+    { text: "Try Again", isPreferred: true, onPress: () => void api.reconnect().catch(() => {}) },
   ]);
 }
