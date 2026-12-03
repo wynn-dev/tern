@@ -1,10 +1,10 @@
 import { Directory, File, Paths } from "expo-file-system";
 import { SymbolView, type SFSymbol } from "expo-symbols";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Image, Modal, Pressable, ScrollView, Share, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Image, LayoutAnimation, Modal, Pressable, ScrollView, Share, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
-import { attachmentKind, fileSize, isSvg } from "@/lib/format";
+import { attachmentKind, downloaded, fileSize, foldAttachments, isSvg } from "@/lib/format";
 import { drawingDocument } from "@/lib/html";
 import { useSession } from "@/lib/session";
 import type { Attachment } from "@/lib/types";
@@ -27,7 +27,7 @@ const ICON: Record<ReturnType<typeof attachmentKind>, SFSymbol> = {
 type Target = { account: string; message: string; a: Attachment };
 
 /** Fetches an attachment from Tern into the app's cache (once: opening it again is instant), for Quick Look-style viewing and sharing. */
-async function download({ account, message, a }: Target): Promise<File> {
+async function download({ account, message, a }: Target, onProgress?: (written: number, total: number) => void, signal?: AbortSignal): Promise<File> {
   const p = useSession.getState().pairing;
   if (!p) throw new Error("This phone isn't paired with Tern.");
   const dir = new Directory(Paths.cache, "attachments", encodeURIComponent(`${account}:${message}`), encodeURIComponent(a.id));
@@ -36,8 +36,14 @@ async function download({ account, message, a }: Target): Promise<File> {
   if (file.exists && file.size > 0) return file;
   const url = `${p.server}/api/attachments/${encodeURIComponent(account)}/${encodeURIComponent(message)}/${encodeURIComponent(a.id)}?name=${encodeURIComponent(a.filename)}&type=${encodeURIComponent(a.mimeType)}`;
   try {
-    return await File.downloadFileAsync(url, file, { headers: p.token ? { Authorization: `Bearer ${p.token}` } : {}, idempotent: true });
+    return await File.downloadFileAsync(url, file, {
+      headers: p.token ? { Authorization: `Bearer ${p.token}` } : {},
+      idempotent: true,
+      onProgress: onProgress && ((d) => onProgress(d.bytesWritten, d.totalBytes)),
+      signal,
+    });
   } catch (e) {
+    if (signal?.aborted) throw e;
     const msg = e instanceof Error ? e.message : "";
     throw new Error(/status \d/.test(msg) ? "Tern couldn't get this attachment from the mail server." : "Can't reach Tern. Check that it's running and that you're on its network.");
   }
@@ -46,9 +52,11 @@ async function download({ account, message, a }: Target): Promise<File> {
 /** A message's attachments, each opening in a preview you can share from (Save to Files, Open in…), as Mail's do. */
 export function Attachments({ account, message, items }: { account: string; message: string; items: Attachment[] }) {
   const [open, setOpen] = useState<Attachment | null>(null);
+  const [all, setAll] = useState(false);
+  const { shown, more } = foldAttachments(items, all);
   return (
     <View style={styles.list}>
-      {items.map((a) => (
+      {shown.map((a) => (
         <Pressable
           key={a.id}
           onPress={() => setOpen(a)}
@@ -68,6 +76,27 @@ export function Attachments({ account, message, items }: { account: string; mess
           </View>
         </Pressable>
       ))}
+      {more ? (
+        <Pressable
+          onPress={() => {
+            LayoutAnimation.configureNext(LayoutAnimation.create(220, LayoutAnimation.Types.easeInEaseOut, LayoutAnimation.Properties.opacity));
+            setAll(true);
+          }}
+          style={({ pressed }) => [styles.more, pressed && { backgroundColor: C.selected }]}
+          accessibilityRole="button"
+          accessibilityLabel={`${more.count} more attachments, ${fileSize(more.size)}`}
+          accessibilityHint="Shows them all"
+        >
+          <View style={styles.icon}>
+            <SymbolView name="paperclip" size={18} tintColor={C.tint} />
+          </View>
+          <Text style={styles.moreText} numberOfLines={2}>
+            {more.count} More
+            <Text style={styles.size}> · {fileSize(more.size)}</Text>
+          </Text>
+          <SymbolView name="chevron.down" size={13} weight="semibold" tintColor={C.secondary} />
+        </Pressable>
+      ) : null}
       {open ? <Viewer target={{ account, message, a: open }} onClose={() => setOpen(null)} /> : null}
     </View>
   );
@@ -77,17 +106,32 @@ function Viewer({ target, onClose }: { target: Target; onClose: () => void }) {
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [progress, setProgress] = useState<{ written: number; total: number } | null>(null);
   // the sheet spans the screen: on the folded Duo its bar would run under the status strip down the side
   const { left, right } = useSafeAreaInsets();
   useEffect(() => {
     let live = true;
     setError(null);
-    download(target).then(
+    setProgress(null);
+    // closing the sheet stops the download: a 150 MB video doesn't go on filling the phone and its data plan
+    const stop = new AbortController();
+    let last = 0;
+    download(
+      target,
+      (written, total) => {
+        // a redraw for every few hundred KB is plenty
+        if (!live || written - last < 256 * 1024) return;
+        last = written;
+        setProgress({ written, total });
+      },
+      stop.signal,
+    ).then(
       (f) => live && setFile(f),
       (e: Error) => live && setError(e.message),
     );
     return () => {
       live = false;
+      stop.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attempt]);
@@ -145,15 +189,32 @@ function Viewer({ target, onClose }: { target: Target; onClose: () => void }) {
                 </Pressable>
               </>
             ) : (
-              <>
-                <ActivityIndicator />
-                <Text style={styles.errorText}>Downloading {fileSize(target.a.size)}…</Text>
-              </>
+              <Downloading progress={progress} size={target.a.size} />
             )}
           </View>
         )}
       </View>
     </Modal>
+  );
+}
+
+/**
+ * A download under way: a spinner until it's clear it will take a while, then a bar and how much has come, as
+ * Files shows one. A small file never shows the bar, only the spinner, for a blink.
+ */
+function Downloading({ progress, size }: { progress: { written: number; total: number } | null; size: number }) {
+  const p = progress && downloaded(progress.written, progress.total, size);
+  return (
+    <View style={styles.downloading} accessible accessibilityRole="progressbar" accessibilityLabel="Downloading" accessibilityValue={p?.share != null ? { min: 0, max: 100, now: Math.round(p.share * 100) } : { text: p?.text ?? fileSize(size) }}>
+      {p?.share != null ? (
+        <View style={styles.track}>
+          <View style={[styles.progressFill, { width: `${Math.max(p.share * 100, 2)}%` }]} />
+        </View>
+      ) : (
+        <ActivityIndicator />
+      )}
+      <Text style={styles.errorText}>{p ? p.text : `Downloading ${fileSize(size)}…`}</Text>
+    </View>
   );
 }
 
@@ -212,6 +273,8 @@ const styles = StyleSheet.create({
   icon: { width: 36, height: 36, borderRadius: 8, alignItems: "center", justifyContent: "center", backgroundColor: C.bg },
   name: { fontSize: 15, fontWeight: "500", color: C.label },
   size: { fontSize: 13, color: C.secondary, marginTop: 1 },
+  more: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 52, paddingVertical: 8, paddingLeft: 10, paddingRight: 16, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: C.separator },
+  moreText: { flex: 1, fontSize: 15, fontWeight: "500", color: C.tint },
   sheet: { flex: 1, backgroundColor: C.groupedBg },
   bar: { flexDirection: "row", alignItems: "center", gap: 8, height: 56, paddingHorizontal: 16, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
   barButton: { width: 64, height: 44, justifyContent: "center" },
@@ -220,6 +283,9 @@ const styles = StyleSheet.create({
   center: { flex: 1, alignItems: "center", justifyContent: "center", gap: 10, padding: 32 },
   errorTitle: { fontSize: 17, fontWeight: "600", color: C.label, textAlign: "center", marginTop: 6 },
   errorText: { fontSize: 15, color: C.secondary, textAlign: "center" },
+  downloading: { alignItems: "center", gap: 12, alignSelf: "stretch" },
+  track: { width: 240, maxWidth: "100%", height: 4, borderRadius: 2, overflow: "hidden", backgroundColor: C.fill },
+  progressFill: { height: 4, borderRadius: 2, backgroundColor: C.tint },
   retry: { marginTop: 8, paddingHorizontal: 18, paddingVertical: 10, borderRadius: 999, backgroundColor: C.fill },
   retryText: { fontSize: 15, fontWeight: "600", color: C.tint },
 });
