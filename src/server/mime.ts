@@ -44,9 +44,12 @@ export function splitAddressList(v: string | undefined): string[] {
   if (!v) return [];
   const out: string[] = [];
   // split on commas and semicolons that are not inside quotes or angle brackets
-  let depth = 0, quote = false, cur = "";
+  let depth = 0, quote = false, esc = false, cur = "";
   for (const ch of v) {
-    if (ch === '"') quote = !quote;
+    // inside quotes a backslash escapes the next character: `"Bob \"B, Jr" <bob@x>` is one address
+    if (esc) esc = false;
+    else if (quote && ch === "\\") esc = true;
+    else if (ch === '"') quote = !quote;
     else if (!quote && ch === "<") depth++;
     else if (!quote && ch === ">") depth--;
     if ((ch === "," || ch === ";") && !quote && depth === 0) {
@@ -58,10 +61,16 @@ export function splitAddressList(v: string | undefined): string[] {
   return out;
 }
 
+/** A display name as written in an address: a quoted one loses its quotes and backslash escapes. */
+const unquote = (name: string) => {
+  const q = /^"(.*)"$/s.exec(name);
+  return (q ? q[1].replace(/\\(.)/gs, "$1") : name.replace(/^"|"$/g, "").replace(/\\"/g, '"')).trim();
+};
+
 export function parseAddress(s: string): Address {
   s = s.trim();
   const m = s.match(/^(.*?)\s*<([^>]+)>$/);
-  if (m) return { name: m[1].replace(/^"|"$/g, "").replace(/\\"/g, '"').trim(), email: m[2].trim().toLowerCase() };
+  if (m) return { name: unquote(m[1].trim()), email: m[2].trim().toLowerCase() };
   return { name: "", email: s.replace(/^<|>$/g, "").toLowerCase() };
 }
 

@@ -95,3 +95,12 @@ test("a draft previews as what you wrote, not the mail it quotes or forwards", (
   // no text part: Gmail's snippet, cut the same way
   expect(draftPreview("", "Sounds good On Tue, Dec 2, 2026 at 9:30 AM Bo Lee &lt;bo@x.io&gt; wrote: &gt; Lunch?")).toBe("Sounds good");
 });
+
+test("a quoted name with an escaped quote and a comma in it is one address", () => {
+  expect(parseAddressList(`"Bob \\"B, Jr" <bob@x.io>, "C:\\\\ Dee" <dee@x.io>, eve@x.io`)).toEqual([
+    { name: `Bob "B, Jr`, email: "bob@x.io" },
+    { name: "C:\\ Dee", email: "dee@x.io" },
+    { name: "", email: "eve@x.io" },
+  ]);
+  expect(invalidAddresses(`"Bob \\"B, Jr" <bob@x.io>`)).toEqual([]);
+});
