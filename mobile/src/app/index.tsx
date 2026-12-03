@@ -147,7 +147,9 @@ export default function Mail() {
             hid Search and New Message under "•••" */}
         <Stack.Toolbar.Menu hidden={!showActions} icon="arrowshape.turn.up.left" accessibilityLabel="Reply">
           <Stack.Toolbar.MenuAction icon="arrowshape.turn.up.left" onPress={actions.reply}>Reply</Stack.Toolbar.MenuAction>
-          <Stack.Toolbar.MenuAction icon="arrowshape.turn.up.left.2" onPress={actions.replyAll}>Reply All</Stack.Toolbar.MenuAction>
+          {actions.canReplyAll ? (
+            <Stack.Toolbar.MenuAction icon="arrowshape.turn.up.left.2" onPress={actions.replyAll}>Reply All</Stack.Toolbar.MenuAction>
+          ) : null}
           <Stack.Toolbar.MenuAction icon="arrowshape.turn.up.right" onPress={actions.forward}>Forward</Stack.Toolbar.MenuAction>
           <Stack.Toolbar.MenuAction icon={actions.starred ? "star.slash" : "star"} onPress={actions.star}>
             {actions.starred ? "Unstar" : "Star"}
