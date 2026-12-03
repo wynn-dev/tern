@@ -141,7 +141,7 @@ export function DayGrid(p: Props) {
     },
     onEndDrag: (e) => {
       // let go without a glide to follow (no flick, or one iOS sends back to the day it's on): no glide's end settles it
-      const i = letGoAt(e.contentOffset.x, e.targetContentOffset, e.velocity?.x ?? 0, colW);
+      const i = letGoAt(e.contentOffset.x, e.targetContentOffset, e.velocity?.x ?? 0, colW, columns === 1);
       if (i !== null) scheduleOnRN(settle, i);
     },
   });

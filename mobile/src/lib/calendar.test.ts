@@ -207,6 +207,21 @@ test("the strip rests on a day only on its edge, and a finger let go settles it 
   expect(letGoAt(500, { x: 480 }, 0, 160)).toBe(3);
   // a flick that iOS sends back onto the day it left still settles: no glide end would come for it
   expect(letGoAt(480, { x: 480 }, -2, 160)).toBe(3);
+  // the event may read iOS's target before it is snapped (two delegates, no set order): the snap is done again, the
+  // same either way. A short flick back from a day edge whose raw target is short of the day before snaps onto the
+  // day the strip is on: it settles now
+  for (const target of [{ x: 470 }, { x: 480 }]) expect(letGoAt(480, target, 0.3, 160, false)).toBe(3);
+  expect(letGoAt(480, { x: 400 }, -0.3, 160)).toBe(null);
+  // one day a swipe (no momentum past it): the day from where the finger let go, whatever the raw target
+  for (const target of [{ x: 1200 }, { x: 480 }]) expect(letGoAt(480, target, 3, 160, true)).toBe(3);
+  for (const target of [{ x: 0 }, { x: 480 }]) expect(letGoAt(480, target, -3, 160, true)).toBe(3);
+  expect(letGoAt(500, { x: 1200 }, 3, 160, true)).toBe(null);
+  expect(letGoAt(500, { x: 480 }, -3, 160, true)).toBe(null);
+  // raw or snapped, a glide on to another day is left to its end
+  for (const target of [{ x: 600 }, { x: 640 }]) expect(letGoAt(500, target, 0.8, 160)).toBe(null);
+  // a target a hair off a day edge (the double's rounding) is that day, not the next one the way it went
+  expect(letGoAt(480, { x: 480.0000001 }, 0.8, 160)).toBe(3);
+  expect(letGoAt(480, { x: 479.9999999 }, -0.8, 160)).toBe(3);
   // no target: speed alone says
   expect(letGoAt(480, undefined, 0, 160)).toBe(3);
   expect(letGoAt(470, undefined, 0.005, 160)).toBe(3);
