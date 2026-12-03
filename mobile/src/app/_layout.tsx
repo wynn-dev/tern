@@ -4,6 +4,7 @@ import * as SplashScreen from "expo-splash-screen";
 import { useEffect } from "react";
 import { AppState, useColorScheme } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { ViewerHost } from "@/components/Attachments";
 import { navigationTheme } from "@/components/navigationTheme";
 import { PairLinkPrompt } from "@/components/PairLinkPrompt";
 import { queryClient, useLiveEvents } from "@/lib/client";
@@ -83,6 +84,8 @@ export default function RootLayout() {
               <Stack.Screen name="pair" options={{ headerShown: false }} />
             </Stack.Protected>
           </Stack>
+          {/* an attachment open in the viewer stays open across a fold, which swaps the reader under it */}
+          {paired ? <ViewerHost /> : null}
         </ThemeProvider>
       </QueryClientProvider>
     </GestureHandlerRootView>

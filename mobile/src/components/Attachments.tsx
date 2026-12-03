@@ -11,6 +11,7 @@ import { attachmentKind, downloaded, fileSize, foldAttachments } from "@/lib/for
 import { haptic } from "@/lib/haptics";
 import { drawingDocument } from "@/lib/html";
 import { useSession } from "@/lib/session";
+import { pagerOffset, useViewer } from "@/lib/viewer";
 import type { Attachment } from "@/lib/types";
 import { QuickLook } from "../../modules/tern-quicklook";
 import { openLink } from "./MailBody";
@@ -114,13 +115,12 @@ async function runItem(target: Target, id: Exclude<AttachmentItem["id"], "look">
 
 /** A message's attachments, each opening in a preview you can share from (Save to Files, Open in…), as Mail's do. */
 export function Attachments({ account, message, items }: { account: string; message: string; items: Attachment[] }) {
-  const [open, setOpen] = useState<number | null>(null);
   const [all, setAll] = useState(false);
   const { shown, more } = foldAttachments(items, all);
   return (
     <View style={styles.list}>
       {shown.map((a, i) => (
-        <Row key={a.id} target={{ account, message, a }} onOpen={() => setOpen(i)} />
+        <Row key={a.id} target={{ account, message, a }} onOpen={() => useViewer.getState().open({ account, message, items, at: i })} />
       ))}
       {more ? (
         <Pressable
@@ -143,7 +143,6 @@ export function Attachments({ account, message, items }: { account: string; mess
           <SymbolView name="chevron.down" size={13} weight="semibold" tintColor={C.secondary} />
         </Pressable>
       ) : null}
-      {open !== null ? <Viewer account={account} message={message} items={items} start={open} onClose={() => setOpen(null)} /> : null}
     </View>
   );
 }
@@ -307,23 +306,44 @@ function Small({ target }: { target: Target }) {
  * A mail's attachments, one page each, swiped through as Mail's Quick Look does: the bar names the one showing and
  * shares it. A page fetches its file when it's in view, or beside it and small, so a swipe through photos lands on one.
  */
-function Viewer({ account, message, items, start, onClose }: { account: string; message: string; items: Attachment[]; start: number; onClose: () => void }) {
-  const [at, setAt] = useState(start);
+/**
+ * The viewer, from the root layout: a fold, an unfold or a turn swaps the reader that opened it for another, and it
+ * stays open over both on the same attachment. Gone with the pairing.
+ */
+export function ViewerHost() {
+  const showing = useViewer((s) => s.showing);
+  useEffect(() => () => useViewer.getState().close(), []);
+  return showing ? <Viewer key={`${showing.account}:${showing.message}`} {...showing} /> : null;
+}
+
+function Viewer({ account, message, items, at }: { account: string; message: string; items: Attachment[]; at: number }) {
+  const [start] = useState(at);
   const [width, setWidth] = useState(0);
   const [files, setFiles] = useState<Record<string, File>>({});
+  const pager = useRef<FlatList<Attachment>>(null);
   // the sheet spans the screen: on the folded Duo its bar would run under the status strip down the side
   const { left, right } = useSafeAreaInsets();
   const a = items[at];
   const file = files[a.id];
   const place = placeIn(at, items.length);
   const got = useCallback((id: string, f: File) => setFiles((was) => (was[id] === f ? was : { ...was, [id]: f })), []);
+  const onClose = () => useViewer.getState().close();
   const settle = (x: number) => {
     const i = pageAt(x, width, items.length);
     if (i !== at) {
-      setAt(i);
+      useViewer.getState().go(i);
       haptic.select();
     }
   };
+  // a fold or unfold changes the pages' width under the pager: it goes to the same page at the new width, rather
+  // than staying at its old offset, between two
+  const laidOut = useRef(0);
+  useEffect(() => {
+    if (!width) return;
+    if (laidOut.current && laidOut.current !== width) pager.current?.scrollToOffset({ offset: pagerOffset(at, width), animated: false });
+    laidOut.current = width;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [width]);
 
   return (
     <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
@@ -356,6 +376,7 @@ function Viewer({ account, message, items, start, onClose }: { account: string; 
         <View style={{ flex: 1 }} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
           {width ? (
             <FlatList
+              ref={pager}
               data={items}
               keyExtractor={(x) => x.id}
               horizontal
