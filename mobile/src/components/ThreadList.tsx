@@ -1,5 +1,5 @@
 import { haptic } from "@/lib/haptics";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, KeyboardAvoidingView, LayoutAnimation, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 // Gesture Handler's list, so its scroll waits for two fingers to be a pick or not (see listGestures)
 import { FlatList, GestureDetector, RefreshControl } from "react-native-gesture-handler";
@@ -10,6 +10,7 @@ import { useConnection } from "@/lib/connection";
 import { animatesRowChange, footOf, heldOpen, refreshFailure, refreshWait, TRYING_MS, withOpen, type Shown } from "@/lib/lists";
 import { emptyCopy, mailboxTitle, placeOf, searchScope, stillListed } from "@/lib/mailboxes";
 import { threadKey, type Thread } from "@/lib/types";
+import { useShallow } from "zustand/react/shallow";
 import { useUi } from "@/lib/ui";
 import { useDensity } from "@/lib/useDensity";
 import { Empty } from "./EmptyState";
@@ -29,19 +30,19 @@ const collapse = () => LayoutAnimation.configureNext(LayoutAnimation.create(200,
  * The unified list: every account's threads in one, newest first, with each account's colour when they're mixed.
  * In Unread, the thread you opened stays listed while it's open and collapses out once you move on.
  */
-export function ThreadList({ onOpen }: { onOpen: (t: Thread) => void }) {
+export const ThreadList = memo(function ThreadList({ onOpen }: { onOpen: (t: Thread) => void }) {
   // the list's own safe area: what of it the header above and the bars below cover, as the list's scroll view sees it
   return (
     <SafeAreaProvider style={styles.fill}>
       <List onOpen={onOpen} />
     </SafeAreaProvider>
   );
-}
+});
 
 function List({ onOpen }: { onOpen: (t: Thread) => void }) {
   const q = useThreads();
   const accounts = useAccounts();
-  const { selected, account, view, unreadOnly, query, picked } = useUi();
+  const { selected, account, view, unreadOnly, query, picked } = useUi(useShallow((s) => ({ selected: s.selected, account: s.account, view: s.view, unreadOnly: s.unreadOnly, query: s.query, picked: s.picked })));
   const picking = !!picked;
   const lines = useDensity((s) => s.lines);
   const [refreshing, setRefreshing] = useState(false);
@@ -89,13 +90,12 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
     if (r.isError) haptic.error();
   }, [q]);
 
-  const colors = useMemo(() => {
-    const list = accounts.data?.accounts ?? [];
-    return list.length > 1 && !account ? new Map(list.map((a) => [a.id, a])) : null;
-  }, [accounts.data, account]);
-  const mine = useMemo(() => accounts.data?.accounts.map((a) => a.email) ?? [], [accounts.data]);
-  const me = useMemo(() => (accounts.data?.accounts.length === 1 ? accounts.data.accounts[0].email : undefined), [accounts.data]);
-  const scoped = accounts.data?.accounts.find((a) => a.id === account);
+  // from the accounts alone, not the whole answer: its counts change as mail is read, and every row would draw again
+  const owned = accounts.data?.accounts;
+  const colors = useMemo(() => (owned && owned.length > 1 && !account ? new Map(owned.map((a) => [a.id, a])) : null), [owned, account]);
+  const mine = useMemo(() => owned?.map((a) => a.email) ?? [], [owned]);
+  const me = owned?.length === 1 ? owned[0].email : undefined;
+  const scoped = owned?.find((a) => a.id === account);
 
   // a search through all your mail says where each result is (Inbox, Archived, Trash, a label), as Mail's does
   const places = useMemo(() => {
