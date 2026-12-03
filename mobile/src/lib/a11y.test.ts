@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { eventSteps, stepped } from "./a11y";
+import { addressLines, eventSteps, stepped } from "./a11y";
 
 const at = (d: number, h: number, m = 0) => new Date(2026, 11, d, h, m).getTime();
 const meeting = { start: at(3, 10), end: at(3, 11), all_day: 0 };
@@ -25,4 +25,11 @@ test("a quarter-hour event can't get shorter, an all-day one has no times to ste
   expect(stepped(quick, "shorter")).toBeNull();
   expect(eventSteps({ ...meeting, all_day: 1 })).toEqual([]);
   expect(stepped(meeting, "activate")).toBeNull();
+});
+
+test("an address wraps only at the accessibility text sizes", () => {
+  expect(addressLines(1)).toBe(1);
+  expect(addressLines(1.35)).toBe(1);
+  expect(addressLines(1.6)).toBe(3);
+  expect(addressLines(3.1)).toBe(3);
 });

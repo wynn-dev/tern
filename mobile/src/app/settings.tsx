@@ -1,11 +1,12 @@
 import Constants from "expo-constants";
 import { router, Stack } from "expo-router";
 import { SymbolView } from "expo-symbols";
-import { ActionSheetIOS, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActionSheetIOS, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { explainOffline } from "@/components/offline";
 import { C, GROUP_RADIUS } from "@/components/theme";
 import { signOut, useAccounts } from "@/lib/client";
+import { addressLines } from "@/lib/a11y";
 import { useConnection } from "@/lib/connection";
 import { messageDate } from "@/lib/format";
 import { useSession } from "@/lib/session";
@@ -42,6 +43,7 @@ const hostOf = (server: string) => server.replace(/^https?:\/\//, "");
  * phone's token can't revoke devices; Tern's Settings on the computer can). */
 export default function Settings() {
   const { left, right } = useSafeAreaInsets();
+  const lines = addressLines(useWindowDimensions().fontScale);
   const pairing = useSession((s) => s.pairing);
   const { online, lastSeen } = useConnection();
   const accounts = useAccounts();
@@ -75,7 +77,7 @@ export default function Settings() {
           <Row last onPress={online ? undefined : explainOffline} hint="Shows why, and tries again">
             <SymbolView name={online ? "desktopcomputer" : "wifi.exclamationmark"} size={22} tintColor={online ? C.secondary : C.orange} accessibilityElementsHidden />
             <View style={{ flex: 1 }}>
-              <Text style={styles.label} numberOfLines={1}>
+              <Text style={styles.label} numberOfLines={lines}>
                 {pairing ? hostOf(pairing.server) : ""}
               </Text>
               <Text style={styles.sub}>{online ? "Connected" : lastSeen ? `Can't reach it · last connected ${messageDate(lastSeen).replace(/^Today at /, "")}` : "Can't reach it"}</Text>
@@ -91,7 +93,7 @@ export default function Settings() {
             <Row key={a.id} last={i === list.length - 1}>
               <View style={[styles.dot, { backgroundColor: a.color }]} />
               <View style={{ flex: 1 }}>
-                <Text style={styles.label} numberOfLines={1}>
+                <Text style={styles.label} numberOfLines={lines}>
                   {a.email}
                 </Text>
                 {a.error ? (

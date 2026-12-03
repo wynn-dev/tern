@@ -30,3 +30,10 @@ export function stepped(span: { start: number; end: number }, step: string): { s
   const at = dragged(s.kind, span, s.days, s.minutes);
   return at.start === span.start && at.end === span.end ? null : at;
 }
+
+/**
+ * How many lines an address (a server's, an account's email) gets in a list: one, cut at the end, at the usual text
+ * sizes; at the accessibility sizes (the Larger Text slider's top five) one line holds a few letters of it, so it
+ * wraps instead, as Mail's account list does.
+ */
+export const addressLines = (fontScale: number) => (fontScale >= 1.6 ? 3 : 1);
