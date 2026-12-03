@@ -171,6 +171,9 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
   return (
     <View style={styles.fill}>
       <GestureDetector gesture={gestures.gesture}>
+      {/* the detector's own view is display: contents, which takes the rows out of the accessibility tree (VoiceOver
+          reaches no mail); a real view between keeps them in it */}
+      <View style={styles.fill} collapsable={false}>
       <FlatList
         ref={gestures.listRef}
         data={rows}
@@ -229,6 +232,7 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
         windowSize={11}
         style={{ backgroundColor: C.bg }}
       />
+      </View>
       </GestureDetector>
       {/* a search's keyboard covers the bottom, with the search field just above it (about as tall as the bars). Always
           mounted, so it has heard the keyboard come up even when the list only empties after (a search typed to no match). */}
