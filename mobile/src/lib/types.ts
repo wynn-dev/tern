@@ -81,5 +81,10 @@ export type Invite = {
 export type NewEvent = {
   accountId: string; calendarId: string; summary: string; start: number; end: number; allDay?: boolean;
   /** All-day: the first and last day (YYYY-MM-DD), end inclusive. */
-  startDate?: string; endDate?: string; location?: string; timeZone?: string;
+  startDate?: string; endDate?: string; location?: string; description?: string; timeZone?: string;
 };
+
+/** Which times of a repeating event a change or a delete takes: this one, or this one and every one after. */
+export type Scope = "one" | "following";
+/** What a change to an event sends: what's left out stays as it is. */
+export type EventEdit = Partial<Omit<NewEvent, "accountId" | "calendarId">>;

@@ -1,4 +1,4 @@
-import type { AccountsResponse, Address, Action, CalEvent, Calendar, Invite, Message, NewEvent, Response as Answer, SendInput, Session, Stats, Thread } from "./types";
+import type { AccountsResponse, Address, Action, CalEvent, Calendar, EventEdit, Invite, Message, NewEvent, Response as Answer, Scope, SendInput, Session, Stats, Thread } from "./types";
 import type { PairingOffer } from "./pairing";
 import type { OutboxSend } from "./sends";
 
@@ -184,6 +184,11 @@ export function createApi(
     syncCalendars: () => req<{ ok: true }>("POST", "/api/calendars/sync"),
     events: (from: number, to: number) => req<{ events: CalEvent[] }>("GET", `/api/calendar/events?from=${from}&to=${to}`),
     createEvent: (e: NewEvent) => req<{ event: CalEvent }>("POST", "/api/calendar/events", e),
+    /** Change an event you can write to; Tern sends Google only what differs, and Google tells the guests. */
+    updateEvent: (e: Pick<CalEvent, "account_id" | "calendar_id" | "id">, edit: EventEdit, scope: Scope = "one") =>
+      req<{ event: CalEvent }>("PATCH", `/api/calendar/events/${path(e.account_id, e.calendar_id, e.id)}`, { ...edit, scope }),
+    deleteEvent: (e: Pick<CalEvent, "account_id" | "calendar_id" | "id">, scope: Scope = "one") =>
+      req<{ ok: true }>("DELETE", `/api/calendar/events/${path(e.account_id, e.calendar_id, e.id)}?scope=${scope}`),
     /** Answer as yourself; for one time of a repeating event, Tern answers the whole series. */
     respond: (e: Pick<CalEvent, "account_id" | "calendar_id" | "id">, response: Answer) =>
       req<{ ok: true }>("POST", `/api/calendar/events/${path(e.account_id, e.calendar_id, e.id)}/respond`, { response }),

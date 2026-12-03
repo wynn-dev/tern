@@ -11,7 +11,7 @@ const db = await import("../src/server/db");
 const cdb = await import("../src/server/calendar-db");
 const { seal } = await import("../src/server/crypto");
 const { CALENDAR_SCOPES, quota } = await import("../src/server/gmail");
-const { calendarQuota, CALENDAR_LIMITED, captureInvite, respondToInvite, syncCalendar, threadInvites } = await import("../src/server/calendar");
+const { calendarQuota, CALENDAR_LIMITED, captureInvite, editEvent, respondToInvite, syncCalendar, threadInvites } = await import("../src/server/calendar");
 const { syncAccount } = await import("../src/server/sync");
 const { createApp } = await import("../src/server/app");
 
@@ -581,4 +581,142 @@ test("the calendar's routes leave /api/events to the live updates", async () => 
   expect(res.status).toBe(200);
   expect(res.headers.get("content-type")).toContain("text/event-stream");
   await res.body?.cancel();
+});
+
+// ---------- changing and deleting events ----------
+
+const path = (id: string, cal: string, ev: string) => `/api/calendar/events/${id}/${encodeURIComponent(cal)}/${encodeURIComponent(ev)}`;
+/** Your own weekly series of six, starting tomorrow, with a guest (so Google tells them of changes). */
+function withSeries(setup?: (g: FakeCalendar) => void) {
+  return connect({
+    setup: (g) => {
+      g.putSeries(g.email, {
+        id: "weekly", summary: "Team sync", start: { ...at(base + 10 * H), timeZone: "Europe/Amsterdam" }, end: { ...at(base + 11 * H), timeZone: "Europe/Amsterdam" },
+        recurrence: ["RRULE:FREQ=WEEKLY;COUNT=6"], attendees: [{ email: g.email, self: true, organizer: true, responseStatus: "accepted" }, { email: "dana@northwind.io", responseStatus: "accepted" }],
+      });
+      setup?.(g);
+    },
+  });
+}
+const times = (id: string, cal: string, series: string) => cdb.eventsBySeries(id, cal, series).map((e) => (e.start - base) / H);
+
+test("changing an event of your own sends Google only what changed, and Google tells the guests", async () => {
+  const { id, g } = connect({
+    setup: (g) => g.put(g.email, { id: "lunch", summary: "Lunch", location: "Canteen", start: at(base + 12 * H), end: at(base + 13 * H), organizer: { email: g.email, self: true }, attendees: [{ email: "ana@example.org", responseStatus: "accepted" }] }),
+  });
+  await syncCalendar(id);
+  g.calls = [];
+  const r = await call("PATCH", path(id, g.email, "lunch"), { summary: "Lunch", location: "Café", start: base + 12.5 * H, end: base + 13.5 * H, timeZone: "Europe/Amsterdam" });
+  expect(r.status).toBe(200);
+  expect(g.calls).toHaveLength(1);
+  expect(g.calls[0]).toMatchObject({ method: "PATCH", query: { sendUpdates: "all" } });
+  expect(g.calls[0].body).toEqual({ location: "Café", start: { dateTime: new Date(base + 12.5 * H).toISOString(), timeZone: "Europe/Amsterdam" }, end: { dateTime: new Date(base + 13.5 * H).toISOString(), timeZone: "Europe/Amsterdam" } });
+  expect(r.json.event).toMatchObject({ id: "lunch", location: "Café", start: base + 12.5 * H });
+  expect(cdb.getEvent(id, g.email, "lunch")).toMatchObject({ location: "Café", start: base + 12.5 * H, end: base + 13.5 * H });
+  // nothing that differs: nothing sent
+  g.calls = [];
+  expect((await call("PATCH", path(id, g.email, "lunch"), { summary: " Lunch ", location: "Café" })).status).toBe(200);
+  expect(g.calls).toEqual([]);
+  expect((await call("PATCH", path(id, g.email, "lunch"), { start: base + 14 * H, end: base + 13 * H })).json.error).toMatch(/end after/);
+  expect((await call("PATCH", path(id, g.email, "lunch"), { summary: "  " })).json.error).toMatch(/title/);
+  expect((await call("PATCH", path(id, g.email, "lunch") + "?x", { summary: "x", scope: "all" })).status).toBe(400);
+  expect((await call("PATCH", path(id, g.email, "nope"), { summary: "x" })).status).toBe(404);
+});
+
+test("a view-only calendar's events, and a guest's copy of someone else's, can't be changed or deleted: Google is never asked", async () => {
+  const { id, g } = richAccount();
+  g.put(g.email, { id: "theirs", summary: "Planning", start: at(base + 15 * H), end: at(base + 16 * H), organizer: { email: "priya@northwind.io", displayName: "Priya" }, attendees: [{ email: g.email, self: true, responseStatus: "accepted" }] });
+  await syncCalendar(id);
+  g.calls = [];
+  const ro = await call("PATCH", path(id, IMPORTED, "climb"), { summary: "Moved" });
+  expect(ro.status).toBe(400);
+  expect(ro.json.error).toBe("iCloud – Climbing is view-only: you can see its events but not change them.");
+  expect((await call("DELETE", path(id, IMPORTED, "climb"))).json.error).toBe("iCloud – Climbing is view-only: you can see its events but not delete them.");
+  expect((await call("PATCH", path(id, g.email, "theirs"), { summary: "Mine now" })).json.error).toBe("Priya organizes this event, so only they can change it.");
+  expect((await call("DELETE", path(id, g.email, "theirs"))).json.error).toMatch(/only they can delete it. Answer No/);
+  expect(g.calls).toEqual([]);
+  expect(cdb.getEvent(id, IMPORTED, "climb")!.summary).toBe("Bouldering");
+});
+
+test("one time of a repeating event: only that time changes, or is deleted", async () => {
+  const { id, g } = withSeries();
+  await syncCalendar(id);
+  expect(times(id, g.email, "weekly")).toEqual([10, 178, 346, 514, 682, 850]);
+  const third = cdb.eventsBySeries(id, g.email, "weekly")[2];
+  g.calls = [];
+  const r = await call("PATCH", path(id, g.email, third.id), { start: third.start + H, end: third.end + H, scope: "one" });
+  expect(r.status).toBe(200);
+  expect(g.calls.map((c) => [c.method, c.path])).toEqual([["PATCH", `calendars/${g.email}/events/${third.id}`]]);
+  expect(times(id, g.email, "weekly")).toEqual([10, 178, 347, 514, 682, 850]);
+
+  g.calls = [];
+  expect((await call("DELETE", path(id, g.email, third.id) + "?scope=one")).status).toBe(200);
+  expect(g.calls.map((c) => [c.method, c.path, c.query.sendUpdates])).toEqual([["DELETE", `calendars/${g.email}/events/${third.id}`, "all"]]);
+  expect(times(id, g.email, "weekly")).toEqual([10, 178, 514, 682, 850]);
+  // deleted on Google already (in another app): the same
+  expect((await call("DELETE", path(id, g.email, cdb.eventsBySeries(id, g.email, "weekly")[0].id))).status).toBe(200);
+});
+
+test("this and following times: the series ends before this one and a new one takes the rest, with the change and the times left", async () => {
+  const { id, g } = withSeries();
+  await syncCalendar(id);
+  const third = cdb.eventsBySeries(id, g.email, "weekly")[2];
+  g.calls = [];
+  const r = await call("PATCH", path(id, g.email, third.id), { summary: "Team sync (new time)", start: third.start + H, end: third.end + H, timeZone: "Europe/Amsterdam", scope: "following" });
+  expect(r.status).toBe(200);
+  const cut = g.calls.find((c) => c.method === "PATCH")!;
+  expect(cut.path).toBe(`calendars/${g.email}/events/weekly`);
+  expect(cut.body).toEqual({ recurrence: [`RRULE:FREQ=WEEKLY;UNTIL=${new Date(third.start - 1000).toISOString().replace(/[-:]|\.\d+/g, "")}`] });
+  const fresh = g.calls.find((c) => c.method === "POST")!;
+  expect(fresh.query.sendUpdates).toBe("all");
+  // six in all: two before, so four from here
+  expect(fresh.body).toMatchObject({ summary: "Team sync (new time)", recurrence: ["RRULE:FREQ=WEEKLY;COUNT=4"], start: { dateTime: new Date(third.start + H).toISOString() } });
+  expect(fresh.body.attendees.map((a: { email: string }) => a.email)).toContain("dana@northwind.io");
+  expect(times(id, g.email, "weekly")).toEqual([10, 178]);
+  const newId = r.json.event.recurring_id;
+  expect(newId).not.toBe("weekly");
+  expect(times(id, g.email, newId)).toEqual([347, 515, 683, 851]);
+  expect(r.json.event).toMatchObject({ start: third.start + H, summary: "Team sync (new time)" });
+});
+
+test("this and following from the first time changes the whole series; deleting from it deletes the series", async () => {
+  const { id, g } = withSeries();
+  await syncCalendar(id);
+  const first = cdb.eventsBySeries(id, g.email, "weekly")[0];
+  g.calls = [];
+  expect((await call("PATCH", path(id, g.email, first.id), { location: "Room 2", scope: "following" })).status).toBe(200);
+  expect(g.calls.filter((c) => c.method !== "GET").map((c) => [c.method, c.path, c.body])).toEqual([["PATCH", `calendars/${g.email}/events/weekly`, { location: "Room 2" }]]);
+  expect(cdb.eventsBySeries(id, g.email, "weekly").map((e) => e.location)).toEqual(Array(6).fill("Room 2"));
+
+  g.calls = [];
+  expect((await call("DELETE", path(id, g.email, first.id) + "?scope=following")).status).toBe(200);
+  expect(g.calls.filter((c) => c.method !== "GET").map((c) => [c.method, c.path, c.query.sendUpdates])).toEqual([["DELETE", `calendars/${g.email}/events/weekly`, "all"]]);
+  expect(times(id, g.email, "weekly")).toEqual([]);
+});
+
+test("deleting this and following times ends the series before this one", async () => {
+  const { id, g } = withSeries();
+  await syncCalendar(id);
+  const fourth = cdb.eventsBySeries(id, g.email, "weekly")[3];
+  g.calls = [];
+  expect((await call("DELETE", path(id, g.email, fourth.id) + "?scope=following")).status).toBe(200);
+  expect(g.calls.find((c) => c.method === "PATCH")!.body).toEqual({ recurrence: [`RRULE:FREQ=WEEKLY;UNTIL=${new Date(fourth.start - 1000).toISOString().replace(/[-:]|\.\d+/g, "")}`] });
+  expect(g.calls.some((c) => c.method === "DELETE")).toBe(false);
+  expect(times(id, g.email, "weekly")).toEqual([10, 178, 346]);
+  expect((await call("DELETE", path(id, g.email, fourth.id) + "?scope=every")).status).toBe(400);
+});
+
+test("in the demo, a change or delete is Tern's alone: this and later times move together, Google is never called", async () => {
+  const { id, g } = withSeries();
+  await syncCalendar(id);
+  const [, second] = cdb.eventsBySeries(id, g.email, "weekly");
+  g.calls = [];
+  const saved = await editEvent(id, g.email, second.id, { start: second.start + 2 * H, end: second.end + 2 * H }, "following", true);
+  expect(saved.start).toBe(second.start + 2 * H);
+  expect(times(id, g.email, "weekly")).toEqual([10, 180, 348, 516, 684, 852]);
+  const demo = createApp({ demo: true });
+  const res = await demo.request(path(id, g.email, second.id) + "?scope=following", { method: "DELETE", headers: { "x-tern": "1" } });
+  expect(res.status).toBe(200);
+  expect(times(id, g.email, "weekly")).toEqual([10]);
+  expect(g.calls).toEqual([]);
 });

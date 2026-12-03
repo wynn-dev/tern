@@ -1,6 +1,6 @@
 import {
   type Access, type Attendee, type CalEvent, type Calendar, type CalendarKind, type Response,
-  applyEvents, calendarAccount, eventsBetween, eventsByUid, getCalendar, getEvent, getInviteRow, keepCalendars, listCalendars,
+  applyEvents, calendarAccount, eventsBetween, eventsBySeries, eventsByUid, getCalendar, getEvent, getInviteRow, keepCalendars, listCalendars,
   replaceEvents, saveInvite, setCalendarAccount, setCalendarSync, setSelfResponse, upsertCalendar, deleteCalendar,
 } from "./calendar-db";
 import { getAccount, listAccounts, threadMessages, updateAccount, type Message } from "./db";
@@ -25,7 +25,7 @@ type GAttendee = { email?: string; displayName?: string; responseStatus?: Respon
 export type GEvent = {
   id: string; status?: string; iCalUID?: string; recurringEventId?: string; summary?: string; description?: string; location?: string;
   start?: GDate; end?: GDate; transparency?: string; organizer?: { email?: string; displayName?: string; self?: boolean };
-  attendees?: GAttendee[]; recurrence?: string[]; htmlLink?: string; hangoutLink?: string; colorId?: string; updated?: string;
+  attendees?: GAttendee[]; recurrence?: string[]; originalStartTime?: GDate; htmlLink?: string; hangoutLink?: string; colorId?: string; updated?: string;
   conferenceData?: { entryPoints?: { entryPointType?: string; uri?: string }[] };
 };
 export type GCalendar = {
@@ -47,8 +47,14 @@ export const gcal = {
   get: (a: string, cal: string, id: string) => call<GEvent>(a, `calendars/${enc(cal)}/events/${enc(id)}`),
   patch: (a: string, cal: string, id: string, body: Partial<GEvent>) =>
     call<GEvent>(a, `calendars/${enc(cal)}/events/${enc(id)}`, { method: "PATCH", body: JSON.stringify(body), query: { sendUpdates: "all" } }),
-  insert: (a: string, cal: string, body: Partial<GEvent>) =>
-    call<GEvent>(a, `calendars/${enc(cal)}/events`, { method: "POST", body: JSON.stringify(body), query: { sendUpdates: "none" } }),
+  insert: (a: string, cal: string, body: Partial<GEvent>, sendUpdates: "none" | "all" = "none") =>
+    call<GEvent>(a, `calendars/${enc(cal)}/events`, { method: "POST", body: JSON.stringify(body), query: { sendUpdates } }),
+  /** Guests are told, as Google Calendar tells them: an instance's id takes that one time, a series' id the whole of it. */
+  delete: (a: string, cal: string, id: string) =>
+    call<void>(a, `calendars/${enc(cal)}/events/${enc(id)}`, { method: "DELETE", query: { sendUpdates: "all" } }),
+  /** A repeating event's times, each with its own id and the start it had in the series (originalStartTime). */
+  instances: (a: string, cal: string, id: string, q: { timeMin?: string; timeMax?: string; pageToken?: string; showDeleted?: "true" }) =>
+    call<Page<GEvent>>(a, `calendars/${enc(cal)}/events/${enc(id)}/instances`, { query: { maxResults: "2500", ...q } }),
 };
 
 /** Google's event palette (colorId → colour); an event without one takes its calendar's. */
@@ -359,23 +365,26 @@ export type NewEvent = {
 
 const nextDay = (d: string) => new Date(dayStart(d) + 86400_000).toISOString().slice(0, 10);
 
+/** When an event is, as Google takes it: all-day ones by their days (the last one inclusive here), the others by their times. */
+function whenBody(e: Pick<NewEvent, "allDay" | "start" | "end" | "startDate" | "endDate" | "timeZone">): Required<Pick<GEvent, "start" | "end">> {
+  if (e.allDay) {
+    if (!e.startDate || !/^\d{4}-\d\d-\d\d$/.test(e.startDate) || (e.endDate && !/^\d{4}-\d\d-\d\d$/.test(e.endDate))) throw new CalendarError("All-day events need a day");
+    const last = e.endDate && e.endDate >= e.startDate ? e.endDate : e.startDate;
+    return { start: { date: e.startDate }, end: { date: nextDay(last) } };
+  }
+  if (!Number.isFinite(e.start) || !Number.isFinite(e.end)) throw new CalendarError("The event needs a start and an end");
+  if (e.end <= e.start) throw new CalendarError("The event has to end after it starts");
+  const timeZone = e.timeZone || undefined;
+  return { start: { dateTime: new Date(e.start).toISOString(), timeZone }, end: { dateTime: new Date(e.end).toISOString(), timeZone } };
+}
+
 export async function createEvent(e: NewEvent, demo = false): Promise<CalEvent> {
   const cal = getCalendar(e.accountId, e.calendarId);
   if (!cal) throw new CalendarError("No such calendar", 404);
   if (!writable(cal)) throw new CalendarError(`${cal.name} is view-only: you can see its events but not add to it.`);
   const summary = e.summary.trim();
   if (!summary) throw new CalendarError("Give the event a title");
-  const tz = e.timeZone || undefined;
-  let body: Partial<GEvent>;
-  if (e.allDay) {
-    if (!e.startDate || !/^\d{4}-\d\d-\d\d$/.test(e.startDate) || (e.endDate && !/^\d{4}-\d\d-\d\d$/.test(e.endDate))) throw new CalendarError("All-day events need a day");
-    const last = e.endDate && e.endDate >= e.startDate ? e.endDate : e.startDate;
-    body = { summary, start: { date: e.startDate }, end: { date: nextDay(last) } };
-  } else {
-    if (!Number.isFinite(e.start) || !Number.isFinite(e.end)) throw new CalendarError("The event needs a start and an end");
-    if (e.end <= e.start) throw new CalendarError("The event has to end after it starts");
-    body = { summary, start: { dateTime: new Date(e.start).toISOString(), timeZone: tz }, end: { dateTime: new Date(e.end).toISOString(), timeZone: tz } };
-  }
+  const body: Partial<GEvent> = { summary, ...whenBody(e) };
   if (e.location?.trim()) body.location = e.location.trim();
   if (e.description?.trim()) body.description = e.description.trim();
   const g: GEvent = demo
@@ -385,6 +394,210 @@ export async function createEvent(e: NewEvent, demo = false): Promise<CalEvent> 
   applyEvents(e.accountId, e.calendarId, [ev], []);
   emit(e.accountId);
   return ev;
+}
+
+// ---------- changing and deleting an event ----------
+
+/**
+ * Which times of a repeating event a change or a delete takes, as in iOS Calendar: this one only, or this one and every
+ * one after it ("following": from the first time, that's the whole series). An event that doesn't repeat is only itself.
+ */
+export type Scope = "one" | "following";
+/** What an edit can change; what's left out stays as it is. */
+export type EventEdit = Partial<Pick<NewEvent, "summary" | "location" | "description" | "allDay" | "start" | "end" | "startDate" | "endDate" | "timeZone">>;
+
+/**
+ * Who may change or delete an event: someone who can write to its calendar, on an event they organize (or one no one
+ * does: a copy of a subscribed feed is view-only anyway). A guest's copy of someone else's meeting is theirs to answer.
+ * Null when you may, else why not.
+ */
+export function cantChange(accountId: string, cal: Calendar, e: CalEvent, what: "change" | "delete"): string | null {
+  if (!writable(cal)) return `${cal.name} is view-only: you can see its events but not ${what} them.`;
+  const me = getAccount(accountId)?.email.toLowerCase() ?? "";
+  const organizer = e.organizer ?? e.attendees.find((a) => a.organizer) ?? null;
+  const org = organizer?.email.toLowerCase();
+  if (!org || org === me || org === cal.id.toLowerCase()) return null;
+  const who = organizer!.name || organizer!.email;
+  return what === "change"
+    ? `${who} organizes this event, so only they can change it.`
+    : `${who} organizes this event, so only they can delete it. Answer No to take it off your calendar.`;
+}
+
+const gTime = (d?: GDate) => (d?.dateTime ? Date.parse(d.dateTime) : d?.date ? dayStart(d.date) : NaN);
+const isoDate = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+/** The event with a change Google took applied, as the next sync would bring it. */
+function withBody(e: CalEvent, b: Partial<GEvent>): CalEvent {
+  const next: CalEvent = { ...e, updated: Date.now() };
+  if (b.summary !== undefined) next.summary = b.summary;
+  if (b.location !== undefined) next.location = b.location;
+  if (b.description !== undefined) next.description = b.description;
+  if (b.start && b.end) {
+    const allDay = !!b.start.date;
+    next.all_day = allDay ? 1 : 0;
+    next.start = gTime(b.start);
+    next.end = Math.max(gTime(b.end), next.start);
+    next.start_date = allDay ? b.start.date! : "";
+    next.end_date = allDay ? b.end.date! : "";
+  }
+  return next;
+}
+
+/** One time of a series moved as the edited one moved: the same shift, the edited one's length. */
+function moved(row: CalEvent, edited: CalEvent, was: CalEvent): CalEvent {
+  if (edited.start === was.start && edited.end === was.end && edited.all_day === was.all_day) return { ...row, ...pick(edited) };
+  let start = row.start + (edited.start - was.start);
+  // all-day: whole days, from UTC midnight (a time zone's daylight saving hour rounds away)
+  if (edited.all_day) start = Math.round(start / DAY_MS) * DAY_MS;
+  const end = start + (edited.end - edited.start);
+  return { ...row, ...pick(edited), start, end, all_day: edited.all_day, start_date: edited.all_day ? isoDate(start) : "", end_date: edited.all_day ? isoDate(end) : "" };
+}
+const pick = (e: CalEvent) => ({ summary: e.summary, location: e.location, description: e.description, updated: e.updated });
+
+/** A rule's end moved to before a time of the series (it no longer counts how many), or its count set. */
+export function withRuleEnd(rule: string, end: { until: string } | { count: number }) {
+  if (!rule.startsWith("RRULE:")) return rule;
+  const parts = rule.slice(6).split(";").filter((p) => p && !/^(UNTIL|COUNT)=/i.test(p));
+  parts.push("until" in end ? `UNTIL=${end.until}` : `COUNT=${end.count}`);
+  return `RRULE:${parts.join(";")}`;
+}
+/** The UNTIL that ends a series just before this time of it: the day before for all-day ones, a second before for the others. */
+const untilBefore = (start: GDate) =>
+  start.date ? isoDate(dayStart(start.date) - DAY_MS).replace(/-/g, "") : new Date(gTime(start) - 1000).toISOString().replace(/[-:]|\.\d+/g, "");
+
+/** A series' times again from Google, in place of what Tern had of it: after its rule or its whole changed. */
+async function refreshSeries(accountId: string, calId: string, seriesId: string) {
+  const row = getCalendar(accountId, calId);
+  const now = Date.now();
+  const r = await pages((pageToken) => gcal.instances(accountId, calId, seriesId, { pageToken, timeMin: iso(now - PAST_DAYS * DAY_MS), timeMax: iso(Math.max(row?.window_to ?? 0, now + FUTURE_DAYS * DAY_MS)) }));
+  const items = live(accountId, calId, r.items);
+  applyEvents(accountId, calId, [], [seriesId]);
+  applyEvents(accountId, calId, items, []);
+  return { items, raw: r.items };
+}
+
+function changeTarget(accountId: string, calendarId: string, eventId: string, what: "change" | "delete") {
+  const acc = getAccount(accountId);
+  if (!acc) throw new CalendarError("No such account", 404);
+  const cal = getCalendar(accountId, calendarId);
+  if (!cal) throw new CalendarError("No such calendar", 404);
+  const ev = getEvent(accountId, calendarId, eventId);
+  if (!ev) throw new CalendarError("No such event", 404);
+  const why = cantChange(accountId, cal, ev, what);
+  if (why) throw new CalendarError(why);
+  return { acc, cal, ev };
+}
+
+/** The series and this time of it, from Google, and whether this is its first time (then "following" is all of it). */
+async function seriesAt(accountId: string, calId: string, instanceId: string, seriesId: string) {
+  const [inst, master] = await Promise.all([gcal.get(accountId, calId, instanceId), gcal.get(accountId, calId, seriesId)]);
+  const at = inst.originalStartTime ?? inst.start!;
+  return { inst, master, at, first: gTime(at) <= gTime(master.start) };
+}
+
+/**
+ * Change an event: its title, place, notes or times. Only what differs is sent, and Google tells the guests, as it does
+ * from Google Calendar. On a repeating event, "one" changes this time alone (Google keeps it as an exception) and
+ * "following" this time and every one after: from the series' first, the series itself; from a later one, the series
+ * ends before it and a new one starts there with the change, as Google Calendar's "this and following events" does.
+ */
+export async function editEvent(accountId: string, calendarId: string, eventId: string, edit: EventEdit, scope: Scope = "one", demo = false): Promise<CalEvent> {
+  const { acc, ev } = changeTarget(accountId, calendarId, eventId, "change");
+  const body: Partial<GEvent> = {};
+  if (edit.summary !== undefined) {
+    const summary = String(edit.summary).trim();
+    if (!summary) throw new CalendarError("Give the event a title");
+    if (summary !== ev.summary) body.summary = summary;
+  }
+  if (edit.location !== undefined && String(edit.location).trim() !== ev.location) body.location = String(edit.location).trim();
+  if (edit.description !== undefined && String(edit.description).trim() !== ev.description) body.description = String(edit.description).trim();
+  if (edit.allDay !== undefined || edit.start !== undefined || edit.startDate !== undefined) {
+    const when = whenBody({ allDay: edit.allDay ?? !!ev.all_day, start: Number(edit.start ?? ev.start), end: Number(edit.end ?? ev.end), startDate: edit.startDate, endDate: edit.endDate, timeZone: edit.timeZone });
+    const next = withBody(ev, when);
+    if (next.start !== ev.start || next.end !== ev.end || next.all_day !== ev.all_day) Object.assign(body, when);
+  }
+  if (!Object.keys(body).length) return ev;
+  const series = scope === "following" ? ev.recurring_id : null;
+  const edited = withBody(ev, body);
+
+  if (demo) {
+    // the demo keeps no series, only its times: the ones from this one on move with it
+    const rows = series ? eventsBySeries(accountId, calendarId, series).filter((r) => r.start >= ev.start) : [ev];
+    applyEvents(accountId, calendarId, rows.map((r) => (r.id === ev.id ? edited : moved(r, edited, ev))), []);
+    emit(accountId);
+    return edited;
+  }
+  if (!calendarGranted(acc.scopes)) throw new CalendarError(`Allow Tern to use ${acc.email}'s calendar first.`, 409);
+  let saved: CalEvent | undefined;
+  if (!series) {
+    const g = await gcal.patch(accountId, calendarId, ev.id, body);
+    saved = fromGoogle(accountId, calendarId, g) ?? edited;
+    applyEvents(accountId, calendarId, [saved], []);
+  } else {
+    const { inst, master, at, first } = await seriesAt(accountId, calendarId, ev.id, series);
+    let target = series;
+    if (first) {
+      // the series' own start is its first time's: a new start for that is the series' new start
+      await gcal.patch(accountId, calendarId, series, body);
+    } else {
+      const rules = master.recurrence ?? [];
+      const count = rules.map((r) => /(?:^|;)COUNT=(\d+)/i.exec(r)?.[1]).find(Boolean);
+      let left: number | undefined;
+      if (count) {
+        // the new series takes the times the old one had left
+        const before = await pages((pageToken) => gcal.instances(accountId, calendarId, series, { pageToken, timeMax: iso(gTime(at)), showDeleted: "true" }));
+        left = Math.max(1, Number(count) - before.items.length);
+      }
+      await gcal.patch(accountId, calendarId, series, { recurrence: rules.map((r) => withRuleEnd(r, { until: untilBefore(at) })) });
+      const fresh = await gcal.insert(accountId, calendarId, {
+        summary: master.summary, description: master.description, location: master.location, attendees: master.attendees,
+        transparency: master.transparency, colorId: master.colorId, start: inst.start, end: inst.end,
+        recurrence: rules.map((r) => (left ? withRuleEnd(r, { count: left }) : r)),
+        ...body,
+      }, "all");
+      target = fresh.id;
+      await refreshSeries(accountId, calendarId, series);
+    }
+    const { items } = await refreshSeries(accountId, calendarId, target);
+    saved = items.filter((e) => e.start >= edited.start - DAY_MS).sort((a, b) => a.start - b.start)[0] ?? edited;
+  }
+  emit(accountId);
+  return saved;
+}
+
+/**
+ * Delete an event, telling its guests, as Google Calendar does. On a repeating event, "one" takes this time only and
+ * "following" this one and every one after (from the first, the whole series).
+ */
+export async function deleteEvent(accountId: string, calendarId: string, eventId: string, scope: Scope = "one", demo = false) {
+  const { acc, ev } = changeTarget(accountId, calendarId, eventId, "delete");
+  const series = scope === "following" ? ev.recurring_id : null;
+  if (demo) {
+    const ids = series ? eventsBySeries(accountId, calendarId, series).filter((r) => r.start >= ev.start).map((r) => r.id) : [ev.id];
+    applyEvents(accountId, calendarId, [], ids);
+    emit(accountId);
+    return;
+  }
+  if (!calendarGranted(acc.scopes)) throw new CalendarError(`Allow Tern to use ${acc.email}'s calendar first.`, 409);
+  const gone = (e: unknown) => e instanceof GmailError && (e.status === 404 || e.status === 410);
+  if (!series) {
+    await gcal.delete(accountId, calendarId, ev.id).catch((e) => {
+      if (!gone(e)) throw e;
+    });
+    applyEvents(accountId, calendarId, [], [ev.id]);
+  } else {
+    const { master, at, first } = await seriesAt(accountId, calendarId, ev.id, series);
+    if (first) {
+      await gcal.delete(accountId, calendarId, series).catch((e) => {
+        if (!gone(e)) throw e;
+      });
+      applyEvents(accountId, calendarId, [], [series]);
+    } else {
+      await gcal.patch(accountId, calendarId, series, { recurrence: (master.recurrence ?? []).map((r) => withRuleEnd(r, { until: untilBefore(at) })) });
+      await refreshSeries(accountId, calendarId, series);
+    }
+  }
+  emit(accountId);
 }
 
 // ---------- invites in mail ----------

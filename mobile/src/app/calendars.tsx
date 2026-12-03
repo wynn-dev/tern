@@ -2,7 +2,7 @@ import { router, Stack } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Toggle } from "@/components/Toggle";
-import { C } from "@/components/theme";
+import { C, GROUP_RADIUS } from "@/components/theme";
 import { calendarKey, calName, KIND_LABEL, viewOnlyReason } from "@/lib/calendar";
 import type { Calendar } from "@/lib/types";
 import { setShown, useCalendarAccounts, useCalendars } from "@/lib/useCalendar";
@@ -94,7 +94,7 @@ const styles = StyleSheet.create({
   sectionHead: { flexDirection: "row", alignItems: "center", gap: 8, marginHorizontal: 16 },
   accountDot: { width: 8, height: 8, borderRadius: 4 },
   sectionTitle: { fontSize: 13, fontWeight: "600", color: C.secondary, flex: 1 },
-  group: { backgroundColor: C.cell, borderRadius: 12, overflow: "hidden", borderCurve: "continuous" },
+  group: { backgroundColor: C.cell, borderRadius: GROUP_RADIUS, overflow: "hidden", borderCurve: "continuous" },
   row: { flexDirection: "row", alignItems: "center", paddingLeft: 16, gap: 12 },
   rowInner: { flex: 1, flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 10, paddingRight: 16, minHeight: 56 },
   sep: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
