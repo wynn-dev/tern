@@ -129,8 +129,8 @@ async function photoAt(target: Target, size: number, unasked = false): Promise<s
   });
 }
 
-/** What an action on an attachment is called when it fails: "Couldn't share Lobby.jpg". */
-const VERB: Record<AttachmentItem["id"], string> = { look: "open", share: "share", save: "save", copy: "copy" };
+/** What an action on an attachment is called when it fails, in title case as an alert title: "Couldn't Share “Lobby.jpg”". */
+const VERB: Record<AttachmentItem["id"], string> = { look: "Open", share: "Share", save: "Save", copy: "Copy" };
 
 /**
  * Does what an attachment's menu item says, once the file is on the phone (fetched now if it isn't): Share's sheet,
@@ -147,7 +147,7 @@ async function runItem(target: Target, id: Exclude<AttachmentItem["id"], "look">
     }
   } catch (e) {
     haptic.error();
-    Alert.alert(`Couldn't ${VERB[id]} ${target.a.filename}`, e instanceof Error ? e.message : undefined);
+    Alert.alert(`Couldn't ${VERB[id]} “${target.a.filename}”`, e instanceof Error ? e.message : undefined);
   }
 }
 
