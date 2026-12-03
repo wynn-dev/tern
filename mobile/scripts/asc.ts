@@ -12,6 +12,8 @@
  * Never prints the key.
  */
 
+import { chmodSync, writeFileSync } from "node:fs";
+
 const API = "https://api.appstoreconnect.apple.com";
 
 class AscError extends Error {}
@@ -99,7 +101,10 @@ async function needApp(): Promise<string> {
 const commands: Record<string, (args: string[]) => Promise<void>> = {
   async "write-key"([path]) {
     if (!path) throw new AscError("usage: bun scripts/asc.ts write-key <path>");
-    await Bun.write(path, p8Pem(need("ASC_KEY_P8")), { mode: 0o600 });
+    // Bun.write ignores `mode` for a string, so the file would be 644/664: open it 600 from the start, and chmod in
+    // case it was already there (open's mode only applies to a file it creates)
+    writeFileSync(path, p8Pem(need("ASC_KEY_P8")), { mode: 0o600 });
+    chmodSync(path, 0o600);
     console.log(`wrote the key to ${path}`);
   },
   async "bundle-id"() {

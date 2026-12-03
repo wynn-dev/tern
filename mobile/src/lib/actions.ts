@@ -10,7 +10,7 @@ export function applyToThread(t: Thread, action: Action): Thread {
     case "read": return { ...t, unread: 0 };
     case "unread": return { ...t, unread: Math.max(1, t.unread) };
     case "trash": return { ...t, in_trash: 1, in_inbox: 0 };
-    case "untrash": return { ...t, in_trash: 0 };
+    case "untrash": return { ...t, in_trash: 0, in_inbox: 1 };
     case "spam": return { ...t, in_spam: 1, in_inbox: 0 };
     case "notspam": return { ...t, in_spam: 0, in_inbox: 1 };
   }

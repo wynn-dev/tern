@@ -1,4 +1,4 @@
-import { QueryClient, useInfiniteQuery, useQuery, type InfiniteData } from "@tanstack/react-query";
+import { hashKey, QueryClient, useInfiniteQuery, useQuery, type InfiniteData } from "@tanstack/react-query";
 import * as Haptics from "expo-haptics";
 import { useEffect } from "react";
 import { AppState } from "react-native";
@@ -6,7 +6,7 @@ import EventSource from "react-native-sse";
 import { create } from "zustand";
 import { applyToThread, DONE, UNDO } from "./actions";
 import { ApiError, createApi } from "./api";
-import { stillListed } from "./mailboxes";
+import { patchList, rowIn, type Page } from "./lists";
 import { useSession } from "./session";
 import type { Action, Thread, TernEvent } from "./types";
 import { useUi } from "./ui";
@@ -33,8 +33,6 @@ export const api = createApi(
     },
   },
 );
-
-type Page = { threads: Thread[]; next: string | null };
 
 export const threadsKey = (p: { view: string; account: string | null; unreadOnly: boolean; query: string }) =>
   ["threads", p.view, p.account ?? "", p.query ? "search" : p.unreadOnly && p.view === "inbox" ? "unread" : "all", p.query] as const;
@@ -71,39 +69,37 @@ export const useToast = create<{ text: string | null; undo: (() => void) | null;
   hide: () => set({ text: null, undo: null }),
 }));
 
-/** Patches every cached list and the open thread as if the action were done, and returns how to put them back. */
-function patchCaches(account: string, thread: string, action: Action) {
+/**
+ * Patches every cached list and the open thread as if the action were done, and returns how to put them back and,
+ * by list, the rows it took out. An undo passes those back in, so the thread is listed again at once.
+ */
+function patchCaches(account: string, thread: string, action: Action, was?: Map<string, Thread>) {
   const lists = queryClient.getQueriesData<InfiniteData<Page>>({ queryKey: ["threads"] });
+  const removed = new Map<string, Thread>();
   for (const [key, data] of lists) {
     if (!data) continue;
     const [, view, , mode] = key as unknown as [string, string, string, string];
-    queryClient.setQueryData<InfiniteData<Page>>(key, {
-      ...data,
-      pages: data.pages.map((p) => ({
-        ...p,
-        threads: p.threads.flatMap((t) => {
-          if (t.account_id !== account || t.thread_id !== thread) return [t];
-          const next = applyToThread(t, action);
-          // reading in Unread keeps the row while it's open; the list drops it once you move on (ThreadList)
-          const keep = action === "read" || stillListed(view, next, mode === "unread");
-          return keep ? [next] : [];
-        }),
-      })),
-    });
+    const next = patchList(data, view, mode === "unread", account, thread, action, was?.get(hashKey(key)));
+    const row = rowIn(data, account, thread);
+    if (row && !rowIn(next, account, thread)) removed.set(hashKey(key), row);
+    queryClient.setQueryData<InfiniteData<Page>>(key, next);
   }
   const one = queryClient.getQueryData<{ thread: Thread }>(["thread", account, thread]);
   if (one) queryClient.setQueryData(["thread", account, thread], { ...one, thread: applyToThread(one.thread, action) });
-  return () => {
+  const restore = () => {
     for (const [key, data] of lists) queryClient.setQueryData(key, data);
     if (one) queryClient.setQueryData(["thread", account, thread], one);
   };
+  return { restore, removed };
 }
 
 const counted: Partial<Record<Action, number>> = { archive: -1, trash: -1, spam: -1 };
 
 /** Does an action on a thread: optimistic everywhere at once, with a haptic, and an Undo for the ones that remove it. */
-export async function act(account: string, thread: string, action: Action, opts: { undo?: boolean; quiet?: boolean } = {}) {
-  const restore = patchCaches(account, thread, action);
+export async function act(account: string, thread: string, action: Action, opts: { undo?: Map<string, Thread>; quiet?: boolean } = {}) {
+  // a refetch still on its way (from the action being undone) would land the list without the thread again
+  if (opts.undo) await queryClient.cancelQueries({ queryKey: ["threads"] });
+  const { restore, removed } = patchCaches(account, thread, action, opts.undo);
   if (!opts.quiet) {
     if (counted[action]) void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     else void Haptics.selectionAsync();
@@ -114,11 +110,11 @@ export async function act(account: string, thread: string, action: Action, opts:
   if (back && DONE[action] && !opts.undo) {
     useToast.getState().show(DONE[action]!, () => {
       useToast.getState().hide();
-      void act(account, thread, back, { undo: true });
+      void act(account, thread, back, { undo: removed });
     });
   }
   try {
-    await api.act(account, thread, action, opts.undo);
+    await api.act(account, thread, action, !!opts.undo);
   } catch (e) {
     restore();
     useToast.getState().show(e instanceof Error ? e.message : "That didn't work");
