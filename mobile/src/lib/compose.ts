@@ -1,8 +1,8 @@
 // What the composer works out without a screen: who a reply answers, the recipients as typed, suggestions, what's sent.
 import { formatRecipient, forwardSubject, replyRecipients, replySubject } from "./format";
+import type { Address, Message, SendInput } from "./types";
 
 export { formatRecipient };
-import type { Address, Message, SendInput } from "./types";
 
 export type Mode = "new" | "reply" | "replyAll" | "forward";
 export type Contact = Address & { score: number };
