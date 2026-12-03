@@ -9,7 +9,7 @@ import { AccessibilityInfo, ActivityIndicator, Alert, Image, Keyboard, KeyboardA
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { C } from "@/components/theme";
 import { ApiError, createApi, pair } from "@/lib/api";
-import { cleanCode, isLoopback, parseOffer, serverUrl, type PairingOffer } from "@/lib/pairing";
+import { isLoopback, lastAddress, offerFor, parseOffer, serverUrl, type PairingOffer } from "@/lib/pairing";
 import { useSession } from "@/lib/session";
 
 /**
@@ -24,10 +24,13 @@ export default function Pair() {
   const params = useLocalSearchParams<{ url?: string | string[]; code?: string }>();
   const ended = useSession((s) => s.ended);
   const save = useSession((s) => s.save);
+  // paired before (unpaired here, or on the computer): its address is filled in, so pairing again takes only the code
+  const last = useSession((s) => s.last);
+  const again = last.length > 0;
   const [permission, requestPermission] = useCameraPermissions();
   // a simulator has no camera to scan with
   const [manual, setManual] = useState(!Device.isDevice);
-  const [link, setLink] = useState("");
+  const [link, setLink] = useState(() => lastAddress(last));
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(ended);
@@ -68,7 +71,7 @@ export default function Pair() {
       const name = Device.deviceName ?? Device.modelName ?? "iPhone";
       const r = await pair(offer, name);
       haptic.success();
-      await save({ server: r.server, token: r.token, deviceId: r.deviceId });
+      await save({ server: r.server, token: r.token, deviceId: r.deviceId }, offer.urls);
     } catch (e) {
       haptic.error();
       // the error shows below the fields, where the keyboard would cover it
@@ -112,7 +115,8 @@ export default function Pair() {
     if (offer) return go(offer);
     const server = serverUrl(link);
     if (!server) return setError("Paste the pairing link from Tern's Settings › Phone, or type the server's address.");
-    if (code.trim()) return go({ urls: [server], code: cleanCode(code) });
+    const typed = offerFor(link, code, last);
+    if (typed) return go(typed);
     // Tern on this same device (the simulator, or a server on localhost) lets you in without pairing
     if (isLoopback(server)) {
       setBusy(true);
@@ -226,8 +230,9 @@ export default function Pair() {
               returnKeyType={linkIsOffer ? "go" : "next"}
               submitBehavior={linkIsOffer ? "blurAndSubmit" : "submit"}
               onSubmitEditing={() => (linkIsOffer ? void submitManual() : codeField.current?.focus())}
-              // only when chosen with a tap: opening this way (a simulator), the keyboard would cover why
-              autoFocus={Device.isDevice}
+              // only when chosen with a tap: opening this way (a simulator), the keyboard would cover why. With the
+              // last Tern's address filled in, the code is what's left to type.
+              autoFocus={Device.isDevice && !(again && link)}
             />
             <View style={styles.sep} />
             <TextInput
@@ -240,6 +245,7 @@ export default function Pair() {
               autoCapitalize="characters"
               autoCorrect={false}
               accessibilityLabel="Pairing code"
+              autoFocus={Device.isDevice && again && !!link}
               onSubmitEditing={submitManual}
               returnKeyType="go"
             />
@@ -264,7 +270,7 @@ export default function Pair() {
           </Pressable>
         ) : null}
         <Pressable onPress={() => (setManual((v) => !v), scanAgain())} style={styles.link} accessibilityRole="button">
-          <Text style={styles.linkText}>{manual ? "Scan a Code Instead" : "Enter Link or Address"}</Text>
+          <Text style={styles.linkText}>{manual ? "Scan a Code Instead" : again ? "Enter Code Instead" : "Enter Link or Address"}</Text>
         </Pressable>
         <Text style={styles.foot}>Your phone needs to reach the computer: the same Wi-Fi, or Tailscale on both. Tern keeps this phone's key in the Keychain.</Text>
       </ScrollView>

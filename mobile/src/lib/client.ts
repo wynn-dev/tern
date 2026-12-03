@@ -72,7 +72,7 @@ export async function switchPairing(offer: PairingOffer, name: string) {
   // this pairing ends as surely as signing out: an open draft is kept for this Tern, and opens again as a new message
   // on the new one, rather than asking Delete / Save / Cancel against a Tern it wasn't written on
   await keepOpen();
-  await useSession.getState().save({ server: r.server, token: r.token, deviceId: r.deviceId });
+  await useSession.getState().save({ server: r.server, token: r.token, deviceId: r.deviceId }, offer.urls);
   forgetPlace();
   void queryClient.resetQueries();
   return r.server;
