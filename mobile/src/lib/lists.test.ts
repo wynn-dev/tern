@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { animatesRowChange, patchList, rowIn, type Page } from "./lists";
+import { ApiError } from "./api";
+import { animatesRowChange, nextAfter, patchList, refreshFailure, rowIn, withOpen, type Page } from "./lists";
 import type { Thread } from "./types";
 
 const base = { account_id: "a", thread_id: "", subject: "", snippet: "", last_date: 0, participants: [], count: 1, unread: 1, starred: 0, in_inbox: 1, in_sent: 0, in_trash: 0, in_spam: 0, has_attachments: 0, labels: [], category: null, priority: null, summary: null, needs_reply: null, ai_at: null } satisfies Thread;
@@ -51,4 +52,43 @@ test("only rows coming or going in the same loaded list animate, never a switch 
   // a list's first load, after its spinner, doesn't fade its rows in
   expect(animatesRowChange(all(0, false), all(7))).toBe(false);
   expect(animatesRowChange(unread(5), unread(5))).toBe(false);
+});
+
+test("a pull to refresh says why it didn't work, without waiting on a second request when Tern is out of reach", async () => {
+  const away = new ApiError(0, "Can't reach Tern.");
+  let reloaded = 0;
+  const reload = async () => void reloaded++;
+  expect(await refreshFailure(async () => { throw away; }, reload)).toBe("Can't reach Tern.");
+  expect(reloaded).toBe(0);
+  // Tern answered, but couldn't check an account: the list still loads
+  expect(await refreshFailure(async () => { throw new ApiError(502, "Gmail is down"); }, reload)).toBeNull();
+  expect(reloaded).toBe(1);
+  expect(await refreshFailure(async () => {}, async () => { throw new ApiError(500, "Tern answered 500"); })).toBe("Tern answered 500");
+  expect(await refreshFailure(async () => {}, reload)).toBeNull();
+});
+
+test("archiving the open thread beside the list opens the one below it, or above it at the end", () => {
+  const inbox = list([row("t1", 50), row("t2", 40)], [row("t3", 30)]);
+  expect(nextAfter(inbox, "a", "t1")?.thread_id).toBe("t2");
+  // across pages
+  expect(nextAfter(inbox, "a", "t2")?.thread_id).toBe("t3");
+  expect(nextAfter(inbox, "a", "t3")?.thread_id).toBe("t2");
+  expect(nextAfter(list([row("t1", 50)]), "a", "t1")).toBeNull();
+  // read in Unread and refreshed out of the list while open: the next older one
+  expect(nextAfter(inbox, "a", "gone", 45)?.thread_id).toBe("t2");
+  expect(nextAfter(inbox, "a", "gone", 10)?.thread_id).toBe("t3");
+  expect(nextAfter(inbox, "a", "gone")).toBeNull();
+  expect(nextAfter(undefined, "a", "t1")).toBeNull();
+});
+
+test("Unread keeps the open thread listed, read, in its place by date; one already listed isn't doubled", () => {
+  const rows = [row("t1", 50), row("t3", 30)];
+  const open = row("t2", 40);
+  const kept = withOpen(rows, open);
+  expect(kept.map((t) => t.thread_id)).toEqual(["t1", "t2", "t3"]);
+  expect(kept[1]!.unread).toBe(0);
+  expect(withOpen(rows, row("t0", 10)).map((t) => t.thread_id)).toEqual(["t1", "t3", "t0"]);
+  expect(withOpen(rows, row("t1", 50))).toBe(rows);
+  expect(withOpen(rows, null)).toBe(rows);
+  expect(rows.map((t) => t.thread_id)).toEqual(["t1", "t3"]);
 });

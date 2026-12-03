@@ -6,7 +6,8 @@ import EventSource from "react-native-sse";
 import { create } from "zustand";
 import { applyToThread, DONE, UNDO } from "./actions";
 import { ApiError, createApi } from "./api";
-import { patchList, rowIn, type Page } from "./lists";
+import { nextAfter, patchList, rowIn, type Page } from "./lists";
+import { searchScope } from "./mailboxes";
 import { useSession } from "./session";
 import type { Action, Thread, TernEvent } from "./types";
 import { useUi } from "./ui";
@@ -35,7 +36,7 @@ export const api = createApi(
 );
 
 export const threadsKey = (p: { view: string; account: string | null; unreadOnly: boolean; query: string }) =>
-  ["threads", p.view, p.account ?? "", p.query ? "search" : p.unreadOnly && p.view === "inbox" ? "unread" : "all", p.query] as const;
+  ["threads", p.query ? searchScope(p.view) : p.view, p.account ?? "", p.query ? "search" : p.unreadOnly && p.view === "inbox" ? "unread" : "all", p.query] as const;
 
 export function useAccounts() {
   return useQuery({ queryKey: ["accounts"], queryFn: () => api.accounts() });
@@ -44,7 +45,7 @@ export function useAccounts() {
 const threadsQuery = (p: { view: string; account: string | null; unreadOnly: boolean; query: string }) => ({
   queryKey: threadsKey(p),
   queryFn: ({ pageParam }: { pageParam: string | undefined }) =>
-    api.threads({ view: p.view, account: p.account ?? undefined, q: p.query || undefined, unread: p.unreadOnly && p.view === "inbox" && !p.query, cursor: pageParam, limit: 60 }),
+    api.threads({ view: p.query ? searchScope(p.view) : p.view, account: p.account ?? undefined, q: p.query || undefined, unread: p.unreadOnly && p.view === "inbox" && !p.query, cursor: pageParam, limit: 60 }),
   initialPageParam: undefined as string | undefined,
   getNextPageParam: (last: Page) => last.next ?? undefined,
 });
@@ -57,7 +58,11 @@ export function useThreads() {
   useEffect(() => {
     if (twin) void queryClient.prefetchInfiniteQuery(threadsQuery({ view, account, unreadOnly: !unreadOnly, query }));
   }, [twin, view, account, unreadOnly, query]);
-  return useInfiniteQuery(threadsQuery({ view, account, unreadOnly, query }));
+  return useInfiniteQuery({
+    ...threadsQuery({ view, account, unreadOnly, query }),
+    // typing a search keeps the last results up until the next ones come, rather than a spinner per pause
+    placeholderData: (prev, prevQuery) => (query && prevQuery?.queryKey[3] === "search" ? prev : undefined),
+  });
 }
 
 export function useThread(account: string | undefined, thread: string | undefined) {
@@ -104,21 +109,30 @@ function patchCaches(account: string, thread: string, action: Action, was?: Map<
 const counted: Partial<Record<Action, number>> = { archive: -1, trash: -1, spam: -1 };
 
 /** Does an action on a thread: optimistic everywhere at once, with a haptic, and an Undo for the ones that remove it. */
-export async function act(account: string, thread: string, action: Action, opts: { undo?: Map<string, Thread>; quiet?: boolean } = {}) {
+export async function act(account: string, thread: string, action: Action, opts: { undo?: Map<string, Thread>; quiet?: boolean; reopen?: boolean } = {}) {
   // a refetch still on its way (from the action being undone) would land the list without the thread again
   if (opts.undo) await queryClient.cancelQueries({ queryKey: ["threads"] });
+  const ui = useUi.getState();
+  const open = ui.selected?.account === account && ui.selected.thread === thread;
+  // beside the list, the next thread opens in the reader, as in Mail, so triage goes on without a tap per thread;
+  // a pushed thread goes back to the list instead (the thread screen). Found before the action takes the row out.
+  const next =
+    counted[action] && open && !ui.threadPushed
+      ? nextAfter(queryClient.getQueryData<InfiniteData<Page>>(threadsKey(ui)), account, thread, queryClient.getQueryData<{ thread: Thread }>(["thread", account, thread])?.thread.last_date)
+      : null;
   const { restore, removed } = patchCaches(account, thread, action, opts.undo);
   if (!opts.quiet) {
     if (counted[action]) void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     else void Haptics.selectionAsync();
   }
-  const ui = useUi.getState();
-  if (counted[action] && ui.selected?.account === account && ui.selected.thread === thread) ui.select(null);
+  if (counted[action] && open) ui.select(next && { account: next.account_id, thread: next.thread_id });
+  // undoing what you did to the open thread opens it again beside the list, once it's back in it
+  if (opts.reopen && !ui.threadPushed) ui.select({ account, thread });
   const back = UNDO[action];
   if (back && DONE[action] && !opts.undo) {
     useToast.getState().show(DONE[action]!, () => {
       useToast.getState().hide();
-      void act(account, thread, back, { undo: removed });
+      void act(account, thread, back, { undo: removed, reopen: open });
     });
   }
   try {

@@ -1,6 +1,6 @@
 import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect";
 import { useEffect } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { AccessibilityInfo, Pressable, StyleSheet, Text, View } from "react-native";
 import Animated, { FadeInDown, FadeOutDown } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useToast } from "@/lib/client";
@@ -12,8 +12,17 @@ export function UndoPill({ bottom = 64 }: { bottom?: number }) {
   const insets = useSafeAreaInsets();
   useEffect(() => {
     if (!text) return;
-    const t = setTimeout(hide, undo ? 5000 : 3500);
-    return () => clearTimeout(t);
+    // VoiceOver says what happened, and gives you time to reach Undo before the pill goes
+    AccessibilityInfo.announceForAccessibility(text);
+    let t: ReturnType<typeof setTimeout> | undefined;
+    let gone = false;
+    void AccessibilityInfo.isScreenReaderEnabled().then((on) => {
+      if (!gone) t = setTimeout(hide, (undo ? 5000 : 3500) * (on ? 3 : 1));
+    });
+    return () => {
+      gone = true;
+      clearTimeout(t);
+    };
   }, [id, text, undo, hide]);
   if (!text) return null;
   const glass = isLiquidGlassAvailable();
@@ -25,7 +34,7 @@ export function UndoPill({ bottom = 64 }: { bottom?: number }) {
           {text}
         </Text>
         {undo ? (
-          <Pressable onPress={undo} hitSlop={12} accessibilityRole="button">
+          <Pressable onPress={undo} hitSlop={12} accessibilityRole="button" accessibilityLabel={`Undo: ${text}`}>
             <Text style={styles.undo}>Undo</Text>
           </Pressable>
         ) : null}

@@ -10,12 +10,14 @@ import { UndoPill } from "@/components/UndoPill";
 import { C } from "@/components/theme";
 import { useAccounts } from "@/lib/client";
 import { listColumnWidth, onSizeClassChange, sizeClass as sizeClassOf } from "@/lib/layout";
-import { MAILBOXES, mailboxTitle } from "@/lib/mailboxes";
+import { MAILBOXES, mailboxCount, mailboxTitle } from "@/lib/mailboxes";
 import { covered, withRouteAbove } from "@/lib/stack";
 import type { Thread } from "@/lib/types";
 import { useSizeClass } from "@/lib/useSizeClass";
 import { useThreadActions } from "@/lib/useThreadActions";
 import { useUi } from "@/lib/ui";
+
+const SEARCH_PAUSE_MS = 250;
 
 /**
  * The mail screen. Folded (compact width) it's the list, and a thread is pushed on top. Unfolded (regular width)
@@ -61,6 +63,16 @@ export default function Mail() {
     }
   }, [sizeClass, navigation]);
 
+  // a search runs once you pause typing, not on every letter; clearing the field goes back to the list at once
+  const typing = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const search = useCallback((text: string) => {
+    if (typing.current) clearTimeout(typing.current);
+    const q = text.trim();
+    if (!q) useUi.getState().setQuery("");
+    else typing.current = setTimeout(() => useUi.getState().setQuery(q), SEARCH_PAUSE_MS);
+  }, []);
+  useEffect(() => () => void (typing.current && clearTimeout(typing.current)), []);
+
   const unreadFilter = ui.view === "inbox" && !ui.query;
   const title = mailboxTitle(ui.view);
   const showActions = regular && actions.ready;
@@ -72,14 +84,14 @@ export default function Mail() {
         placeholder="Search"
         placement="integrated"
         autoCapitalize="none"
-        onChangeText={(e) => ui.setQuery(e.nativeEvent.text)}
-        onCancelButtonPress={() => ui.setQuery("")}
+        onChangeText={(e) => search(e.nativeEvent.text)}
+        onCancelButtonPress={() => search("")}
       />
       <Stack.Toolbar placement="left">
         <Stack.Toolbar.Menu icon="tray.2" accessibilityLabel="Mailboxes">
           <Stack.Toolbar.Menu inline title="Mailboxes">
             {MAILBOXES.map((m) => (
-              <Stack.Toolbar.MenuAction key={m.view} icon={m.icon} isOn={ui.view === m.view} onPress={() => ui.setView(m.view)}>
+              <Stack.Toolbar.MenuAction key={m.view} icon={m.icon} isOn={ui.view === m.view} subtitle={mailboxCount(m.view, accounts.data?.counts, ui.account)} onPress={() => ui.setView(m.view)}>
                 {m.title}
               </Stack.Toolbar.MenuAction>
             ))}
@@ -110,7 +122,7 @@ export default function Mail() {
       <Stack.Toolbar placement="right">
         {/* the open thread's actions, in the bar while the reader is beside the list (the toolbar takes no fragments) */}
         <Stack.Toolbar.Button hidden={!showActions} icon={actions.inInbox ? "archivebox" : "tray.and.arrow.down"} onPress={actions.archive} accessibilityLabel={actions.inInbox ? "Archive" : "Move to Inbox"} />
-        <Stack.Toolbar.Button hidden={!showActions} icon="trash" onPress={actions.trash} accessibilityLabel="Trash" />
+        <Stack.Toolbar.Button hidden={!showActions} icon={actions.inTrash ? "trash.slash" : "trash"} onPress={actions.trash} accessibilityLabel={actions.inTrash ? "Restore from Trash" : "Trash"} />
         <Stack.Toolbar.Button hidden={!showActions} icon={actions.starred ? "star.fill" : "star"} onPress={actions.star} accessibilityLabel={actions.starred ? "Unstar" : "Star"} />
         <Stack.Toolbar.Menu hidden={!showActions} icon="arrowshape.turn.up.left" accessibilityLabel="Reply">
           <Stack.Toolbar.MenuAction icon="arrowshape.turn.up.left" onPress={actions.reply}>Reply</Stack.Toolbar.MenuAction>
@@ -119,7 +131,11 @@ export default function Mail() {
           <Stack.Toolbar.MenuAction icon={actions.unread ? "envelope.open" : "envelope.badge"} onPress={actions.unreadToggle}>
             {actions.unread ? "Mark as Read" : "Mark as Unread"}
           </Stack.Toolbar.MenuAction>
-          <Stack.Toolbar.MenuAction icon="xmark.bin" destructive onPress={actions.spam}>Report Spam</Stack.Toolbar.MenuAction>
+          {actions.inSpam ? (
+            <Stack.Toolbar.MenuAction icon="checkmark.shield" onPress={actions.spam}>Not Spam</Stack.Toolbar.MenuAction>
+          ) : (
+            <Stack.Toolbar.MenuAction icon="xmark.bin" destructive onPress={actions.spam}>Report Spam</Stack.Toolbar.MenuAction>
+          )}
         </Stack.Toolbar.Menu>
         <Stack.Toolbar.Button icon="gearshape" onPress={() => router.push("/settings")} accessibilityLabel="Settings" />
       </Stack.Toolbar>
