@@ -200,6 +200,8 @@ export async function act(account: string, thread: string, action: Action, opts:
 
 /** Who hears how a send held for Undo went (lib/outbox.ts), kept here so the two modules don't import each other. */
 export const sendListeners = new Set<(e: SendEvent) => void>();
+/** Who hears that the stream came back after a gap, when its events (a send settling) may have been missed. */
+export const reopenListeners = new Set<() => void>();
 
 /**
  * Tern's live events (one SSE stream), batched for 250 ms and turned into cache invalidations, as the web app does,
@@ -292,9 +294,12 @@ export function useLiveEvents() {
         live = true;
         useConnection.getState().report(true);
         // the stream reopened, or opened only once Tern answered again: whatever happened meanwhile was missed (a
-        // first load included), so refresh what's on screen; a first open on launch refreshes only what failed
-        if (opened || missed) void queryClient.invalidateQueries();
-        else void queryClient.invalidateQueries({ predicate: (q) => q.state.status === "error" });
+        // first load included, a send settling), so refresh what's on screen; a first open on launch refreshes only
+        // what failed
+        if (opened || missed) {
+          void queryClient.invalidateQueries();
+          for (const l of reopenListeners) l();
+        } else void queryClient.invalidateQueries({ predicate: (q) => q.state.status === "error" });
         opened = true;
         missed = false;
       });

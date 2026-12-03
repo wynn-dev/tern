@@ -1,6 +1,6 @@
 import { haptic } from "./haptics";
 import { Alert } from "react-native";
-import { api, queryClient, sendListeners, useToast } from "./client";
+import { api, queryClient, reopenListeners, sendListeners, useToast } from "./client";
 import { fromSaved, sendInput, toSaved, type ComposeDraft, type SavedDraft } from "./compose";
 import { openAgain, returned, saveDraft, sending } from "./drafts";
 import { readLocal, writeLocal } from "./local";
@@ -124,6 +124,8 @@ function settled(e: Pick<SendEvent, "id" | "status" | "accountId" | "threadId" |
 }
 
 sendListeners.add(settled);
+// the stream was down (Tern restarted, the Wi-Fi dropped) with the app open: a send may have settled unheard
+reopenListeners.add(() => void reconcileSends());
 
 const draftOf = (d: unknown): ComposeDraft | null => (d && typeof d === "object" && typeof (d as SavedDraft).id === "string" ? fromSaved(d as SavedDraft) : null);
 
