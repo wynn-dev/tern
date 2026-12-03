@@ -1,8 +1,9 @@
-import { SymbolView } from "expo-symbols";
 import { useMemo } from "react";
 import { ActivityIndicator, Pressable, SectionList, StyleSheet, Text, View } from "react-native";
+import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import { agendaDays, calendarOf, calName, colorOf, dayLabel, daySpan, eventKey, sameDay, time, title } from "@/lib/calendar";
 import type { Account, CalEvent, Calendar } from "@/lib/types";
+import { Empty } from "../EmptyState";
 import { C } from "../theme";
 
 type Props = {
@@ -18,6 +19,16 @@ type Props = {
   onDay: (day: number) => void;
 };
 
+/** No events: the shared empty message, centred in the part you can see between the header and the bars. */
+function NothingOn() {
+  const insets = useSafeAreaInsets();
+  return (
+    <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}>
+      <Empty icon="calendar" title="Nothing on" line="No events these weeks." />
+    </View>
+  );
+}
+
 /** Day by day, what's on: every calendar's events in one list, with each calendar's colour. */
 export function Agenda({ from, to, events, cals, accounts, now, loading, onEvent, onEndReached, onDay }: Props) {
   const today = new Date(now).setHours(0, 0, 0, 0);
@@ -26,11 +37,9 @@ export function Agenda({ from, to, events, cals, accounts, now, loading, onEvent
 
   if (!sections.length && !loading) {
     return (
-      <View style={styles.empty}>
-        <SymbolView name="calendar" size={44} weight="light" tintColor={C.tertiary} />
-        <Text style={styles.emptyTitle}>Nothing on</Text>
-        <Text style={styles.emptyLine}>No events these weeks.</Text>
-      </View>
+      <SafeAreaProvider style={styles.empty}>
+        <NothingOn />
+      </SafeAreaProvider>
     );
   }
 
@@ -112,7 +121,5 @@ const styles = StyleSheet.create({
   answer: { fontSize: 13, color: C.orange, marginTop: 1 },
   where: { fontSize: 13, color: C.secondary, marginTop: 2 },
   nothing: { fontSize: 15, color: C.tertiary, paddingHorizontal: 20, paddingLeft: 96, paddingVertical: 10 },
-  empty: { flex: 1, alignItems: "center", justifyContent: "center", gap: 8, padding: 32, backgroundColor: C.bg },
-  emptyTitle: { fontSize: 20, fontWeight: "600", color: C.label, marginTop: 6 },
-  emptyLine: { fontSize: 15, color: C.secondary, textAlign: "center" },
+  empty: { flex: 1, backgroundColor: C.bg },
 });
