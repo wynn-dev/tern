@@ -6,7 +6,7 @@ import Animated, { Easing, SlideInDown, SlideInUp } from "react-native-reanimate
 import { ActionSheetIOS, ActivityIndicator, LayoutAnimation, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ScrollViewInstance } from "react-native";
 import { ApiError } from "@/lib/api";
 import { act, queryClient, useAccounts, useThread } from "@/lib/client";
-import { answerTitle, avatarColor, displayName, fullDate, initials, linkify, messageDate, offersReplyAll, recipientsLine, subjectOf, textDirection, withoutQuote } from "@/lib/format";
+import { answerTitle, avatarColor, displayName, fullDate, initials, linkify, messageDate, offersReplyAll, recipientsLine, subjectOf, textBlocks, textDirection, withoutQuote } from "@/lib/format";
 import { rowIn, type Page } from "@/lib/lists";
 import { foldRange, isDraft, newest, readerPlace } from "@/lib/reader";
 import { arrivedBy } from "@/lib/useNeighbours";
@@ -23,7 +23,14 @@ const EXPAND = LayoutAnimation.create(220, LayoutAnimation.Types.easeInEaseOut, 
  */
 const TITLE_MAX = 2;
 
+/** A plain-text body, its links live: a long one (a log, a digest) in blocks, as one Text that tall draws blank. */
 function Linked({ text }: { text: string }) {
+  const blocks = useMemo(() => textBlocks(text), [text]);
+  if (blocks.length > 1) return <View>{blocks.map((b, i) => <LinkedBlock key={i} text={b} />)}</View>;
+  return <LinkedBlock text={text} />;
+}
+
+function LinkedBlock({ text }: { text: string }) {
   // Arabic or Hebrew mail reads from the right, as Mail sets it, though the app around it is left to right
   const rtl = textDirection(text) === "rtl";
   return (

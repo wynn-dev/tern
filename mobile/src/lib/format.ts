@@ -78,6 +78,25 @@ export function textDirection(s: string | null | undefined): "rtl" | "ltr" {
   return m && /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/.test(m[0]) ? "rtl" : "ltr";
 }
 
+/**
+ * A long plain text in blocks of at most about `max` characters, each ending at a line break where it can (else at a
+ * space): iOS draws one Text in one layer, and a 4,000-line log in one is taller than it will draw, so it shows blank.
+ * The line break between two blocks is the blocks' own edge; a short text is one block.
+ */
+export function textBlocks(s: string, max = 3000): string[] {
+  const out: string[] = [];
+  let rest = s;
+  while (rest.length > max) {
+    const nl = rest.lastIndexOf("\n", max);
+    const sp = nl > 0 ? -1 : rest.lastIndexOf(" ", max);
+    const at = nl > 0 ? nl : sp > 0 ? sp : max;
+    out.push(rest.slice(0, at));
+    rest = rest.slice(nl > 0 || sp > 0 ? at + 1 : at);
+  }
+  out.push(rest);
+  return out;
+}
+
 /** A subject to show, or Mail's "No Subject" for none. */
 export const subjectOf = (s: string | null | undefined) => s?.trim() || "No Subject";
 

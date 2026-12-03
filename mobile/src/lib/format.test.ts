@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { accountSubtitle, unreadLabel, wrapsAt, answerTitle, attachmentKind, downloaded, draftEdited, foldAttachments, initials, isSvg, linkify, listDate, offersReplyAll, participantsLine, recipientsLine, subjectOf, textDirection, replyRecipients, replySubject, withoutQuote } from "./format";
+import { accountSubtitle, unreadLabel, wrapsAt, answerTitle, attachmentKind, downloaded, draftEdited, foldAttachments, initials, isSvg, linkify, listDate, offersReplyAll, participantsLine, recipientsLine, subjectOf, textDirection, textBlocks, replyRecipients, replySubject, withoutQuote } from "./format";
 import type { Message } from "./types";
 
 const now = new Date(2026, 11, 2, 15, 0);
@@ -200,4 +200,20 @@ test("textDirection: by the first letter with a direction", () => {
   expect(textDirection("Hello")).toBe("ltr");
   expect(textDirection("")).toBe("ltr");
   expect(textDirection(null)).toBe("ltr");
+});
+
+test("textBlocks: a long text in blocks at line breaks, nothing lost", () => {
+  expect(textBlocks("short")).toEqual(["short"]);
+  const log = Array.from({ length: 4000 }, (_, i) => `line ${i} p99=120ms ok`).join("\n");
+  const blocks = textBlocks(log);
+  expect(blocks.length).toBeGreaterThan(20);
+  expect(blocks.every((b) => b.length <= 3000)).toBe(true);
+  // each block ends where a line did: put back with the line breaks they stand for, it is the whole text
+  expect(blocks.join("\n")).toBe(log);
+  expect(blocks[1].startsWith("line ")).toBe(true);
+  // one line longer than a block: at a space, else anywhere
+  const words = "word ".repeat(1000).trim();
+  expect(textBlocks(words, 300).join(" ")).toBe(words);
+  const blob = "x".repeat(700);
+  expect(textBlocks(blob, 300)).toEqual(["x".repeat(300), "x".repeat(300), "x".repeat(100)]);
 });
