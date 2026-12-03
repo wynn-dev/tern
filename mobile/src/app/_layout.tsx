@@ -6,9 +6,11 @@ import { useColorScheme } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { navigationTheme } from "@/components/navigationTheme";
 import { queryClient, useLiveEvents } from "@/lib/client";
+import { keepLaunchInbox } from "@/lib/launch";
 import { useSession } from "@/lib/session";
 
 void SplashScreen.preventAutoHideAsync();
+keepLaunchInbox();
 
 function Live() {
   useLiveEvents();
