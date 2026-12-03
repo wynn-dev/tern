@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps 
 import { AccessibilityInfo, LayoutAnimation, View, type FlatList, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { GestureStateManager, useCompetingGestures, usePanGesture, usePinchGesture } from "react-native-gesture-handler";
 import { useSharedValue } from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
 import { densityName, pinchPassed, pinchStep } from "@/lib/density";
 import { haptic } from "@/lib/haptics";
@@ -21,39 +22,47 @@ export const animatePicking = () => LayoutAnimation.configureNext(PICKING);
  * - a pinch steps how much of each mail the rows preview, one line at a time with a tick, keeping the row under the
  *   fingers where it was.
  * Each holds the list still while it runs. The rows' places come from their cells' layouts, by thread.
+ * Call it inside the list's own SafeAreaProvider: what the bars cover comes from there (see `viewport`).
  */
 export function useListGestures(rows: Thread[]) {
   const listRef = useRef<FlatList<Thread>>(null);
   const frames = useRef(new Map<string, Frame>());
   const offset = useRef(0);
-  const viewport = useRef({ top: 0, bottom: 0, height: 0, insetBottom: 0 });
+  const height = useRef(0);
   const contentHeight = useRef(0);
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
   const [scrollEnabled, setScrollEnabled] = useState(true);
+  // What the header (with its large title) and the bars below cover of the list. The scroll events' contentInset
+  // can't say: on iOS it is the scroll view's own inset, 0 here, while UIKit keeps the bars' room in its adjusted
+  // inset. The list's own safe area is that room, as the list's scroll view sees it.
+  const insets = useSafeAreaInsets();
+  const bars = useRef(insets);
+  bars.current = insets;
+  // what of the list shows between the bars, for scrolling on near its edges and for how far it can scroll
+  const viewport = () => ({
+    top: bars.current.top,
+    bottom: height.current - bars.current.bottom,
+    height: height.current,
+    insetBottom: bars.current.bottom,
+  });
 
   const onScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const { contentOffset, contentInset, layoutMeasurement } = e.nativeEvent;
-    offset.current = contentOffset.y;
-    // what of the list shows between the bars, for scrolling on near its edges
-    viewport.current = {
-      top: contentInset.top,
-      bottom: layoutMeasurement.height - contentInset.bottom,
-      height: layoutMeasurement.height,
-      insetBottom: contentInset.bottom,
-    };
+    offset.current = e.nativeEvent.contentOffset.y;
+    height.current = e.nativeEvent.layoutMeasurement.height;
   }, []);
 
   // how far the list can scroll: its top under the bars to its foot above the toolbar, so a jump the pinch makes for
-  // its anchor never leaves the list scrolled past an end once the rows have shrunk
-  const clamp = (y: number) => clampScroll(y, offset.current, viewport.current, contentHeight.current);
+  // its anchor never leaves the list scrolled past an end once the rows have shrunk. The list takes these as they are
+  // (scrollToOverflowEnabled): React Native's own bound knows only the 0 inset, and would pull the foot under the toolbar
+  const clamp = (y: number) => clampScroll(y, offset.current, viewport(), contentHeight.current);
   const scrollTo = (y: number) => {
     offset.current = clamp(y);
     listRef.current?.scrollToOffset({ offset: offset.current, animated: false });
   };
   const onContentSizeChange = useCallback((_w: number, h: number) => {
     contentHeight.current = h;
-    if (viewport.current.height && clamp(offset.current) !== offset.current) scrollTo(offset.current);
+    if (height.current && clamp(offset.current) !== offset.current) scrollTo(offset.current);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const indexAt = (y: number) => rowAt(rowsRef.current.map((t) => frames.current.get(threadKey(t))), y + offset.current);
@@ -80,7 +89,8 @@ export function useListGestures(rows: Thread[]) {
     scroller.current = setInterval(() => {
       const d = drag.current;
       if (!d) return stopScroller();
-      const step = edgeScroll(d.y, viewport.current.top, viewport.current.bottom);
+      const v = viewport();
+      const step = edgeScroll(d.y, v.top, v.bottom);
       if (!step) return;
       scrollTo(offset.current + step);
       d.last = -1;
