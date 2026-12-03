@@ -1,5 +1,5 @@
 import Constants from "expo-constants";
-import { router } from "expo-router";
+import { router, Stack } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { ActionSheetIOS, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -20,10 +20,13 @@ function Section({ title, footer, children }: { title?: string; footer?: string;
   );
 }
 
-function Row({ children, last, onPress }: { children: React.ReactNode; last?: boolean; onPress?: () => void }) {
+/** A grouped row; only one with `onPress` is a button (a disabled one would read as dimmed to VoiceOver). */
+function Row({ children, last, onPress, hint }: { children: React.ReactNode; last?: boolean; onPress?: () => void; hint?: string }) {
+  const inner = <View style={[styles.rowInner, !last && styles.rowSep]}>{children}</View>;
+  if (!onPress) return <View style={styles.row} accessible>{inner}</View>;
   return (
-    <Pressable onPress={onPress} disabled={!onPress} accessibilityRole={onPress ? "button" : undefined} style={({ pressed }) => [styles.row, pressed && { backgroundColor: C.selected }]}>
-      <View style={[styles.rowInner, !last && styles.rowSep]}>{children}</View>
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityHint={hint} style={({ pressed }) => [styles.row, pressed && { backgroundColor: C.selected }]}>
+      {inner}
     </Pressable>
   );
 }
@@ -57,50 +60,56 @@ export default function Settings() {
     );
 
   return (
-    <ScrollView style={{ backgroundColor: C.groupedBg }} contentContainerStyle={[styles.page, { paddingLeft: 16 + left, paddingRight: 16 + right }]} contentInsetAdjustmentBehavior="automatic">
-      <Section title="Tern" footer={pairing?.token ? "Paired with its own key, kept in this iPhone's Keychain." : "Tern runs on this device, so it needs no pairing."}>
-        <Row last onPress={online ? undefined : explainOffline}>
-          <SymbolView name={online ? "desktopcomputer" : "wifi.exclamationmark"} size={22} tintColor={online ? C.secondary : C.orange} />
-          <View style={{ flex: 1 }}>
-            <Text style={styles.label} numberOfLines={1}>
-              {pairing ? hostOf(pairing.server) : ""}
-            </Text>
-            <Text style={styles.sub}>{online ? "Connected" : lastSeen ? `Can't reach it · last connected ${messageDate(lastSeen).replace(/^Today at /, "")}` : "Can't reach it"}</Text>
-          </View>
-          {online ? null : <SymbolView name="info.circle" size={20} tintColor={C.tint} />}
-        </Row>
-      </Section>
-      <Section title="Accounts" footer="Add accounts and change their colours in Tern on your computer.">
-        {list.map((a, i) => (
-          <Row key={a.id} last={i === list.length - 1}>
-            <View style={[styles.dot, { backgroundColor: a.color }]} />
+    <>
+      {/* a sheet you can also leave without the swipe (VoiceOver, Switch Control), as Compose can */}
+      <Stack.Toolbar placement="left">
+        <Stack.Toolbar.Button icon="xmark" onPress={() => router.back()} accessibilityLabel="Close" />
+      </Stack.Toolbar>
+      <ScrollView style={{ backgroundColor: C.groupedBg }} contentContainerStyle={[styles.page, { paddingLeft: 16 + left, paddingRight: 16 + right }]} contentInsetAdjustmentBehavior="automatic">
+        <Section title="Tern" footer={pairing?.token ? "Paired with its own key, kept in this iPhone's Keychain." : "Tern runs on this device, so it needs no pairing."}>
+          <Row last onPress={online ? undefined : explainOffline} hint="Shows why, and tries again">
+            <SymbolView name={online ? "desktopcomputer" : "wifi.exclamationmark"} size={22} tintColor={online ? C.secondary : C.orange} accessibilityElementsHidden />
             <View style={{ flex: 1 }}>
               <Text style={styles.label} numberOfLines={1}>
-                {a.email}
+                {pairing ? hostOf(pairing.server) : ""}
               </Text>
-              {a.error ? (
-                <Text style={[styles.sub, { color: C.red }]} numberOfLines={2}>
-                  {a.error}
-                </Text>
-              ) : a.name ? (
-                <Text style={styles.sub}>{a.name}</Text>
-              ) : null}
+              <Text style={styles.sub}>{online ? "Connected" : lastSeen ? `Can't reach it · last connected ${messageDate(lastSeen).replace(/^Today at /, "")}` : "Can't reach it"}</Text>
             </View>
+            {online ? null : <SymbolView name="info.circle" size={20} tintColor={C.tint} accessibilityElementsHidden />}
           </Row>
-        ))}
-        {!list.length ? (
-          <Row last>
-            <Text style={styles.sub}>{accounts.isPending ? "Loading…" : accounts.isError ? "Accounts show once Tern can be reached." : "No accounts yet. Add one in Tern on your computer."}</Text>
+        </Section>
+        <Section title="Accounts" footer="Add accounts and change their colours in Tern on your computer.">
+          {list.map((a, i) => (
+            <Row key={a.id} last={i === list.length - 1}>
+              <View style={[styles.dot, { backgroundColor: a.color }]} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.label} numberOfLines={1}>
+                  {a.email}
+                </Text>
+                {a.error ? (
+                  <Text style={[styles.sub, { color: C.red }]} numberOfLines={2}>
+                    {a.error}
+                  </Text>
+                ) : a.name ? (
+                  <Text style={styles.sub}>{a.name}</Text>
+                ) : null}
+              </View>
+            </Row>
+          ))}
+          {!list.length ? (
+            <Row last>
+              <Text style={styles.sub}>{accounts.isPending ? "Loading…" : accounts.isError ? "Accounts show once Tern can be reached." : "No accounts yet. Add one in Tern on your computer."}</Text>
+            </Row>
+          ) : null}
+        </Section>
+        <Section>
+          <Row last onPress={unpair}>
+            <Text style={[styles.label, { color: C.red, flex: 1, textAlign: "center" }]}>Unpair This iPhone</Text>
           </Row>
-        ) : null}
-      </Section>
-      <Section>
-        <Row last onPress={unpair}>
-          <Text style={[styles.label, { color: C.red, flex: 1, textAlign: "center" }]}>Unpair This iPhone</Text>
-        </Row>
-      </Section>
-      <Text style={styles.version}>Tern {version}</Text>
-    </ScrollView>
+        </Section>
+        <Text style={styles.version}>Tern {version}</Text>
+      </ScrollView>
+    </>
   );
 }
 

@@ -68,6 +68,7 @@ mock.module("react-native", () => ({
   AccessibilityInfo: { announceForAccessibility: () => {} },
   ActivityIndicator: () => null,
   Alert: { alert: (title: string, _msg: string, buttons: { text: string; onPress?: () => void }[]) => alerts.push({ title, buttons }) },
+  Keyboard: { dismiss: () => {} },
   KeyboardAvoidingView: ({ children }: { children: unknown }) => children,
   Linking: { openSettings: async () => {} },
   PlatformColor: (n: string) => n,
@@ -76,6 +77,7 @@ mock.module("react-native", () => ({
   StyleSheet: { create: (s: unknown) => s, absoluteFill: {}, hairlineWidth: 0.5 },
   Text: () => null,
   TextInput: () => null,
+  useWindowDimensions: () => ({ width: 466, height: 678 }),
   View: () => null,
 }));
 // pairing starts and stays in flight; the real fetch comes back after, for the other test files

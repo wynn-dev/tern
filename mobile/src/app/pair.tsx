@@ -5,7 +5,7 @@ import * as Haptics from "expo-haptics";
 import { useLocalSearchParams } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, ActivityIndicator, Alert, KeyboardAvoidingView, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { AccessibilityInfo, ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { C } from "@/components/theme";
 import { ApiError, createApi, pair } from "@/lib/api";
@@ -18,6 +18,9 @@ import { useSession } from "@/lib/session";
  */
 export default function Pair() {
   const { left, right } = useSafeAreaInsets();
+  const window = useWindowDimensions();
+  // the viewfinder leaves room on the folded panel for what it says back (an error) and the way in without it
+  const side = Math.min(window.width - 48 - left - right, 472, Math.round(window.height * 0.42));
   const params = useLocalSearchParams<{ url?: string | string[]; code?: string }>();
   const ended = useSession((s) => s.ended);
   const save = useSession((s) => s.save);
@@ -46,6 +49,8 @@ export default function Pair() {
       await save({ server: r.server, token: r.token, deviceId: r.deviceId });
     } catch (e) {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      // the error shows below the fields, where the keyboard would cover it
+      Keyboard.dismiss();
       setError(e instanceof Error ? e.message : String(e));
       setPaused(true);
       setBusy(false);
@@ -66,6 +71,8 @@ export default function Pair() {
     if (!opened) return;
     const offer = parseOffer(opened);
     if (!offer) return setError("That link isn't a Tern pairing link.");
+    // kept in the field, so Pair tries it again once the computer is awake
+    setLink(opened);
     // a link can come from anywhere (a web page, a message): say which server it pairs with before it does
     Alert.alert(
       "Pair with this Tern?",
@@ -107,7 +114,7 @@ export default function Pair() {
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: C.groupedBg }}>
       <ScrollView contentContainerStyle={[styles.page, { paddingLeft: 24 + left, paddingRight: 24 + right }]} keyboardShouldPersistTaps="handled" contentInsetAdjustmentBehavior="automatic">
         <View style={styles.hero}>
-          <View style={styles.mark}>
+          <View style={styles.mark} accessibilityElementsHidden>
             <SymbolView name="envelope.fill" size={30} tintColor="white" />
           </View>
           <Text style={styles.title}>Pair with Tern</Text>
@@ -115,7 +122,7 @@ export default function Pair() {
         </View>
 
         {!manual ? (
-          <View style={styles.scanner}>
+          <View style={[styles.scanner, { width: side }]}>
             {permission?.granted ? (
               <CameraView
                 style={StyleSheet.absoluteFill}
@@ -145,14 +152,14 @@ export default function Pair() {
                 onPress={permission?.canAskAgain === false ? () => void Linking.openSettings() : requestPermission}
                 accessibilityRole="button"
               >
-                <SymbolView name={permission?.canAskAgain === false ? "camera" : "qrcode.viewfinder"} size={44} tintColor={C.tint} weight="light" />
+                <SymbolView name={permission?.canAskAgain === false ? "camera" : "qrcode.viewfinder"} size={44} tintColor={C.tint} weight="light" accessibilityElementsHidden />
                 <Text style={styles.allowText}>{permission?.canAskAgain === false ? "Turn On Camera in Settings" : "Scan Pairing Code"}</Text>
                 {permission?.canAskAgain === false ? <Text style={styles.allowNote}>Or enter the link below instead.</Text> : null}
               </Pressable>
             )}
             {paused && !busy && permission?.granted ? (
               <Pressable style={styles.busy} onPress={scanAgain} accessibilityRole="button" accessibilityLabel="Scan Again">
-                <SymbolView name="arrow.clockwise" size={22} tintColor="white" />
+                <SymbolView name="arrow.clockwise" size={22} tintColor="white" accessibilityElementsHidden />
                 <Text style={styles.busyText}>Tap to Scan Again</Text>
               </Pressable>
             ) : null}
@@ -176,7 +183,8 @@ export default function Pair() {
               keyboardType="url"
               textContentType="URL"
               accessibilityLabel="Pairing link or server address"
-              autoFocus
+              // only when chosen with a tap: opening this way (a simulator), the keyboard would cover why
+              autoFocus={Device.isDevice}
             />
             <View style={styles.sep} />
             <TextInput
@@ -214,12 +222,12 @@ const styles = StyleSheet.create({
   page: { padding: 24, paddingTop: 48, gap: 16, alignItems: "stretch", maxWidth: 520, width: "100%", alignSelf: "center" },
   hero: { alignItems: "center", gap: 10, marginBottom: 8 },
   mark: { width: 64, height: 64, borderRadius: 16, backgroundColor: "#18181b", alignItems: "center", justifyContent: "center", borderCurve: "continuous" },
-  title: { fontSize: 28, fontWeight: "700", color: C.label, letterSpacing: -0.6 },
+  title: { fontSize: 28, fontWeight: "700", color: C.label, letterSpacing: -0.6, textAlign: "center" },
   lede: { fontSize: 16, lineHeight: 22, color: C.secondary, textAlign: "center" },
-  scanner: { aspectRatio: 1, borderRadius: 28, overflow: "hidden", backgroundColor: C.cell, borderCurve: "continuous" },
+  scanner: { aspectRatio: 1, alignSelf: "center", borderRadius: 28, overflow: "hidden", backgroundColor: C.cell, borderCurve: "continuous" },
   allow: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12 },
   allowText: { fontSize: 17, fontWeight: "500", color: C.tint },
-  allowNote: { fontSize: 15, color: C.secondary, marginTop: -6 },
+  allowNote: { fontSize: 15, color: C.secondary, marginTop: -6, textAlign: "center" },
   busy: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: "rgba(0,0,0,0.45)", alignItems: "center", justifyContent: "center", gap: 10 },
   busyText: { color: "white", fontSize: 17, fontWeight: "600" },
   form: { borderRadius: 22, overflow: "hidden", borderCurve: "continuous" },
@@ -227,8 +235,8 @@ const styles = StyleSheet.create({
   sep: { height: StyleSheet.hairlineWidth, backgroundColor: C.separator, marginLeft: 18 },
   error: { fontSize: 15, lineHeight: 20, color: C.red, textAlign: "center" },
   primary: { backgroundColor: C.tint, borderRadius: 999, paddingVertical: 15, alignItems: "center" },
-  primaryText: { color: "white", fontSize: 17, fontWeight: "600" },
+  primaryText: { color: "white", fontSize: 17, fontWeight: "600", textAlign: "center" },
   link: { alignItems: "center", paddingVertical: 12 },
-  linkText: { fontSize: 17, color: C.tint },
+  linkText: { fontSize: 17, color: C.tint, textAlign: "center" },
   foot: { fontSize: 13, lineHeight: 18, color: C.secondary, textAlign: "center", marginTop: 8 },
 });
