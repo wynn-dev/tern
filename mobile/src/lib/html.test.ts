@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { hasRemoteContent, isDesigned, mailDocument, sanitize } from "./html";
+import { hasRemoteContent, isDesigned, mailDocument, sanitize, splitQuote } from "./html";
 
 test("remote content is spotted in images, CSS and background attributes", () => {
   expect(hasRemoteContent('<img src="https://t.example.com/pixel.gif">')).toBe(true);
@@ -31,4 +31,42 @@ test("designed mail keeps a light page in dark mode; plain mail goes dark", () =
   expect(isDesigned("<div>Hi Ada,<br>see you at 3.</div>")).toBe(false);
   expect(mailDocument("<div>Hi</div>", { remote: false, dark: true })).toContain('content="dark"');
   expect(mailDocument('<table bgcolor="#fff"><tr><td>x</td></tr></table>', { remote: false, dark: true })).toContain('content="light"');
+});
+
+test("a written mail with a coloured table cell stays dark; a page colour or a 600 px layout is designed", () => {
+  expect(isDesigned('<p>Numbers:</p><table><tr><td style="background:#DEEAF6">Q1</td></tr></table>')).toBe(false);
+  expect(isDesigned('<p>see <span style="background-color:yellow">this</span></p>')).toBe(false);
+  expect(isDesigned('<body style="margin:0;background:#f4f4f5"><p>x</p></body>')).toBe(true);
+  expect(isDesigned('<table width="100%" bgcolor="#efe9df"><tr><td>x</td></tr></table>')).toBe(true);
+  expect(isDesigned('<table width="100%"><tr><td>x</td></tr></table>')).toBe(false);
+});
+
+test("dark written mail is marked for the script to lift its dark colours; the body follows Dynamic Type", () => {
+  const doc = mailDocument('<p style="color:#1F1F1F">Hi</p>', { remote: false, dark: true, scale: 1.5 });
+  expect(doc).toContain("data-dark");
+  expect(doc).toContain("font:24px/1.45");
+  expect(mailDocument("<p>Hi</p>", { remote: false, dark: false })).not.toContain("data-dark");
+  // showing a reply's quote doesn't flip a designed mail's page
+  expect(mailDocument("<p>Hi</p>", { remote: false, dark: true, designed: true })).toContain("data-designed");
+});
+
+const gmail = (body: string, quoted: string) =>
+  `<div dir="ltr">${body}</div><br><div class="gmail_quote"><div dir="ltr" class="gmail_attr">On Mon, Dec 1, 2026 at 9:41 AM Ada &lt;ada@x.dev&gt; wrote:<br></div><blockquote class="gmail_quote" style="margin:0px 0px 0px 0.8ex">${quoted}</blockquote></div>`;
+
+test("a reply's quoted history folds away, as each client marks it", () => {
+  expect(splitQuote(gmail("Sounds good!", "<div>Lunch?</div>"))).toEqual({ body: '<div dir="ltr">Sounds good!</div>', quote: true });
+  const apple = '<div>See you there.</div><div><br><blockquote type="cite">On 1 Dec 2026, at 09:41, Ada wrote:<br><div>Lunch?</div></blockquote></div>';
+  expect(splitQuote(apple)).toEqual({ body: "<div>See you there.</div><div>", quote: true });
+  const outlook = '<p class="MsoNormal">Attached.</p><div id="appendonsend"></div><hr><div id="divRplyFwdMsg"><b>From:</b> Sam</div><p>Could you send it?</p>';
+  expect(splitQuote(outlook)).toEqual({ body: '<p class="MsoNormal">Attached.</p>', quote: true });
+});
+
+test("nothing folds when it isn't history: no reply above it, a forward, or answers written between the quotes", () => {
+  const onlyQuote = '<div class="gmail_quote"><blockquote class="gmail_quote">Lunch?</blockquote></div>';
+  expect(splitQuote(onlyQuote).quote).toBe(false);
+  const forward = '<div dir="ltr">FYI</div><div class="gmail_quote"><div dir="ltr" class="gmail_attr">---------- Forwarded message ---------<br>From: Ada</div><div>The plan</div></div>';
+  expect(splitQuote(forward).quote).toBe(false);
+  const inline = '<div>Answers below</div><blockquote type="cite">1. Lunch?</blockquote><div>Yes</div><blockquote type="cite">2. Where?</blockquote><div>Porto</div>';
+  expect(splitQuote(inline).quote).toBe(false);
+  expect(splitQuote("<p>No quote at all</p>")).toEqual({ body: "<p>No quote at all</p>", quote: false });
 });

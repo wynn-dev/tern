@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Reader } from "@/components/Reader";
 import { C } from "@/components/theme";
 import { UndoPill } from "@/components/UndoPill";
+import { act, useThread } from "@/lib/client";
 import { onSizeClassChange } from "@/lib/layout";
 import { withoutRoute } from "@/lib/stack";
 import { useUi } from "@/lib/ui";
@@ -21,6 +22,8 @@ export default function ThreadScreen() {
   const selected = useUi((s) => s.selected);
   const sel = selected ?? { account, thread };
   const actions = useThreadActions(sel);
+  // a thread opened from Spam offers to take it back out
+  const inSpam = !!useThread(sel.account, sel.thread).data?.thread.in_spam;
   const unfolding = useRef(false);
 
   useEffect(() => {
@@ -56,14 +59,20 @@ export default function ThreadScreen() {
           <Stack.Toolbar.MenuAction icon={actions.unread ? "envelope.open" : "envelope.badge"} onPress={actions.unreadToggle}>
             {actions.unread ? "Mark as Read" : "Mark as Unread"}
           </Stack.Toolbar.MenuAction>
-          <Stack.Toolbar.MenuAction icon="xmark.bin" destructive onPress={actions.spam}>
-            Report Spam
-          </Stack.Toolbar.MenuAction>
+          {inSpam ? (
+            <Stack.Toolbar.MenuAction icon="checkmark.shield" onPress={() => void act(sel.account, sel.thread, "notspam")}>
+              Not Spam
+            </Stack.Toolbar.MenuAction>
+          ) : (
+            <Stack.Toolbar.MenuAction icon="xmark.bin" destructive onPress={actions.spam}>
+              Report Spam
+            </Stack.Toolbar.MenuAction>
+          )}
         </Stack.Toolbar.Menu>
       </Stack.Toolbar>
       <Stack.Toolbar>
         <Stack.Toolbar.Button icon={actions.inInbox ? "archivebox" : "tray.and.arrow.down"} onPress={actions.archive} accessibilityLabel={actions.inInbox ? "Archive" : "Move to Inbox"} />
-        <Stack.Toolbar.Button icon="trash" onPress={actions.trash} accessibilityLabel="Trash" />
+        <Stack.Toolbar.Button icon={actions.inTrash ? "trash.slash" : "trash"} onPress={actions.trash} accessibilityLabel={actions.inTrash ? "Restore from Trash" : "Trash"} />
         <Stack.Toolbar.Spacer />
         <Stack.Toolbar.Button icon={actions.starred ? "star.fill" : "star"} onPress={actions.star} accessibilityLabel={actions.starred ? "Unstar" : "Star"} />
         <Stack.Toolbar.Menu icon="arrowshape.turn.up.left" accessibilityLabel="Reply">

@@ -25,12 +25,24 @@ export type AccountsResponse = { accounts: Account[]; counts: Counts; labels: { 
 export type Action = "archive" | "inbox" | "star" | "unstar" | "read" | "unread" | "trash" | "untrash" | "spam" | "notspam";
 export type Session = { authed: boolean; passwordRequired: boolean; demo: boolean };
 export type Stats = { today: string; cleared: number; zeroToday: boolean; streak: number };
-export type SendInput = { accountId: string; to: string; cc?: string; bcc?: string; subject: string; text: string; threadId?: string };
+export type SendInput = {
+  accountId: string; to: string; cc?: string; bcc?: string; subject: string; text: string; threadId?: string;
+  /** A draft written in Gmail, its body untouched: Gmail's own HTML goes, not the plain text. */
+  html?: string;
+  /** A reply: the message quoted under it. A forward: the message carried under it. Both by id. */
+  quote?: string; forward?: string;
+  /** Files to send: a forwarded message's own, by its id and theirs, or one uploaded (a Gmail draft's files). */
+  attachments?: ({ message: string; id: string } | { upload: string })[];
+  /** Hold it this long on the server first, so it can still be taken back (DELETE /api/send/:id). */
+  delayMs?: number;
+};
+export type SendEvent = { type: "send"; id: string; status: "sent" | "failed"; accountId: string; threadId?: string; error?: string };
 export type TernEvent =
   | { type: "threads"; keys: [string, string][] }
   | { type: "account"; accountId: string }
   | { type: "ai"; keys: [string, string][] }
   | { type: "sync"; accountId: string; status: string; progress?: number }
+  | SendEvent
   | { type: "calendar"; accountId: string };
 
 export const threadKey = (t: { account_id: string; thread_id: string }) => `${t.account_id}:${t.thread_id}`;

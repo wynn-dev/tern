@@ -9,11 +9,55 @@ export function hasRemoteContent(html: string): boolean {
   return /<img\b[^>]*\bsrc\s*=\s*["']?\s*(https?:)?\/\//i.test(html) || /url\(\s*["']?\s*(https?:)?\/\//i.test(html) || /\bbackground\s*=\s*["']?\s*https?:/i.test(html);
 }
 
-/** Mail with its own design (backgrounds, layout tables) keeps a light page; plain mail follows the phone's dark mode. */
+/**
+ * Mail with its own design (a page colour, a fixed-width layout) keeps a light page; plain mail follows the phone's
+ * dark mode. A coloured table cell or highlighted word in a written mail (Outlook's header rows) doesn't make it designed.
+ */
 export function isDesigned(html: string): boolean {
-  return /\bbgcolor\s*=|background(-color)?\s*:\s*(?!transparent|none|inherit)[^;"']+|<table\b[^>]*\bwidth\s*=\s*["']?[4-9]\d\d/i.test(html);
+  return (
+    /<(body|table|center)\b[^>]*\bbgcolor\s*=/i.test(html) ||
+    /<body\b[^>]*\bstyle\s*=\s*["'][^"']*\bbackground(-color)?\s*:\s*(?!transparent|none|inherit)/i.test(html) ||
+    /<table\b[^>]*\bwidth\s*=\s*["']?[4-9]\d\d\b(?!%)/i.test(html)
+  );
 }
 
+/** Where a reply's quoted history starts, as each client marks it: Gmail, Apple Mail and Thunderbird, Outlook, Yahoo, Proton. */
+const QUOTE_START = [
+  /<div\b[^>]*\bclass\s*=\s*["']?[^"'>]*\bgmail_quote\b/i,
+  /<blockquote\b[^>]*\btype\s*=\s*["']?cite\b/i,
+  /<div\b[^>]*\bid\s*=\s*["']?(appendonsend|divRplyFwdMsg)\b/i,
+  /<div\b[^>]*\bclass\s*=\s*["']?[^"'>]*\b(yahoo_quoted|protonmail_quote)\b/i,
+];
+
+const visibleText = (html: string) =>
+  html
+    .replace(/<(style|head|title)\b[\s\S]*?<\/\1\s*>/gi, "")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&nbsp;|&#160;|\s/g, "");
+
+/**
+ * A reply's own words and the history quoted below them, as Mail folds it: the quote is what follows the first mark
+ * a mail client leaves, when there's something written above it. A forward's message isn't history (it's what was
+ * sent), nor is a quote answered inline, with writing after it.
+ */
+export function splitQuote(html: string): { body: string; quote: boolean } {
+  let at = -1;
+  for (const re of QUOTE_START) {
+    const m = re.exec(html);
+    if (m && (at < 0 || m.index < at)) at = m.index;
+  }
+  if (at < 0) return { body: html, quote: false };
+  let body = html.slice(0, at);
+  const rest = html.slice(at);
+  if (!visibleText(body)) return { body: html, quote: false };
+  const lead = rest.replace(/<[^>]*>/g, " ").replace(/&nbsp;|&#160;/g, " ").trimStart().slice(0, 80);
+  if (/^(-{3,}\s*Forwarded message|Begin forwarded message)/i.test(lead)) return { body: html, quote: false };
+  const after = rest.lastIndexOf("</blockquote");
+  if (after >= 0 && visibleText(rest.slice(after)).length > 0) return { body: html, quote: false };
+  // what Outlook puts between the reply and the original, and the blank lines before the quote
+  body = body.replace(/(?:<hr\b[^>]*>|<br\s*\/?>|<div>\s*(?:<br\s*\/?>)?\s*<\/div>|&nbsp;|\s)+$/i, "");
+  return { body, quote: true };
+}
 const csp = (remote: boolean) =>
   [
     "default-src 'none'",
@@ -34,34 +78,66 @@ export function sanitize(html: string): string {
     .replace(/(href|src)\s*=\s*(["']?)\s*javascript:[^"'\s>]*/gi, "$1=$2#");
 }
 
-export function mailDocument(html: string, opts: { remote: boolean; dark: boolean }): string {
-  const designed = isDesigned(html);
+/**
+ * The page a mail is shown in. `scale` is Dynamic Type's (the mail's own sizes stay as written, as in Mail).
+ * Written mail is dark in dark mode, its near-black inline colours lifted by the script (`data-dark`); designed mail
+ * keeps its light page and is scaled to fit (`data-designed`), where a written mail's wide table scrolls on its own.
+ */
+export function mailDocument(html: string, opts: { remote: boolean; dark: boolean; scale?: number; designed?: boolean }): string {
+  const designed = opts.designed ?? isDesigned(html);
   const scheme = designed ? "light" : opts.dark ? "dark" : "light";
   const fg = scheme === "dark" ? "#f2f2f7" : "#1c1c1e";
   const link = scheme === "dark" ? "#64a8ff" : "#0a66d8";
+  const size = Math.round(16 * Math.min(Math.max(opts.scale ?? 1, 0.8), 3.2) * 10) / 10;
   return `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${csp(opts.remote)}">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=4">
 <meta name="color-scheme" content="${scheme}">
 <style>
 html,body{margin:0;padding:0;background:transparent;-webkit-text-size-adjust:100%;}
-body{font:16px/1.45 -apple-system,system-ui,sans-serif;color:${fg};overflow-wrap:anywhere;word-break:normal;}
+body{font:${size}px/1.45 -apple-system,system-ui,sans-serif;color:${fg};overflow-wrap:break-word;word-break:normal;}
 #tern-mail{padding:0;${designed ? "background:#fff;border-radius:12px;padding:8px 0;" : ""}}
 a{color:${link};}
 img{max-width:100%;height:auto;}
 blockquote{margin:0 0 0 .5em;padding-left:.8em;border-left:2px solid ${scheme === "dark" ? "#48484a" : "#d1d1d6"};color:${scheme === "dark" ? "#aeaeb2" : "#636366"};}
 pre{white-space:pre-wrap;}
-table{max-width:100%;}
-</style></head><body><div id="tern-mail">${sanitize(html)}</div></body></html>`;
+${designed ? "table{max-width:100%;}" : ".tern-wide{overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%;}"}
+</style></head><body><div id="tern-mail"${designed ? " data-designed" : ""}${scheme === "dark" ? " data-dark" : ""}>${sanitize(html)}</div></body></html>`;
 }
 
 /**
  * Injected after the page loads: tells the app the page's height as it changes, and fits mail laid out wider
- * than the phone (600 px newsletters) by scaling it down, as Mail does, rather than scrolling sideways.
+ * than the phone (600 px newsletters) by scaling it down, as Mail does, rather than scrolling sideways. A written
+ * mail's table too wide for the phone scrolls sideways by itself instead, so the words around it stay their size.
+ * In dark mode, text the mail coloured too dark to read on the dark page (Outlook's #1F1F1F, a navy signature) gets
+ * the same hue, lightened, unless it sits on a background of its own.
  */
 export const MEASURE_SCRIPT = `(function(){
   var root=document.getElementById('tern-mail');
+  function rgb(s){var m=/rgba?\\(([\\d.]+),\\s*([\\d.]+),\\s*([\\d.]+)(?:,\\s*([\\d.]+))?/.exec(s);return m?[+m[1],+m[2],+m[3],m[4]===undefined?1:+m[4]]:null;}
+  function lum(c){var a=c.slice(0,3).map(function(v){v/=255;return v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4);});return 0.2126*a[0]+0.7152*a[1]+0.0722*a[2];}
+  function hsl(c){var r=c[0]/255,g=c[1]/255,b=c[2]/255,mx=Math.max(r,g,b),mn=Math.min(r,g,b),l=(mx+mn)/2,h=0,s=0,d=mx-mn;
+    if(d){s=l>0.5?d/(2-mx-mn):d/(mx+mn);h=mx===r?(g-b)/d+(g<b?6:0):mx===g?(b-r)/d+2:(r-g)/d+4;h*=60;}return [h,s,l];}
+  function rgbOf(h,s,l){var k=function(n){return (n+h/30)%12;},a=s*Math.min(l,1-l),f=function(n){return 255*(l-a*Math.max(-1,Math.min(k(n)-3,9-k(n),1)));};return [f(0),f(8),f(4)];}
+  function lifted(c){var x=hsl(c),l=Math.max(1-x[2],0.62);
+    while(l<0.95&&lum(rgbOf(x[0],x[1],l))<0.3)l+=0.05;
+    return 'hsl('+x[0].toFixed(0)+','+(x[1]*100).toFixed(0)+'%,'+(Math.min(l,0.95)*100).toFixed(0)+'%)';}
+  function adapt(el,painted){
+    var cs=getComputedStyle(el),b=rgb(cs.backgroundColor);
+    if(b&&b[3]>0.5&&el!==root)painted=true;
+    if(!painted){var c=rgb(cs.color);if(c&&lum(c)<0.18)el.style.setProperty('color',lifted(c),'important');}
+    for(var k=el.firstElementChild;k;k=k.nextElementSibling)adapt(k,painted);
+  }
+  if(root.hasAttribute('data-dark'))adapt(root,false);
+  function widen(){
+    var w=document.documentElement.clientWidth;
+    Array.prototype.forEach.call(root.querySelectorAll('table'),function(t){
+      if(t.parentElement.closest('table')||t.parentElement.classList.contains('tern-wide')||t.offsetWidth<=w+2)return;
+      var box=document.createElement('div');box.className='tern-wide';t.parentNode.insertBefore(box,t);box.appendChild(t);
+    });
+  }
   function fit(){
+    if(!root.hasAttribute('data-designed'))widen();
     root.style.zoom='';
     var w=document.documentElement.clientWidth, sw=root.scrollWidth;
     if(sw>w+2){root.style.zoom=String(w/sw);}

@@ -1,9 +1,10 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from "expo-router";
+import { Stack, ThemeProvider } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { useEffect } from "react";
 import { useColorScheme } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { navigationTheme } from "@/components/navigationTheme";
 import { queryClient, useLiveEvents } from "@/lib/client";
 import { useSession } from "@/lib/session";
 
@@ -26,9 +27,11 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <QueryClientProvider client={queryClient}>
-        <ThemeProvider value={scheme === "dark" ? DarkTheme : DefaultTheme}>
+        <ThemeProvider value={navigationTheme(scheme === "dark")}>
           {paired ? <Live /> : null}
-          <Stack screenOptions={{ headerTransparent: true, headerLargeTitleShadowVisible: false, headerShadowVisible: false }}>
+          {/* a soft edge under the bars, as Mail's: the hard one drew a line across the list that stopped short of
+              the Duo's rail */}
+          <Stack screenOptions={{ headerTransparent: true, headerLargeTitleShadowVisible: false, headerShadowVisible: false, scrollEdgeEffects: { top: "soft", bottom: "soft" } }}>
             <Stack.Protected guard={paired}>
               <Stack.Screen name="index" />
               <Stack.Screen
@@ -37,7 +40,8 @@ export default function RootLayout() {
                 options={({ route }) => ({ title: "", animation: (route.params as { instant?: string } | undefined)?.instant ? "none" : "default" })}
               />
               <Stack.Screen name="compose" options={{ presentation: "modal", headerTransparent: false }} />
-              <Stack.Screen name="settings" options={{ presentation: "modal", title: "Settings", headerTransparent: false }} />
+              {/* Settings' grouped list insets itself under the system's bar, as in Apple's own Settings sheets */}
+              <Stack.Screen name="settings" options={{ presentation: "modal", title: "Settings" }} />
               <Stack.Screen name="calendar" options={{ title: "Calendar" }} />
               {/* an event over the calendar, folded or unfolded: the grid keeps its whole width */}
               <Stack.Screen name="event" options={{ presentation: "formSheet", headerShown: false, sheetGrabberVisible: true, sheetAllowedDetents: [0.6, 1], sheetCornerRadius: 20 }} />
