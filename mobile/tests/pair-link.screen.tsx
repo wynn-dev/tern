@@ -66,16 +66,20 @@ mock.module("expo-secure-store", () => ({ AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 0
 mock.module("expo-updates", () => ({ isEnabled: false }));
 mock.module("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ left: 0, right: 0 }) }));
 mock.module("react-native", () => ({
+  AccessibilityInfo: { announceForAccessibility: () => {} },
   ActivityIndicator: () => null,
   AppState: { addEventListener: () => ({ remove: () => {} }) },
   Alert: { alert: (title: string, _msg: string, buttons: { text: string; onPress?: () => void }[]) => alerts.push({ title, buttons }) },
+  Keyboard: { dismiss: () => {} },
   KeyboardAvoidingView: ({ children }: { children: unknown }) => children,
+  Linking: { openSettings: async () => {} },
   PlatformColor: (n: string) => n,
   Pressable: (props: Record<string, unknown>) => ({ type: "Pressable", props }),
   ScrollView: ({ children }: { children: unknown }) => children,
   StyleSheet: { create: (s: unknown) => s, absoluteFill: {}, hairlineWidth: 0.5 },
   Text: () => null,
   TextInput: () => null,
+  useWindowDimensions: () => ({ width: 466, height: 678 }),
   View: () => null,
 }));
 // pairing starts and stays in flight; the real fetch comes back after, for the other test files

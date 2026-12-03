@@ -339,16 +339,17 @@ type CalState = {
   setMode: (m: CalMode) => void;
   setSheet: (e: CalEvent[] | null) => void;
   setDraft: (d: CalState["draft"]) => void;
+  /** Back to today, with nothing open: signing out leaves nothing of the last pairing on screen. */
+  reset: () => void;
 };
+const calStart = () => ({ anchor: startOfDay(Date.now()), mode: "days" as CalMode, sheet: null, draft: null });
 export const useCal = create<CalState>((set) => ({
-  anchor: startOfDay(Date.now()),
-  mode: "days",
-  sheet: null,
-  draft: null,
+  ...calStart(),
   setAnchor: (ms) => set({ anchor: startOfDay(ms) }),
   setMode: (mode) => set({ mode }),
   setSheet: (sheet) => set({ sheet }),
   setDraft: (draft) => set({ draft }),
+  reset: () => set(calStart()),
 }));
 
 // ---------- the event's words ----------

@@ -1,4 +1,5 @@
 import type { SFSymbol } from "sf-symbols-typescript";
+import type { Counts } from "./types";
 
 /** Tern's views (the server's `view` values), in the order the web app's sidebar lists them. */
 export type Mailbox = { view: string; title: string; icon: SFSymbol };
@@ -19,6 +20,12 @@ export function mailboxTitle(view: string): string {
   return MAILBOXES.find((m) => m.view === view)?.title ?? "Mail";
 }
 
+/**
+ * Where a search looks. From the Inbox it's All Mail, as in Mail and Gmail: Tern's Inbox empties as you archive, and
+ * the mail you look for is mostly what you've already dealt with. From any other mailbox, that mailbox.
+ */
+export const searchScope = (view: string) => (view === "inbox" ? "all" : view);
+
 /** Does the thread still belong in this list after an action? Used to drop it from the cache right away. */
 export function stillListed(view: string, t: { in_inbox: number; in_trash: number; in_spam: number; starred: number; unread: number }, unreadOnly: boolean): boolean {
   if (view === "inbox" && (!t.in_inbox || t.in_trash || t.in_spam)) return false;
@@ -29,4 +36,32 @@ export function stillListed(view: string, t: { in_inbox: number; in_trash: numbe
   if ((view === "all" || view === "sent" || view.startsWith("label:") || view.startsWith("category:")) && (t.in_trash || t.in_spam)) return false;
   if (unreadOnly && view === "inbox" && !t.unread) return false;
   return true;
+}
+
+/**
+ * What an empty mailbox says, in the words the web app uses: its own icon and what lands there, rather than the same
+ * tray for all. The Inbox's own (Inbox zero, Zero unread) and a search's are the list's.
+ */
+export function emptyCopy(view: string): { icon: SFSymbol; title: string; line: string } {
+  const icon = MAILBOXES.find((m) => m.view === view)?.icon ?? (view.startsWith("label:") ? "tag" : "tray");
+  const title = mailboxTitle(view);
+  if (view === "needs-reply") return { icon, title: "Nothing needs a reply", line: "Threads waiting on an answer from you show up here." };
+  if (view === "starred") return { icon, title: "No starred mail", line: "Swipe left on a thread and tap Star to keep it here." };
+  if (view === "sent") return { icon, title: "Nothing sent yet", line: "Mail you send shows up here." };
+  if (view === "all") return { icon, title: "No mail yet", line: "Your mail shows up here as it syncs." };
+  if (view === "spam") return { icon, title: "No spam", line: "Mail Gmail flags as spam lands here." };
+  if (view === "trash") return { icon, title: "Trash is empty", line: "Mail you trash shows up here." };
+  if (view.startsWith("label:")) return { icon, title: `Nothing labelled ${title}`, line: "Mail with this label shows up here." };
+  return { icon, title: `Nothing in ${title}`, line: "Mail that lands here shows up instantly." };
+}
+
+/**
+ * The count the Mailboxes menu shows under a mailbox, as Mail does beside it: the Inbox's unread and what needs a
+ * reply, for the account you're looking at or all of them. Nothing when there's none to show.
+ */
+export function mailboxCount(view: string, counts: Counts | undefined, account: string | null): string | undefined {
+  const scoped = Object.entries(counts?.accounts ?? {}).filter(([id]) => !account || id === account).map(([, c]) => c);
+  const n = view === "inbox" ? scoped.reduce((s, c) => s + c.inboxUnread, 0) : view === "needs-reply" ? scoped.reduce((s, c) => s + c.needsReply, 0) : 0;
+  if (!n) return undefined;
+  return view === "inbox" ? `${n} unread` : `${n} ${n === 1 ? "thread" : "threads"}`;
 }

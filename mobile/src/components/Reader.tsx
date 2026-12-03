@@ -1,26 +1,36 @@
+import type { InfiniteData } from "@tanstack/react-query";
+import { router } from "expo-router";
 import { SymbolView } from "expo-symbols";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, type ScrollViewInstance } from "react-native";
-import { act, useAccounts, useThread } from "@/lib/client";
-import { avatarColor, displayName, fileSize, initials, messageDate, subjectOf, withoutQuote } from "@/lib/format";
-import type { Message } from "@/lib/types";
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { ActivityIndicator, LayoutAnimation, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ScrollViewInstance } from "react-native";
+import { ApiError } from "@/lib/api";
+import { act, queryClient, useAccounts, useThread } from "@/lib/client";
+import { avatarColor, displayName, fullDate, initials, linkify, messageDate, recipientsLine, subjectOf, withoutQuote } from "@/lib/format";
+import { rowIn, type Page } from "@/lib/lists";
+import { foldRange, isDraft, newest, readerPlace } from "@/lib/reader";
+import type { Address, Message, Thread } from "@/lib/types";
+import { Attachments } from "./Attachments";
 import { InviteCards } from "./InviteCards";
-import { MailBody, openLink } from "./MailBody";
+import { MailBody, openLink, QuoteToggle } from "./MailBody";
 import { C } from "./theme";
 
-const URL_RE = /(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g;
+const EXPAND = LayoutAnimation.create(220, LayoutAnimation.Types.easeInEaseOut, LayoutAnimation.Properties.opacity);
+/**
+ * The subject and its chips grow with Dynamic Type up to twice their size, as Mail's titles do: past that, one long
+ * word (a subject's, an account's address) is wider than the folded Duo and breaks mid-word.
+ */
+const TITLE_MAX = 2;
 
 function Linked({ text }: { text: string }) {
-  const parts = text.split(URL_RE);
   return (
     <Text style={styles.text} selectable>
-      {parts.map((p, i) =>
-        i % 2 ? (
-          <Text key={i} style={{ color: C.tint }} onPress={() => openLink(p)}>
-            {p}
+      {linkify(text).map((p, i) =>
+        p.href ? (
+          <Text key={i} style={{ color: C.tint }} onPress={() => openLink(p.href!)} accessibilityRole="link">
+            {p.text}
           </Text>
         ) : (
-          p
+          p.text
         ),
       )}
     </Text>
@@ -29,181 +39,375 @@ function Linked({ text }: { text: string }) {
 
 function Avatar({ name, email, size = 40 }: { name: string; email: string; size?: number }) {
   return (
-    <View style={[styles.avatar, { width: size, height: size, borderRadius: size / 2, backgroundColor: avatarColor(email) }]}>
-      <Text style={[styles.avatarText, { fontSize: size * 0.4 }]}>{initials({ name, email })}</Text>
+    <View
+      style={[styles.avatar, { width: size, height: size, borderRadius: size / 2, backgroundColor: avatarColor(email) }]}
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+    >
+      <Text style={[styles.avatarText, { fontSize: size * 0.4 }]} allowFontScaling={false}>
+        {initials({ name, email })}
+      </Text>
     </View>
   );
 }
 
-function MessageView({ m, open, onToggle, last }: { m: Message; open: boolean; onToggle: () => void; last: boolean }) {
-  const recipients = [...m.to, ...m.cc].map((a) => displayName(a)).join(", ");
+/** Name and address, as a message's details list them. */
+function Who({ a }: { a: Address }) {
+  return (
+    <Text style={styles.detailValue} selectable>
+      {a.name ? <Text style={{ color: C.label }}>{a.name} </Text> : null}
+      {a.email}
+    </Text>
+  );
+}
+
+function Details({ m }: { m: Message }) {
+  const rows: [string, React.ReactNode][] = [
+    ["From", <Who key="f" a={{ name: m.from_name, email: m.from_email }} />],
+    ...(m.to.length ? ([["To", m.to.map((a) => <Who key={a.email} a={a} />)]] as [string, React.ReactNode][]) : []),
+    ...(m.cc.length ? ([["Cc", m.cc.map((a) => <Who key={a.email} a={a} />)]] as [string, React.ReactNode][]) : []),
+    ["Date", <Text key="d" style={styles.detailValue} selectable>{fullDate(m.internal_date)}</Text>],
+  ];
+  return (
+    <View style={styles.details}>
+      {rows.map(([label, value]) => (
+        <View key={label} style={styles.detailRow}>
+          <Text style={styles.detailLabel}>{label}</Text>
+          <View style={{ flex: 1, gap: 2 }}>{value}</View>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+function MessageView({ m, open, onToggle, last, sep, mine }: { m: Message; open: boolean; onToggle: () => void; last: boolean; sep: boolean; mine: string[] }) {
+  const recipients = useMemo(() => recipientsLine(m, mine), [m, mine]);
   const plain = useMemo(() => (m.html ? null : withoutQuote(m.text)), [m.html, m.text]);
   const [showQuote, setShowQuote] = useState(false);
+  const [details, setDetails] = useState(false);
+  const from = displayName({ name: m.from_name, email: m.from_email });
+  // at the accessibility text sizes the name gets its own line, the date under it
+  const stacked = useWindowDimensions().fontScale >= 1.6;
+  const date = messageDate(m.internal_date);
+  // the newest message is always open, so its header isn't a button (and VoiceOver doesn't call it dimmed)
+  const toggle = last ? undefined : onToggle;
   return (
-    <View style={[styles.message, !last && styles.messageSep]}>
-      <Pressable onPress={onToggle} disabled={last} style={styles.head} accessibilityRole="button" accessibilityState={{ expanded: open }}>
-        <Avatar name={m.from_name} email={m.from_email} />
+    <View style={[styles.message, sep && styles.messageSep]}>
+      <View style={styles.head}>
+        <Pressable onPress={toggle} accessible={false}>
+          <Avatar name={m.from_name} email={m.from_email} />
+        </Pressable>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <View style={styles.headTop}>
-            <Text style={styles.from} numberOfLines={1}>
-              {displayName({ name: m.from_name, email: m.from_email })}
-            </Text>
-            <Text style={styles.date}>{messageDate(m.internal_date)}</Text>
-          </View>
-          <Text style={styles.to} numberOfLines={1}>
-            {open ? `To: ${recipients || "undisclosed recipients"}` : m.snippet}
-          </Text>
+          <Pressable
+            onPress={toggle}
+            hitSlop={{ top: 12, bottom: open ? 0 : 12 }}
+            style={({ pressed }) => pressed && !!toggle && { opacity: 0.55 }}
+            accessibilityRole={toggle ? "button" : undefined}
+            accessibilityState={toggle ? { expanded: open } : undefined}
+            accessibilityLabel={`${from}, ${date}${open ? "" : `, ${m.snippet}`}`}
+          >
+            <View style={stacked ? null : styles.headTop}>
+              <Text style={[styles.from, stacked && { flex: 0 }]} numberOfLines={stacked ? 2 : 1}>
+                {from}
+              </Text>
+              <Text style={stacked ? styles.dateStacked : styles.date} numberOfLines={1}>
+                {date}
+              </Text>
+            </View>
+            {open ? null : (
+              <Text style={styles.snippet} numberOfLines={2}>
+                {m.snippet}
+              </Text>
+            )}
+          </Pressable>
+          {open ? (
+            <Pressable
+              onPress={() => setDetails((v) => !v)}
+              hitSlop={{ top: 4, bottom: 10 }}
+              style={({ pressed }) => [styles.toRow, pressed && { opacity: 0.55 }]}
+              accessibilityRole="button"
+              accessibilityLabel={recipients.replace(/^To:/, "To").replace("  Cc:", ", Cc")}
+              accessibilityHint={details ? "Hides the addresses" : "Shows the addresses and the full date"}
+            >
+              {/* the names give way to the link, not the other way round */}
+              <Text style={styles.to} numberOfLines={1}>
+                {recipients}
+              </Text>
+              <Text style={[styles.to, styles.more]}>{details ? "Hide" : "Details"}</Text>
+            </Pressable>
+          ) : null}
         </View>
-      </Pressable>
+      </View>
       {open ? (
         <View style={styles.content}>
+          {details ? <Details m={m} /> : null}
           {m.html ? (
             <MailBody html={m.html} />
           ) : (
             <>
               <Linked text={showQuote ? m.text.trim() : plain!.body} />
-              {plain!.quoted ? (
-                <Pressable onPress={() => setShowQuote((v) => !v)} style={styles.quoteToggle} accessibilityLabel={showQuote ? "Hide quoted text" : "Show quoted text"}>
-                  <SymbolView name="ellipsis" size={14} tintColor={C.secondary} />
-                </Pressable>
-              ) : null}
+              {plain!.quoted ? <QuoteToggle shown={showQuote} onPress={() => setShowQuote((v) => !v)} /> : null}
             </>
           )}
-          {m.attachments.length ? (
-            <View style={styles.attachments}>
-              {m.attachments.map((a) => (
-                <View key={a.id} style={styles.attachment}>
-                  <SymbolView name="doc" size={18} tintColor={C.secondary} />
-                  <View style={{ flexShrink: 1 }}>
-                    <Text style={styles.attName} numberOfLines={1}>
-                      {a.filename}
-                    </Text>
-                    <Text style={styles.attSize}>{fileSize(a.size)}</Text>
-                  </View>
-                </View>
-              ))}
-            </View>
-          ) : null}
+          {m.attachments.length ? <Attachments account={m.account_id} message={m.id} items={m.attachments} /> : null}
         </View>
       ) : null}
     </View>
   );
 }
 
+/** Goes on writing a draft in the composer, which loads it from Tern (one begun here, on the web or in Gmail). */
+const editDraft = (m: Message) => router.push({ pathname: "/compose", params: { draft: m.id, account: m.account_id } });
+
+/** A draft begun in this conversation, as Mail shows one: a row to tap and go on writing, not a mail to read. */
+function DraftRow({ m, sep, onEdit }: { m: Message; sep: boolean; onEdit: () => void }) {
+  const to = m.to.map((a) => displayName(a)).join(", ");
+  return (
+    <Pressable
+      onPress={onEdit}
+      style={({ pressed }) => [styles.message, sep && styles.messageSep, pressed && { opacity: 0.55 }]}
+      accessibilityRole="button"
+      accessibilityLabel={`Draft${to ? ` to ${to}` : ""}, ${messageDate(m.internal_date)}${m.snippet ? `, ${m.snippet}` : ""}`}
+      accessibilityHint="Opens it to go on writing"
+    >
+      <View style={styles.head}>
+        <View style={styles.draftIcon}>
+          <SymbolView name="pencil" size={17} weight="semibold" tintColor={C.red} />
+        </View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <View style={styles.headTop}>
+            <Text style={[styles.from, { color: C.red }]} numberOfLines={1}>
+              Draft
+            </Text>
+            <Text style={styles.date} numberOfLines={1}>
+              {messageDate(m.internal_date)}
+            </Text>
+          </View>
+          <Text style={[styles.snippet, !m.snippet && { fontStyle: "italic" }]} numberOfLines={2}>
+            {m.snippet || "Nothing written yet"}
+          </Text>
+        </View>
+      </View>
+    </Pressable>
+  );
+}
+
+/** The thread's row in a list already loaded, to show its subject while the messages come. */
+function listedRow(account: string, thread: string): Thread | undefined {
+  for (const [, data] of queryClient.getQueriesData<InfiniteData<Page>>({ queryKey: ["threads"] })) {
+    const row = data && rowIn(data, account, thread);
+    if (row) return row;
+  }
+  return undefined;
+}
+
 /** A conversation, as the reader pane beside the list or as its own screen when folded. Opening it marks it read. */
 export function Reader({ account, thread }: { account: string; thread: string }) {
+  // each thread is its own reader: nothing (expanded messages, a WebView's height) carries over to the next
+  return <ThreadReader key={`${account}:${thread}`} account={account} thread={thread} />;
+}
+
+function ThreadReader({ account, thread }: { account: string; thread: string }) {
   const q = useThread(account, thread);
   const accounts = useAccounts();
   const acc = accounts.data?.accounts.find((a) => a.id === account);
   const multi = (accounts.data?.accounts.length ?? 0) > 1;
-  const [opened, setOpened] = useState<Set<string>>(new Set());
+  const mine = useMemo(() => accounts.data?.accounts.map((a) => a.email) ?? [], [accounts.data]);
   const scroll = useRef<ScrollViewInstance>(null);
+  const [, rerender] = useReducer((n: number) => n + 1, 0);
+  const place = useMemo(() => readerPlace(account, thread), [account, thread]);
+  // folding or unfolding: the reader that was showing this thread just went, and this one carries on where it was
+  const [carried] = useState(() => place.carried());
+  const restoring = useRef(carried && place.y > 0 ? place.y : null);
+  const viewport = useRef(0);
+
+  useEffect(() => place.enter(), [place]);
 
   // read the moment it's open, as on the web
-  const marked = useRef<string | null>(null);
+  const marked = useRef(false);
   useEffect(() => {
     const t = q.data?.thread;
-    if (!t || marked.current === `${account}:${thread}`) return;
-    marked.current = `${account}:${thread}`;
+    if (!t || marked.current) return;
+    marked.current = true;
     if (t.unread) void act(account, thread, "read", { quiet: true });
   }, [q.data, account, thread]);
 
-  // a new thread opens at the top, with its unread messages and the last one expanded
-  useEffect(() => {
-    setOpened(new Set());
-    scroll.current?.scrollTo({ y: 0, animated: false });
-  }, [account, thread]);
-
   if (!q.data) {
+    const row = listedRow(account, thread);
+    const gone = q.error instanceof ApiError && q.error.status === 404;
     return (
-      <View style={styles.center}>
-        {q.isError ? <Text style={styles.to}>{q.error.message}</Text> : <ActivityIndicator />}
-      </View>
+      <ScrollView style={{ backgroundColor: C.bg }} contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.page}>
+        {row ? (
+          <Text style={styles.subject} maxFontSizeMultiplier={TITLE_MAX}>
+            {subjectOf(row.subject)}
+          </Text>
+        ) : null}
+        <View style={styles.state}>
+          {q.isError ? (
+            <>
+              <SymbolView name={gone ? "tray" : "exclamationmark.triangle"} size={30} tintColor={C.tertiary} />
+              <Text style={styles.stateTitle}>{gone ? "This conversation is gone" : "Couldn't load this conversation"}</Text>
+              <Text style={styles.stateText}>{gone ? "It was deleted or moved, here or on another device." : q.error.message}</Text>
+              {gone ? null : (
+                <Pressable onPress={() => void q.refetch()} style={({ pressed }) => [styles.retry, pressed && { opacity: 0.6 }]} accessibilityRole="button">
+                  <Text style={styles.retryText}>Try Again</Text>
+                </Pressable>
+              )}
+            </>
+          ) : (
+            <ActivityIndicator />
+          )}
+        </View>
+      </ScrollView>
     );
   }
   const { thread: t, messages } = q.data;
-  const isOpen = (m: Message, i: number) => i === messages.length - 1 || opened.has(m.id) || m.labels.includes("UNREAD");
+  place.see(messages);
   // a thread carries Gmail's label ids; only the user's own labels have names to show
+  const top = newest(messages);
+  const isOpen = (i: number) => !isDraft(messages[i]) && (i === top || place.opened.has(messages[i].id));
+  const fold = foldRange(messages.findIndex((_, i) => isOpen(i)), place.unfolded);
   const labels = t.labels.flatMap((id) => {
     const name = accounts.data?.labels.find((l) => l.account_id === t.account_id && l.id === id)?.name;
     return name ? [name] : [];
   });
 
   return (
-    <ScrollView ref={scroll} style={{ backgroundColor: C.bg }} contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.page}>
-      <Text style={styles.subject} selectable>
+    <ScrollView
+      ref={scroll}
+      style={{ backgroundColor: C.bg }}
+      contentInsetAdjustmentBehavior="automatic"
+      contentContainerStyle={styles.page}
+      scrollEventThrottle={100}
+      onLayout={(e) => (viewport.current = e.nativeEvent.layout.height)}
+      onScroll={(e) => {
+        if (restoring.current === null) place.y = e.nativeEvent.contentOffset.y;
+      }}
+      onContentSizeChange={(_, h) => {
+        // back where you were before folding or unfolding, once the mail above it has its height
+        const y = restoring.current;
+        if (y === null) return;
+        scroll.current?.scrollTo({ y: Math.min(y, Math.max(0, h - viewport.current)), animated: false });
+        if (h - viewport.current >= y) restoring.current = null;
+      }}
+      onScrollBeginDrag={() => (restoring.current = null)}
+    >
+      <Text style={styles.subject} maxFontSizeMultiplier={TITLE_MAX} selectable accessibilityRole="header">
         {subjectOf(t.subject)}
       </Text>
       <View style={styles.chips}>
         {multi && acc ? (
           <View style={styles.chip}>
             <View style={[styles.chipDot, { backgroundColor: acc.color }]} />
-            <Text style={styles.chipText}>{acc.email}</Text>
+            <Text style={styles.chipText} maxFontSizeMultiplier={TITLE_MAX} numberOfLines={1} ellipsizeMode="middle">
+              {acc.email}
+            </Text>
           </View>
         ) : null}
         {t.starred ? (
           <View style={styles.chip}>
             <SymbolView name="star.fill" size={11} tintColor={C.orange} />
-            <Text style={styles.chipText}>Starred</Text>
+            <Text style={styles.chipText} maxFontSizeMultiplier={TITLE_MAX}>
+              Starred
+            </Text>
           </View>
         ) : null}
         {labels.map((l) => (
           <View key={l} style={styles.chip}>
-            <Text style={styles.chipText}>{l}</Text>
+            <Text style={styles.chipText} maxFontSizeMultiplier={TITLE_MAX} numberOfLines={1}>
+              {l}
+            </Text>
           </View>
         ))}
       </View>
       {t.summary ? (
-        <View style={styles.summary}>
+        <View style={styles.summary} accessibilityLabel={`Summary: ${t.summary}`}>
           <SymbolView name="sparkles" size={14} tintColor={C.secondary} />
           <Text style={styles.summaryText}>{t.summary}</Text>
         </View>
       ) : null}
       <InviteCards account={account} thread={thread} />
-      {messages.map((m, i) => (
-        <MessageView
-          key={m.id}
-          m={m}
-          last={i === messages.length - 1}
-          open={isOpen(m, i)}
-          onToggle={() =>
-            setOpened((s) => {
-              const n = new Set(s);
-              if (n.has(m.id)) n.delete(m.id);
-              else n.add(m.id);
-              return n;
-            })
-          }
-        />
-      ))}
+      {messages.map((m, i) =>
+        fold && i >= fold.from && i < fold.to ? (
+          i === fold.from ? (
+            <Pressable
+              key="fold"
+              onPress={() => {
+                LayoutAnimation.configureNext(EXPAND);
+                place.unfolded = true;
+                rerender();
+              }}
+              style={({ pressed }) => [styles.fold, pressed && { opacity: 0.55 }]}
+              accessibilityRole="button"
+              accessibilityLabel={`${fold.to - fold.from} earlier messages`}
+              accessibilityHint="Shows them"
+            >
+              <View style={styles.foldCount}>
+                <Text style={styles.foldCountText} maxFontSizeMultiplier={1.4}>
+                  {fold.to - fold.from}
+                </Text>
+              </View>
+              <Text style={styles.foldText}>Earlier messages</Text>
+            </Pressable>
+          ) : null
+        ) : isDraft(m) ? (
+          <DraftRow key={m.id} m={m} sep={i < messages.length - 1} onEdit={() => editDraft(m)} />
+        ) : (
+          <MessageView
+            key={m.id}
+            m={m}
+            mine={mine}
+            last={i === top}
+            sep={i < messages.length - 1}
+            open={isOpen(i)}
+            onToggle={() => {
+              LayoutAnimation.configureNext(EXPAND);
+              place.toggle(m.id);
+              rerender();
+            }}
+          />
+        ),
+      )}
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   page: { paddingHorizontal: 18, paddingTop: 8, paddingBottom: 120 },
-  center: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: C.bg },
+  state: { alignItems: "center", gap: 8, paddingTop: 72, paddingHorizontal: 24 },
+  stateTitle: { fontSize: 17, fontWeight: "600", color: C.label, textAlign: "center", marginTop: 4 },
+  stateText: { fontSize: 15, lineHeight: 20, color: C.secondary, textAlign: "center" },
+  retry: { marginTop: 8, paddingHorizontal: 18, paddingVertical: 10, borderRadius: 999, backgroundColor: C.fill },
+  retryText: { fontSize: 15, fontWeight: "600", color: C.tint },
   subject: { fontSize: 24, lineHeight: 29, fontWeight: "700", color: C.label, letterSpacing: -0.5 },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 10, marginBottom: 6 },
-  chip: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 9, paddingVertical: 4, borderRadius: 999, backgroundColor: C.fill },
+  chip: { flexDirection: "row", alignItems: "center", maxWidth: "100%", gap: 5, paddingHorizontal: 9, paddingVertical: 4, borderRadius: 999, backgroundColor: C.fill },
   chipDot: { width: 8, height: 8, borderRadius: 4 },
-  chipText: { fontSize: 13, color: C.secondary },
+  chipText: { flexShrink: 1, fontSize: 13, color: C.secondary },
   summary: { flexDirection: "row", gap: 8, padding: 12, marginTop: 8, borderRadius: 14, backgroundColor: C.fill },
   summaryText: { flex: 1, fontSize: 15, lineHeight: 20, color: C.label },
   message: { paddingTop: 16, paddingBottom: 14 },
+  draftIcon: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: C.fill },
   messageSep: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
   head: { flexDirection: "row", gap: 12, alignItems: "center" },
   headTop: { flexDirection: "row", alignItems: "baseline", gap: 8 },
   from: { flex: 1, fontSize: 17, fontWeight: "600", color: C.label, letterSpacing: -0.4 },
-  date: { fontSize: 13, color: C.secondary },
-  to: { fontSize: 14, color: C.secondary, marginTop: 2 },
+  date: { flexShrink: 0, maxWidth: "55%", fontSize: 13, color: C.secondary },
+  dateStacked: { fontSize: 13, color: C.secondary, marginTop: 2 },
+  snippet: { fontSize: 15, lineHeight: 20, color: C.secondary, marginTop: 2 },
+  toRow: { flexDirection: "row", gap: 8, marginTop: 2 },
+  to: { flexShrink: 1, fontSize: 14, color: C.secondary },
+  more: { flexShrink: 0, color: C.tint },
+  details: { gap: 6, marginBottom: 14, padding: 12, borderRadius: 12, backgroundColor: C.fill },
+  detailRow: { flexDirection: "row", gap: 10 },
+  detailLabel: { width: 40, fontSize: 14, lineHeight: 19, color: C.secondary },
+  detailValue: { fontSize: 14, lineHeight: 19, color: C.secondary },
+  fold: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 56, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
+  foldCount: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: C.fill },
+  foldCountText: { fontSize: 15, fontWeight: "600", color: C.secondary, fontVariant: ["tabular-nums"] },
+  foldText: { fontSize: 15, fontWeight: "500", color: C.tint },
   avatar: { alignItems: "center", justifyContent: "center" },
   avatarText: { color: "white", fontWeight: "600" },
   content: { marginTop: 14 },
   text: { fontSize: 16, lineHeight: 23, color: C.label },
-  quoteToggle: { alignSelf: "flex-start", marginTop: 10, paddingHorizontal: 12, paddingVertical: 4, borderRadius: 999, backgroundColor: C.fill },
-  attachments: { marginTop: 14, gap: 8 },
-  attachment: { flexDirection: "row", alignItems: "center", gap: 10, padding: 10, borderRadius: 12, backgroundColor: C.fill },
-  attName: { fontSize: 15, color: C.label },
-  attSize: { fontSize: 12, color: C.secondary },
 });

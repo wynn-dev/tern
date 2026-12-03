@@ -6,9 +6,12 @@ import EventSource from "react-native-sse";
 import { create } from "zustand";
 import { applyToThread, DONE, UNDO } from "./actions";
 import { ApiError, createApi } from "./api";
-import { patchList, rowIn, type Page } from "./lists";
+import { useCal } from "./calendar";
+import { retryDelay, useConnection } from "./connection";
+import { nextAfter, patchList, rowIn, type Page } from "./lists";
+import { searchScope } from "./mailboxes";
 import { useSession } from "./session";
-import type { Action, Thread, TernEvent } from "./types";
+import type { Action, SendEvent, Thread, TernEvent } from "./types";
 import { useUi } from "./ui";
 
 export const queryClient = new QueryClient({
@@ -21,21 +24,32 @@ export const queryClient = new QueryClient({
   },
 });
 
+/** Ends this phone's pairing: forgets the token and everything shown with it, back to the pairing screen. */
+export async function signOut(why?: string) {
+  queryClient.clear();
+  useUi.getState().reset();
+  useCal.getState().reset();
+  useToast.getState().hide();
+  useConnection.setState({ online: true, lastSeen: null });
+  await useSession.getState().forget(why);
+}
+
+const REVOKED = "This iPhone was unpaired from Tern on the computer. Scan a new code to pair it again.";
+/** A refused token ends the pairing, unless it's an old one answered late, after pairing again. */
+const refused = (token: string | null) => {
+  if (useSession.getState().pairing?.token === token) void signOut(REVOKED);
+};
+
 export const api = createApi(
   () => {
     const p = useSession.getState().pairing;
     return { server: p?.server ?? "", token: p?.token ?? null };
   },
-  {
-    onUnauthorized: () => {
-      queryClient.clear();
-      void useSession.getState().forget("Tern no longer knows this phone. Pair it again from Tern's Settings.");
-    },
-  },
+  { onUnauthorized: refused, onReachable: (ok) => useConnection.getState().report(ok) },
 );
 
 export const threadsKey = (p: { view: string; account: string | null; unreadOnly: boolean; query: string }) =>
-  ["threads", p.view, p.account ?? "", p.query ? "search" : p.unreadOnly && p.view === "inbox" ? "unread" : "all", p.query] as const;
+  ["threads", p.query ? searchScope(p.view) : p.view, p.account ?? "", p.query ? "search" : p.unreadOnly && p.view === "inbox" ? "unread" : "all", p.query] as const;
 
 export function useAccounts() {
   return useQuery({ queryKey: ["accounts"], queryFn: () => api.accounts() });
@@ -44,7 +58,7 @@ export function useAccounts() {
 const threadsQuery = (p: { view: string; account: string | null; unreadOnly: boolean; query: string }) => ({
   queryKey: threadsKey(p),
   queryFn: ({ pageParam }: { pageParam: string | undefined }) =>
-    api.threads({ view: p.view, account: p.account ?? undefined, q: p.query || undefined, unread: p.unreadOnly && p.view === "inbox" && !p.query, cursor: pageParam, limit: 60 }),
+    api.threads({ view: p.query ? searchScope(p.view) : p.view, account: p.account ?? undefined, q: p.query || undefined, unread: p.unreadOnly && p.view === "inbox" && !p.query, cursor: pageParam, limit: 60 }),
   initialPageParam: undefined as string | undefined,
   getNextPageParam: (last: Page) => last.next ?? undefined,
 });
@@ -57,7 +71,11 @@ export function useThreads() {
   useEffect(() => {
     if (twin) void queryClient.prefetchInfiniteQuery(threadsQuery({ view, account, unreadOnly: !unreadOnly, query }));
   }, [twin, view, account, unreadOnly, query]);
-  return useInfiniteQuery(threadsQuery({ view, account, unreadOnly, query }));
+  return useInfiniteQuery({
+    ...threadsQuery({ view, account, unreadOnly, query }),
+    // typing a search keeps the last results up until the next ones come, rather than a spinner per pause
+    placeholderData: (prev, prevQuery) => (query && prevQuery?.queryKey[3] === "search" ? prev : undefined),
+  });
 }
 
 export function useThread(account: string | undefined, thread: string | undefined) {
@@ -104,21 +122,30 @@ function patchCaches(account: string, thread: string, action: Action, was?: Map<
 const counted: Partial<Record<Action, number>> = { archive: -1, trash: -1, spam: -1 };
 
 /** Does an action on a thread: optimistic everywhere at once, with a haptic, and an Undo for the ones that remove it. */
-export async function act(account: string, thread: string, action: Action, opts: { undo?: Map<string, Thread>; quiet?: boolean } = {}) {
+export async function act(account: string, thread: string, action: Action, opts: { undo?: Map<string, Thread>; quiet?: boolean; reopen?: boolean } = {}) {
   // a refetch still on its way (from the action being undone) would land the list without the thread again
   if (opts.undo) await queryClient.cancelQueries({ queryKey: ["threads"] });
+  const ui = useUi.getState();
+  const open = ui.selected?.account === account && ui.selected.thread === thread;
+  // beside the list, the next thread opens in the reader, as in Mail, so triage goes on without a tap per thread;
+  // a pushed thread goes back to the list instead (the thread screen). Found before the action takes the row out.
+  const next =
+    counted[action] && open && !ui.threadPushed
+      ? nextAfter(queryClient.getQueryData<InfiniteData<Page>>(threadsKey(ui)), account, thread, queryClient.getQueryData<{ thread: Thread }>(["thread", account, thread])?.thread.last_date)
+      : null;
   const { restore, removed } = patchCaches(account, thread, action, opts.undo);
   if (!opts.quiet) {
     if (counted[action]) void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     else void Haptics.selectionAsync();
   }
-  const ui = useUi.getState();
-  if (counted[action] && ui.selected?.account === account && ui.selected.thread === thread) ui.select(null);
+  if (counted[action] && open) ui.select(next && { account: next.account_id, thread: next.thread_id });
+  // undoing what you did to the open thread opens it again beside the list, once it's back in it
+  if (opts.reopen && !ui.threadPushed) ui.select({ account, thread });
   const back = UNDO[action];
   if (back && DONE[action] && !opts.undo) {
     useToast.getState().show(DONE[action]!, () => {
       useToast.getState().hide();
-      void act(account, thread, back, { undo: removed });
+      void act(account, thread, back, { undo: removed, reopen: open });
     });
   }
   try {
@@ -132,9 +159,14 @@ export async function act(account: string, thread: string, action: Action, opts:
   }
 }
 
+/** Who hears how a send held for Undo went (lib/outbox.ts), kept here so the two modules don't import each other. */
+export const sendListeners = new Set<(e: SendEvent) => void>();
+
 /**
  * Tern's live events (one SSE stream), batched for 250 ms and turned into cache invalidations, as the web app does,
- * so new mail and changes from other devices show without polling. Reconnects when the app comes back.
+ * so new mail and changes from other devices show without polling. It also keeps the connection honest: when Tern
+ * stops answering, the phone says so and asks again on a backoff, and once Tern answers (that ask, any other request,
+ * or the app coming back) the stream reopens and everything on screen refreshes. A refused token ends the pairing.
  */
 export function useLiveEvents() {
   const pairing = useSession((s) => s.pairing);
@@ -143,6 +175,12 @@ export function useLiveEvents() {
     let es: EventSource | null = null;
     let pending: TernEvent[] = [];
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    let misses = 0;
+    let opened = false;
+    // Tern went unanswered since the stream last opened (or before it ever did): what's on screen is stale or a failure
+    let missed = !useConnection.getState().online;
+    let live = false;
     const flush = () => {
       timer = null;
       const batch = pending;
@@ -153,6 +191,7 @@ export function useLiveEvents() {
           lists = true;
           for (const [a, t] of e.keys) void queryClient.invalidateQueries({ queryKey: ["thread", a, t] });
         } else if (e.type === "account" || e.type === "sync") lists = true;
+        else if (e.type === "send") for (const l of sendListeners) l(e);
         else if (e.type === "calendar") calendar = true;
       }
       if (lists) {
@@ -165,8 +204,20 @@ export function useLiveEvents() {
         void queryClient.invalidateQueries({ queryKey: ["accounts"] });
       } else if (lists) void queryClient.invalidateQueries({ queryKey: ["calendar", "invites"] });
     };
+    // while Tern doesn't answer, ask it again, less often each time; an answer flips `online` and reopens below
+    const probe = () => {
+      if (retry || AppState.currentState !== "active") return;
+      retry = setTimeout(async () => {
+        await api.session().catch(() => {});
+        retry = null;
+        if (useConnection.getState().online) return;
+        misses++;
+        probe();
+      }, retryDelay(misses));
+    };
     const open = () => {
       es?.close();
+      live = false;
       es = new EventSource(`${pairing.server}/api/events`, {
         headers: pairing.token ? { Authorization: `Bearer ${pairing.token}` } : {},
         pollingInterval: 3000,
@@ -181,23 +232,59 @@ export function useLiveEvents() {
         }
         timer ??= setTimeout(flush, 250);
       });
-      // the stream (re)opened: whatever happened meanwhile is missed, so refresh what's on screen
       es.addEventListener("open", () => {
-        void queryClient.invalidateQueries({ queryKey: ["threads"] });
-        void queryClient.invalidateQueries({ queryKey: ["calendar"] });
+        live = true;
+        useConnection.getState().report(true);
+        // the stream reopened, or opened only once Tern answered again: whatever happened meanwhile was missed (a
+        // first load included), so refresh what's on screen; a first open on launch refreshes only what failed
+        if (opened || missed) void queryClient.invalidateQueries();
+        else void queryClient.invalidateQueries({ predicate: (q) => q.state.status === "error" });
+        opened = true;
+        missed = false;
+      });
+      es.addEventListener("error", (e) => {
+        if (e.type !== "error") return;
+        if (e.xhrStatus === 401) return refused(pairing.token);
+        // no answer at all: the stream doesn't try again by itself after that, so the probe takes over
+        if (!e.xhrStatus) {
+          es?.close();
+          live = false;
+          useConnection.getState().report(false);
+        }
       });
     };
     open();
+    const offline = useConnection.subscribe((s, prev) => {
+      if (!s.online) {
+        missed = true;
+        return probe();
+      }
+      if (prev.online) return;
+      misses = 0;
+      if (retry) clearTimeout(retry);
+      retry = null;
+      // Tern answered something else first (a probe, a pull to refresh): the stream comes back too
+      if (!live) open();
+    });
+    if (!useConnection.getState().online) probe();
     const sub = AppState.addEventListener("change", (s) => {
       if (s === "active") {
         open();
         void api.syncAll().catch(() => {});
-      } else if (s === "background") es?.close();
+        if (!useConnection.getState().online) probe();
+      } else if (s === "background") {
+        es?.close();
+        live = false;
+        if (retry) clearTimeout(retry);
+        retry = null;
+      }
     });
     return () => {
       sub.remove();
+      offline();
       es?.close();
       if (timer) clearTimeout(timer);
+      if (retry) clearTimeout(retry);
     };
   }, [pairing]);
 }

@@ -1,5 +1,6 @@
 import type { InfiniteData } from "@tanstack/react-query";
 import { applyToThread } from "./actions";
+import { ApiError } from "./api";
 import { stillListed } from "./mailboxes";
 import type { Action, Thread } from "./types";
 
@@ -41,6 +42,41 @@ export function patchList(data: InfiniteData<Page>, view: string, unreadOnly: bo
   return { ...data, pages };
 }
 
+/**
+ * The thread to open once the open one leaves the list (archived, trashed, spam): the one below it, as in Mail, or
+ * the one above when it was the last. A thread the list no longer has (read in Unread, refreshed away while open)
+ * goes by its date: the first one older than it.
+ */
+export function nextAfter(data: InfiniteData<Page> | undefined, account: string, thread: string, lastDate?: number): Thread | null {
+  const rows = data?.pages.flatMap((p) => p.threads) ?? [];
+  const i = rows.findIndex((t) => isRow(t, account, thread));
+  if (i >= 0) return rows[i + 1] ?? rows[i - 1] ?? null;
+  if (lastDate === undefined) return null;
+  return rows.find((t) => t.last_date < lastDate) ?? rows.at(-1) ?? null;
+}
+
+/**
+ * The rows the list shows with the open thread kept in it: Unread keeps the thread you're reading listed (it's read
+ * now, so the server leaves it out) until you move on. `open` is the thread to keep, or null; it goes in by date.
+ */
+export function withOpen(rows: Thread[], open: Thread | null): Thread[] {
+  if (!open || rows.some((t) => isRow(t, open.account_id, open.thread_id))) return rows;
+  const i = rows.findIndex((t) => t.last_date < open.last_date);
+  const list = rows.slice();
+  list.splice(i < 0 ? list.length : i, 0, { ...open, unread: 0 });
+  return list;
+}
+
+/**
+ * The open thread a list keeps once it has left it (see withOpen), or null. Only Unread keeps one: the thread read
+ * there (`held`, while it's still the open one), or one opened again by an Undo (`fallback`). Anywhere else a thread
+ * that leaves the list goes: a search it doesn't match, Restore from Trash, Not Spam, Unstar.
+ */
+export function heldOpen(unreadList: boolean, open: string | null, held: Thread | null, fallback: () => Thread | null): Thread | null {
+  if (!unreadList || !open) return null;
+  return held && open === `${held.account_id}:${held.thread_id}` ? held : fallback();
+}
+
 /** What the thread list showed at one render: which list (its query key), whether it had loaded, how many rows. */
 export type Shown = { list: string; loaded: boolean; count: number };
 
@@ -51,3 +87,22 @@ export type Shown = { list: string; loaded: boolean; count: number };
  * swipe actions behind them as coloured stripes, and slides the rows that stay over the ones that go.
  */
 export const animatesRowChange = (was: Shown, now: Shown) => was.list === now.list && was.loaded && now.loaded && was.count !== now.count;
+
+/**
+ * A pull to refresh: asks Tern to check every account for new mail, then loads the list again. Returns what to tell
+ * you when it didn't work, or null. Tern out of reach stops at the first step rather than waiting on the second too;
+ * an account Tern couldn't check (Gmail down, a sign-in expired) still loads the list, which shows that account's state.
+ */
+export async function refreshFailure(sync: () => Promise<unknown>, reload: () => Promise<void>): Promise<string | null> {
+  try {
+    await sync();
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 0) return e.message;
+  }
+  try {
+    await reload();
+    return null;
+  } catch (e) {
+    return e instanceof Error ? e.message : "Couldn't load your mail.";
+  }
+}
