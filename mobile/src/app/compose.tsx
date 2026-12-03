@@ -128,7 +128,7 @@ const RecipientField = forwardRef<TextInputInstance, {
 /** The people your mail knows matching what's typed: a tap puts one in the field. */
 function Suggestions({ list, onPick }: { list: Contact[]; onPick: (c: Contact) => void }) {
   return (
-    <View style={styles.suggestions} accessibilityRole="list">
+    <View accessibilityRole="list">
       {list.map((c) => (
         <Pressable key={c.email} onPress={() => onPick(c)} style={({ pressed }) => [styles.suggestion, pressed && { backgroundColor: C.selected }]} accessibilityRole="button" accessibilityLabel={c.name ? `${c.name}, ${c.email}` : c.email}>
           <Text style={styles.suggestionName} numberOfLines={1}>
@@ -141,6 +141,8 @@ function Suggestions({ list, onPick }: { list: Contact[]; onPick: (c: Contact) =
           ) : null}
         </Pressable>
       ))}
+      {/* inset as the fields' are; a pressed row still lights edge to edge */}
+      <View style={styles.suggestionsEnd} />
     </View>
   );
 }
@@ -525,7 +527,8 @@ const styles = StyleSheet.create({
   field: { flexDirection: "row", alignItems: "flex-start", minHeight: 44, marginLeft: 16, paddingRight: 16, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
   fieldBody: { flex: 1, minHeight: 44, justifyContent: "center" },
   label: { fontSize: 16, lineHeight: 22, color: C.secondary, marginRight: 6, paddingVertical: 11 },
-  input: { fontSize: 16, lineHeight: 20, color: C.label, paddingVertical: 11 },
+  // no lineHeight: on a one-line field iOS keeps it as Dynamic Type grows the font, and cuts the text's top off
+  input: { fontSize: 16, color: C.label, paddingVertical: 11 },
   recipients: { flexDirection: "row", flexWrap: "wrap", alignItems: "center" },
   recipientInput: { flexGrow: 1, minWidth: 80 },
   chip: { borderRadius: 6, paddingHorizontal: 3, marginRight: 1, marginVertical: 8 },
@@ -536,7 +539,7 @@ const styles = StyleSheet.create({
   value: { fontSize: 16, lineHeight: 22, color: C.secondary, paddingVertical: 11 },
   fromRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   dot: { width: 8, height: 8, borderRadius: 4 },
-  suggestions: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
+  suggestionsEnd: { marginLeft: 16, height: StyleSheet.hairlineWidth, backgroundColor: C.separator },
   suggestion: { paddingLeft: 16, paddingRight: 16, paddingVertical: 9, minHeight: 52, justifyContent: "center" },
   suggestionName: { fontSize: 16, lineHeight: 21, color: C.label, fontWeight: "500" },
   suggestionEmail: { fontSize: 14, lineHeight: 19, color: C.secondary },
