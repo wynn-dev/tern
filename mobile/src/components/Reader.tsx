@@ -4,6 +4,7 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, type 
 import { act, useAccounts, useThread } from "@/lib/client";
 import { avatarColor, displayName, fileSize, initials, messageDate, subjectOf, withoutQuote } from "@/lib/format";
 import type { Message } from "@/lib/types";
+import { InviteCards } from "./InviteCards";
 import { MailBody, openLink } from "./MailBody";
 import { C } from "./theme";
 
@@ -158,6 +159,7 @@ export function Reader({ account, thread }: { account: string; thread: string })
           <Text style={styles.summaryText}>{t.summary}</Text>
         </View>
       ) : null}
+      <InviteCards account={account} thread={thread} />
       {messages.map((m, i) => (
         <MessageView
           key={m.id}

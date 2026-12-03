@@ -114,6 +114,8 @@ Anything that doesn't come from this computer needs a token (`Authorization: Bea
 
 Tern has an iPhone app (`mobile/`, Expo), installed through TestFlight. It reads, searches, archives, stars, replies and sends across all your accounts, and updates live like the web app. Folded, an iPhone Duo shows one column. Unfolded, it shows the list beside the reader, and the open thread stays open when you fold or unfold it.
 
+The calendar button in the bar opens the calendar: every calendar of every account, each in its colour, as an agenda or a day (folded) or a work week across both screens (unfolded), on the same dates either way. Tap an event for its details, answer Yes, Maybe or No there or on the invite in the email, add one with +, and show or hide calendars from the list button. An account whose calendar access isn't allowed yet says so; allow it in Calendar in Tern on the computer.
+
 To connect it, [make Tern reachable from your phone](#reach-tern-from-your-phone), then scan the code from *Settings → Phone → Pair a phone* with the app, or paste its link. The app keeps its token in the iPhone's Keychain. *Unpair* in the app's Settings forgets the token on the phone; to revoke it, remove the phone in Tern's Settings on the computer.
 
 Every push to `main` that touches `mobile/` builds the app on GitHub's macOS runner (`.github/workflows/ios.yml`, no EAS), signs it with the App Store Connect API key and uploads it to TestFlight. The workflow needs four repository secrets: `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` (the `.p8` file's text) and `APPLE_TEAM_ID`. To work on the app:

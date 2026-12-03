@@ -38,6 +38,11 @@ export default function RootLayout() {
               />
               <Stack.Screen name="compose" options={{ presentation: "modal", headerTransparent: false }} />
               <Stack.Screen name="settings" options={{ presentation: "modal", title: "Settings", headerTransparent: false }} />
+              <Stack.Screen name="calendar" options={{ title: "Calendar" }} />
+              {/* an event over the calendar, folded or unfolded: the grid keeps its whole width */}
+              <Stack.Screen name="event" options={{ presentation: "formSheet", headerShown: false, sheetGrabberVisible: true, sheetAllowedDetents: [0.6, 1], sheetCornerRadius: 20 }} />
+              <Stack.Screen name="new-event" options={{ presentation: "modal", headerTransparent: false }} />
+              <Stack.Screen name="calendars" options={{ presentation: "modal", headerTransparent: false }} />
             </Stack.Protected>
             <Stack.Protected guard={!paired}>
               <Stack.Screen name="pair" options={{ headerShown: false }} />

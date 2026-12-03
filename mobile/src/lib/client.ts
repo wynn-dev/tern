@@ -147,17 +147,23 @@ export function useLiveEvents() {
       timer = null;
       const batch = pending;
       pending = [];
-      let lists = false;
+      let lists = false, calendar = false;
       for (const e of batch) {
         if (e.type === "threads" || e.type === "ai") {
           lists = true;
           for (const [a, t] of e.keys) void queryClient.invalidateQueries({ queryKey: ["thread", a, t] });
         } else if (e.type === "account" || e.type === "sync") lists = true;
+        else if (e.type === "calendar") calendar = true;
       }
       if (lists) {
         void queryClient.invalidateQueries({ queryKey: ["threads"] });
         void queryClient.invalidateQueries({ queryKey: ["accounts"] });
       }
+      // a calendar sync changes no mail; new mail can be an invite, or an update to one
+      if (calendar) {
+        void queryClient.invalidateQueries({ queryKey: ["calendar"] });
+        void queryClient.invalidateQueries({ queryKey: ["accounts"] });
+      } else if (lists) void queryClient.invalidateQueries({ queryKey: ["calendar", "invites"] });
     };
     const open = () => {
       es?.close();
@@ -176,7 +182,10 @@ export function useLiveEvents() {
         timer ??= setTimeout(flush, 250);
       });
       // the stream (re)opened: whatever happened meanwhile is missed, so refresh what's on screen
-      es.addEventListener("open", () => void queryClient.invalidateQueries({ queryKey: ["threads"] }));
+      es.addEventListener("open", () => {
+        void queryClient.invalidateQueries({ queryKey: ["threads"] });
+        void queryClient.invalidateQueries({ queryKey: ["calendar"] });
+      });
     };
     open();
     const sub = AppState.addEventListener("change", (s) => {

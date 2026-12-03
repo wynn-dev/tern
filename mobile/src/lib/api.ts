@@ -1,4 +1,4 @@
-import type { AccountsResponse, Action, Message, SendInput, Session, Stats, Thread } from "./types";
+import type { AccountsResponse, Action, CalEvent, Calendar, Invite, Message, NewEvent, Response as Answer, SendInput, Session, Stats, Thread } from "./types";
 import type { PairingOffer } from "./pairing";
 
 export class ApiError extends Error {
@@ -55,6 +55,9 @@ export async function pair(offer: PairingOffer, name: string, f: Fetch = fetch, 
   throw new ApiError(0, `Can't reach Tern at ${unreachable.join(" or ")}. Is the phone on the same network (or Tailscale) as the computer running Tern?`);
 }
 
+/** Ids as path segments: a calendar's id is an address, with an @ and sometimes a # in it. */
+const path = (...parts: string[]) => parts.map(encodeURIComponent).join("/");
+
 /** Tern's HTTP API, as the web app uses it, with this phone's token. `onUnauthorized`: the token was revoked. */
 export function createApi(conn: () => Connection, opts: { fetch?: Fetch; onUnauthorized?: () => void } = {}) {
   const f = opts.fetch ?? ((url, init) => fetch(url, init));
@@ -98,6 +101,19 @@ export function createApi(conn: () => Connection, opts: { fetch?: Fetch; onUnaut
     send: (m: SendInput) => req<{ id: string; threadId: string }>("POST", "/api/send", m),
     syncAll: () => req("POST", "/api/sync"),
     stats: (account: string | null) => req<Stats>("GET", `/api/stats${account ? `?account=${encodeURIComponent(account)}` : ""}`),
+
+    // the calendar: every calendar of every account, as the web app's src/web/lib/calendar.ts asks for it
+    calendars: () => req<{ calendars: Calendar[] }>("GET", "/api/calendars"),
+    setShown: (c: { account_id: string; id: string }, shown: boolean) => req<{ ok: true }>("PATCH", `/api/calendars/${path(c.account_id, c.id)}`, { shown }),
+    syncCalendars: () => req<{ ok: true }>("POST", "/api/calendars/sync"),
+    events: (from: number, to: number) => req<{ events: CalEvent[] }>("GET", `/api/calendar/events?from=${from}&to=${to}`),
+    createEvent: (e: NewEvent) => req<{ event: CalEvent }>("POST", "/api/calendar/events", e),
+    /** Answer as yourself; for one time of a repeating event, Tern answers the whole series. */
+    respond: (e: Pick<CalEvent, "account_id" | "calendar_id" | "id">, response: Answer) =>
+      req<{ ok: true }>("POST", `/api/calendar/events/${path(e.account_id, e.calendar_id, e.id)}/respond`, { response }),
+    invites: (account: string, thread: string) => req<{ invites: Invite[] }>("GET", `/api/invites/${path(account, thread)}`),
+    respondInvite: (account: string, thread: string, message: string, response: Answer) =>
+      req<{ ok: true }>("POST", `/api/invites/${path(account, thread, message)}/respond`, { response }),
   };
 }
 

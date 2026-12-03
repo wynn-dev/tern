@@ -1,0 +1,125 @@
+import { router } from "expo-router";
+import { SymbolView } from "expo-symbols";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import { dayLabel, fromIsoDay, inviteCancelled, inviteEvent, overlapsText, useCal, whenText } from "@/lib/calendar";
+import { useAccounts } from "@/lib/client";
+import { displayName } from "@/lib/format";
+import type { Invite } from "@/lib/types";
+import { useAnswer, useInvites } from "@/lib/useCalendar";
+import { Rsvp } from "./Calendar/Rsvp";
+import { C } from "./theme";
+
+/**
+ * An invite in the open thread: the event, what else you have then, and Yes / Maybe / No, answered on Google Calendar
+ * so the organizer hears of it, as in Tern on the computer.
+ */
+export function InviteCards({ account, thread }: { account: string; thread: string }) {
+  const { data } = useInvites(account, thread);
+  const invites = data?.invites ?? [];
+  if (!invites.length) return null;
+  return (
+    <View style={{ gap: 10, marginTop: 10 }}>
+      {invites.map((inv) => (
+        <InviteCard key={inv.message_id} account={account} thread={thread} invite={inv} />
+      ))}
+    </View>
+  );
+}
+
+function InviteCard({ account, thread, invite: inv }: { account: string; thread: string; invite: Invite }) {
+  const accounts = useAccounts().data?.accounts ?? [];
+  const email = (id: string) => accounts.find((a) => a.id === id)?.email;
+  const answer = useAnswer();
+  const e = inviteEvent(inv);
+  const day = e.all_day ? fromIsoDay(e.start_date) : e.start;
+  const cancelled = inviteCancelled(inv);
+  const organizer = inv.ics.organizer;
+  const guests = inv.ics.attendees.length;
+  const from = [organizer ? `From ${displayName(organizer)}` : "", guests > 1 ? `${guests} guests` : ""].filter(Boolean).join(" · ");
+
+  const seeInCalendar = () => {
+    if (!inv.event) return;
+    const s = useCal.getState();
+    s.setAnchor(day);
+    s.setSheet([inv.event]);
+    router.push("/calendar");
+    router.push("/event");
+  };
+
+  return (
+    <View style={styles.card} accessibilityLabel={`Invitation: ${e.summary}`}>
+      <View style={styles.top}>
+        <View style={styles.badge} accessibilityElementsHidden>
+          <Text style={styles.badgeMonth}>{dayLabel(day, { month: "short" }).toUpperCase()}</Text>
+          <Text style={styles.badgeDay}>{new Date(day).getDate()}</Text>
+        </View>
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <View style={styles.titleRow}>
+            <Text style={[styles.title, cancelled && styles.cancelled]} numberOfLines={2}>
+              {e.summary || "Untitled event"}
+            </Text>
+            {cancelled ? <Text style={styles.tagRed}>Cancelled</Text> : inv.ics.method === "REQUEST" && inv.ics.sequence > 0 ? <Text style={styles.tag}>Updated</Text> : null}
+          </View>
+          <Text style={styles.line}>
+            {whenText(e, true)}
+            {inv.ics.rrule ? " · repeats" : ""}
+          </Text>
+          {e.location ? (
+            <Text style={styles.line} numberOfLines={1}>
+              {e.location}
+            </Text>
+          ) : null}
+          {from ? (
+            <Text style={styles.line} numberOfLines={1}>
+              {from}
+            </Text>
+          ) : null}
+        </View>
+      </View>
+
+      {inv.conflicts.length && !cancelled ? (
+        <View style={styles.conflicts}>
+          <SymbolView name="exclamationmark.triangle.fill" size={13} tintColor={C.orange} style={{ marginTop: 1 }} />
+          <Text style={styles.conflictText}>{overlapsText(inv.conflicts, account, email)}</Text>
+        </View>
+      ) : null}
+
+      <View style={styles.bottom}>
+        {cancelled ? (
+          <Text style={styles.line}>The organizer cancelled this event.</Text>
+        ) : !inv.granted ? (
+          <Text style={styles.line}>To answer here, open Calendar in Tern on your computer and choose Allow calendar access for {email(account) ?? "this account"}.</Text>
+        ) : (
+          <>
+            <Rsvp value={inv.response} pending={answer.pending} onChange={(r) => void answer.invite(account, thread, inv, r)} />
+            {inv.event ? (
+              <Pressable onPress={seeInCalendar} style={styles.see} accessibilityRole="button" hitSlop={6}>
+                <SymbolView name="calendar" size={14} tintColor={C.tint} />
+                <Text style={styles.seeText}>See in Calendar</Text>
+              </Pressable>
+            ) : null}
+          </>
+        )}
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: { borderRadius: 14, backgroundColor: C.cell, overflow: "hidden", borderCurve: "continuous", borderWidth: StyleSheet.hairlineWidth, borderColor: C.separator },
+  top: { flexDirection: "row", gap: 12, padding: 14 },
+  badge: { width: 46, borderRadius: 9, overflow: "hidden", backgroundColor: C.bg, alignItems: "center", borderCurve: "continuous" },
+  badgeMonth: { width: "100%", textAlign: "center", fontSize: 10, fontWeight: "700", color: "white", backgroundColor: "#ff3b30", paddingVertical: 2, letterSpacing: 0.4 },
+  badgeDay: { fontSize: 20, fontWeight: "600", color: C.label, paddingVertical: 3, fontVariant: ["tabular-nums"] },
+  titleRow: { flexDirection: "row", alignItems: "baseline", gap: 8 },
+  title: { flexShrink: 1, fontSize: 16, fontWeight: "600", color: C.label },
+  cancelled: { color: C.secondary, textDecorationLine: "line-through" },
+  tag: { fontSize: 12, color: C.secondary },
+  tagRed: { fontSize: 12, fontWeight: "600", color: C.red },
+  line: { fontSize: 14, color: C.secondary },
+  conflicts: { flexDirection: "row", gap: 8, paddingHorizontal: 14, paddingVertical: 9, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.separator },
+  conflictText: { flex: 1, fontSize: 13.5, lineHeight: 18, color: C.orange },
+  bottom: { gap: 10, padding: 14, paddingTop: 12, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.separator },
+  see: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start" },
+  seeText: { fontSize: 15, color: C.tint },
+});
