@@ -1,10 +1,12 @@
 import { Directory, File, Paths } from "expo-file-system";
 import { SymbolView, type SFSymbol } from "expo-symbols";
-import { useEffect, useState } from "react";
-import { ActivityIndicator, Image, LayoutAnimation, Modal, Pressable, ScrollView, Share, StyleSheet, Text, View } from "react-native";
+import { useCallback, useEffect, useState } from "react";
+import { ActivityIndicator, FlatList, Image, LayoutAnimation, Modal, Pressable, ScrollView, Share, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
-import { attachmentKind, downloaded, fileSize, foldAttachments, isSvg } from "@/lib/format";
+import { fetches, keepsBeside, kindName, pageAt, placeIn, previewOf, sharing, thumbOf } from "@/lib/attachments";
+import { attachmentKind, downloaded, fileSize, foldAttachments } from "@/lib/format";
+import { haptic } from "@/lib/haptics";
 import { drawingDocument } from "@/lib/html";
 import { useSession } from "@/lib/session";
 import type { Attachment } from "@/lib/types";
@@ -26,48 +28,60 @@ const ICON: Record<ReturnType<typeof attachmentKind>, SFSymbol> = {
 
 type Target = { account: string; message: string; a: Attachment };
 
-/** Fetches an attachment from Tern into the app's cache (once: opening it again is instant), for Quick Look-style viewing and sharing. */
-async function download({ account, message, a }: Target, onProgress?: (written: number, total: number) => void, signal?: AbortSignal): Promise<File> {
-  const p = useSession.getState().pairing;
-  if (!p) throw new Error("This phone isn't paired with Tern.");
+/** A row's thumbnail, square, in points. */
+const THUMB = 40;
+
+/** One download per file at a time: a row's thumbnail and the viewer opening the same file share it. */
+const once = sharing<File>();
+
+/** Where an attachment lives in the app's cache. */
+function placeOf({ account, message, a }: Target) {
   const dir = new Directory(Paths.cache, "attachments", encodeURIComponent(`${account}:${message}`), encodeURIComponent(a.id));
-  dir.create({ intermediates: true, idempotent: true });
-  const file = new File(dir, a.filename.replace(/[/\\:]/g, "-") || "attachment");
-  if (file.exists && file.size > 0) return file;
-  const url = `${p.server}/api/attachments/${encodeURIComponent(account)}/${encodeURIComponent(message)}/${encodeURIComponent(a.id)}?name=${encodeURIComponent(a.filename)}&type=${encodeURIComponent(a.mimeType)}`;
-  try {
-    return await File.downloadFileAsync(url, file, {
-      headers: p.token ? { Authorization: `Bearer ${p.token}` } : {},
-      idempotent: true,
-      onProgress: onProgress && ((d) => onProgress(d.bytesWritten, d.totalBytes)),
-      signal,
-    });
-  } catch (e) {
-    if (signal?.aborted) throw e;
-    const msg = e instanceof Error ? e.message : "";
-    throw new Error(/status \d/.test(msg) ? "Tern couldn't get this attachment from the mail server." : "Can't reach Tern. Check that it's running and that you're on its network.");
-  }
+  return { dir, file: new File(dir, a.filename.replace(/[/\\:]/g, "-") || "attachment") };
+}
+
+/** Fetches an attachment from Tern into the app's cache (once: opening it again is instant), for Quick Look-style viewing and sharing. */
+function download(target: Target, onProgress?: (written: number, total: number) => void, signal?: AbortSignal): Promise<File> {
+  const { dir, file } = placeOf(target);
+  if (file.exists && file.size > 0) return Promise.resolve(file);
+  return once(file.uri, async () => {
+    const p = useSession.getState().pairing;
+    if (!p) throw new Error("This phone isn't paired with Tern.");
+    const { account, message, a } = target;
+    dir.create({ intermediates: true, idempotent: true });
+    const url = `${p.server}/api/attachments/${encodeURIComponent(account)}/${encodeURIComponent(message)}/${encodeURIComponent(a.id)}?name=${encodeURIComponent(a.filename)}&type=${encodeURIComponent(a.mimeType)}`;
+    try {
+      return await File.downloadFileAsync(url, file, {
+        headers: p.token ? { Authorization: `Bearer ${p.token}` } : {},
+        idempotent: true,
+        onProgress: onProgress && ((d) => onProgress(d.bytesWritten, d.totalBytes)),
+        signal,
+      });
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      const msg = e instanceof Error ? e.message : "";
+      throw new Error(/status \d/.test(msg) ? "Tern couldn't get this attachment from the mail server." : "Can't reach Tern. Check that it's running and that you're on its network.");
+    }
+  });
 }
 
 /** A message's attachments, each opening in a preview you can share from (Save to Files, Open in…), as Mail's do. */
 export function Attachments({ account, message, items }: { account: string; message: string; items: Attachment[] }) {
-  const [open, setOpen] = useState<Attachment | null>(null);
+  const [open, setOpen] = useState<number | null>(null);
   const [all, setAll] = useState(false);
   const { shown, more } = foldAttachments(items, all);
   return (
     <View style={styles.list}>
-      {shown.map((a) => (
+      {shown.map((a, i) => (
         <Pressable
           key={a.id}
-          onPress={() => setOpen(a)}
+          onPress={() => setOpen(i)}
           style={({ pressed }) => [styles.row, pressed && { backgroundColor: C.selected }]}
           accessibilityRole="button"
           accessibilityLabel={`${a.filename}, ${fileSize(a.size)}`}
           accessibilityHint="Opens a preview"
         >
-          <View style={styles.icon}>
-            <SymbolView name={ICON[attachmentKind(a)]} size={20} tintColor={C.tint} />
-          </View>
+          <Thumb target={{ account, message, a }} />
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={styles.name} numberOfLines={1} ellipsizeMode="middle">
               {a.filename}
@@ -97,23 +111,134 @@ export function Attachments({ account, message, items }: { account: string; mess
           <SymbolView name="chevron.down" size={13} weight="semibold" tintColor={C.secondary} />
         </Pressable>
       ) : null}
-      {open ? <Viewer target={{ account, message, a: open }} onClose={() => setOpen(null)} /> : null}
+      {open !== null ? <Viewer account={account} message={message} items={items} start={open} onClose={() => setOpen(null)} /> : null}
     </View>
   );
 }
 
-function Viewer({ target, onClose }: { target: Target; onClose: () => void }) {
+/**
+ * The picture at the head of an attachment's row: a photo's own, as Mail and Files show them; any other kind, or a
+ * photo too big to fetch for a thumbnail, its kind's icon. The icon shows until the picture has come.
+ */
+function Thumb({ target }: { target: Target }) {
+  const kind = thumbOf(target.a);
+  const [uri, setUri] = useState<string | null>(null);
+  const [drawn, setDrawn] = useState(false);
+  useEffect(() => {
+    if (!kind) return;
+    let live = true;
+    download(target).then(
+      (f) => live && setUri(f.uri),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return (
+    <View style={[styles.icon, drawn && styles.thumbDrawn]}>
+      {uri ? (
+        <Image source={{ uri }} style={[StyleSheet.absoluteFill, { opacity: drawn ? 1 : 0 }]} resizeMode="cover" onLoad={() => setDrawn(true)} accessibilityIgnoresInvertColors />
+      ) : null}
+      {drawn ? null : <SymbolView name={ICON[attachmentKind(target.a)]} size={20} tintColor={C.tint} />}
+    </View>
+  );
+}
+
+/**
+ * A mail's attachments, one page each, swiped through as Mail's Quick Look does: the bar names the one showing and
+ * shares it. A page fetches its file when it's in view, or beside it and small, so a swipe through photos lands on one.
+ */
+function Viewer({ account, message, items, start, onClose }: { account: string; message: string; items: Attachment[]; start: number; onClose: () => void }) {
+  const [at, setAt] = useState(start);
+  const [width, setWidth] = useState(0);
+  const [files, setFiles] = useState<Record<string, File>>({});
+  // the sheet spans the screen: on the folded Duo its bar would run under the status strip down the side
+  const { left, right } = useSafeAreaInsets();
+  const a = items[at];
+  const file = files[a.id];
+  const place = placeIn(at, items.length);
+  const got = useCallback((id: string, f: File) => setFiles((was) => (was[id] === f ? was : { ...was, [id]: f })), []);
+  const settle = (x: number) => {
+    const i = pageAt(x, width, items.length);
+    if (i !== at) {
+      setAt(i);
+      haptic.select();
+    }
+  };
+
+  return (
+    <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+      <View style={[styles.sheet, { paddingLeft: left, paddingRight: right }]}>
+        <View style={styles.bar}>
+          <Pressable onPress={onClose} hitSlop={10} style={styles.barButton} accessibilityRole="button" accessibilityLabel="Done">
+            <Text style={styles.done}>Done</Text>
+          </Pressable>
+          <View style={styles.titleBox} accessible accessibilityRole="header" accessibilityLabel={place ? `${a.filename}, ${place}` : a.filename}>
+            <Text style={styles.title} numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={1.6}>
+              {a.filename}
+            </Text>
+            {place ? (
+              <Text style={styles.place} maxFontSizeMultiplier={1.6}>
+                {place}
+              </Text>
+            ) : null}
+          </View>
+          <Pressable
+            onPress={() => file && void Share.share({ url: file.uri })}
+            disabled={!file}
+            hitSlop={10}
+            style={[styles.barButton, { alignItems: "flex-end", opacity: file ? 1 : 0.3 }]}
+            accessibilityRole="button"
+            accessibilityLabel="Share"
+          >
+            <SymbolView name="square.and.arrow.up" size={20} tintColor={C.tint} />
+          </Pressable>
+        </View>
+        <View style={{ flex: 1 }} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
+          {width ? (
+            <FlatList
+              data={items}
+              keyExtractor={(x) => x.id}
+              horizontal
+              pagingEnabled
+              // one swipe, one attachment, as in Photos: a fling doesn't run on past the next
+              disableIntervalMomentum
+              showsHorizontalScrollIndicator={false}
+              initialScrollIndex={start}
+              getItemLayout={(_, i) => ({ length: width, offset: width * i, index: i })}
+              initialNumToRender={1}
+              maxToRenderPerBatch={2}
+              windowSize={3}
+              scrollEnabled={items.length > 1}
+              onMomentumScrollEnd={(e) => settle(e.nativeEvent.contentOffset.x)}
+              renderItem={({ item, index }) => (
+                <View style={{ width, flex: 1 }}>
+                  <Page target={{ account, message, a: item }} active={index === at} wanted={fetches(index, at, item)} onFile={got} />
+                </View>
+              )}
+            />
+          ) : null}
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+/** One attachment in the viewer: fetched when wanted, then shown as its kind allows, or offered to share. */
+function Page({ target, active, wanted, onFile }: { target: Target; active: boolean; wanted: boolean; onFile: (id: string, f: File) => void }) {
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [progress, setProgress] = useState<{ written: number; total: number } | null>(null);
-  // the sheet spans the screen: on the folded Duo its bar would run under the status strip down the side
-  const { left, right } = useSafeAreaInsets();
+  const { a } = target;
   useEffect(() => {
+    if (!wanted || file) return;
     let live = true;
     setError(null);
     setProgress(null);
-    // closing the sheet stops the download: a 150 MB video doesn't go on filling the phone and its data plan
+    // swiping away or closing the sheet stops the download: a 150 MB video doesn't go on filling the phone and its data plan
     const stop = new AbortController();
     let last = 0;
     download(
@@ -126,7 +251,11 @@ function Viewer({ target, onClose }: { target: Target; onClose: () => void }) {
       },
       stop.signal,
     ).then(
-      (f) => live && setFile(f),
+      (f) => {
+        if (!live) return;
+        setFile(f);
+        onFile(a.id, f);
+      },
       (e: Error) => live && setError(e.message),
     );
     return () => {
@@ -134,67 +263,66 @@ function Viewer({ target, onClose }: { target: Target; onClose: () => void }) {
       stop.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [attempt]);
+  }, [wanted, attempt]);
 
+  const preview = previewOf(a);
+  if (file && preview === "drawing") return <Drawing file={file} />;
+  if (file && preview === "photo") return <Photo uri={file.uri} />;
+  if (file && preview === "page" && (active || keepsBeside(a)))
+    return (
+      <WebView
+        source={{ uri: file.uri }}
+        allowingReadAccessToURL={file.parentDirectory.uri}
+        originWhitelist={["file://*"]}
+        // a mailed HTML file is only looked at, never run
+        javaScriptEnabled={false}
+        style={{ flex: 1, backgroundColor: C.groupedBg }}
+        onShouldStartLoadWithRequest={(r) => {
+          if (r.url.startsWith("file:")) return true;
+          openLink(r.url);
+          return false;
+        }}
+        startInLoadingState
+        renderLoading={() => <ActivityIndicator style={StyleSheet.absoluteFill} />}
+      />
+    );
   return (
-    <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-      <View style={[styles.sheet, { paddingLeft: left, paddingRight: right }]}>
-        <View style={styles.bar}>
-          <Pressable onPress={onClose} hitSlop={10} style={styles.barButton} accessibilityRole="button" accessibilityLabel="Done">
-            <Text style={styles.done}>Done</Text>
+    <View style={styles.center}>
+      {error ? (
+        <>
+          <SymbolView name={ICON[attachmentKind(a)]} size={44} tintColor={C.tertiary} />
+          <Text style={styles.errorTitle}>Couldn't open {a.filename}</Text>
+          <Text style={styles.errorText}>{error}</Text>
+          <Pressable onPress={() => setAttempt((n) => n + 1)} style={({ pressed }) => [styles.retry, pressed && { opacity: 0.6 }]} accessibilityRole="button">
+            <Text style={styles.retryText}>Try Again</Text>
           </Pressable>
-          <Text style={styles.title} numberOfLines={1} ellipsizeMode="middle" accessibilityRole="header">
-            {target.a.filename}
-          </Text>
-          <Pressable
-            onPress={() => file && void Share.share({ url: file.uri })}
-            disabled={!file}
-            hitSlop={10}
-            style={[styles.barButton, { alignItems: "flex-end", opacity: file ? 1 : 0.3 }]}
-            accessibilityRole="button"
-            accessibilityLabel="Share"
-          >
-            <SymbolView name="square.and.arrow.up" size={20} tintColor={C.tint} />
-          </Pressable>
-        </View>
-        {file && isSvg(target.a) ? (
-          <Drawing file={file} />
-        ) : file && attachmentKind(target.a) === "image" ? (
-          <Photo uri={file.uri} />
-        ) : file ? (
-          <WebView
-            source={{ uri: file.uri }}
-            allowingReadAccessToURL={file.parentDirectory.uri}
-            originWhitelist={["file://*"]}
-            // a mailed HTML file is only looked at, never run
-            javaScriptEnabled={false}
-            style={{ flex: 1, backgroundColor: C.groupedBg }}
-            onShouldStartLoadWithRequest={(r) => {
-              if (r.url.startsWith("file:")) return true;
-              openLink(r.url);
-              return false;
-            }}
-            startInLoadingState
-            renderLoading={() => <ActivityIndicator style={StyleSheet.absoluteFill} />}
-          />
-        ) : (
-          <View style={styles.center}>
-            {error ? (
-              <>
-                <SymbolView name={ICON[attachmentKind(target.a)]} size={44} tintColor={C.tertiary} />
-                <Text style={styles.errorTitle}>Couldn't open {target.a.filename}</Text>
-                <Text style={styles.errorText}>{error}</Text>
-                <Pressable onPress={() => setAttempt((n) => n + 1)} style={({ pressed }) => [styles.retry, pressed && { opacity: 0.6 }]} accessibilityRole="button">
-                  <Text style={styles.retryText}>Try Again</Text>
-                </Pressable>
-              </>
-            ) : (
-              <Downloading progress={progress} size={target.a.size} />
-            )}
+        </>
+      ) : preview === "none" ? (
+        // a kind the phone can't show (a zip, an invite file): what it is, and Share to an app that opens it, as Mail offers
+        <>
+          <View style={styles.bigIcon}>
+            <SymbolView name={ICON[attachmentKind(a)]} size={40} tintColor={C.tint} />
           </View>
-        )}
-      </View>
-    </Modal>
+          <Text style={styles.errorTitle} numberOfLines={3} ellipsizeMode="middle">
+            {a.filename}
+          </Text>
+          <Text style={styles.errorText}>{kindName(a)} · {fileSize(a.size)}</Text>
+          {file ? (
+            <Pressable onPress={() => void Share.share({ url: file.uri })} style={({ pressed }) => [styles.share, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityHint="Opens it in another app or saves it to Files">
+              <SymbolView name="square.and.arrow.up" size={17} weight="semibold" tintColor="white" />
+              <Text style={styles.shareText}>Share</Text>
+            </Pressable>
+          ) : (
+            <Downloading progress={progress} size={a.size} />
+          )}
+          <Text style={[styles.errorText, styles.note]}>Tern can't show this kind of file. Share it to an app that can, or save it to Files.</Text>
+        </>
+      ) : !file && (active || wanted) ? (
+        <Downloading progress={progress} size={a.size} />
+      ) : (
+        <SymbolView name={ICON[attachmentKind(a)]} size={44} tintColor={C.tertiary} />
+      )}
+    </View>
   );
 }
 
@@ -270,7 +398,9 @@ function Photo({ uri }: { uri: string }) {
 const styles = StyleSheet.create({
   list: { marginTop: 16, gap: 8 },
   row: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 56, paddingVertical: 8, paddingHorizontal: 10, borderRadius: 12, backgroundColor: C.fill },
-  icon: { width: 36, height: 36, borderRadius: 8, alignItems: "center", justifyContent: "center", backgroundColor: C.bg },
+  icon: { width: THUMB, height: THUMB, borderRadius: 8, overflow: "hidden", alignItems: "center", justifyContent: "center", backgroundColor: C.bg, borderCurve: "continuous" },
+  // a drawn thumbnail's edge, so a white page or a pale photo doesn't melt into the row
+  thumbDrawn: { borderWidth: StyleSheet.hairlineWidth, borderColor: C.separator },
   name: { fontSize: 15, fontWeight: "500", color: C.label },
   size: { fontSize: 13, color: C.secondary, marginTop: 1 },
   more: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 52, paddingVertical: 8, paddingLeft: 10, paddingRight: 16, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: C.separator },
@@ -279,7 +409,13 @@ const styles = StyleSheet.create({
   bar: { flexDirection: "row", alignItems: "center", gap: 8, height: 56, paddingHorizontal: 16, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
   barButton: { width: 64, height: 44, justifyContent: "center" },
   done: { fontSize: 17, fontWeight: "600", color: C.tint },
-  title: { flex: 1, textAlign: "center", fontSize: 17, fontWeight: "600", color: C.label },
+  titleBox: { flex: 1, minWidth: 0, alignItems: "center" },
+  title: { textAlign: "center", fontSize: 17, fontWeight: "600", color: C.label },
+  place: { fontSize: 12, color: C.secondary, fontVariant: ["tabular-nums"], marginTop: 1 },
+  bigIcon: { width: 84, height: 84, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: C.fill, borderCurve: "continuous", marginBottom: 6 },
+  share: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 14, paddingHorizontal: 22, minHeight: 44, borderRadius: 999, backgroundColor: C.tint },
+  shareText: { fontSize: 17, fontWeight: "600", color: "white" },
+  note: { marginTop: 14, fontSize: 13, maxWidth: 300 },
   center: { flex: 1, alignItems: "center", justifyContent: "center", gap: 10, padding: 32 },
   errorTitle: { fontSize: 17, fontWeight: "600", color: C.label, textAlign: "center", marginTop: 6 },
   errorText: { fontSize: 15, color: C.secondary, textAlign: "center" },

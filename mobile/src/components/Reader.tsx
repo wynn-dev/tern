@@ -2,12 +2,14 @@ import type { InfiniteData } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import Animated, { Easing, SlideInDown, SlideInUp } from "react-native-reanimated";
 import { ActionSheetIOS, ActivityIndicator, LayoutAnimation, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ScrollViewInstance } from "react-native";
 import { ApiError } from "@/lib/api";
 import { act, queryClient, useAccounts, useThread } from "@/lib/client";
 import { answerTitle, avatarColor, displayName, fullDate, initials, linkify, messageDate, offersReplyAll, recipientsLine, subjectOf, withoutQuote } from "@/lib/format";
 import { rowIn, type Page } from "@/lib/lists";
 import { foldRange, isDraft, newest, readerPlace } from "@/lib/reader";
+import { arrivedBy } from "@/lib/useNeighbours";
 import type { Address, Message, Thread } from "@/lib/types";
 import { Attachments } from "./Attachments";
 import { InviteCards } from "./InviteCards";
@@ -232,7 +234,21 @@ function listedRow(account: string, thread: string): Thread | undefined {
 /** A conversation, as the reader pane beside the list or as its own screen when folded. Opening it marks it read. */
 export function Reader({ account, thread }: { account: string; thread: string }) {
   // each thread is its own reader: nothing (expanded messages, a WebView's height) carries over to the next
-  return <ThreadReader key={`${account}:${thread}`} account={account} thread={thread} />;
+  return <Arriving key={`${account}:${thread}`} id={`${account}:${thread}`}><ThreadReader account={account} thread={thread} /></Arriving>;
+}
+
+/**
+ * A thread come to by the up or down chevron slides in from that side, as Mail's do, so you see which way you went;
+ * one opened from the list just appears. Reduce Motion leaves the slide out (Reanimated follows the system).
+ */
+function Arriving({ id, children }: { id: string; children: React.ReactNode }) {
+  const [way] = useState(() => arrivedBy(id));
+  if (!way) return children;
+  return (
+    <Animated.View style={{ flex: 1 }} entering={(way === "down" ? SlideInDown : SlideInUp).duration(260).easing(Easing.out(Easing.cubic))}>
+      {children}
+    </Animated.View>
+  );
 }
 
 function ThreadReader({ account, thread }: { account: string; thread: string }) {

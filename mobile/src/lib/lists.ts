@@ -142,3 +142,21 @@ export function footOf(
 
 /** How long Try Again shows it's trying, at least: a request that fails at once (no route to Tern) still shows it went. */
 export const TRYING_MS = 600;
+
+/**
+ * The threads either side of the open one, as the list shows them, for the reader's up and down chevrons (Mail's):
+ * `prev` is the one above it (newer), `next` the one below. The rows are the list's loaded pages, each thread once,
+ * with the open thread put back by date if the list no longer has it (read in Unread, as the list keeps it).
+ * `last` says the open thread is the last row loaded, so the list's next page is worth asking for.
+ */
+export function neighbours(data: InfiniteData<Page> | undefined, open: Thread | null, account: string, thread: string): { prev: Thread | null; next: Thread | null; last: boolean } {
+  const seen = new Set<string>();
+  const rows = (data?.pages.flatMap((p) => p.threads) ?? []).filter((t) => {
+    const k = `${t.account_id}:${t.thread_id}`;
+    return seen.has(k) ? false : (seen.add(k), true);
+  });
+  const shown = open && isRow(open, account, thread) ? withOpen(rows, open) : rows;
+  const i = shown.findIndex((t) => isRow(t, account, thread));
+  if (i < 0) return { prev: null, next: null, last: false };
+  return { prev: shown[i - 1] ?? null, next: shown[i + 1] ?? null, last: i === shown.length - 1 };
+}

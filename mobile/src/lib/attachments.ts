@@ -1,0 +1,88 @@
+import { attachmentKind, isSvg } from "./format";
+
+type Named = { filename: string; mimeType: string; size: number };
+
+/**
+ * How the viewer shows an attachment: a photo (fitted, pinched to zoom), a drawing (an SVG, which the image view
+ * can't draw), a page (what Safari shows: a PDF, an Office or iWork file, text, a video), or none: a kind the phone
+ * has nothing to show with (a zip, an invite file, an unknown type), which it offers to share instead.
+ */
+export function previewOf(a: Named): "photo" | "drawing" | "page" | "none" {
+  if (isSvg(a)) return "drawing";
+  switch (attachmentKind(a)) {
+    case "image":
+      return "photo";
+    case "archive":
+    case "calendar":
+    case "file":
+      return "none";
+    default:
+      return "page";
+  }
+}
+
+/**
+ * Does the viewer keep a page's preview drawn while it's beside the one in view? Yes, so a swipe back finds it ready;
+ * but a video or a song only on its own page: swiped away, it goes, rather than playing on unseen.
+ */
+export function keepsBeside(a: Named): boolean {
+  const kind = attachmentKind(a);
+  return kind !== "video" && kind !== "audio";
+}
+
+/** Past this, an attachment's row keeps its icon: a thumbnail isn't worth a big download over a phone's data. */
+export const THUMB_MAX = 10 * 1024 * 1024;
+
+/**
+ * What an attachment's row shows in place of its kind's icon, as Mail's do: a photo's picture. A PDF keeps its icon:
+ * a web view drawing its first page as a picture paints nothing at a row's size, so its page waits for a native
+ * thumbnail (Quick Look's).
+ */
+export function thumbOf(a: Named): "photo" | null {
+  if (a.size > THUMB_MAX) return null;
+  if (isSvg(a)) return null;
+  return attachmentKind(a) === "image" ? "photo" : null;
+}
+
+/**
+ * Does the viewer's page `i` fetch its file while `at` is showing? The one showing always does; the ones either side
+ * do when they're small, so a swipe through photos lands on a photo, not a spinner. A big file waits to be looked at.
+ */
+export const fetches = (i: number, at: number, a: Named) => i === at || (Math.abs(i - at) === 1 && a.size <= THUMB_MAX);
+
+/** The viewer's place in a mail's attachments, as Photos says it: "3 of 11"; nothing for one alone. */
+export const placeIn = (i: number, n: number) => (n > 1 ? `${i + 1} of ${n}` : "");
+
+/**
+ * The page a swipe came to rest on, from how far the pager has scrolled. Rounded, and kept in range: the pager
+ * bounces past either end.
+ */
+export const pageAt = (x: number, width: number, n: number) => (width > 0 ? Math.min(n - 1, Math.max(0, Math.round(x / width))) : 0);
+
+/**
+ * One fetch per key at a time: a row's thumbnail and the viewer asking for the same file share the one download,
+ * rather than racing two into the same place. Settled, the key is free again (an error can be tried again).
+ */
+export function sharing<T>() {
+  const going = new Map<string, Promise<T>>();
+  return (key: string, start: () => Promise<T>): Promise<T> => {
+    const now = going.get(key);
+    if (now) return now;
+    const p = start().finally(() => going.delete(key));
+    going.set(key, p);
+    return p;
+  };
+}
+
+/** What a file is, in a word or two, for one the viewer can't show: "ZIP archive", "Calendar invite", "DAT file". */
+export function kindName(a: { filename: string; mimeType: string }): string {
+  const ext = /\.([a-z0-9]{1,6})$/i.exec(a.filename)?.[1]?.toUpperCase();
+  switch (attachmentKind(a)) {
+    case "archive":
+      return `${ext ?? "ZIP"} archive`;
+    case "calendar":
+      return "Calendar invite";
+    default:
+      return ext ? `${ext} file` : "File";
+  }
+}

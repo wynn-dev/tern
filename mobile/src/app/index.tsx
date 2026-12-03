@@ -21,6 +21,7 @@ import { covered, withRouteAbove } from "@/lib/stack";
 import { bulkOffer, pickTitle } from "@/lib/select";
 import { threadKey, type Action, type Thread } from "@/lib/types";
 import { useSizeClass } from "@/lib/useSizeClass";
+import { useNeighbours } from "@/lib/useNeighbours";
 import { useThreadActions } from "@/lib/useThreadActions";
 import { useUi } from "@/lib/ui";
 
@@ -41,6 +42,8 @@ export default function Mail() {
   const list = accounts.data?.accounts ?? [];
   const labels = [...new Set((accounts.data?.labels ?? []).filter((l) => !ui.account || l.account_id === ui.account).map((l) => l.name))].sort();
   const actions = useThreadActions(regular ? ui.selected : null);
+  // up and down move the list's selection, and the reader beside it follows
+  const near = useNeighbours(regular ? ui.selected : null);
   const online = useConnection((s) => s.online);
   const { fontScale } = useWindowDimensions();
 
@@ -185,6 +188,8 @@ export default function Mail() {
         <Stack.Toolbar.Button hidden={!picking} variant="done" onPress={endPicking}>
           Done
         </Stack.Toolbar.Button>
+        <Stack.Toolbar.Button hidden={!showActions || picking} icon="chevron.up" disabled={!near.hasPrev} onPress={near.up} accessibilityLabel="Previous Message" />
+        <Stack.Toolbar.Button hidden={!showActions || picking} icon="chevron.down" disabled={!near.hasNext} onPress={near.down} accessibilityLabel="Next Message" />
         <Stack.Toolbar.Button hidden={!showActions || picking} icon={actions.inInbox ? "archivebox" : "tray.and.arrow.down"} onPress={actions.archive} accessibilityLabel={actions.inInbox ? "Archive" : "Move to Inbox"} />
         <Stack.Toolbar.Button hidden={!showActions || picking} icon={actions.inTrash ? "trash.slash" : "trash"} onPress={actions.trash} accessibilityLabel={actions.inTrash ? "Restore from Trash" : "Trash"} />
         {/* Star sits in the Reply menu, as Flag does in Mail's: with it in the rail as well, the rail ran out of room and

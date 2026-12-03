@@ -278,15 +278,18 @@ ${pic("maps", 550, 330, "width:100%;max-width:550px;height:auto;margin:0 0 6px")
 }
 
 /**
- * The demo's attachments, made up on the spot: a one-page PDF naming the file, or a picture for an image. Other kinds
- * have nothing behind them, as a file Gmail can't fetch, so the phone's error state shows too.
+ * The demo's attachments, made up on the spot: a one-page PDF naming the file, a picture for an image (its colours
+ * from its id, so a mail's photos tell apart), a zip of floor plans. Other kinds have nothing behind them, as a file
+ * Gmail can't fetch, so the phone's error state shows too.
  */
-export function demoAttachment(name: string, type: string): { body: string | Uint8Array<ArrayBuffer> | ReadableStream<Uint8Array>; type: string; length?: number } | null {
+export function demoAttachment(name: string, type: string, id = ""): { body: string | Uint8Array<ArrayBuffer> | ReadableStream<Uint8Array>; type: string; length?: number } | null {
   // a contract runs to several pages, to scroll through
   if (type === "application/pdf") return { body: pdf(name.replace(/\.pdf$/i, ""), /contract/i.test(name) ? 6 : 1), type };
   if (type === "image/svg+xml") return { body: barsSvg(), type };
   // a real PNG: a phone opens a file by its name, so SVG text in a .png or .jpg shows as a broken image
-  if (type.startsWith("image/")) return { body: gradientPng(600, 400), type: "image/png" };
+  if (type.startsWith("image/")) return { body: gradientPng(600, 400, id || name), type: "image/png" };
+  // a real archive, which the phone can't show but can share on (to Files, which opens it)
+  if (/zip/.test(type)) return { body: zip(["Ground floor", "First floor", "River terrace"].map((n) => ({ name: `Floor plans/${n}.pdf`, data: Buffer.from(pdf(n, 1), "latin1") }))), type };
   // a big file comes slowly, as over a phone's data, so its progress shows (blank frames: it's the wait being shown)
   if (type.startsWith("video/")) return { body: trickle(48 * 1024 * 1024, 8), type, length: 48 * 1024 * 1024 };
   return null;
@@ -316,16 +319,31 @@ function barsSvg(): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200" viewBox="0 0 400 200" font-family="-apple-system, Helvetica, sans-serif"><rect width="400" height="200" fill="#fff"/>${rows}</svg>`;
 }
 
-/** A warm diagonal gradient, written as an uncompressed-filter RGB PNG. */
-function gradientPng(w: number, h: number): Uint8Array<ArrayBuffer> {
+/** The two ends of a photo's gradient: warm sand to sea for most, its own pair picked by its name. */
+const GRADIENTS: [number[], number[]][] = [
+  [[233, 196, 106], [42, 157, 143]],
+  [[244, 162, 97], [38, 70, 83]],
+  [[231, 111, 81], [233, 196, 106]],
+  [[142, 202, 230], [33, 158, 188]],
+  [[255, 183, 3], [251, 133, 0]],
+  [[204, 213, 174], [96, 108, 56]],
+  [[205, 180, 219], [162, 210, 255]],
+  [[188, 108, 37], [40, 54, 24]],
+];
+
+/**
+ * A diagonal gradient, written as an uncompressed-filter RGB PNG. Its colours are picked by `seed`: by the number it
+ * ends with (a mail's attachment ids, p0, p1…, so the photos of one mail each get their own), else by a hash of it.
+ */
+export function gradientPng(w: number, h: number, seed = ""): Uint8Array<ArrayBuffer> {
+  const n = /(\d+)$/.exec(seed);
+  const [from, to] = GRADIENTS[(n ? Number(n[1]) : [...seed].reduce((n, ch) => (n * 31 + ch.charCodeAt(0)) >>> 0, 0)) % GRADIENTS.length];
   const raw = Buffer.alloc((w * 3 + 1) * h);
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const t = (x / w + y / h) / 2;
       const o = y * (w * 3 + 1) + 1 + x * 3;
-      raw[o] = Math.round(233 - 191 * t);
-      raw[o + 1] = Math.round(196 - 39 * t);
-      raw[o + 2] = Math.round(106 + 37 * t);
+      for (let k = 0; k < 3; k++) raw[o + k] = Math.round(from[k] + (to[k] - from[k]) * t);
     }
   }
   const chunk = (kind: string, data: Buffer) => {
@@ -344,6 +362,49 @@ function gradientPng(w: number, h: number): Uint8Array<ArrayBuffer> {
   return new Uint8Array(Buffer.concat([sig, chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]));
 }
 
+/** A zip of these files, stored as they are (no compression): what an unzip, Files or Finder all open. */
+export function zip(files: { name: string; data: Buffer }[]): Uint8Array<ArrayBuffer> {
+  const local: Buffer[] = [];
+  const central: Buffer[] = [];
+  let offset = 0;
+  for (const f of files) {
+    const name = Buffer.from(f.name, "utf8");
+    const crc = crc32(f.data);
+    // version 2.0, UTF-8 names (bit 11), stored, a fixed date (2027-01-01)
+    const head = (sig: number, size: number) => {
+      const b = Buffer.alloc(size);
+      b.writeUInt32LE(sig, 0);
+      return b;
+    };
+    const lh = head(0x04034b50, 30);
+    lh.writeUInt16LE(20, 4);
+    lh.writeUInt16LE(0x0800, 6);
+    lh.writeUInt16LE(0, 8);
+    lh.writeUInt16LE(0, 10);
+    lh.writeUInt16LE(((2027 - 1980) << 9) | (1 << 5) | 1, 12);
+    lh.writeUInt32LE(crc, 14);
+    lh.writeUInt32LE(f.data.length, 18);
+    lh.writeUInt32LE(f.data.length, 22);
+    lh.writeUInt16LE(name.length, 26);
+    local.push(lh, name, f.data);
+    const ch = head(0x02014b50, 46);
+    ch.writeUInt16LE(20, 4);
+    ch.writeUInt16LE(20, 6);
+    lh.copy(ch, 8, 6, 30);
+    ch.writeUInt32LE(offset, 42);
+    central.push(ch, name);
+    offset += lh.length + name.length + f.data.length;
+  }
+  const dir = Buffer.concat(central);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(files.length, 8);
+  end.writeUInt16LE(files.length, 10);
+  end.writeUInt32LE(dir.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return new Uint8Array(Buffer.concat([...local, dir, end]));
+}
+
 function crc32(b: Buffer): number {
   let c = ~0;
   for (const byte of b) {
@@ -352,6 +413,24 @@ function crc32(b: Buffer): number {
   }
   return ~c >>> 0;
 }
+
+/** The words on a demo PDF's page: enough lines to read as a document, in a thumbnail too. */
+const BODY = [
+  "This document sets out what was agreed for the stay: the rooms, the",
+  "meeting room on both days, breakfast and the terrace for the evening.",
+  "",
+  "1. Rooms. Eight double rooms for two nights, arriving on the first day",
+  "   from 15:00 and leaving on the third day by 11:00.",
+  "2. Meeting room. Room A, set for eight, with a screen, from 09:00 to",
+  "   18:00 on both days, with coffee at 10:30 and 15:30.",
+  "3. Meals. Breakfast in the breakfast room from 07:00; lunch served in",
+  "   the meeting room at 12:30. Dinner is not part of this agreement.",
+  "4. Changes. Rooms may be released free of charge up to 14 days before",
+  "   arrival; after that the first night is charged.",
+  "5. Payment. A deposit of 30% on signing; the rest on departure.",
+  "",
+  "Signed for the hotel and for the guest, on the date below.",
+];
 
 function pdf(title: string, pages: number): string {
   const text = (s: string) => s.replace(/[\\()]/g, "\\$&").replace(/[^\x20-\x7e]/g, "-");
@@ -363,7 +442,15 @@ function pdf(title: string, pages: number): string {
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
   ];
   for (let i = 0; i < pages; i++) {
-    const stream = `BT /F1 ${i ? 18 : 28} Tf 72 720 Td (${text(i ? `Page ${i + 1}` : title)}) Tj /F1 14 Tf 0 -40 Td (A demo attachment from Tern.) Tj ET`;
+    // a page that looks like one at a glance, even as a thumbnail: a coloured head with the title, then lines of text
+    const body = BODY.map((l, j) => `${j ? "T* " : ""}(${text(l)}) Tj`).join(" ");
+    const stream = [
+      "q 0.12 0.24 0.38 rg 0 700 612 92 re f Q",
+      `BT 1 1 1 rg /F1 ${i ? 16 : 20} Tf 54 738 Td (${text(i ? `${title}, page ${i + 1}` : title)}) Tj ET`,
+      `BT 0.25 g /F1 11 Tf 16 TL 54 660 Td ${body} ET`,
+      "q 0.8 g 54 160 m 300 160 l S Q",
+      "BT 0.45 g /F1 9 Tf 54 146 Td (A demo attachment from Tern.) Tj ET",
+    ].join("\n");
     objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${5 + i * 2} 0 R /Resources << /Font << /F1 3 0 R >> >> >>`, `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
   }
   let out = "%PDF-1.4\n";
