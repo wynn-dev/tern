@@ -96,7 +96,7 @@ export function mailDocument(html: string, opts: { remote: boolean; dark: boolea
 <style>
 html,body{margin:0;padding:0;background:transparent;-webkit-text-size-adjust:100%;}
 body{font:${size}px/1.45 -apple-system,system-ui,sans-serif;color:${fg};overflow-wrap:break-word;word-break:normal;}
-#tern-mail{padding:0;${designed ? "background:#fff;border-radius:12px;padding:8px 0;" : ""}}
+#tern-mail{padding:0;${designed ? `background:#fff;border-radius:12px;padding:${opts.dark ? "12px" : "8px 0"};` : ""}}
 a{color:${link};}
 img{max-width:100%;height:auto;}
 blockquote{margin:0 0 0 .5em;padding-left:.8em;border-left:2px solid ${scheme === "dark" ? "#48484a" : "#d1d1d6"};color:${scheme === "dark" ? "#aeaeb2" : "#636366"};}
@@ -140,15 +140,20 @@ export const MEASURE_SCRIPT = `(function(){
     if(!root.hasAttribute('data-designed'))widen();
     root.style.zoom='';
     var w=document.documentElement.clientWidth, sw=root.scrollWidth;
+    // WebKit's scrollWidth leaves out the right padding of a box its content overflows: without it, a wide
+    // newsletter zoomed to fit ran up against the card's right edge
+    if(sw>root.clientWidth)sw+=parseFloat(getComputedStyle(root).paddingRight)||0;
     if(sw>w+2){root.style.zoom=String(w/sw);}
   }
+  // the body holds the mail at the size it shows, zoomed or not (WebKit's own rect for the zoomed mail is zoomed
+  // already: scaling it again cut a fitted newsletter off at half its height)
   function post(){
-    var h=Math.ceil(root.getBoundingClientRect().height*(parseFloat(root.style.zoom)||1));
+    var h=Math.ceil(document.body.getBoundingClientRect().height);
     window.ReactNativeWebView.postMessage(JSON.stringify({height:h}));
   }
   function update(){fit();post();}
   update();
-  new ResizeObserver(post).observe(root);
+  var ro=new ResizeObserver(post);ro.observe(root);ro.observe(document.body);
   Array.prototype.forEach.call(document.images,function(i){i.addEventListener('load',update);i.addEventListener('error',post);});
   window.addEventListener('resize',update);
 })(); true;`;
