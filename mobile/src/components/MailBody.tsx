@@ -168,6 +168,8 @@ export function MailBody({ id, html, text, title }: { id: string; html: string; 
  * A mail scaled to fit, at its own size: a sheet over the reader, panned and pinched like a web page, as a receipt's
  * small print needs. The reader can't zoom one message in place among the others.
  */
+const ignore = () => {};
+
 function FullSize({ title, html, designed, onClose }: { title?: string; html: string; designed: boolean; onClose: () => void }) {
   const { left, right } = useSafeAreaInsets();
   const source = useMemo(() => ({ html, baseUrl: "about:blank" }), [html]);
@@ -186,6 +188,9 @@ function FullSize({ title, html, designed, onClose }: { title?: string; html: st
         <WebView
           {...PAGE}
           source={source}
+          // the page's measuring script lifts a written mail's dark colours and paints a designed one's page colour;
+          // iOS only injects it into a WebView that takes messages, and the sheet has nothing to do with them
+          onMessage={ignore}
           style={{ flex: 1, backgroundColor: designed ? "#fff" : C.bg }}
           bounces
           contentInsetAdjustmentBehavior="never"

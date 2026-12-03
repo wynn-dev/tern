@@ -239,7 +239,7 @@ export const MEASURE_SCRIPT = `(function(){
   // already: scaling it again cut a fitted newsletter off at half its height)
   function post(){
     var h=Math.ceil(document.body.getBoundingClientRect().height);
-    window.ReactNativeWebView.postMessage(JSON.stringify({height:h,zoom:parseFloat(root.style.zoom)||1}));
+    if(window.ReactNativeWebView)window.ReactNativeWebView.postMessage(JSON.stringify({height:h,zoom:parseFloat(root.style.zoom)||1}));
   }
   // pinching a mail scaled to fit opens it at its own size (the app's full page), as its words are too small to read;
   // the reader can't zoom one message in place, in a page that doesn't scroll
@@ -249,7 +249,7 @@ export const MEASURE_SCRIPT = `(function(){
   document.addEventListener('gesturechange',function(e){
     if(!fitted())return;
     e.preventDefault();
-    if(!pinched&&e.scale>1.12){pinched=true;window.ReactNativeWebView.postMessage(JSON.stringify({pinch:true}));}
+    if(!pinched&&e.scale>1.12&&window.ReactNativeWebView){pinched=true;window.ReactNativeWebView.postMessage(JSON.stringify({pinch:true}));}
   });
   document.addEventListener('gestureend',function(){pinched=false;});
   function update(){fit();post();}
