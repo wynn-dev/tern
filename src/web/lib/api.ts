@@ -158,10 +158,11 @@ export const api = {
   dismissSend: (id: string) => req<{ ok: true }>("DELETE", `/api/outbox/${encodeURIComponent(id)}`),
   /**
    * Keep the composer's draft: it's saved in Tern at once, and copied to Gmail's drafts after (a `draft` event says
-   * how that went). A 409 means it's been sent or discarded since.
+   * how that went), at once with `now`, else, for one with files, once its turn comes. A 409 means it's been sent or
+   * discarded since.
    */
-  saveDraft: (id: string, m: SendInput, draft: unknown, keepalive = false) =>
-    req<{ ok: true }>("PUT", `/api/drafts/${encodeURIComponent(id)}`, { ...m, draft }, keepalive),
+  saveDraft: (id: string, m: SendInput, draft: unknown, keepalive = false, now = false) =>
+    req<{ ok: true }>("PUT", `/api/drafts/${encodeURIComponent(id)}${now ? "?now=1" : ""}`, { ...m, draft }, keepalive),
   /** A draft as it was last saved, for a page that reloaded with it open; `error` is why Gmail doesn't have it yet. */
   getDraft: (id: string) => req<{ draft: unknown; error: string | null }>("GET", `/api/drafts/${encodeURIComponent(id)}`),
   deleteDraft: (id: string) => req<{ ok: boolean }>("DELETE", `/api/drafts/${encodeURIComponent(id)}`),

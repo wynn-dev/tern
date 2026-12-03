@@ -148,13 +148,17 @@ export const bytes = (n: number) =>
 /** Gmail's limit on what one message can carry. */
 export const MAX_ATTACHMENTS = 25 * 1024 * 1024;
 
-/** What a draft sends, or saves to Drafts, from `accountId`: files still uploading (or that failed) aren't in it yet. */
+/**
+ * What a draft sends, or saves to Drafts, from `accountId`: files still uploading (or that failed) aren't in it yet.
+ * A draft from Gmail whose body hasn't been touched keeps Gmail's body, images and tables included.
+ */
 export const draftInput = (d: ComposeDraft, accountId: string): SendInput => {
   const files = (d.files ?? []).flatMap((f): NonNullable<SendInput["attachments"]> =>
     f.kind === "original" ? [{ message: f.message, id: f.id }] : f.upload ? [{ upload: f.upload }] : [],
   );
+  const body = d.original ?? d;
   return {
     accountId, to: d.to, cc: d.cc || undefined, bcc: d.bcc || undefined, subject: d.subject, threadId: d.threadId,
-    text: d.text, html: d.html, quote: d.quote, forward: d.forward, attachments: files.length ? files : undefined,
+    text: body.text, html: body.html, quote: d.quote, forward: d.forward, attachments: files.length ? files : undefined,
   };
 };

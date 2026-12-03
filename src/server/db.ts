@@ -587,9 +587,14 @@ export function deleteUploads(ids: string[]) {
   db.transaction(() => ids.forEach((id) => del.run(id)))();
 }
 
-/** Files attached to something never sent, after `days`: a draft that's kept has them in Gmail too. */
+/** Files attached to something never sent, after `days`; a draft still in Drafts keeps its files however old. */
 export function pruneUploads(days = 30) {
-  db.query("DELETE FROM uploads WHERE created_at < ?").run(Date.now() - days * 86400_000);
+  db.query(`
+    DELETE FROM uploads WHERE created_at < ? AND id NOT IN (
+      SELECT json_extract(f.value, '$.upload') FROM drafts, json_each(drafts.input, '$.attachments') f
+        WHERE drafts.closed = 0 AND json_valid(drafts.input) AND json_extract(f.value, '$.upload') IS NOT NULL
+    )
+  `).run(Date.now() - days * 86400_000);
 }
 
 /**
@@ -689,7 +694,6 @@ export function draftSynced(id: string, at: number, gmail: { account: string; id
 export const draftFailed = (id: string, error: string) => db.query("UPDATE drafts SET error = ? WHERE id = ?").run(error, id);
 /** It's been sent or discarded: no save brings it back. False when it already was, or never was. */
 export const closeDraft = (id: string) => db.query("UPDATE drafts SET closed = 1, updated_at = ? WHERE id = ? AND closed = 0").run(Date.now(), id).changes > 0;
-export const deleteDraft = (id: string) => db.query("DELETE FROM drafts WHERE id = ?").run(id).changes > 0;
 /** Closed drafts after a day. */
 export const pruneDrafts = () => db.query("DELETE FROM drafts WHERE closed = 1 AND updated_at < ?").run(Date.now() - 86400_000);
 

@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAccounts } from "@/hooks/data";
 import { api, upload } from "@/lib/api";
 import { addRecipients, bytes, draftInput, initialBody, linkHref, MAX_ATTACHMENTS, recipients } from "@/lib/compose";
-import { scheduleSave, sending, useSaveState } from "@/lib/drafts";
+import { draftOpened, scheduleSave, sending, unsavedEdits, useSaveState } from "@/lib/drafts";
 import { sendDraft } from "@/lib/outbox";
 import { draftFields, editCompose, isDirty, liveDraft, useStore, type ComposeDraft, type DraftFile } from "@/lib/store";
 import { toast } from "@/lib/toast";
@@ -83,9 +83,10 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
     [d.to, d.cc, d.bcc],
   );
 
-  // the body it opens with: one brought back (Undo) as it was, else what's written for you and the signature
-  const [initialHtml] = useState(() => initial.html ?? initialBody(initial.text, from?.signature ?? ""));
-  const signature = useRef(initial.html ? null : (from?.signature ?? ""));
+  // the body it opens with: one brought back (Undo) as it was, else what's written for you and the signature (a
+  // draft written in Gmail has the one it was written with, if any)
+  const [initialHtml] = useState(() => initial.html ?? initialBody(initial.text, initial.original ? "" : (from?.signature ?? "")));
+  const signature = useRef(initial.html || initial.original ? null : (from?.signature ?? ""));
 
   // focus moves into the draft as it opens, and back to where you were (the Reply button, the list) as it
   // closes or is minimized, so a minimized draft never holds the keyboard away from the thread
@@ -99,8 +100,13 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
     opener.current = document.activeElement as HTMLElement | null;
     if (d.to || d.cc || d.bcc) editor.current?.focus(initial.html ? "end" : "start");
     else fields.to.current?.focus();
-    // what it holds now, signature in, is where edits count from
-    if (!initial.base) up((x) => ({ base: draftFields(x) }));
+    // what it holds now, signature in, is where edits count from; one already in Drafts saves again only once edited
+    setD((x) => {
+      const next = initial.base ? x : { ...x, base: draftFields(x) };
+      editCompose(next);
+      draftOpened(next);
+      return next;
+    });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const panel = useRef<HTMLDivElement>(null);
@@ -118,9 +124,9 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
   }, [present]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    // what's written is saved as the page goes (lib/drafts); a file still uploading isn't
+    // an edit not saved yet, or a file still uploading: the browser asks before the tab goes
     const warn = (e: BeforeUnloadEvent) => {
-      if (pendingUploads.current.size) e.preventDefault();
+      if (pendingUploads.current.size || unsavedEdits()) e.preventDefault();
     };
     addEventListener("beforeunload", warn);
     return () => removeEventListener("beforeunload", warn);
@@ -199,6 +205,13 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
     cc: addRecipients(d.cc, [typed.cc]),
     bcc: addRecipients(d.bcc ?? "", [typed.bcc]),
   });
+  // Esc or ×: an address still being typed is kept with the rest, as Send would take it
+  const close = () => {
+    const now = liveDraft();
+    if (now?.id === d.id)
+      editCompose({ ...now, to: addRecipients(now.to, [typed.to]), cc: addRecipients(now.cc, [typed.cc]), bcc: addRecipients(now.bcc ?? "", [typed.bcc]) });
+    putAway();
+  };
   // sent: the panel stays a moment as it animates away, and a second click (a double-click) mustn't send it again
   const sent = useRef(false);
   const trySend = () => {
@@ -269,7 +282,7 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
       if (link) {
         setLink(null);
         link.restore();
-      } else putAway();
+      } else close();
     }
   };
 
@@ -338,7 +351,7 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
             {big ? <Minimize2Icon className="!size-3.5" /> : <Maximize2Icon className="!size-3.5" />}
           </Button>
         )}
-        <Button size="icon-sm" variant="ghost" aria-label="Close" title="Close, keeping it in Drafts (Esc)" onClick={putAway}>
+        <Button size="icon-sm" variant="ghost" aria-label="Close" title="Close, keeping it in Drafts (Esc)" onClick={close}>
           <XIcon />
         </Button>
       </div>
@@ -401,7 +414,8 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
         <Editor
           ref={editor}
           initialHtml={initialHtml}
-          onChange={(html, text) => up({ html, text })}
+          // typing in a draft from Gmail: from then on it's the editor's body that's saved and sent
+          onChange={(html, text, typed) => up(typed ? { html, text, original: undefined } : { html, text })}
           onFiles={addFiles}
           onFormats={setFormats}
           onLinkKey={openLink}
