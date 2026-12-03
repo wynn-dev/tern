@@ -7,7 +7,7 @@ import {
   addDays, allDayAt, atClock, calendarOf, edgeSpeed, chipAt, clockHours, colorOf, dayIndex, dayLabel, dragged, eventKey, hourLabel, layoutAllDay, layoutDay,
   hoursScrollMax, pinchedColumns, pinchedFirst, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, slotAt, startOfDay, time, title, useCal, daySpan, titleShift, type DragKind, type Placed,
 } from "@/lib/calendar";
-import { eventSteps, stepped } from "@/lib/a11y";
+import { eventSteps, stepDays, stepped } from "@/lib/a11y";
 import { haptic } from "@/lib/haptics";
 import type { CalEvent, Calendar } from "@/lib/types";
 import { C } from "../theme";
@@ -439,6 +439,8 @@ export function DayGrid(p: Props) {
                     colW={colW}
                     scrollX={scrollX}
                     faded={!!dayDrag && eventKey(dayDrag.e) === eventKey(e)}
+                    canDrag={p.canDrag}
+                    onMoveDays={p.onMoveDays}
                   />
                 ))}
                 {allDay.more.map((m) => (
@@ -598,7 +600,11 @@ export function DayGrid(p: Props) {
  * A bar in the all-day row. Its title keeps to the days on screen: one that began on a day off to the left slides along
  * as the days scroll, as Calendar's does, rather than jumping from day to day.
  */
-function AllDayBar({ e, cals, past, onPress, left, width, top, colW, scrollX, faded }: { e: CalEvent; cals: Map<string, Calendar>; past: boolean; onPress: () => void; left: number; width: number; top: number; colW: number; scrollX: SharedValue<number>; faded?: boolean }) {
+function AllDayBar({ e, cals, past, onPress, left, width, top, colW, scrollX, faded, canDrag, onMoveDays }: {
+  e: CalEvent; cals: Map<string, Calendar>; past: boolean; onPress: () => void; left: number; width: number; top: number; colW: number; scrollX: SharedValue<number>; faded?: boolean;
+  /** For VoiceOver's actions rotor: a bar that can be dragged moves a day at a time from it. */
+  canDrag?: (e: CalEvent) => boolean; onMoveDays?: (e: CalEvent, days: number) => void;
+}) {
   // the chip's room for text: its width less its padding and the gap either side
   const room = width - 4 - 13;
   const titleStyle = useAnimatedStyle(() => {
@@ -613,6 +619,11 @@ function AllDayBar({ e, cals, past, onPress, left, width, top, colW, scrollX, fa
       lines={1}
       onPress={onPress}
       titleStyle={titleStyle}
+      actions={onMoveDays && canDrag?.(e) ? eventSteps(e) : undefined}
+      onAction={(name) => {
+        const days = stepDays(name);
+        if (days) onMoveDays?.(e, days);
+      }}
       style={{ top: 3 + top, height: ALL_DAY_ROW - 3, left: left + 2, width: width - 4, paddingVertical: 2, paddingLeft: 8, ...(faded && { opacity: 0.3 }) }}
     />
   );

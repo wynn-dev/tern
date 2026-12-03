@@ -16,9 +16,12 @@ export const EVENT_STEPS = [
 
 export type EventStep = (typeof EVENT_STEPS)[number]["name"];
 
-/** The rotor's actions for an event: none for one that lasts all day (it has no times to step), or that's already as short as a drag allows. */
+/**
+ * The rotor's actions for an event: one that lasts all day has no times to step, only whole days, as its drag does;
+ * one that's already as short as a drag allows can't get shorter.
+ */
 export function eventSteps(span: { start: number; end: number; all_day?: number | boolean | null }): { name: EventStep; label: string }[] {
-  if (span.all_day) return [];
+  if (span.all_day) return EVENT_STEPS.filter((s) => s.kind === "move" && s.days).map(({ name, label }) => ({ name, label }));
   const short = span.end - span.start <= SNAP_MINUTES * 60_000;
   return EVENT_STEPS.filter((s) => !(short && s.name === "shorter")).map(({ name, label }) => ({ name, label }));
 }
@@ -30,6 +33,9 @@ export function stepped(span: { start: number; end: number }, step: string): { s
   const at = dragged(s.kind, span, s.days, s.minutes);
   return at.start === span.start && at.end === span.end ? null : at;
 }
+
+/** How many days a step moves an all-day event (0 for a step of minutes, or an unknown one). */
+export const stepDays = (step: string): number => EVENT_STEPS.find((x) => x.name === step)?.days ?? 0;
 
 /**
  * How many lines an address (a server's, an account's email) gets in a list: one, cut at the end, at the usual text

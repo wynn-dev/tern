@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { addressLines, eventSteps, stepped } from "./a11y";
+import { addressLines, eventSteps, stepDays, stepped } from "./a11y";
 
 const at = (d: number, h: number, m = 0) => new Date(2026, 11, d, h, m).getTime();
 const meeting = { start: at(3, 10), end: at(3, 11), all_day: 0 };
@@ -19,12 +19,19 @@ test("each step moves or resizes the event as a drag of one step would", () => {
   expect(stepped(meeting, "shorter")).toEqual({ start: at(3, 10), end: at(3, 10, 45) });
 });
 
-test("a quarter-hour event can't get shorter, an all-day one has no times to step, and an unknown step does nothing", () => {
+test("a quarter-hour event can't get shorter, and an unknown step does nothing", () => {
   const quick = { start: at(3, 10), end: at(3, 10, 15), all_day: 0 };
   expect(eventSteps(quick).map((s) => s.name)).not.toContain("shorter");
   expect(stepped(quick, "shorter")).toBeNull();
-  expect(eventSteps({ ...meeting, all_day: 1 })).toEqual([]);
   expect(stepped(meeting, "activate")).toBeNull();
+});
+
+test("an all-day event has no times to step: it moves a whole day either way, as its drag does", () => {
+  expect(eventSteps({ ...meeting, all_day: 1 }).map((s) => s.label)).toEqual(["A Day Earlier", "A Day Later"]);
+  expect(stepDays("dayEarlier")).toBe(-1);
+  expect(stepDays("dayLater")).toBe(1);
+  expect(stepDays("later")).toBe(0);
+  expect(stepDays("activate")).toBe(0);
 });
 
 test("an address wraps only at the accessibility text sizes", () => {
