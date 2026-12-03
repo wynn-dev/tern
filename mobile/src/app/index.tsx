@@ -24,6 +24,7 @@ import { bulkOffer, pickTitle } from "@/lib/select";
 import { threadKey, type Action, type Thread } from "@/lib/types";
 import { useSizeClass } from "@/lib/useSizeClass";
 import { useThreadActions } from "@/lib/useThreadActions";
+import { useShallow } from "zustand/react/shallow";
 import { useUi } from "@/lib/ui";
 
 const SEARCH_PAUSE_MS = 250;
@@ -38,7 +39,14 @@ export default function Mail() {
   const { sizeClass, width } = useSizeClass();
   const navigation = useNavigation();
   const regular = sizeClass === "regular";
-  const ui = useUi();
+  // what Mail shows from the store, and the open thread only beside the list: opening one folded, or a pick, doesn't
+  // draw the toolbars again
+  const ui = useUi(
+    useShallow((s) => ({
+      view: s.view, account: s.account, query: s.query, unreadOnly: s.unreadOnly, picked: s.picked, selected: regular ? s.selected : null,
+      setView: s.setView, setAccount: s.setAccount, setUnreadOnly: s.setUnreadOnly,
+    })),
+  );
   const accounts = useAccounts();
   const list = accounts.data?.accounts ?? [];
   const labels = [...new Set((accounts.data?.labels ?? []).filter((l) => !ui.account || l.account_id === ui.account).map((l) => l.name))].sort();
@@ -48,7 +56,8 @@ export default function Mail() {
 
   // Select: the picked threads, as the list has them, and what they offer done to all of them at once
   const picking = !!ui.picked;
-  const threads = useThreads();
+  // the list's pages matter here only while picking: otherwise each page or live change would draw Mail again
+  const threads = useThreads({ subscribed: picking });
   const pickedRows = useMemo(() => {
     if (!ui.picked) return [];
     const seen = new Set<string>();
