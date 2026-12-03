@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { router, Stack, useLocalSearchParams, useNavigation, usePreventRemove } from "expo-router";
-import * as Haptics from "expo-haptics";
+import { haptic } from "@/lib/haptics";
 import { forwardRef, useEffect, useMemo, useRef, useState } from "react";
 import { ActionSheetIOS, ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -300,7 +300,7 @@ function Composer() {
     if (list.length < 2 || fromLocked) return;
     ActionSheetIOS.showActionSheetWithOptions({ title: "Send from", options: [...list.map((a) => a.email), "Cancel"], cancelButtonIndex: list.length }, (i) => {
       if (i < list.length) {
-        void Haptics.selectionAsync();
+        haptic.select();
         setFrom(list[i].id);
       }
     });
@@ -358,7 +358,7 @@ function Composer() {
         useToast.getState().show("Saved to Drafts");
         return leave();
       }
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      haptic.error();
       Alert.alert("Couldn't save the draft", why, [
         { text: "Keep Editing", style: "cancel", isPreferred: true },
         { text: "Delete Draft", style: "destructive", onPress: discard },
@@ -380,7 +380,7 @@ function Composer() {
     } catch (e) {
       done.current = false;
       setSending(false);
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      haptic.error();
       Alert.alert("Couldn't send", e instanceof Error ? e.message : String(e));
     }
   };
@@ -393,7 +393,7 @@ function Composer() {
     setBcc(settle(bcc));
     const bad = invalid(to, cc, bcc);
     if (bad.length) {
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+      haptic.warning();
       Alert.alert(bad.length > 1 ? "Some addresses aren't right" : "An address isn't right", `${bad.map((b) => `“${b}”`).join(", ")} ${bad.length > 1 ? "aren't email addresses" : "isn't an email address"}.`);
       return;
     }
@@ -427,7 +427,7 @@ function Composer() {
           <Suggestions
             list={suggestions}
             onPick={(c) => {
-              void Haptics.selectionAsync();
+              haptic.select();
               set((r) => pick(r, c));
             }}
           />

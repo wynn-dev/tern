@@ -1,5 +1,5 @@
 import SegmentedControlClass, { type SegmentedControlProps } from "@react-native-segmented-control/segmented-control";
-import * as Haptics from "expo-haptics";
+import { haptic } from "@/lib/haptics";
 import { router, Stack } from "expo-router";
 import { useEffect, useMemo, useState, type ComponentType } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
@@ -73,7 +73,7 @@ export default function CalendarScreen() {
 
   const step = regular ? 7 : 1;
   const go = (n: number) => {
-    void Haptics.selectionAsync();
+    haptic.select();
     setAnchor(addDays(useCal.getState().anchor, n));
   };
   const next = useFlingGesture({ direction: Directions.LEFT, runOnJS: true, onActivate: () => go(step) });
