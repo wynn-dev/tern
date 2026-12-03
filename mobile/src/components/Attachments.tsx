@@ -574,19 +574,20 @@ function Photo({ uri }: { uri: string }) {
 }
 
 const styles = StyleSheet.create({
-  list: { marginTop: 16, gap: 8 },
-  row: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 56, paddingVertical: 8, paddingHorizontal: 10, borderRadius: 12, backgroundColor: C.fill },
+  // the rows spaced by their own margins, not a gap: a row's menu items are views in the list too, each would take one
+  list: { marginTop: 8 },
+  contents: { display: "contents" },
+  row: { marginTop: 8, flexDirection: "row", alignItems: "center", gap: 12, minHeight: 56, paddingVertical: 8, paddingHorizontal: 10, borderRadius: 12, backgroundColor: C.fill },
   icon: { width: THUMB, height: THUMB, borderRadius: 8, overflow: "hidden", alignItems: "center", justifyContent: "center", backgroundColor: C.bg, borderCurve: "continuous" },
   // a drawn thumbnail's edge, so a pale photo doesn't melt into the row
   thumbDrawn: { borderWidth: StyleSheet.hairlineWidth, borderColor: C.separator },
   // a page stands on the row itself, at its own shape, as a document does in Files: its edge is the page's, not a square's
   pageBox: { backgroundColor: "transparent", overflow: "visible" },
   page: { borderRadius: 3, borderWidth: StyleSheet.hairlineWidth, borderColor: C.separator, backgroundColor: "white" },
-  contents: { display: "contents" },
   lifted: { flex: 1, backgroundColor: C.bg, overflow: "hidden" },
   name: { fontSize: 15, fontWeight: "500", color: C.label },
   size: { fontSize: 13, color: C.secondary, marginTop: 1 },
-  more: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 52, paddingVertical: 8, paddingLeft: 10, paddingRight: 16, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: C.separator },
+  more: { marginTop: 8, flexDirection: "row", alignItems: "center", gap: 12, minHeight: 52, paddingVertical: 8, paddingLeft: 10, paddingRight: 16, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: C.separator },
   moreText: { flex: 1, fontSize: 15, fontWeight: "500", color: C.tint },
   sheet: { flex: 1, backgroundColor: C.groupedBg },
   bar: { flexDirection: "row", alignItems: "center", gap: 8, height: 56, paddingHorizontal: 16, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
