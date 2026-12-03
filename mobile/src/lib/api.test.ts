@@ -114,3 +114,17 @@ test("every request reports whether Tern answered", async () => {
   expect(e.message).toBe(UNREACHABLE);
   expect(seen).toEqual([true, false]);
 });
+
+test("a late answer is reported with the token it was asked with, not the one held when it comes back", async () => {
+  const seen: [boolean, string | null][] = [];
+  let token: string | null = "old";
+  let answer!: () => void;
+  const { f } = fake(() => new Promise<Response>((_, no) => (answer = () => no(new TypeError("Network request failed")))));
+  const api = createApi(() => ({ server: "http://s", token }), { fetch: f, onReachable: (ok, t) => seen.push([ok, t]) });
+  const asked = api.session().catch(() => {});
+  // unpaired, and paired with another Tern, while the old one still hadn't answered
+  token = "new";
+  answer();
+  await asked;
+  expect(seen).toEqual([[false, "old"]]);
+});

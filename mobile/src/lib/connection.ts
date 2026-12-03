@@ -26,6 +26,31 @@ export const useConnection = create<ConnectionState>((set, get) => ({
 /** How long to wait before asking again after the `n`th miss in a row: 2 s, doubling, at most 30 s. */
 export const retryDelay = (n: number) => Math.min(2000 * 2 ** n, 30_000);
 
+/**
+ * Tern pings the live stream every 25 s, so this long without a word means the stream died quietly (the network
+ * changed under it, the computer slept mid-stream): it doesn't notice that by itself, and would sit there until the
+ * app next went to the background, missing every change meanwhile.
+ */
+export const STREAM_QUIET_MS = 60_000;
+
+/** Calls `stalled` once `ms` pass without `heard()`; each `heard()` starts the wait again, `stop()` ends it. */
+export function quietWatch(ms: number, stalled: () => void) {
+  let t: ReturnType<typeof setTimeout> | null = null;
+  const stop = () => {
+    if (t) clearTimeout(t);
+    t = null;
+  };
+  return {
+    heard() {
+      stop();
+      t = setTimeout(() => {
+        t = null;
+        stalled();
+      }, ms);
+    },
+    stop,
+  };
+}
 
 /** What the toolbar's offline button says: which Tern isn't answering, the likely why, and how old the mail is. */
 export function offlineMessage(server: string, lastSeen: number | null, now = new Date()): string {
