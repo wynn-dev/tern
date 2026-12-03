@@ -4,7 +4,8 @@ import * as Haptics from "expo-haptics";
 import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect";
 import { SymbolView, type SFSymbol } from "expo-symbols";
 import { forwardRef, useEffect, useMemo, useRef, useState } from "react";
-import { ActionSheetIOS, ActivityIndicator, Alert, Image, InputAccessoryView, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputInstance } from "react-native";
+import { ActionSheetIOS, ActivityIndicator, Alert, Image, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputInstance } from "react-native";
+import Animated, { useAnimatedKeyboard, useAnimatedStyle } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { C } from "@/components/theme";
 import { pickFiles, pickPhotos, upload, type Picked } from "@/lib/attach";
@@ -274,10 +275,6 @@ function FileRow({ name, size, mimeType, preview, progress, error, onRemove, onR
   );
 }
 
-// the body's alone: a field moving focus to another with a bar of its own swaps them under the keyboard, and the Duo's
-// rail then folds Cancel and Send away into More
-const BAR = "compose-bar";
-
 function BarButton({ icon, label, on, onPress }: { icon: SFSymbol; label: string; on?: boolean; onPress: () => void }) {
   return (
     <Pressable
@@ -294,26 +291,36 @@ function BarButton({ icon, label, on, onPress }: { icon: SFSymbol; label: string
 
 /**
  * The bar over the keyboard as you write the message, as Mail's: attach a photo or a file, the one kind of formatting
- * plain text carries well (a bulleted or numbered list), and put the keyboard away.
+ * plain text carries well (a bulleted or numbered list), and put the keyboard away. It's the sheet's, not the
+ * keyboard's (an input accessory): a keyboard that much taller leaves the Duo's rail too little room, and it folds
+ * Cancel and Send away into More.
  */
-function ComposeBar({ list, onPhotos, onFiles, onList }: { list: ListKind | null; onPhotos: () => void; onFiles: () => void; onList: (k: ListKind) => void }) {
+function ComposeBar({ list, inset, onPhotos, onFiles, onList }: { list: ListKind | null; inset: { left: number; right: number }; onPhotos: () => void; onFiles: () => void; onList: (k: ListKind) => void }) {
   const glass = isLiquidGlassAvailable();
   const Body = glass ? GlassView : View;
   return (
-    <InputAccessoryView nativeID={BAR} backgroundColor="transparent">
-      <View style={styles.barWrap}>
-        <Body style={[styles.barPill, !glass && styles.barFallback]} {...(glass ? { glassEffectStyle: "regular" as const, isInteractive: true } : {})}>
-          <BarButton icon="photo.on.rectangle" label="Attach Photos" onPress={onPhotos} />
-          <BarButton icon="paperclip" label="Attach a File" onPress={onFiles} />
-          <View style={styles.barRule} />
-          <BarButton icon="list.bullet" label="Bulleted List" on={list === "bullet"} onPress={() => onList("bullet")} />
-          <BarButton icon="list.number" label="Numbered List" on={list === "number"} onPress={() => onList("number")} />
-          <View style={{ flex: 1 }} />
-          <BarButton icon="keyboard.chevron.compact.down" label="Hide Keyboard" onPress={() => Keyboard.dismiss()} />
-        </Body>
-      </View>
-    </InputAccessoryView>
+    <View style={[styles.barWrap, { paddingLeft: 8 + inset.left, paddingRight: 8 + inset.right }]}>
+      <Body style={[styles.barPill, !glass && styles.barFallback]} {...(glass ? { glassEffectStyle: "regular" as const, isInteractive: true } : {})}>
+        <BarButton icon="photo.on.rectangle" label="Attach Photos" onPress={onPhotos} />
+        <BarButton icon="paperclip" label="Attach a File" onPress={onFiles} />
+        <View style={styles.barRule} />
+        <BarButton icon="list.bullet" label="Bulleted List" on={list === "bullet"} onPress={() => onList("bullet")} />
+        <BarButton icon="list.number" label="Numbered List" on={list === "number"} onPress={() => onList("number")} />
+        <View style={{ flex: 1 }} />
+        <BarButton icon="keyboard.chevron.compact.down" label="Hide Keyboard" onPress={() => Keyboard.dismiss()} />
+      </Body>
+    </View>
   );
+}
+
+/**
+ * Room for the keyboard under the sheet's content, as it moves (dragged away too). The sheet reaches the screen's
+ * bottom on the Duo, folded or unfolded, so that's the keyboard's whole height; measuring the sheet to check isn't
+ * possible, as React Native's measures leave out how far the sheet sits from the top.
+ */
+function useKeyboardRoom() {
+  const keyboard = useAnimatedKeyboard();
+  return useAnimatedStyle(() => ({ height: keyboard.height.value }));
 }
 
 /**
@@ -379,6 +386,8 @@ function Composer() {
   const [sending, setSending] = useState(false);
   const [focused, setFocused] = useState<Which | null>(null);
   const [choosing, setChoosing] = useState(false);
+  const [inBody, setInBody] = useState(false);
+  const room = useKeyboardRoom();
   // where the cursor is in the body, and a place to put it after the body's changed for it (a list carried on)
   const cursor = useRef<Selection>({ start: 0, end: 0 });
   // set once the new text is on screen: a controlled `selection` races it, and iOS's own cursor stays put
@@ -704,109 +713,114 @@ function Composer() {
           <Stack.Toolbar.Button icon="arrow.up" variant="prominent" disabled={!canSend} onPress={trySend} accessibilityLabel="Send" />
         )}
       </Stack.Toolbar>
-      <ScrollView
-        style={{ flex: 1, backgroundColor: C.bg }}
-        contentContainerStyle={{ flexGrow: 1, paddingLeft: left, paddingRight: right }}
-        keyboardShouldPersistTaps="handled"
-        // the sheet's content ends above the keyboard, and the caret is scrolled into view as you write
-        automaticallyAdjustKeyboardInsets
-        keyboardDismissMode="interactive"
-      >
-        {/* as in Mail, tapping a field's label puts the cursor in it, and return moves to the next field */}
-        {recipient("to", "To", () => (showCc ? refs.cc : subjectRef).current?.focus(), first === "to")}
-        {showCc ? (
-          <>
-            {recipient("cc", "Cc", () => refs.bcc.current?.focus())}
-            {recipient("bcc", "Bcc", () => subjectRef.current?.focus())}
+      {/* the content ends above the keyboard (and the bar), so the caret is scrolled into view as you write */}
+      <View style={{ flex: 1, backgroundColor: C.bg }}>
+        <ScrollView
+          style={{ flex: 1 }}
+          contentContainerStyle={{ flexGrow: 1, paddingLeft: left, paddingRight: right }}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="interactive"
+        >
+          {/* as in Mail, tapping a field's label puts the cursor in it, and return moves to the next field */}
+          {recipient("to", "To", () => (showCc ? refs.cc : subjectRef).current?.focus(), first === "to")}
+          {showCc ? (
+            <>
+              {recipient("cc", "Cc", () => refs.bcc.current?.focus())}
+              {recipient("bcc", "Bcc", () => subjectRef.current?.focus())}
+              <Field
+                label="From:"
+                onPress={!fromLocked && list.length > 1 ? pickFrom : undefined}
+                a11y={{
+                  label: `From ${fromLabel}`,
+                  hint: !fromLocked && list.length > 1 ? (choosing ? "Double tap to close the list of accounts" : "Double tap to send from another account") : undefined,
+                }}
+              >
+                <View style={styles.fromRow}>
+                  {account ? <View style={[styles.dot, { backgroundColor: account.color }]} /> : null}
+                  <Text style={[styles.value, { flexShrink: 1 }]} numberOfLines={1}>
+                    {fromLabel}
+                  </Text>
+                  {!fromLocked && list.length > 1 ? <SymbolView name={choosing ? "chevron.up" : "chevron.down"} size={12} weight="semibold" tintColor={C.tertiary} /> : null}
+                </View>
+              </Field>
+              {choosing ? <FromChoice list={list} from={from} onPick={chooseFrom} /> : null}
+            </>
+          ) : (
             <Field
-              label="From:"
-              onPress={!fromLocked && list.length > 1 ? pickFrom : undefined}
-              a11y={{
-                label: `From ${fromLabel}`,
-                hint: !fromLocked && list.length > 1 ? (choosing ? "Double tap to close the list of accounts" : "Double tap to send from another account") : undefined,
+              label="Cc/Bcc, From:"
+              onPress={() => {
+                setShowCc(true);
+                setTimeout(() => refs.cc.current?.focus(), 0);
               }}
+              a11y={{ label: `Cc, Bcc, From ${fromLabel}`, hint: "Double tap to add Cc or Bcc" }}
             >
-              <View style={styles.fromRow}>
-                {account ? <View style={[styles.dot, { backgroundColor: account.color }]} /> : null}
-                <Text style={[styles.value, { flexShrink: 1 }]} numberOfLines={1}>
-                  {fromLabel}
-                </Text>
-                {!fromLocked && list.length > 1 ? <SymbolView name={choosing ? "chevron.up" : "chevron.down"} size={12} weight="semibold" tintColor={C.tertiary} /> : null}
-              </View>
+              <Text style={styles.value} numberOfLines={1}>
+                {fromLabel}
+              </Text>
             </Field>
-            {choosing ? <FromChoice list={list} from={from} onPick={chooseFrom} /> : null}
-          </>
-        ) : (
-          <Field
-            label="Cc/Bcc, From:"
-            onPress={() => {
-              setShowCc(true);
-              setTimeout(() => refs.cc.current?.focus(), 0);
-            }}
-            a11y={{ label: `Cc, Bcc, From ${fromLabel}`, hint: "Double tap to add Cc or Bcc" }}
-          >
-            <Text style={styles.value} numberOfLines={1}>
-              {fromLabel}
-            </Text>
+          )}
+          <Field label="Subject:" onPress={() => subjectRef.current?.focus()}>
+            <TextInput
+              ref={subjectRef}
+              accessibilityLabel="Subject"
+              returnKeyType="next"
+              submitBehavior="submit"
+              onSubmitEditing={() => bodyRef.current?.focus()}
+              style={styles.input}
+              value={subject}
+              onChangeText={setSubject}
+              onFocus={() => setChoosing(false)}
+              autoFocus={first === "subject"}
+            />
           </Field>
-        )}
-        <Field label="Subject:" onPress={() => subjectRef.current?.focus()}>
           <TextInput
-            ref={subjectRef}
-            accessibilityLabel="Subject"
-            returnKeyType="next"
-            submitBehavior="submit"
-            onSubmitEditing={() => bodyRef.current?.focus()}
-            style={styles.input}
-            value={subject}
-            onChangeText={setSubject}
-            onFocus={() => setChoosing(false)}
-            autoFocus={first === "subject"}
+            ref={bodyRef}
+            accessibilityLabel="Message"
+            style={styles.body}
+            value={body}
+            onChangeText={onBody}
+            onSelectionChange={({ nativeEvent }) => {
+              cursor.current = nativeEvent.selection;
+              const k = listAt(body, nativeEvent.selection.start);
+              if (k !== listHere) setListHere(k);
+            }}
+            onFocus={() => {
+              setInBody(true);
+              setChoosing(false);
+            }}
+            onBlur={() => setInBody(false)}
+            multiline
+            autoFocus={first === "body"}
+            scrollEnabled={false}
+            textAlignVertical="top"
           />
-        </Field>
-        <TextInput
-          ref={bodyRef}
-          accessibilityLabel="Message"
-          style={styles.body}
-          value={body}
-          onChangeText={onBody}
-          onSelectionChange={({ nativeEvent }) => {
-            cursor.current = nativeEvent.selection;
-            const k = listAt(body, nativeEvent.selection.start);
-            if (k !== listHere) setListHere(k);
-          }}
-          onFocus={() => setChoosing(false)}
-          inputAccessoryViewID={BAR}
-          multiline
-          autoFocus={first === "body"}
-          scrollEnabled={false}
-          textAlignVertical="top"
-        />
-        {/* its files: attached here, or a draft's from Gmail or the web; a forward's own show with what it forwards */}
-        {shownFiles.length || uploads.length ? (
-          <View style={styles.attached} accessibilityRole="list" accessibilityLabel="Attachments">
-            {shownFiles.map((f) => (
-              <FileRow key={f.key} name={f.filename} size={f.size} mimeType={f.mimeType} preview={previews.current.get(f.key)} onRemove={() => removeFile(f.key)} />
-            ))}
-            {uploads.map((u) => (
-              <FileRow
-                key={u.p.key}
-                name={u.p.filename}
-                size={u.p.size}
-                mimeType={u.p.mimeType}
-                preview={u.p.image ? u.p.uri : undefined}
-                progress={u.progress}
-                error={u.error}
-                onRetry={() => startUpload(u.p)}
-                onRemove={() => cancelUpload(u.p.key)}
-              />
-            ))}
-          </View>
-        ) : null}
-        {/* a draft opened again shows only what it quotes or carries; one quoted in its own body (from Gmail) shows none */}
-        {original && mode !== "new" && (!restored || pinned.quote || pinned.forward) ? <Original m={original} mode={mode} /> : null}
-      </ScrollView>
-      <ComposeBar list={listHere} onPhotos={() => void attach(pickPhotos)} onFiles={() => void attach(pickFiles)} onList={onList} />
+          {/* its files: attached here, or a draft's from Gmail or the web; a forward's own show with what it forwards */}
+          {shownFiles.length || uploads.length ? (
+            <View style={styles.attached} accessibilityRole="list" accessibilityLabel="Attachments">
+              {shownFiles.map((f) => (
+                <FileRow key={f.key} name={f.filename} size={f.size} mimeType={f.mimeType} preview={previews.current.get(f.key)} onRemove={() => removeFile(f.key)} />
+              ))}
+              {uploads.map((u) => (
+                <FileRow
+                  key={u.p.key}
+                  name={u.p.filename}
+                  size={u.p.size}
+                  mimeType={u.p.mimeType}
+                  preview={u.p.image ? u.p.uri : undefined}
+                  progress={u.progress}
+                  error={u.error}
+                  onRetry={() => startUpload(u.p)}
+                  onRemove={() => cancelUpload(u.p.key)}
+                />
+              ))}
+            </View>
+          ) : null}
+          {/* a draft opened again shows only what it quotes or carries; one quoted in its own body (from Gmail) shows none */}
+          {original && mode !== "new" && (!restored || pinned.quote || pinned.forward) ? <Original m={original} mode={mode} /> : null}
+        </ScrollView>
+        {inBody ? <ComposeBar list={listHere} inset={{ left, right }} onPhotos={() => void attach(pickPhotos)} onFiles={() => void attach(pickFiles)} onList={onList} /> : null}
+        <Animated.View style={room} />
+      </View>
     </>
   );
 }
