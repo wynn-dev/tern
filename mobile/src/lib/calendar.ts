@@ -157,6 +157,26 @@ export const HIT_TARGET = 44;
 export const chipSlop = (height: number) => Math.max(0, Math.ceil((HIT_TARGET - height) / 2));
 
 /**
+ * Each of a day's chips' tap slop above and below (see chipSlop), as far as it can go without taking taps from the
+ * chip over or under it: back-to-back half hours share the gap between them, so a tap on the foot of the first
+ * still opens the first. `boxes` are a day's placed events and "+N"s, in points; each chip draws 1 pt inside its box.
+ */
+export function tapSlops(boxes: { top: number; height: number; x: number; w: number }[]): { top: number; bottom: number }[] {
+  const across = (a: { x: number; w: number }, b: { x: number; w: number }) => a.x < b.x + b.w - 1e-6 && b.x < a.x + a.w - 1e-6;
+  return boxes.map((b) => {
+    let top = chipSlop(b.height - 2);
+    let bottom = top;
+    for (const o of boxes) {
+      if (o === b || !across(o, b)) continue;
+      // half the free space between the two chips each, the 1 pt each draws inside its box counted
+      if (o.top + o.height <= b.top) top = Math.min(top, Math.floor((b.top - (o.top + o.height) + 2) / 2));
+      else if (b.top + b.height <= o.top) bottom = Math.min(bottom, Math.floor((o.top - (b.top + b.height) + 2) / 2));
+    }
+    return { top, bottom };
+  });
+}
+
+/**
  * How far a timed event's text moves down its chip, so it stays on screen while its start is scrolled above the
  * view, as Calendar's does: to the top of the view (`scrolled`, in the hours' points), and never past the chip's
  * foot (`content`: the text's own height).

@@ -159,28 +159,50 @@ test("in Unread, the thread just read (gone from the server's list) still has it
 
 test("in Unread, up after down comes back to the thread just read, which the server's list has dropped", () => {
   // t1 read and left by the down chevron: the list comes back without it
-  leave("unread", { ...row("t1", 50), unread: 0 });
+  leave("unread", { ...row("t1", 50), unread: 0 }, row("t2", 40));
   const after = list([row("t0", 60), row("t2", 40), row("t3", 30)]);
-  const n = neighbours(after, row("t2", 40), "a", "t2", trailFor("unread", true));
+  const n = neighbours(after, row("t2", 40), "a", "t2", trailFor("unread", true, "a:t2"));
   expect([n.prev?.thread_id, n.next?.thread_id]).toEqual(["t1", "t3"]);
   // further down, and back up through both
-  leave("unread", row("t2", 40));
+  leave("unread", row("t2", 40), row("t3", 30));
   const later = list([row("t0", 60), row("t3", 30)]);
-  expect(neighbours(later, row("t3", 30), "a", "t3", trailFor("unread", true)).prev?.thread_id).toBe("t2");
-  expect(neighbours(later, { ...row("t2", 40), unread: 0 }, "a", "t2", trailFor("unread", true)).prev?.thread_id).toBe("t1");
+  expect(neighbours(later, row("t3", 30), "a", "t3", trailFor("unread", true, "a:t3")).prev?.thread_id).toBe("t2");
+  leave("unread", { ...row("t3", 30), unread: 0 }, row("t2", 40));
+  const back = list([row("t0", 60)]);
+  expect(neighbours(back, { ...row("t2", 40), unread: 0 }, "a", "t2", trailFor("unread", true, "a:t2")).prev?.thread_id).toBe("t1");
   // without the trail, up skipped to t0
   expect(neighbours(after, row("t2", 40), "a", "t2").prev?.thread_id).toBe("t0");
 });
 
 test("the trail is the list's own: archived since, another list, or not Unread, it keeps nothing", () => {
-  leave("unread", row("t1", 50));
+  leave("unread", row("t1", 50), row("t2", 40));
   const after = list([row("t0", 60), row("t2", 40)]);
   // archived from the reader since: gone for good
-  const archived = trailFor("unread", true, (t) => ({ ...t, in_inbox: 0 }));
+  const archived = trailFor("unread", true, "a:t2", (t) => ({ ...t, in_inbox: 0 }));
   expect(neighbours(after, row("t2", 40), "a", "t2", archived).prev?.thread_id).toBe("t0");
-  expect(trailFor("all", true)).toEqual([]);
-  expect(trailFor("unread", false)).toEqual([]);
+  expect(trailFor("all", true, "a:t2")).toEqual([]);
+  expect(trailFor("unread", false, "a:t2")).toEqual([]);
   // a new list starts a new trail
-  leave("other", row("t9", 10));
-  expect(trailFor("unread", true)).toEqual([]);
+  leave("other", row("t9", 10), row("t8", 5));
+  expect(trailFor("unread", true, "a:t2")).toEqual([]);
+});
+
+test("in Unread, up from the last unread thread comes back to the one just read, once the server's list is empty", () => {
+  // Unread had t1 and t2: t1 read, the down chevron went on to t2, which is read too now, so the server's Unread is empty
+  leave("unread-last", { ...row("t1", 50), unread: 0 }, row("t2", 40));
+  const empty = list([]);
+  const n = neighbours(empty, { ...row("t2", 40), unread: 0 }, "a", "t2", trailFor("unread-last", true, "a:t2"));
+  expect(n.prev?.thread_id).toBe("t1");
+});
+
+test("a later visit to Unread doesn't walk through threads read by the chevrons in an earlier one", () => {
+  // the morning: t5 read, the chevron went on to t4; then back to the list, and away
+  leave("unread-later", { ...row("t5", 50), unread: 0 }, row("t4", 40));
+  // the afternoon: new mail t7 and older t3 unread; t7 opened from the list, its down chevron is the row under it, t3
+  const afternoon = list([row("t7", 70), row("t3", 30)]);
+  const n = neighbours(afternoon, row("t7", 70), "a", "t7", trailFor("unread-later", true, "a:t7"));
+  expect(n.next?.thread_id).toBe("t3");
+  // and a run from t7 starts its own trail, without the morning's t5
+  leave("unread-later", { ...row("t7", 70), unread: 0 }, row("t3", 30));
+  expect(trailFor("unread-later", true, "a:t3").map((t) => t.thread_id)).toEqual(["t7"]);
 });

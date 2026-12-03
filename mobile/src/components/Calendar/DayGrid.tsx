@@ -5,7 +5,7 @@ import Animated, { useAnimatedRef, useAnimatedScrollHandler, useAnimatedStyle, u
 import { scheduleOnRN } from "react-native-worklets";
 import {
   addDays, allDayAt, atClock, calendarOf, edgeSpeed, chipAt, clockHours, colorOf, dayIndex, dayLabel, dragged, eventKey, hourLabel, layoutAllDay, layoutDay,
-  hoursScrollMax, allDaySpan, chipSlop, fitsLine, focusHour, onScreen, stickyShift, pinchedColumns, pinchedFirst, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, slotAt, startOfDay, time, title, useCal, daySpan, titleShift, type DragKind, type Placed, type More,
+  hoursScrollMax, allDaySpan, tapSlops, fitsLine, focusHour, onScreen, stickyShift, pinchedColumns, pinchedFirst, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, slotAt, startOfDay, time, title, useCal, daySpan, titleShift, type DragKind, type Placed, type More,
 } from "@/lib/calendar";
 import { eventSteps, stepDays, stepped } from "@/lib/a11y";
 import { haptic } from "@/lib/haptics";
@@ -191,7 +191,15 @@ export function DayGrid(p: Props) {
   // an all-day event being dragged to other days (below), or a new one pressed out: e is the event lifted, or none
   const [dayDrag, setDayDrag] = useState<{ e: CalEvent | null; col0: number; days: number } | null>(null);
   const maxCols = Math.max(2, Math.floor(colW / MIN_COLUMN));
-  const placed = useMemo(() => days.map((d) => layoutDay(d, events, { hour: HOUR, minHeight: 26, maxCols })), [days, events, maxCols, HOUR]);
+  const placed = useMemo(
+    () =>
+      days.map((d) => {
+        const l = layoutDay(d, events, { hour: HOUR, minHeight: 26, maxCols });
+        // each chip's tap slop, the events then the "+N"s, short of the chips over and under it
+        return { ...l, slop: tapSlops([...l.placed, ...l.more]) };
+      }),
+    [days, events, maxCols, HOUR],
+  );
   const allDay = useMemo(() => layoutAllDay(days, events, multi ? 3 : 4), [days, events, multi]);
   // as tall as the days on screen need: a bar on a day drawn off to the side leaves no empty row
   const allDayRows = Math.max(rowsShown(allDay, first - lo, first - lo + columns), dayDrag && !dayDrag.e ? 1 : 0);
@@ -603,11 +611,11 @@ export function DayGrid(p: Props) {
                         accessibilityActions={[{ name: "activate" }]}
                         onAccessibilityAction={(ev) => ev.nativeEvent.actionName === "activate" && onEmpty(atClock(d, restH * 60))}
                       />
-                      {placed[k].placed.map((pl) => (
-                        <Chip key={eventKey(pl.e)} pl={pl} colW={colW} cals={cals} now={now} onEvent={onEvent} lifted={drag?.e ? eventKey(drag.e) === eventKey(pl.e) : false} canDrag={p.canDrag} onMove={p.onMove} scrollY={scrollY} />
+                      {placed[k].placed.map((pl, i) => (
+                        <Chip key={eventKey(pl.e)} pl={pl} slop={placed[k].slop[i]} colW={colW} cals={cals} now={now} onEvent={onEvent} lifted={drag?.e ? eventKey(drag.e) === eventKey(pl.e) : false} canDrag={p.canDrag} onMove={p.onMove} scrollY={scrollY} />
                       ))}
-                      {placed[k].more.map((m) => (
-                        <MoreTimed key={`more-${m.top}`} m={m} colW={colW} cals={cals} onMore={onMore} scrollY={scrollY} />
+                      {placed[k].more.map((m, i) => (
+                        <MoreTimed key={`more-${m.top}`} m={m} slop={placed[k].slop[placed[k].placed.length + i]} colW={colW} cals={cals} onMore={onMore} scrollY={scrollY} />
                       ))}
                       {d === today ? (
                         <View pointerEvents="none" style={[styles.now, { top: clockHours(now, d) * HOUR }]}>
@@ -679,9 +687,12 @@ function AllDayBar({ e, cals, past, onPress, left, width, top, colW, scrollX, fa
   );
 }
 
+/** A chip's tap slop above and below it (lib/calendar.ts tapSlops). */
+type Slop = { top: number; bottom: number };
+
 /** Events too many for their time, as one block: the count and as many titles as it has room for, kept on screen as a long chip's are. */
-function MoreTimed({ m, colW, cals, onMore, scrollY }: {
-  m: More; colW: number; cals: Map<string, Calendar>; onMore: (all: CalEvent[]) => void; scrollY: SharedValue<number>;
+function MoreTimed({ m, slop, colW, cals, onMore, scrollY }: {
+  m: More; slop: Slop; colW: number; cals: Map<string, Calendar>; onMore: (all: CalEvent[]) => void; scrollY: SharedValue<number>;
 }) {
   const w = colW - 4;
   const top = m.top + 1;
@@ -698,7 +709,7 @@ function MoreTimed({ m, colW, cals, onMore, scrollY }: {
       onPress={() => onMore(m.all)}
       accessibilityRole="button"
       accessibilityLabel={`${m.events.length} more: ${m.events.map(title).join(", ")}`}
-      hitSlop={{ top: chipSlop(height), bottom: chipSlop(height) }}
+      hitSlop={slop}
       style={({ pressed }) => [styles.moreTimed, { top, height, left: 2 + m.x * w + 1, width }, slim && styles.moreSlim, pressed && { opacity: 0.4 }]}
     >
       <Animated.View style={sticky} onLayout={(ev) => (content.value = ev.nativeEvent.layout.height + 6)}>
@@ -718,8 +729,8 @@ function MoreTimed({ m, colW, cals, onMore, scrollY }: {
   );
 }
 
-function Chip({ pl, colW, cals, now, onEvent, lifted, canDrag, onMove, scrollY }: {
-  pl: Placed; colW: number; cals: Map<string, Calendar>; now: number; onEvent: (e: CalEvent) => void; lifted: boolean;
+function Chip({ pl, slop, colW, cals, now, onEvent, lifted, canDrag, onMove, scrollY }: {
+  pl: Placed; slop: Slop; colW: number; cals: Map<string, Calendar>; now: number; onEvent: (e: CalEvent) => void; lifted: boolean;
   canDrag: (e: CalEvent) => boolean; onMove: (e: CalEvent, start: number, end: number) => void;
   /** How far the hours are scrolled: a long event's text stays at the top of the view while its start is above it. */
   scrollY: SharedValue<number>;
@@ -742,7 +753,7 @@ function Chip({ pl, colW, cals, now, onEvent, lifted, canDrag, onMove, scrollY }
       onPress={() => onEvent(pl.e)}
       width={width}
       // a short event answers a finger's height of taps, and looks no taller
-      hitSlop={{ top: chipSlop(height), bottom: chipSlop(height) }}
+      hitSlop={slop}
       titleStyle={sticky}
       onTextLayout={(ev) => (content.value = ev.nativeEvent.layout.height + 6)}
       actions={steps}

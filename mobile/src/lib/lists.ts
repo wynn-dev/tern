@@ -2,7 +2,7 @@ import type { InfiniteData } from "@tanstack/react-query";
 import { applyToThread } from "./actions";
 import { ApiError, briefly } from "./api";
 import { stillListed } from "./mailboxes";
-import type { Action, Thread } from "./types";
+import { threadKey, type Action, type Thread } from "./types";
 
 export type Page = { threads: Thread[]; next: string | null };
 
@@ -163,8 +163,9 @@ export function neighbours(
     return seen.has(k) ? false : (seen.add(k), true);
   });
   // in Unread, the threads the chevrons went past are read now and gone from the server's list: they keep their
-  // places, so up after down comes back to the one you just read (an empty list has no places to keep)
-  if (rows.length) for (const t of trail) rows = withOpen(rows, t);
+  // places, so up after down comes back to the one you just read, the last unread one read too (the list empty) as
+  // well; a list not loaded yet has no places to keep
+  if (data) for (const t of trail) rows = withOpen(rows, t);
   const shown = open && isRow(open, account, thread) ? withOpen(rows, open) : rows;
   const i = shown.findIndex((t) => isRow(t, account, thread));
   if (i < 0) return { prev: null, next: null, last: false };
@@ -175,26 +176,29 @@ export function neighbours(
 const TRAIL_MAX = 50;
 
 /**
- * The threads the reader's chevrons went past in one list (`list`, its query key), for Unread: each is read once
- * you've been in it, so the server's list leaves it out, and without it up after down skipped the thread you'd just
- * read. A new list starts a new trail.
+ * The threads the reader's chevrons went past in one run of them in one list (`list`, its query key), for Unread:
+ * each is read once you've been in it, so the server's list leaves it out, and without it up after down skipped the
+ * thread you'd just read. `at` is the thread the run is on now. A thread opened any other way (from the list, after
+ * going back to it) starts afresh: the list's rows are its neighbours again, not threads read in an earlier run.
  */
-let trail: { list: string; rows: Map<string, Thread> } = { list: "", rows: new Map() };
+let trail: { list: string; at: string; rows: Map<string, Thread> } = { list: "", at: "", rows: new Map() };
 
-/** The chevrons go on from `from` in `list`: the trail keeps it, newest last. */
-export function leave(list: string, from: Thread) {
-  if (trail.list !== list) trail = { list, rows: new Map() };
-  const k = `${from.account_id}:${from.thread_id}`;
+/** The chevrons go on from `from` to `to` in `list`: the trail keeps `from`, newest last. */
+export function leave(list: string, from: Thread, to: Thread) {
+  const k = threadKey(from);
+  if (trail.list !== list || trail.at !== k) trail = { list, at: k, rows: new Map() };
   trail.rows.delete(k);
   trail.rows.set(k, from);
   if (trail.rows.size > TRAIL_MAX) trail.rows.delete(trail.rows.keys().next().value!);
+  trail.at = threadKey(to);
 }
 
 /**
- * The trail's threads for `list` that still belong in it, each as `latest` has it now: one archived, trashed or
- * reported since (from the reader, or another device) has left for good, read or not. Only Unread keeps a trail.
+ * The trail's threads for `list` while the chevrons' run is on `open` (its threadKey), each as `latest` has it now:
+ * one archived, trashed or reported since (from the reader, or another device) has left for good, read or not. Only
+ * Unread keeps a trail.
  */
-export function trailFor(list: string, unreadList: boolean, latest: (t: Thread) => Thread = (t) => t): Thread[] {
-  if (!unreadList || trail.list !== list) return [];
+export function trailFor(list: string, unreadList: boolean, open: string, latest: (t: Thread) => Thread = (t) => t): Thread[] {
+  if (!unreadList || trail.list !== list || trail.at !== open) return [];
   return [...trail.rows.values()].map(latest).filter((t) => stillListed("inbox", t, false));
 }

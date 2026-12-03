@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { addDays, addMonths, busyDays, allDaySpan, chipSlop, fitsLine, focusHour, monthWeeks, onScreen, sameMonth, stickyShift, textWidth, titleFit, dayLabel, time, allDayAt, agendaWhen, changedText, edgeSpeed, movedAllDay, pinchedFirst, shiftedDays, timesOf, undoEdit, weeksOf, titleShift, atClock, canChange, chipAt, defaultCalendar, draftOf, dragged, eventEdit, firstShown, hoursScrollMax, linkParts, nearestColumns, pinchedColumns, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, slotAt, startOfWeek, guestTally, hourLabel, inviteEvent, isoDay, layoutAllDay, layoutDay, newEvent, nextSlot, overlapsText, plain, withResponse } from "./calendar";
+import { addDays, addMonths, busyDays, allDaySpan, chipSlop, fitsLine, focusHour, monthWeeks, onScreen, sameMonth, stickyShift, tapSlops, textWidth, titleFit, dayLabel, time, allDayAt, agendaWhen, changedText, edgeSpeed, movedAllDay, pinchedFirst, shiftedDays, timesOf, undoEdit, weeksOf, titleShift, atClock, canChange, chipAt, defaultCalendar, draftOf, dragged, eventEdit, firstShown, hoursScrollMax, linkParts, nearestColumns, pinchedColumns, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, slotAt, startOfWeek, guestTally, hourLabel, inviteEvent, isoDay, layoutAllDay, layoutDay, newEvent, nextSlot, overlapsText, plain, withResponse } from "./calendar";
 import type { CalEvent, Calendar } from "./types";
 
 const DAY0 = new Date(2026, 11, 2).getTime(); // a Wednesday
@@ -405,6 +405,25 @@ test("a short event answers a finger's height of taps, without looking taller; a
   expect(chipSlop(25)).toBe(10);
   expect(chipSlop(44)).toBe(0);
   expect(chipSlop(120)).toBe(0);
+});
+
+test("back-to-back short events share the gap between them for taps: the next one's slop never covers the first", () => {
+  // 9:00-9:30 and 9:30-10:00 at the grid's hour height: chips 24 pt tall, one column
+  const { placed } = layoutDay(DAY0, [ev("a", [9, 0], [9, 30]), ev("b", [9, 30], [10, 0])], { hour: 52, minHeight: 26 });
+  const [a, b] = placed;
+  const [sa, sb] = tapSlops(placed);
+  expect(a.top + a.height).toBe(b.top);
+  // where taps reach: A's to its foot plus its slop, B's from its head less its slop; they meet, never overlap
+  expect(b.top + 1 - sb.top).toBeGreaterThanOrEqual(a.top + a.height - 1 + sa.bottom);
+  // the free sides keep the whole slop
+  expect(sa.top).toBe(chipSlop(24));
+  expect(sb.bottom).toBe(chipSlop(24));
+  // a chip beside another (not over or under it) keeps its slop; one with room under it keeps the slop that fits
+  const side = layoutDay(DAY0, [ev("a", [9, 0], [9, 30]), ev("b", [9, 0], [9, 30]), ev("c", [9, 40], [10, 0])], { hour: 52, minHeight: 26 }).placed;
+  const s = tapSlops(side);
+  const gap = side[2].top - (side[0].top + side[0].height);
+  expect(s[0].bottom).toBe(Math.floor((gap + 2) / 2));
+  expect(s[0].top).toBe(chipSlop(24));
 });
 
 test("an event whose start is scrolled above the view keeps its title at the view's top, and never past its foot", () => {

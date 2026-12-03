@@ -34,7 +34,7 @@ export function useNeighbours(sel: Selected | null) {
   const key = threadsKey(ui).join("\u0000");
   const unreadList = ui.view === "inbox" && ui.unreadOnly && !ui.query;
   const n = useMemo(
-    () => (account && thread ? neighbours(list.data, open, account, thread, trailFor(key, unreadList, cached)) : { prev: null, next: null, last: false }),
+    () => (account && thread ? neighbours(list.data, open, account, thread, trailFor(key, unreadList, `${account}:${thread}`, cached)) : { prev: null, next: null, last: false }),
     [list.data, open, account, thread, key, unreadList],
   );
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = list;
@@ -43,7 +43,7 @@ export function useNeighbours(sel: Selected | null) {
   }, [n.last, hasNextPage, isFetchingNextPage, fetchNextPage]);
   const go = (t: Thread | null, way: "up" | "down") => {
     if (!t) return;
-    if (open) leave(key, open);
+    if (open) leave(key, open, t);
     arriving = { key: threadKey(t), way, at: Date.now() };
     useUi.getState().select({ account: t.account_id, thread: t.thread_id });
     // VoiceOver hears where the chevron went, as the page under it changes without moving its focus
