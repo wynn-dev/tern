@@ -5,7 +5,7 @@ import * as Haptics from "expo-haptics";
 import { useLocalSearchParams } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { AccessibilityInfo, ActivityIndicator, Alert, KeyboardAvoidingView, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { C } from "@/components/theme";
 import { ApiError, createApi, pair } from "@/lib/api";
@@ -22,12 +22,16 @@ export default function Pair() {
   const ended = useSession((s) => s.ended);
   const save = useSession((s) => s.save);
   const [permission, requestPermission] = useCameraPermissions();
-  const [manual, setManual] = useState(false);
+  // a simulator has no camera to scan with
+  const [manual, setManual] = useState(!Device.isDevice);
   const [link, setLink] = useState("");
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(ended);
   const scanned = useRef<string | null>(null);
+  useEffect(() => {
+    if (error) AccessibilityInfo.announceForAccessibility(error);
+  }, [error]);
   // after a code that didn't pair, the camera stops until a tap, so the error stays readable
   const [paused, setPaused] = useState(false);
 
@@ -135,9 +139,15 @@ export default function Pair() {
                 }
               />
             ) : (
-              <Pressable style={styles.allow} onPress={requestPermission} accessibilityRole="button">
-                <SymbolView name="qrcode.viewfinder" size={44} tintColor={C.tint} weight="light" />
-                <Text style={styles.allowText}>{permission?.canAskAgain === false ? "Allow camera access in Settings to scan" : "Scan Pairing Code"}</Text>
+              <Pressable
+                style={styles.allow}
+                // once camera access was turned down, only iOS Settings can turn it back on
+                onPress={permission?.canAskAgain === false ? () => void Linking.openSettings() : requestPermission}
+                accessibilityRole="button"
+              >
+                <SymbolView name={permission?.canAskAgain === false ? "camera" : "qrcode.viewfinder"} size={44} tintColor={C.tint} weight="light" />
+                <Text style={styles.allowText}>{permission?.canAskAgain === false ? "Turn On Camera in Settings" : "Scan Pairing Code"}</Text>
+                {permission?.canAskAgain === false ? <Text style={styles.allowNote}>Or enter the link below instead.</Text> : null}
               </Pressable>
             )}
             {paused && !busy && permission?.granted ? (
@@ -164,6 +174,8 @@ export default function Pair() {
               autoCapitalize="none"
               autoCorrect={false}
               keyboardType="url"
+              textContentType="URL"
+              accessibilityLabel="Pairing link or server address"
               autoFocus
             />
             <View style={styles.sep} />
@@ -175,6 +187,7 @@ export default function Pair() {
               placeholderTextColor={C.tertiary}
               autoCapitalize="characters"
               autoCorrect={false}
+              accessibilityLabel="Pairing code"
               onSubmitEditing={submitManual}
               returnKeyType="go"
             />
@@ -206,6 +219,7 @@ const styles = StyleSheet.create({
   scanner: { aspectRatio: 1, borderRadius: 28, overflow: "hidden", backgroundColor: C.cell, borderCurve: "continuous" },
   allow: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12 },
   allowText: { fontSize: 17, fontWeight: "500", color: C.tint },
+  allowNote: { fontSize: 15, color: C.secondary, marginTop: -6 },
   busy: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: "rgba(0,0,0,0.45)", alignItems: "center", justifyContent: "center", gap: 10 },
   busyText: { color: "white", fontSize: 17, fontWeight: "600" },
   form: { borderRadius: 22, overflow: "hidden", borderCurve: "continuous" },
@@ -214,7 +228,7 @@ const styles = StyleSheet.create({
   error: { fontSize: 15, lineHeight: 20, color: C.red, textAlign: "center" },
   primary: { backgroundColor: C.tint, borderRadius: 999, paddingVertical: 15, alignItems: "center" },
   primaryText: { color: "white", fontSize: 17, fontWeight: "600" },
-  link: { alignItems: "center", paddingVertical: 8 },
+  link: { alignItems: "center", paddingVertical: 12 },
   linkText: { fontSize: 17, color: C.tint },
   foot: { fontSize: 13, lineHeight: 18, color: C.secondary, textAlign: "center", marginTop: 8 },
 });

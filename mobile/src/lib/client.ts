@@ -6,6 +6,7 @@ import EventSource from "react-native-sse";
 import { create } from "zustand";
 import { applyToThread, DONE, UNDO } from "./actions";
 import { ApiError, createApi } from "./api";
+import { retryDelay, useConnection } from "./connection";
 import { patchList, rowIn, type Page } from "./lists";
 import { useSession } from "./session";
 import type { Action, Thread, TernEvent } from "./types";
@@ -21,17 +22,27 @@ export const queryClient = new QueryClient({
   },
 });
 
+/** Ends this phone's pairing: forgets the token and everything shown with it, back to the pairing screen. */
+export async function signOut(why?: string) {
+  queryClient.clear();
+  useUi.getState().reset();
+  useToast.getState().hide();
+  useConnection.setState({ online: true, lastSeen: null });
+  await useSession.getState().forget(why);
+}
+
+const REVOKED = "This iPhone was unpaired from Tern on the computer. Scan a new code to pair it again.";
+/** A refused token ends the pairing, unless it's an old one answered late, after pairing again. */
+const refused = (token: string | null) => {
+  if (useSession.getState().pairing?.token === token) void signOut(REVOKED);
+};
+
 export const api = createApi(
   () => {
     const p = useSession.getState().pairing;
     return { server: p?.server ?? "", token: p?.token ?? null };
   },
-  {
-    onUnauthorized: () => {
-      queryClient.clear();
-      void useSession.getState().forget("Tern no longer knows this phone. Pair it again from Tern's Settings.");
-    },
-  },
+  { onUnauthorized: refused, onReachable: (ok) => useConnection.getState().report(ok) },
 );
 
 export const threadsKey = (p: { view: string; account: string | null; unreadOnly: boolean; query: string }) =>
@@ -126,7 +137,9 @@ export async function act(account: string, thread: string, action: Action, opts:
 
 /**
  * Tern's live events (one SSE stream), batched for 250 ms and turned into cache invalidations, as the web app does,
- * so new mail and changes from other devices show without polling. Reconnects when the app comes back.
+ * so new mail and changes from other devices show without polling. It also keeps the connection honest: when Tern
+ * stops answering, the phone says so and asks again on a backoff, and once Tern answers (that ask, any other request,
+ * or the app coming back) the stream reopens and everything on screen refreshes. A refused token ends the pairing.
  */
 export function useLiveEvents() {
   const pairing = useSession((s) => s.pairing);
@@ -135,6 +148,10 @@ export function useLiveEvents() {
     let es: EventSource | null = null;
     let pending: TernEvent[] = [];
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    let misses = 0;
+    let opened = false;
+    let live = false;
     const flush = () => {
       timer = null;
       const batch = pending;
@@ -151,8 +168,20 @@ export function useLiveEvents() {
         void queryClient.invalidateQueries({ queryKey: ["accounts"] });
       }
     };
+    // while Tern doesn't answer, ask it again, less often each time; an answer flips `online` and reopens below
+    const probe = () => {
+      if (retry || AppState.currentState !== "active") return;
+      retry = setTimeout(async () => {
+        await api.session().catch(() => {});
+        retry = null;
+        if (useConnection.getState().online) return;
+        misses++;
+        probe();
+      }, retryDelay(misses));
+    };
     const open = () => {
       es?.close();
+      live = false;
       es = new EventSource(`${pairing.server}/api/events`, {
         headers: pairing.token ? { Authorization: `Bearer ${pairing.token}` } : {},
         pollingInterval: 3000,
@@ -167,20 +196,53 @@ export function useLiveEvents() {
         }
         timer ??= setTimeout(flush, 250);
       });
-      // the stream (re)opened: whatever happened meanwhile is missed, so refresh what's on screen
-      es.addEventListener("open", () => void queryClient.invalidateQueries({ queryKey: ["threads"] }));
+      es.addEventListener("open", () => {
+        live = true;
+        useConnection.getState().report(true);
+        // the stream reopened: whatever happened meanwhile was missed, so refresh what's on screen
+        if (opened) void queryClient.invalidateQueries();
+        opened = true;
+      });
+      es.addEventListener("error", (e) => {
+        if (e.type !== "error") return;
+        if (e.xhrStatus === 401) return refused(pairing.token);
+        // no answer at all: the stream doesn't try again by itself after that, so the probe takes over
+        if (!e.xhrStatus) {
+          es?.close();
+          live = false;
+          useConnection.getState().report(false);
+        }
+      });
     };
     open();
+    const offline = useConnection.subscribe((s, prev) => {
+      if (!s.online) return probe();
+      if (prev.online) return;
+      misses = 0;
+      if (retry) clearTimeout(retry);
+      retry = null;
+      // Tern answered something else first (a probe, a pull to refresh): the stream comes back too
+      if (!live) open();
+    });
+    if (!useConnection.getState().online) probe();
     const sub = AppState.addEventListener("change", (s) => {
       if (s === "active") {
         open();
         void api.syncAll().catch(() => {});
-      } else if (s === "background") es?.close();
+        if (!useConnection.getState().online) probe();
+      } else if (s === "background") {
+        es?.close();
+        live = false;
+        if (retry) clearTimeout(retry);
+        retry = null;
+      }
     });
     return () => {
       sub.remove();
+      offline();
       es?.close();
       if (timer) clearTimeout(timer);
+      if (retry) clearTimeout(retry);
     };
   }, [pairing]);
 }

@@ -65,9 +65,11 @@ mock.module("expo-symbols", () => ({ SymbolView: () => null }));
 mock.module("expo-secure-store", () => ({ AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 0, getItemAsync: async () => null, setItemAsync: async () => {}, deleteItemAsync: async () => {} }));
 mock.module("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ left: 0, right: 0 }) }));
 mock.module("react-native", () => ({
+  AccessibilityInfo: { announceForAccessibility: () => {} },
   ActivityIndicator: () => null,
   Alert: { alert: (title: string, _msg: string, buttons: { text: string; onPress?: () => void }[]) => alerts.push({ title, buttons }) },
   KeyboardAvoidingView: ({ children }: { children: unknown }) => children,
+  Linking: { openSettings: async () => {} },
   PlatformColor: (n: string) => n,
   Pressable: (props: Record<string, unknown>) => ({ type: "Pressable", props }),
   ScrollView: ({ children }: { children: unknown }) => children,

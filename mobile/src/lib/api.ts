@@ -29,13 +29,43 @@ async function errorOf(res: Response): Promise<ApiError> {
   return new ApiError(res.status, json.error ?? `Tern answered ${res.status}`);
 }
 
+/** Is this one of Tailscale's addresses (100.64.0.0/10) or MagicDNS names? */
+export function isTailscale(url: string): boolean {
+  try {
+    const h = new URL(url).hostname;
+    return /\.ts\.net$/i.test(h) || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h);
+  } catch {
+    return false;
+  }
+}
+
+/** Why pairing found no Tern at any of the offer's addresses, in words that say what to do. */
+export function unreachableMessage(urls: string[]): string {
+  const hosts = urls.map((u) => new URL(u).hostname);
+  const tried = hosts.length > 1 ? `${hosts.slice(0, -1).join(", ")} or ${hosts[hosts.length - 1]}` : hosts[0];
+  const how = urls.some(isTailscale)
+    ? "Check that the computer is awake, and that Tailscale is on, on this iPhone too."
+    : "Check that the computer is awake and that this iPhone is on the same Wi-Fi.";
+  return `This iPhone can't reach Tern at ${tried}. ${how}`;
+}
+
 /**
  * Trades a pairing code for this phone's own token at the first of the offer's addresses that answers.
- * A refused code stops there: every address is the same server, and each wrong try counts against the code.
+ * Every address is asked at once whether Tern is there, so a dead one (Tailscale off, another network) costs one
+ * timeout rather than one each; the code then goes to the first, in the offer's order, that answered. A refused code
+ * stops there: every address is the same Tern, and each wrong try counts against the code. Anything else that
+ * answers (another server on that address, a Tern that doesn't know the name) moves on to the next.
  */
 export async function pair(offer: PairingOffer, name: string, f: Fetch = fetch, timeoutMs = 5000): Promise<{ server: string; token: string; deviceId: string }> {
-  const unreachable: string[] = [];
-  for (const server of offer.urls) {
+  const probes = offer.urls.map((server) =>
+    fetchWithin(f, `${server}/api/session`, {}, timeoutMs).then(
+      (r) => r.ok,
+      () => false,
+    ),
+  );
+  let answered: ApiError | null = null;
+  for (const [i, server] of offer.urls.entries()) {
+    if (!(await probes[i])) continue;
     let res: Response;
     try {
       res = await fetchWithin(f, `${server}/api/pair`, {
@@ -44,19 +74,34 @@ export async function pair(offer: PairingOffer, name: string, f: Fetch = fetch, 
         body: JSON.stringify({ code: offer.code, name }),
       }, timeoutMs);
     } catch {
-      unreachable.push(server);
       continue;
     }
-    if (res.status === 404) throw new ApiError(404, "This Tern is too old to pair with a phone. Update it from its Settings, then try again.");
-    if (!res.ok) throw await errorOf(res);
-    const { token, deviceId } = (await res.json()) as { token: string; deviceId: string };
-    return { server, token, deviceId };
+    if (res.ok) {
+      const { token, deviceId } = (await res.json()) as { token: string; deviceId: string };
+      return { server, token, deviceId };
+    }
+    // the code itself was refused (wrong, used, expired, too many tries)
+    if (res.status === 401 || res.status === 429) throw await errorOf(res);
+    answered ??= res.status === 404 ? new ApiError(404, "This Tern is too old to pair with a phone. Update it, then try again.") : await errorOf(res);
   }
-  throw new ApiError(0, `Can't reach Tern at ${unreachable.join(" or ")}. Is the phone on the same network (or Tailscale) as the computer running Tern?`);
+  throw answered ?? new ApiError(0, unreachableMessage(offer.urls));
 }
 
-/** Tern's HTTP API, as the web app uses it, with this phone's token. `onUnauthorized`: the token was revoked. */
-export function createApi(conn: () => Connection, opts: { fetch?: Fetch; onUnauthorized?: () => void } = {}) {
+/** What a request that got no answer says: the computer is asleep or off, or this phone is on another network. */
+export const UNREACHABLE = "Can't reach Tern. Check that the computer running it is awake, and that this iPhone is on its Wi-Fi or on Tailscale.";
+
+// a read that hasn't answered in 10 s won't; a send may be carrying attachments over a slow link
+const GET_TIMEOUT = 10_000;
+const SEND_TIMEOUT = 30_000;
+
+/**
+ * Tern's HTTP API, as the web app uses it, with this phone's token. `onUnauthorized`: the token it sent was refused
+ * (revoked). `onReachable`: whether Tern answered at all, after every request.
+ */
+export function createApi(
+  conn: () => Connection,
+  opts: { fetch?: Fetch; onUnauthorized?: (token: string | null) => void; onReachable?: (ok: boolean) => void } = {},
+) {
   const f = opts.fetch ?? ((url, init) => fetch(url, init));
 
   async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -71,12 +116,14 @@ export function createApi(conn: () => Connection, opts: { fetch?: Fetch; onUnaut
           ...(body !== undefined && { "content-type": "application/json" }),
         },
         body: body === undefined ? undefined : JSON.stringify(body),
-      }, 20_000);
+      }, method === "GET" ? GET_TIMEOUT : SEND_TIMEOUT);
     } catch {
-      throw new ApiError(0, "Can't reach Tern. Check that it's running and that you're on its network.");
+      opts.onReachable?.(false);
+      throw new ApiError(0, UNREACHABLE);
     }
+    opts.onReachable?.(true);
     if (res.status === 401) {
-      opts.onUnauthorized?.();
+      opts.onUnauthorized?.(token);
       throw await errorOf(res);
     }
     if (!res.ok) throw await errorOf(res);

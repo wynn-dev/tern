@@ -7,8 +7,10 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Reader } from "@/components/Reader";
 import { ThreadList } from "@/components/ThreadList";
 import { UndoPill } from "@/components/UndoPill";
+import { explainOffline } from "@/components/offline";
 import { C } from "@/components/theme";
 import { useAccounts } from "@/lib/client";
+import { useConnection } from "@/lib/connection";
 import { listColumnWidth, onSizeClassChange, sizeClass as sizeClassOf } from "@/lib/layout";
 import { MAILBOXES, mailboxTitle } from "@/lib/mailboxes";
 import { covered, withRouteAbove } from "@/lib/stack";
@@ -33,6 +35,7 @@ export default function Mail() {
   const account = list.find((a) => a.id === ui.account);
   const labels = [...new Set((accounts.data?.labels ?? []).filter((l) => !ui.account || l.account_id === ui.account).map((l) => l.name))].sort();
   const actions = useThreadActions(regular ? ui.selected : null);
+  const online = useConnection((s) => s.online);
 
   const openThread = useCallback((t: Thread) => {
     useUi.getState().select({ account: t.account_id, thread: t.thread_id });
@@ -121,6 +124,7 @@ export default function Mail() {
           </Stack.Toolbar.MenuAction>
           <Stack.Toolbar.MenuAction icon="xmark.bin" destructive onPress={actions.spam}>Report Spam</Stack.Toolbar.MenuAction>
         </Stack.Toolbar.Menu>
+        <Stack.Toolbar.Button hidden={online} icon="wifi.exclamationmark" tintColor={C.orange} onPress={explainOffline} accessibilityLabel="Can't reach Tern" accessibilityHint="Shows why, and tries again" />
         <Stack.Toolbar.Button icon="gearshape" onPress={() => router.push("/settings")} accessibilityLabel="Settings" />
       </Stack.Toolbar>
       <Stack.Toolbar>
