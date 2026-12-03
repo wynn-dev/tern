@@ -330,6 +330,30 @@ test("a new message, reply or forward on an account with a signature isn't saved
   }
 });
 
+test("switching From on an untouched new message swaps the signature and doesn't save a signature-only draft", async () => {
+  (accounts.accounts[0] as Record<string, unknown>).signature = "Best,\nSam";
+  (accounts.accounts[1] as Record<string, unknown>).signature = "Sam at B";
+  try {
+    await render();
+    await act(async () => useStore.getState().openCompose({ accountId: "a" }));
+    expect(drafts.unsavedEdits()).toBe(false);
+    await key(fromButton() as unknown as Element, "Enter");
+    await flush();
+    const item = [...document.querySelectorAll('[role="menuitem"]')].find((m) => m.textContent?.includes("me2@x.io"))! as unknown as HTMLElement;
+    await act(async () => item.click());
+    await flush();
+    expect(fromButton().textContent).toContain("me2@x.io");
+    expect(document.querySelector("[contenteditable]")?.textContent).toContain("Sam at B");
+    // nothing written: only the From and its signature changed
+    await act(() => new Promise<void>((r) => setTimeout(r, drafts.SAVE_MS + 100)));
+    expect(saves).toEqual([]);
+    expect(drafts.unsavedEdits()).toBe(false);
+  } finally {
+    delete (accounts.accounts[0] as Record<string, unknown>).signature;
+    delete (accounts.accounts[1] as Record<string, unknown>).signature;
+  }
+});
+
 test("a Gmail draft keeps Gmail's body when only its subject or recipients change, and the editor's once the body is edited", async () => {
   await render();
   gmailDraft = fromGmail(GMAIL_HTML);

@@ -289,9 +289,11 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
   const changeFrom = (id: string) => {
     const next = accounts.find((a) => a.id === id);
     if (!next || next.id === from?.id) return;
+    const untouched = !isDirty(useStore.getState().compose);
     // its signature replaces the one there, unless you've changed that one
     if (signature.current !== null && editor.current?.swapSignature(signature.current, next.signature ?? "")) signature.current = next.signature ?? "";
-    up({ accountId: id });
+    // the new signature isn't an edit: a draft with nothing written still has nothing to keep
+    up((x) => (untouched ? { accountId: id, base: draftFields({ ...x, accountId: id }) } : { accountId: id }));
   };
 
   const title = d.mode === "reply" ? "Reply" : d.mode === "forward" ? "Forward" : "New message";
