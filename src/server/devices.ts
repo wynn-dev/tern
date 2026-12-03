@@ -81,6 +81,19 @@ export function deviceFor(token: string, now = Date.now()) {
   return found;
 }
 
+/**
+ * The device an iPhone app update key belongs to, or null. The key is the device token's SHA-256 (hex), which is
+ * what Tern stores: the app hands it to expo-updates, which keeps it where the phone's backups reach, so it opens
+ * only the app's update files (the app's own code), never mail. Compared in constant time, like a token.
+ */
+export function deviceForUpdateKey(key: string) {
+  if (!/^[0-9a-f]{64}$/.test(key)) return null;
+  const k = Buffer.from(key, "hex");
+  let found: db.Device | null = null;
+  for (const d of db.listDevices()) if (timingSafeEqual(k, Buffer.from(d.token_hash, "hex"))) found = d;
+  return found;
+}
+
 const onRevoke = new Map<string, Set<() => void>>();
 /** Call `fn` when this device is revoked (to end its live-events stream); returns the undo. */
 export function whenRevoked(id: string, fn: () => void) {

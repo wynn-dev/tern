@@ -1,10 +1,22 @@
 import type { ExpoConfig } from "expo/config";
+import { type ConfigPlugin, withExpoPlist } from "expo/config-plugins";
 
 /**
  * The iOS build number. CI sets TERN_BUILD_NUMBER from the workflow's run number, so every upload to TestFlight
  * carries a higher CFBundleVersion than the one before it; local builds stay at 1.
  */
 const buildNumber = process.env.TERN_BUILD_NUMBER || "1";
+
+/**
+ * One scope for the app's stored updates, whatever address its Tern has. expo-updates otherwise scopes them by the
+ * update URL's origin, and a phone that pairs again by another address (its Tailscale name, say) would leave the
+ * update it has behind.
+ */
+const withOneUpdatesScope: ConfigPlugin = (c) =>
+  withExpoPlist(c, (m) => {
+    (m.modResults as Record<string, unknown>).EXUpdatesScopeKey = "tern";
+    return m;
+  });
 
 const config: ExpoConfig = {
   name: "Tern",
@@ -24,7 +36,8 @@ const config: ExpoConfig = {
     // looks on launch without waiting for the answer; a new update starts on the next launch
     checkAutomatically: "ON_LOAD",
     fallbackToCacheTimeout: 0,
-    // updates are signed in CI with the key whose certificate this is; anything else is refused
+    // updates are signed in CI with the key whose certificate this is; anything else is refused. The build carries
+    // the certificate, so it's part of the fingerprint (fingerprint.config.js): a new one means a new TestFlight build
     codeSigningCertificate: "./updates/certificate.pem",
     codeSigningMetadata: { keyid: "main", alg: "rsa-v1_5-sha256" },
     // lets the app set the paired server's address at runtime; patches/expo-updates*.patch keeps the built-in
@@ -61,4 +74,4 @@ const config: ExpoConfig = {
   experiments: { typedRoutes: true },
 };
 
-export default config;
+export default withOneUpdatesScope(config);

@@ -8,7 +8,8 @@ name: iOS
 # When a build runs (mobile/scripts/testflight.ts decides, from the app's fingerprint and the `testflight` tag):
 #  - the fingerprint (a hash of everything native) differs from the last TestFlight build's, or there's no readable
 #    record of that build;
-#  - the last build is 60 days old or more (checked daily, so TestFlight's 90-day expiry never strands phones);
+#  - the last build is 60 days old or more (checked daily, so TestFlight's 90-day expiry never strands phones; each
+#    daily run also keeps the schedule on, which GitHub would otherwise turn off after 60 quiet days);
 #  - or a manual run with "force" ticked.
 #
 # Secrets: ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 (the .p8 file's text), APPLE_TEAM_ID.
@@ -78,6 +79,19 @@ jobs:
           echo "fingerprint=$fp" >> "$GITHUB_OUTPUT"
           bun scripts/testflight.ts decide "$fp" | tee -a "$GITHUB_OUTPUT"
           { echo "Fingerprint \`$fp\`."; grep '^why=' "$GITHUB_OUTPUT" | tail -1 | sed 's/^why=/TestFlight: /'; } >> "$GITHUB_STEP_SUMMARY"
+
+  # GitHub turns off a public repository's schedules after 60 days with no activity, which would stop the daily age
+  # check above in a quiet spell. Each scheduled run turns its own schedule on again, which restarts that count.
+  keep-schedule:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/ios.yml/enable"
 
   testflight:
     needs: plan

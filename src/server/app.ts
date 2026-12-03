@@ -11,7 +11,7 @@ import { calendarAccount, eventsBetween, getCalendar, getEvent, listCalendars, t
 import { EFFORTS, type Effort, loadConfig, saveConfig, type Config } from "./config";
 import { randomId, seal, sign, verify } from "./crypto";
 import * as db from "./db";
-import { browserOrigin, clientAddress, CODE_TTL, deviceFor, hostOf, isLocal, knownHost, newCode, pair, PairError, pairingHost, pairingLink, reachableUrls, revoke, whenRevoked } from "./devices";
+import { browserOrigin, clientAddress, CODE_TTL, deviceFor, deviceForUpdateKey, hostOf, isLocal, knownHost, newCode, pair, PairError, pairingHost, pairingLink, reachableUrls, revoke, whenRevoked } from "./devices";
 import { closeDraftFor, discardMessage, draftIn, getSavedDraft, openDraft, saveDraft } from "./drafts";
 import { events } from "./events";
 import { authUrl, calendarGranted, exchangeCode, gmail, redirectUri } from "./gmail";
@@ -70,6 +70,9 @@ const needThread = (accountId: unknown, threadId: unknown) => {
   if (typeof accountId !== "string" || typeof threadId !== "string" || !db.hasThread(accountId, threadId)) throw fail(404, "No such conversation");
 };
 
+/** What an iPhone app update key opens: the update's manifest and its files, nothing else. */
+const PHONE_UPDATE_PATH = /^\/api\/app\/(update|assets\/[^/]+)$/;
+
 export function createApp(opts: AppOptions) {
   const app = new Hono();
 
@@ -83,6 +86,9 @@ export function createApp(opts: AppOptions) {
    * SameSite=Strict cookie, so this is the one way in it could borrow.
    */
   const access = async (c: Context): Promise<"ok" | "sign-in" | "wrong-host"> => {
+    // the iPhone app's updates, fetched by expo-updates with the key it keeps (devices.ts, deviceForUpdateKey)
+    const updateKey = c.req.header("tern-update-key");
+    if (updateKey !== undefined && PHONE_UPDATE_PATH.test(c.req.path)) return deviceForUpdateKey(updateKey) ? "ok" : "sign-in";
     const bearer = c.req.header("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1] ?? (c.req.path === "/api/events" ? c.req.query("token") : undefined);
     if (bearer !== undefined) {
       const d = deviceFor(bearer);

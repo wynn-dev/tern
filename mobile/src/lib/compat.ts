@@ -6,6 +6,7 @@
  */
 
 import type { Pairing } from "./session";
+import { sha256Hex } from "./sha256";
 
 /** The version of Tern's API this code speaks: src/server/updates-phone.ts's API_VERSION when it was written. */
 export const APP_API = 1;
@@ -53,8 +54,14 @@ export function compatMessage(c: Compat): { title: string; body: string } | null
   }
 }
 
-/** Where the paired Tern serves this app's updates, and the token that lets the phone fetch them. Null: unpaired. */
+/**
+ * Where the paired Tern serves this app's updates, and the key that lets the phone fetch them. Null: unpaired.
+ *
+ * expo-updates keeps both in the app's settings (UserDefaults), which go into the phone's backups, so the key isn't
+ * the pairing's token (that stays in the Keychain, this device only) but its SHA-256: Tern stores just that hash, and
+ * takes it only for the update files (src/server/devices.ts, deviceForUpdateKey), which are the app's public code.
+ */
 export function updatesOverride(p: Pairing | null): { updateUrl: string; requestHeaders: Record<string, string> } | null {
   if (!p?.server) return null;
-  return { updateUrl: `${p.server}/api/app/update`, requestHeaders: p.token ? { Authorization: `Bearer ${p.token}` } : {} };
+  return { updateUrl: `${p.server}/api/app/update`, requestHeaders: p.token ? { "tern-update-key": sha256Hex(p.token) } : {} };
 }

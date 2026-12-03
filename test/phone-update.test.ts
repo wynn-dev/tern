@@ -12,7 +12,7 @@ const db = await import("../src/server/db");
 const { createApp } = await import("../src/server/app");
 const devices = await import("../src/server/devices");
 const u = await import("../src/server/updates-phone");
-const { APP_API } = await import("../mobile/src/lib/compat");
+const { APP_API, updatesOverride } = await import("../mobile/src/lib/compat");
 
 /** A throwaway signing key and its self-signed certificate, made as expo-updates' codesigning:generate makes them. */
 function keyAndCert(name: string) {
@@ -169,6 +169,20 @@ test("over HTTP: only paired phones get in, and an update signed with another ke
   expect(res.status).toBe(204);
   expect((await get(`/api/app/assets/${built.manifest.launchAsset.key}`, PHONE, auth)).status).toBe(404);
   expect(await (await get("/api/app", PHONE, auth)).json()).toEqual({ api: u.API_VERSION, update: null });
+
+  // what expo-updates sends (the app's updatesOverride): the token's hash, which opens the update files and nothing else
+  const updates = updatesOverride({ server: "http://100.101.102.103:7420", token, deviceId: null })!.requestHeaders;
+  expect(JSON.stringify(updates)).not.toContain(token);
+  expect((await get("/api/app/update", PHONE, { ...PHONE_HEADERS, ...updates })).status).toBe(204);
+  expect((await get(`/api/app/assets/${built.manifest.launchAsset.key}`, PHONE, updates)).status).toBe(404);
+  for (const path of ["/api/app", "/api/accounts", "/api/devices", "/api/app/update/x"]) expect((await get(path, PHONE, updates)).status).toBe(401);
+  const wrong = { "tern-update-key": "0".repeat(64) };
+  expect((await get("/api/app/update", PHONE, { ...PHONE_HEADERS, ...wrong })).status).toBe(401);
+  expect((await get("/api/app/update", PHONE, { ...PHONE_HEADERS, "tern-update-key": token })).status).toBe(401);
+  // unpaired on the computer: the key stops working with the token
+  const id = db.listDevices().find((d) => d.name === "iPhone")!.id;
+  devices.revoke(id);
+  expect((await get("/api/app/update", PHONE, { ...PHONE_HEADERS, ...updates })).status).toBe(401);
 });
 
 test("the app's code and Tern's API move together", () => {

@@ -33,7 +33,8 @@ export default function Settings() {
   const forget = useSession((s) => s.forget);
   const accounts = useAccounts();
   const list = accounts.data?.accounts ?? [];
-  const version = `${Constants.expoConfig?.version ?? ""} (${Constants.expoConfig?.ios?.buildNumber ?? "dev"})`;
+  // the build number from the build itself: after an over-the-air update, expoConfig is the update's, built without one
+  const version = `${Constants.expoConfig?.version ?? ""} (${Constants.platform?.ios?.buildNumber ?? "dev"})`;
 
   const unpair = () =>
     ActionSheetIOS.showActionSheetWithOptions(

@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
+import { createHash, randomBytes } from "node:crypto";
 import { APP_API, compatibility, compatMessage, updatesOverride } from "./compat";
+import { sha256Hex } from "./sha256";
 
 const me = { runtimeVersion: "rt1", updateId: "u1" };
 
@@ -40,8 +42,14 @@ test("a newer API whose code needs other native code: only a new build helps", (
 test("updates come from the paired Tern, with the phone's token; unpaired, from nowhere", () => {
   expect(updatesOverride({ server: "http://mac.tail.ts.net:7420", token: "tok", deviceId: "d" })).toEqual({
     updateUrl: "http://mac.tail.ts.net:7420/api/app/update",
-    requestHeaders: { Authorization: "Bearer tok" },
+    // the token's SHA-256, never the token: expo-updates keeps this where backups go
+    requestHeaders: { "tern-update-key": createHash("sha256").update("tok").digest("hex") },
   });
   expect(updatesOverride({ server: "http://127.0.0.1:7420", token: null, deviceId: null })).toEqual({ updateUrl: "http://127.0.0.1:7420/api/app/update", requestHeaders: {} });
   expect(updatesOverride(null)).toBeNull();
+});
+
+test("sha256Hex matches node's SHA-256, across block boundaries and for non-ASCII text", () => {
+  const cases = ["", "abc", "a".repeat(55), "a".repeat(56), "a".repeat(64), "a".repeat(1000), "Tern ✉︎ 日本", randomBytes(32).toString("base64url")];
+  for (const s of cases) expect(sha256Hex(s)).toBe(createHash("sha256").update(s).digest("hex"));
 });

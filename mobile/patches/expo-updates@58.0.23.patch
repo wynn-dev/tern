@@ -1,108 +1,51 @@
-diff --git a/ios/EXUpdates/Database/UpdatesDatabase.swift b/ios/EXUpdates/Database/UpdatesDatabase.swift
-index 7e5fb88f1ab80659687f03a302fbdd61ed1d09d5..8d95e93bf960c85ba5de6c4872746ade7745c60a 100644
---- a/ios/EXUpdates/Database/UpdatesDatabase.swift
-+++ b/ios/EXUpdates/Database/UpdatesDatabase.swift
-@@ -472,7 +472,10 @@ public final class UpdatesDatabase: NSObject {
-     // if an update has successfully launched at least once, we treat it as launchable
-     // even if it has also failed to launch at least once
-     let sql = String(
--      format: "SELECT * FROM updates WHERE scope_key = ?1 AND (successful_launch_count > 0 OR failed_launch_count < 1) AND status IN (%li, %li, %li);",
-+      // Tern: the embedded update was stored under the build-time URL's scope, before the app pointed at its paired
-+      // Tern: it stays a candidate (the launcher policy keeps only this binary's)
-+      format: "SELECT * FROM updates WHERE (scope_key = ?1 OR status = %li) AND (successful_launch_count > 0 OR failed_launch_count < 1) AND status IN (%li, %li, %li);",
-+      UpdateStatus.StatusEmbedded.rawValue,
-       UpdateStatus.StatusReady.rawValue,
-       UpdateStatus.StatusEmbedded.rawValue,
-       UpdateStatus.StatusDevelopment.rawValue
 diff --git a/ios/EXUpdates/SelectionPolicy/LauncherSelectionPolicyFilterAware.swift b/ios/EXUpdates/SelectionPolicy/LauncherSelectionPolicyFilterAware.swift
-index 94ae31e220ef70c4c2546713b0d5ace9b5f6f0a0..6b9f88a9db5ae4292c0bb776d52811468fc109ad 100644
+index 94ae31e220ef70c4c2546713b0d5ace9b5f6f0a0..5171be17e2a8800e10bc0dc7f905d1ce18e0745b 100644
 --- a/ios/EXUpdates/SelectionPolicy/LauncherSelectionPolicyFilterAware.swift
 +++ b/ios/EXUpdates/SelectionPolicy/LauncherSelectionPolicyFilterAware.swift
-@@ -13,16 +13,30 @@ import Foundation
- public final class LauncherSelectionPolicyFilterAware: NSObject, LauncherSelectionPolicy {
-   let runtimeVersion: String
-   private let config: UpdatesConfig
-+  private let embeddedUpdateId: UUID?
- 
-   public required init(runtimeVersion: String, config: UpdatesConfig) {
-     self.runtimeVersion = runtimeVersion
-     self.config = config
-+    self.embeddedUpdateId = nil
-+  }
-+
-+  public init(runtimeVersion: String, config: UpdatesConfig, embeddedUpdateId: UUID?) {
-+    self.runtimeVersion = runtimeVersion
-+    self.config = config
-+    self.embeddedUpdateId = embeddedUpdateId
-+  }
-+
-+  // Tern: this binary's embedded update is stored with the build-time URL, which the app overrides at runtime to
-+  // point at its paired Tern. It's always launchable here, so a failed download or a crashing update falls back to it.
-+  private func isThisBinarysEmbeddedUpdate(_ update: Update) -> Bool {
-+    return update.status == .StatusEmbedded && (embeddedUpdateId == nil || update.updateId == embeddedUpdateId)
-   }
- 
+@@ -22,7 +22,9 @@ public final class LauncherSelectionPolicyFilterAware: NSObject, LauncherSelecti
    public func launchableUpdate(fromUpdates updates: [Update], filters: [String: Any]?) -> Update? {
      return updates
        .filter { runtimeVersion == $0.runtimeVersion && SelectionPolicies.doesUpdate($0, matchFilters: filters) }
 -      .filter { ($0.url == nil && $0.requestHeaders == nil) || ($0.url == config.updateUrl && $0.requestHeaders == config.requestHeaders) }
-+      .filter { isThisBinarysEmbeddedUpdate($0) || ($0.url == nil && $0.requestHeaders == nil) || ($0.url == config.updateUrl && $0.requestHeaders == config.requestHeaders) }
++      // Tern: no url or headers filter. The app points updates at its paired Tern with its own key, so re-pairing (a new
++      // key, or another address for the same Tern) changes both; every stored update was signed by the app's key
++      // whichever Tern it came from, and stays launchable
        .sorted { $0.commitTime > $1.commitTime }.first
    }
  }
 diff --git a/ios/EXUpdates/SelectionPolicy/LoaderSelectionPolicyFilterAware.swift b/ios/EXUpdates/SelectionPolicy/LoaderSelectionPolicyFilterAware.swift
-index 0df4329b96d8ded7e1d113ca8dde410fd215f8d9..5b58c9a3dd77190740352899f80033ee9ccff909 100644
+index 0df4329b96d8ded7e1d113ca8dde410fd215f8d9..2316d15192c2a8b593fa29de15427b145f2be563 100644
 --- a/ios/EXUpdates/SelectionPolicy/LoaderSelectionPolicyFilterAware.swift
 +++ b/ios/EXUpdates/SelectionPolicy/LoaderSelectionPolicyFilterAware.swift
-@@ -13,9 +13,22 @@ import Foundation
- @objcMembers
- public final class LoaderSelectionPolicyFilterAware: NSObject, LoaderSelectionPolicy {
-   private let config: UpdatesConfig
-+  private let embeddedUpdateId: UUID?
- 
-   public required init(config: UpdatesConfig) {
-     self.config = config
-+    self.embeddedUpdateId = nil
-+  }
-+
-+  public init(config: UpdatesConfig, embeddedUpdateId: UUID?) {
-+    self.config = config
-+    self.embeddedUpdateId = embeddedUpdateId
-+  }
-+
-+  // Tern: the embedded update carries the build-time URL, not the paired Tern's: it competes on commitTime alone,
-+  // so a newer TestFlight build wins over an older update, and an update dated like the build isn't fetched again
-+  private func isEmbedded(_ update: Update) -> Bool {
-+    return update.status == .StatusEmbedded || (embeddedUpdateId != nil && update.updateId == embeddedUpdateId)
-   }
- 
-   public func shouldLoadNewUpdate(_ newUpdate: Update?, withLaunchedUpdate launchedUpdate: Update?, filters: [String: Any]?) -> Bool {
-@@ -35,22 +48,22 @@ public final class LoaderSelectionPolicyFilterAware: NSObject, LoaderSelectionPo
+@@ -34,26 +34,9 @@ public final class LoaderSelectionPolicyFilterAware: NSObject, LoaderSelectionPo
+       return true
      }
  
-     // if new update doesn't match the configured URL, don't load it
+-    // if new update doesn't match the configured URL, don't load it
 -    if newUpdate.url != nil && newUpdate.url != config.updateUrl {
-+    if !isEmbedded(newUpdate) && newUpdate.url != nil && newUpdate.url != config.updateUrl {
-       return false
-     }
- 
-     // if new update doesn't match the configured request headers, don't load it
+-      return false
+-    }
+-
+-    // if new update doesn't match the configured request headers, don't load it
 -    if newUpdate.requestHeaders != nil && newUpdate.requestHeaders != config.requestHeaders {
-+    if !isEmbedded(newUpdate) && newUpdate.requestHeaders != nil && newUpdate.requestHeaders != config.requestHeaders {
-       return false
-     }
- 
-     // if the launched update no longer matches the configured URL, we should load the new update
+-      return false
+-    }
+-
+-    // if the launched update no longer matches the configured URL, we should load the new update
 -    if launchedUpdate.url != nil && launchedUpdate.url != config.updateUrl {
-+    if !isEmbedded(launchedUpdate) && launchedUpdate.url != nil && launchedUpdate.url != config.updateUrl {
-       return true
-     }
- 
-     // if the launched update no longer matches the configured request headers, we should load the new update
+-      return true
+-    }
+-
+-    // if the launched update no longer matches the configured request headers, we should load the new update
 -    if launchedUpdate.requestHeaders != nil && launchedUpdate.requestHeaders != config.requestHeaders {
-+    if !isEmbedded(launchedUpdate) && launchedUpdate.requestHeaders != nil && launchedUpdate.requestHeaders != config.requestHeaders {
-       return true
-     }
+-      return true
+-    }
+-
++    // Tern: no url or headers checks (see LauncherSelectionPolicyFilterAware): updates, and this build's own code,
++    // compete on their commit time alone, so a newer TestFlight build wins over an older update, and the same update
++    // isn't taken again after re-pairing
+     return launchedUpdate.commitTime.compare(newUpdate.commitTime) == .orderedAscending
+   }
  
 diff --git a/ios/EXUpdates/SelectionPolicy/ReaperSelectionPolicyFilterAware.swift b/ios/EXUpdates/SelectionPolicy/ReaperSelectionPolicyFilterAware.swift
 index 1d97809c27462cb1a547adf24d79cfc6d1525e89..780f71517286f1c2d832c8b01dfac3e68949fc2f 100644
@@ -119,22 +62,6 @@ index 1d97809c27462cb1a547adf24d79cfc6d1525e89..780f71517286f1c2d832c8b01dfac3e6
      }
      let maxOlderUpdatesToKeep = maxUpdatesToKeep - 1
      let matchingUpdatesToKeep = launchableOlderUpdates
-diff --git a/ios/EXUpdates/SelectionPolicy/SelectionPolicyFactory.swift b/ios/EXUpdates/SelectionPolicy/SelectionPolicyFactory.swift
-index a09423ae1e667054a407a12e1537af612ba5cca6..ee8f6ee0fe8bf777fc9b65477b10b9a03f0b113a 100644
---- a/ios/EXUpdates/SelectionPolicy/SelectionPolicyFactory.swift
-+++ b/ios/EXUpdates/SelectionPolicy/SelectionPolicyFactory.swift
-@@ -15,8 +15,9 @@ public final class SelectionPolicyFactory: NSObject {
- 
-   public static func filterAwarePolicy(withRuntimeVersion runtimeVersion: String, config: UpdatesConfig, embeddedUpdateId: UUID?) -> SelectionPolicy {
-     return SelectionPolicy.init(
--      launcherSelectionPolicy: LauncherSelectionPolicyFilterAware.init(runtimeVersion: runtimeVersion, config: config),
--      loaderSelectionPolicy: LoaderSelectionPolicyFilterAware(config: config),
-+      // Tern: the launcher and loader need the embedded update's id too (see their comments)
-+      launcherSelectionPolicy: LauncherSelectionPolicyFilterAware.init(runtimeVersion: runtimeVersion, config: config, embeddedUpdateId: embeddedUpdateId),
-+      loaderSelectionPolicy: LoaderSelectionPolicyFilterAware(config: config, embeddedUpdateId: embeddedUpdateId),
-       reaperSelectionPolicy: ReaperSelectionPolicyFilterAware(maxUpdatesToKeep: config.maxUpdatesToKeep, embeddedUpdateId: embeddedUpdateId)
-     )
-   }
 diff --git a/ios/EXUpdates/UpdatesConfig.swift b/ios/EXUpdates/UpdatesConfig.swift
 index bfb41a2bc265cda2d616fc527a841d786672f3f8..2ec4fa7db499542ae62fa9bbec35851dab310e55 100644
 --- a/ios/EXUpdates/UpdatesConfig.swift
