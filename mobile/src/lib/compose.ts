@@ -67,10 +67,26 @@ export function formatRecipient(a: Address) {
 export type Recipients = { entries: string[]; typing: string };
 export const noRecipients: Recipients = { entries: [], typing: "" };
 
-export const recipientsOf = (list: string): Recipients => ({ entries: splitList(list), typing: "" });
+/** An entry's identity in a field: its address, or (not one) what was typed. */
+const keyOf = (entry: string) => parseAddress(entry).email || entry.trim().toLowerCase();
+
+/** The entries with more added after them, each address once: the same person typed or pasted again isn't added twice. */
+export function adding(entries: string[], more: string[]): string[] {
+  const have = new Set(entries.map(keyOf));
+  const out = [...entries];
+  for (const e of more) {
+    const k = keyOf(e);
+    if (have.has(k)) continue;
+    have.add(k);
+    out.push(e);
+  }
+  return out;
+}
+
+export const recipientsOf = (list: string): Recipients => ({ entries: adding([], splitList(list)), typing: "" });
 
 /** The field as the server takes it: every address, what's still being typed included. */
-export const listOf = (r: Recipients) => [...r.entries, r.typing.trim()].filter(Boolean).join(", ");
+export const listOf = (r: Recipients) => adding(r.entries, splitList(r.typing)).join(", ");
 
 /**
  * What's typed after the addresses changed: a comma or semicolon ends an address, and so does a space after a whole
@@ -93,17 +109,14 @@ export function typed(r: Recipients, text: string): Recipients {
     done.push(rest.trim());
     rest = "";
   }
-  return { entries: [...r.entries, ...done], typing: rest };
+  return { entries: adding(r.entries, done), typing: rest };
 }
 
 /** The address being typed, finished: leaving the field or pressing return makes it one like the rest. */
-export const settle = (r: Recipients): Recipients => (r.typing.trim() ? { entries: [...r.entries, ...splitList(r.typing)], typing: "" } : r);
+export const settle = (r: Recipients): Recipients => (r.typing.trim() ? { entries: adding(r.entries, splitList(r.typing)), typing: "" } : r);
 
 /** A suggestion picked: it replaces what was being typed, each address once. */
-export function pick(r: Recipients, c: Address): Recipients {
-  const have = r.entries.some((e) => parseAddress(e).email === c.email.toLowerCase());
-  return { entries: have ? r.entries : [...r.entries, formatRecipient(c)], typing: "" };
-}
+export const pick = (r: Recipients, c: Address): Recipients => ({ entries: adding(r.entries, [formatRecipient(c)]), typing: "" });
 
 export const without = (r: Recipients, i: number): Recipients => ({ ...r, entries: r.entries.filter((_, j) => j !== i) });
 
@@ -174,6 +187,11 @@ export type ComposeDraft = {
   files?: DraftFile[];
   /** A draft written in Gmail: its body as Gmail has it, which goes as it is until the body's edited. */
   original?: { html?: string; text: string };
+  /**
+   * A reply or forward whose message hadn't loaded yet (put away straight after Reply, or offline): it's found and
+   * pinned when the draft opens again, as for a new one. `at`: the message of the thread it was begun on.
+   */
+  pending?: { at?: string };
 };
 
 /** A new draft id: random, as the web's are, so the two never collide. */
@@ -189,14 +207,18 @@ export const newDraftId = () =>
  * was pinned when it was written, and one without is quoted in its own body (a reply drafted in Gmail, or one edited
  * since), so quoting it again would double the quote and change the draft, which saves it, before anything's typed.
  */
-export function resolve(d: ComposeDraft, original: Message | undefined, opened = false): ComposeDraft {
-  if (!original || d.mode === "new" || opened) return d;
-  if (d.mode !== "forward") return { ...d, quote: d.quote ?? original.id };
-  return {
-    ...d,
-    forward: d.forward ?? original.id,
-    files: d.files ?? original.attachments.map((a) => ({ key: a.id, kind: "original" as const, message: original.id, id: a.id, filename: a.filename, size: a.size, mimeType: a.mimeType })),
-  };
+export function resolve(d: ComposeDraft, original: Message | undefined, opened = false, at?: string): ComposeDraft {
+  if (d.mode === "new" || (opened && !d.pending)) return d;
+  // not loaded yet: kept as waiting for it, so a draft put away now is pinned when it opens again
+  if (!original) return opened ? d : { ...d, pending: { at } };
+  const { pending: _, ...rest } = d;
+  if (d.mode !== "forward") return { ...rest, quote: d.quote ?? original.id };
+  if (d.forward) return rest;
+  // the forwarded message's files go first, beside any attached before it had loaded
+  const own = original.attachments
+    .filter((a) => !d.files?.some((f) => f.key === a.id))
+    .map((a): DraftFile => ({ key: a.id, kind: "original", message: original.id, id: a.id, filename: a.filename, size: a.size, mimeType: a.mimeType }));
+  return { ...rest, forward: original.id, files: [...own, ...(d.files ?? [])] };
 }
 
 /**
@@ -222,7 +244,7 @@ export function sendInput(d: ComposeDraft): SendInput {
 export type SavedDraft = {
   id: string; accountId?: string; mode: "new" | "reply" | "forward"; to: string; cc: string; bcc?: string; subject: string; text: string;
   threadId?: string; quote?: string; forward?: string; files?: DraftFile[]; original?: { html?: string; text: string };
-  account?: string; thread?: string; replyAll?: boolean;
+  account?: string; thread?: string; replyAll?: boolean; pending?: { at?: string };
 };
 
 export function toSaved(d: ComposeDraft): SavedDraft {
@@ -231,7 +253,7 @@ export function toSaved(d: ComposeDraft): SavedDraft {
     threadId: d.mode === "reply" || d.mode === "replyAll" ? d.thread : undefined, quote: d.quote, forward: d.forward, files: d.files,
     // Gmail's own body goes only while it's untouched: once edited, the body typed here is the draft, as on the web
     original: d.original && d.body === d.original.text ? d.original : undefined,
-    account: d.account, thread: d.thread, replyAll: d.mode === "replyAll" || undefined,
+    account: d.account, thread: d.thread, replyAll: d.mode === "replyAll" || undefined, pending: d.pending,
   };
 }
 
@@ -240,7 +262,7 @@ export function fromSaved(s: SavedDraft): ComposeDraft {
     id: s.id, mode: s.mode === "reply" && s.replyAll ? "replyAll" : s.mode ?? "new", from: s.accountId ?? null,
     account: s.account ?? s.accountId, thread: s.thread ?? s.threadId,
     to: s.to ?? "", cc: s.cc ?? "", bcc: s.bcc ?? "", subject: s.subject ?? "", body: s.text ?? "",
-    quote: s.quote, forward: s.forward, files: s.files, original: s.original,
+    quote: s.quote, forward: s.forward, files: s.files, original: s.original, pending: s.pending,
   };
 }
 
