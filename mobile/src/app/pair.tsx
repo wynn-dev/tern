@@ -1,7 +1,7 @@
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as Device from "expo-device";
 import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect";
-import * as Haptics from "expo-haptics";
+import { haptic } from "@/lib/haptics";
 import { useLocalSearchParams } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { useEffect, useRef, useState } from "react";
@@ -45,10 +45,10 @@ export default function Pair() {
     try {
       const name = Device.deviceName ?? Device.modelName ?? "iPhone";
       const r = await pair(offer, name);
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      haptic.success();
       await save({ server: r.server, token: r.token, deviceId: r.deviceId });
     } catch (e) {
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      haptic.error();
       // the error shows below the fields, where the keyboard would cover it
       Keyboard.dismiss();
       setError(e instanceof Error ? e.message : String(e));
@@ -136,7 +136,7 @@ export default function Pair() {
                         scanned.current = data;
                         const offer = parseOffer(data);
                         if (offer) {
-                          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                          haptic.select();
                           void go(offer);
                         } else {
                           setError("That QR code isn't a Tern pairing code.");

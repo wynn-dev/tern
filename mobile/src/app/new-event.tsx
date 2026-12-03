@@ -1,5 +1,5 @@
 import DateTimePicker from "@react-native-community/datetimepicker";
-import * as Haptics from "expo-haptics";
+import { haptic } from "@/lib/haptics";
 import { router, Stack } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { useMemo, useState } from "react";
@@ -52,14 +52,14 @@ export default function NewEvent() {
     try {
       const event = await createEvent(queryClient, api, { ...draft, accountId: picked.account_id, calendarId: picked.id }, Intl.DateTimeFormat().resolvedOptions().timeZone);
       lastKey = calendarKey(picked);
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      haptic.success();
       useToast.getState().show(`Added to ${calName(picked, account(picked.account_id))} · ${whenText(event, true)}`);
       // an all-day event's start is UTC midnight: its day is its date, not that instant's local day
       useCal.getState().setAnchor(dayOf(event));
       router.back();
     } catch (e) {
       setSaving(false);
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      haptic.error();
       // an alert: the toast would sit behind this sheet
       Alert.alert("Couldn't add it", e instanceof Error ? e.message : String(e));
     }

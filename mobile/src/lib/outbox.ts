@@ -1,4 +1,4 @@
-import * as Haptics from "expo-haptics";
+import { haptic } from "./haptics";
 import { Alert } from "react-native";
 import { api, queryClient, sendListeners, useToast } from "./client";
 import { sendInput, toSaved, type ComposeDraft } from "./compose";
@@ -40,7 +40,7 @@ export async function send(draft: ComposeDraft) {
     returned(draft.id);
     throw e;
   }
-  void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+  haptic.success();
   if (!r.sendAt) {
     useToast.getState().show("Sent");
     refresh(input.accountId, r.threadId);
@@ -55,7 +55,7 @@ async function undo(id: string) {
   const h = held.get(id);
   useToast.getState().hide();
   if (!h) return;
-  void Haptics.selectionAsync();
+  haptic.select();
   try {
     await api.cancelSend(id);
     held.delete(id);
@@ -81,7 +81,7 @@ function settled(e: SendEvent) {
   }
   // it's still in Drafts: the server only takes it out once it's sent
   returned(h.draft.id);
-  void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+  haptic.error();
   Alert.alert(h.draft.subject.trim() ? `“${h.draft.subject.trim()}” wasn't sent` : "Your message wasn't sent", e.error ?? "Gmail refused it.", [
     { text: "Close", style: "cancel" },
     { text: "Open Draft", isPreferred: true, onPress: () => openAgain(h.draft) },

@@ -1,5 +1,4 @@
 import { hashKey, QueryClient, useInfiniteQuery, useQuery, type InfiniteData } from "@tanstack/react-query";
-import * as Haptics from "expo-haptics";
 import { useEffect } from "react";
 import { AppState } from "react-native";
 import EventSource from "react-native-sse";
@@ -8,6 +7,7 @@ import { applyToThread, DONE, UNDO } from "./actions";
 import { ApiError, createApi } from "./api";
 import { useCal } from "./calendar";
 import { retryDelay, useConnection } from "./connection";
+import { haptic } from "./haptics";
 import { nextAfter, patchList, rowIn, type Page } from "./lists";
 import { searchScope } from "./mailboxes";
 import { useSession } from "./session";
@@ -135,8 +135,8 @@ export async function act(account: string, thread: string, action: Action, opts:
       : null;
   const { restore, removed } = patchCaches(account, thread, action, opts.undo);
   if (!opts.quiet) {
-    if (counted[action]) void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    else void Haptics.selectionAsync();
+    if (counted[action]) haptic.removed();
+    else haptic.select();
   }
   if (counted[action] && open) ui.select(next && { account: next.account_id, thread: next.thread_id });
   // undoing what you did to the open thread opens it again beside the list, once it's back in it
@@ -153,7 +153,7 @@ export async function act(account: string, thread: string, action: Action, opts:
   } catch (e) {
     restore();
     useToast.getState().show(e instanceof Error ? e.message : "That didn't work");
-    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+    haptic.error();
   } finally {
     void queryClient.invalidateQueries({ queryKey: ["accounts"] });
   }

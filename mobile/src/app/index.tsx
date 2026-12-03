@@ -1,6 +1,6 @@
 import { router, Stack, useNavigation } from "expo-router";
 import { SymbolView } from "expo-symbols";
-import * as Haptics from "expo-haptics";
+import { haptic } from "@/lib/haptics";
 import { useCallback, useEffect, useRef } from "react";
 import { Dimensions, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -151,7 +151,7 @@ export default function Mail() {
           disabled={!unreadFilter}
           accessibilityLabel={ui.unreadOnly ? "Showing Unread. Show all mail" : "Showing all mail. Show Unread"}
           onPress={() => {
-            void Haptics.selectionAsync();
+            haptic.select();
             ui.setUnreadOnly(!ui.unreadOnly);
           }}
         />

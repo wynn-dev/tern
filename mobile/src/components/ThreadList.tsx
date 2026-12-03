@@ -1,4 +1,4 @@
-import * as Haptics from "expo-haptics";
+import { haptic } from "@/lib/haptics";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, KeyboardAvoidingView, LayoutAnimation, RefreshControl, StyleSheet, useWindowDimensions, View } from "react-native";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
@@ -73,7 +73,7 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
   // a pull that can't reach Tern says so, rather than spinning and putting back the same list as if it were current
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
-    void Haptics.selectionAsync();
+    haptic.pulled();
     const failed = await refreshFailure(
       () => api.syncAll(),
       async () => {
@@ -84,7 +84,7 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
     setRefreshing(false);
     if (failed) {
       useToast.getState().show(failed);
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      haptic.error();
     }
   }, [q, accounts]);
 

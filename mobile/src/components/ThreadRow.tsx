@@ -1,4 +1,3 @@
-import * as Haptics from "expo-haptics";
 import { SymbolView, type SFSymbol } from "expo-symbols";
 import { memo, useRef } from "react";
 import { Pressable, StyleSheet, Text, View, type ColorValue } from "react-native";
@@ -8,6 +7,7 @@ import { act } from "@/lib/client";
 import { listDate, participantsLine, subjectOf } from "@/lib/format";
 import { rowActions, rowLabel } from "@/lib/row";
 import type { Action, Thread } from "@/lib/types";
+import { SwipeHaptic } from "./SwipeHaptic";
 import { C } from "./theme";
 
 type Props = {
@@ -29,6 +29,8 @@ const FIRST_LINE = 20.3;
 const DOT = 10;
 
 const ACTION_W = 78;
+/** How far the row moves right before letting go toggles read. */
+const LEFT_THRESHOLD = 70;
 
 /** The row whose actions are showing: opening another closes it, as in Mail. */
 let openRow: SwipeableMethods | null = null;
@@ -62,7 +64,7 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, pu
     <Swipeable
       ref={ref}
       friction={1.6}
-      leftThreshold={70}
+      leftThreshold={LEFT_THRESHOLD}
       rightThreshold={50}
       overshootLeft={false}
       onSwipeableClose={() => {
@@ -73,13 +75,11 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, pu
         openRow = ref.current;
         // a swipe to the right (the row moving right, opening the left action) toggles read at once, as in Mail;
         // the library names the direction the row moves, not the side that opens
-        if (dir === "right") {
-          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-          run(unread ? "read" : "unread");
-        }
+        if (dir === "right") run(unread ? "read" : "unread");
       }}
       renderLeftActions={(progress) => (
         <View style={{ width: ACTION_W, flexDirection: "row" }}>
+          <SwipeHaptic progress={progress} at={LEFT_THRESHOLD / ACTION_W} />
           <SwipeAction icon={unread ? "envelope.open.fill" : "envelope.badge.fill"} label={unread ? "Read" : "Unread"} color={C.blue} progress={progress} index={0} count={1} onPress={() => run(unread ? "read" : "unread")} />
         </View>
       )}
