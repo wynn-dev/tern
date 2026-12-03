@@ -20,4 +20,6 @@ test("archived, trashed and read threads leave the lists they no longer belong t
   expect(stillListed("inbox", applyToThread(t, "read"), false)).toBe(true);
   expect(stillListed("starred", applyToThread(t, "unstar"), false)).toBe(false);
   expect(stillListed("inbox", applyToThread(applyToThread(t, "archive"), "inbox"), false)).toBe(true);
+  // out of Trash, a thread is back in the inbox, as the server has it (untrash adds INBOX)
+  expect(stillListed("inbox", applyToThread(applyToThread(t, "trash"), "untrash"), false)).toBe(true);
 });

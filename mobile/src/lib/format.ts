@@ -106,3 +106,13 @@ export function quoted(m: Message, mode: "reply" | "replyAll" | "forward"): stri
 }
 
 export const forwardSubject = (s: string) => (/^fwd?:/i.test(s.trim()) ? s.trim() : `Fwd: ${s.trim()}`);
+
+export type Draft = { to: string; cc: string; bcc: string; subject: string; body: string };
+
+/**
+ * Has anything been written in the draft? A reply or forward starts addressed, titled and quoting the original,
+ * so only a change from how it started counts: an untouched reply closes without asking to delete it.
+ */
+export function draftEdited(now: Draft, start: Draft): boolean {
+  return (Object.keys(now) as (keyof Draft)[]).some((k) => now[k].trim() !== start[k].trim());
+}

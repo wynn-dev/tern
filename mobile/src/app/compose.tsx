@@ -5,7 +5,7 @@ import { ActionSheetIOS, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { C } from "@/components/theme";
 import { api, queryClient, useAccounts, useThread, useToast } from "@/lib/client";
-import { forwardSubject, quoted, replyRecipients, replySubject } from "@/lib/format";
+import { draftEdited, forwardSubject, quoted, replyRecipients, replySubject, type Draft } from "@/lib/format";
 import { useUi } from "@/lib/ui";
 
 type Mode = "new" | "reply" | "replyAll" | "forward";
@@ -41,6 +41,8 @@ export default function Compose() {
   // set when the sheet may close (deleted or sent): what to do once the draft no longer holds it open
   const [leaving, setLeaving] = useState<null | (() => void)>(null);
   const filled = useRef(false);
+  // the draft as it opened (a reply's address, subject and quote): what it holds beyond that is what's been written
+  const start = useRef<Draft>({ to: "", cc: "", bcc: "", subject: "", body: "" });
   const bodyRef = useRef<TextInputInstance>(null);
   const toRef = useRef<TextInputInstance>(null);
   const ccRef = useRef<TextInputInstance>(null);
@@ -57,20 +59,20 @@ export default function Compose() {
     filled.current = true;
     const { thread: t, messages } = source.data;
     const last = messages.at(-1);
-    if (mode === "forward") setSubject(forwardSubject(t.subject));
-    else {
-      const r = replyRecipients(messages, list.map((a) => a.email), mode === "replyAll");
+    const r = mode === "forward" ? { to: "", cc: "" } : replyRecipients(messages, list.map((a) => a.email), mode === "replyAll");
+    start.current = { ...r, bcc: "", subject: mode === "forward" ? forwardSubject(t.subject) : replySubject(t.subject), body: last ? quoted(last, mode) : "" };
+    if (mode !== "forward") {
       setTo(r.to);
       setCc(r.cc);
       if (r.cc) setShowCc(true);
-      setSubject(replySubject(t.subject));
     }
-    if (last) setBody(quoted(last, mode));
+    setSubject(start.current.subject);
+    setBody(start.current.body);
     setTimeout(() => bodyRef.current?.setSelection?.(0, 0), 50);
   }, [mode, source.data, list]);
 
   const account = list.find((a) => a.id === from);
-  const dirty = !!(to || cc || bcc || (mode === "new" && subject) || body.replace(/\n\nOn [\s\S]*$|\n\n-{5,}[\s\S]*$/, "").trim());
+  const dirty = draftEdited({ to, cc, bcc, subject, body }, start.current);
   const canSend = !!account && !!to.trim() && !sending;
   const title = useMemo(() => subject.trim() || ({ new: "New Message", reply: "Reply", replyAll: "Reply All", forward: "Forward" } as const)[mode], [subject, mode]);
 

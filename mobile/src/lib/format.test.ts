@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { initials, listDate, participantsLine, replyRecipients, replySubject, withoutQuote } from "./format";
+import { draftEdited, initials, listDate, participantsLine, replyRecipients, replySubject, withoutQuote } from "./format";
 import type { Message } from "./types";
 
 const now = new Date(2026, 11, 2, 15, 0);
@@ -44,4 +44,20 @@ test("reply goes to the last sender who isn't me; reply all adds the rest but me
 test("withoutQuote trims quoted history off the end", () => {
   expect(withoutQuote("Sounds good.\n\nOn Mon, Ada wrote:\n> hi\n> there\n")).toEqual({ body: "Sounds good.", quoted: true });
   expect(withoutQuote("No quote here\n> but this is inline\nand continues")).toEqual({ body: "No quote here\n> but this is inline\nand continues", quoted: false });
+});
+
+test("a reply counts as written in only once it differs from how it started", () => {
+  const blank = { to: "", cc: "", bcc: "", subject: "", body: "" };
+  const reply = { to: "ada@x.dev", cc: "bob@x.dev", bcc: "", subject: "Re: Lunch", body: "\n\nOn 2 Dec 2026, Ada <ada@x.dev> wrote:\n> lunch?" };
+  // untouched: no "Delete Draft?"
+  expect(draftEdited(reply, reply)).toBe(false);
+  expect(draftEdited(blank, blank)).toBe(false);
+  // typed into, then emptied again (or only spaces)
+  expect(draftEdited({ ...reply, body: `  ${reply.body}` }, reply)).toBe(false);
+  // something written: asks, as before
+  expect(draftEdited({ ...reply, body: `Sure!${reply.body}` }, reply)).toBe(true);
+  expect(draftEdited({ ...reply, to: "ada@x.dev, cy@x.dev" }, reply)).toBe(true);
+  expect(draftEdited({ ...reply, subject: "Re: Lunch tomorrow" }, reply)).toBe(true);
+  expect(draftEdited({ ...blank, to: "ada@x.dev" }, blank)).toBe(true);
+  expect(draftEdited({ ...blank, subject: "Hi" }, blank)).toBe(true);
 });

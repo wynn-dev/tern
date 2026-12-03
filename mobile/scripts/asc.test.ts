@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ascToken, nextBuildNumber, p8Pem } from "./asc";
 
 test("the App Store Connect token is an ES256 JWT that verifies with the key", async () => {
@@ -40,4 +43,23 @@ test("the key is rebuilt as strict PEM however the secret was pasted", async () 
   await Bun.file(file).delete();
   expect(() => p8Pem("")).toThrow("isn't a .p8 key");
   expect(() => p8Pem("not a key at all!")).toThrow("isn't a .p8 key");
+});
+
+test("write-key leaves the key readable by its owner only (600)", async () => {
+  const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign"])) as CryptoKeyPair;
+  const der = Buffer.from(await crypto.subtle.exportKey("pkcs8", pair.privateKey)).toString("base64");
+  const dir = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "asc-key-"));
+  const file = join(dir, "AuthKey_TEST.p8");
+  try {
+    // a fresh file, and one already there with looser permissions (a re-run on the same runner)
+    for (const before of [null, 0o644]) {
+      if (before !== null) chmodSync(file, before);
+      const r = Bun.spawnSync(["bun", join(import.meta.dir, "asc.ts"), "write-key", file], { env: { ...process.env, ASC_KEY_P8: der } });
+      expect(r.exitCode).toBe(0);
+      expect(statSync(file).mode & 0o777).toBe(0o600);
+      expect(readFileSync(file, "utf8")).toBe(p8Pem(der));
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
