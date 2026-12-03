@@ -29,6 +29,8 @@ function server(routes: Record<string, unknown> = {}) {
 }
 const s = () => useStore.getState();
 const toasts = () => sonner.getToasts().map((t) => ("title" in t ? String(t.title) : ""));
+/** The "Saved to Drafts" toast of draft `id`, if it has had one. */
+const savedToast = (id: string) => sonner.getToasts().find((t) => t.id === `draft-${id}` && "title" in t && t.title === "Saved to Drafts");
 const action = (title: string) => (sonner.getToasts().findLast((t) => "title" in t && t.title === title) as { action: { onClick: (e: unknown) => void } }).action;
 /** Open a draft as the composer does, and type into it. */
 const write = (p: Record<string, unknown>) => {
@@ -187,7 +189,7 @@ test("a draft opened from Drafts saves only once it's edited: not as it opens, n
   await Bun.sleep(drafts.SAVE_MS + 100);
   expect(calls.filter((c) => c.key.startsWith("PUT"))).toEqual([]);
 
-  // a real edit saves once, and Esc after it has nothing more to save
+  // a real edit saves once, and Esc after it has nothing more to save, but still says where it is
   editCompose({ ...liveDraft()!, subject: "Kept, and changed" });
   drafts.scheduleSave(liveDraft()!, true);
   await Bun.sleep(drafts.SAVE_MS + 100);
@@ -195,4 +197,23 @@ test("a draft opened from Drafts saves only once it's edited: not as it opens, n
   s().putAwayCompose();
   await Bun.sleep(5);
   expect(calls.filter((c) => c.key.startsWith("PUT"))).toHaveLength(1);
+  expect(savedToast("g2")).toBeDefined();
+});
+
+test("Esc a moment after the last autosave still says Saved to Drafts and sends it to Gmail at once", async () => {
+  server();
+  s().openCompose({ id: "e1", accountId: "a", to: "bo@x.io", subject: "Contract" });
+  editCompose({ ...liveDraft()!, base: "" });
+  // a draft with a file, written and then left for a moment: the autosave runs
+  editCompose({ ...liveDraft()!, text: "Signed copy attached", files: [{ key: "f1", kind: "upload", upload: "u1", filename: "c.pdf", size: 10, mimeType: "application/pdf" }] as never });
+  drafts.scheduleSave(liveDraft()!, true);
+  await Bun.sleep(drafts.SAVE_MS + 100);
+  expect(calls.map((c) => c.key)).toEqual(["PUT /api/drafts/e1"]);
+  expect(savedToast("e1")).toBeUndefined();
+  // then Esc, with nothing typed since
+  s().putAwayCompose();
+  await Bun.sleep(20);
+  // the server holds a file-carrying draft back from Gmail for up to a minute unless ?now=1 comes
+  expect(savedToast("e1")).toBeDefined();
+  expect(calls.map((c) => c.key)).toEqual(["PUT /api/drafts/e1", "PUT /api/drafts/e1?now=1"]);
 });
