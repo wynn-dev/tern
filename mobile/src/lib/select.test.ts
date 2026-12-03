@@ -53,22 +53,50 @@ test("near an edge the list scrolls toward it, faster the deeper in", () => {
   expect(edgeScroll(1000, 100, 800)).toBe(14);
 });
 
+// What the list's gestures give clampScroll: the room the bars take as UIKit's adjusted inset (the nav bar with its large
+// title above, the toolbar with the search field and the home indicator below), not the scroll events' contentInset,
+// which is the scroll view's own (0 here: RCTScrollViewComponentView reports `_scrollView.contentInset`).
+const BARS = { top: 140, height: 700, insetBottom: 49 + 34 };
+
 test("the list's content changing never lifts it from where it rests under the large title", () => {
-  // iOS reports no top inset for the bars and large title, so at the top the list rests at a negative offset
-  const v = { top: 0, height: 700, insetBottom: 0 };
-  expect(clampScroll(-140, -140, v, 3000)).toBe(-140);
-  expect(clampScroll(-140, -140, v, 200)).toBe(-140);
-  // a pinch's jump may still go up to the top it knows, and no further than where it already is above it
-  expect(clampScroll(-60, 40, v, 3000)).toBe(0);
-  expect(clampScroll(-200, -140, v, 3000)).toBe(-140);
+  expect(clampScroll(-140, -140, BARS, 3000)).toBe(-140);
+  expect(clampScroll(-140, -140, BARS, 200)).toBe(-140);
+  // a pinch's jump may go up to the list's top under the bars, just short of 0 included, and no further
+  expect(clampScroll(-60, 40, BARS, 3000)).toBe(-60);
+  expect(clampScroll(-200, 40, BARS, 3000)).toBe(-140);
+  expect(clampScroll(-200, -140, BARS, 3000)).toBe(-140);
 });
 
-test("once the rows shrink, the list comes back to its foot rather than staying past it", () => {
-  const v = { top: 0, height: 700, insetBottom: 50 };
-  expect(clampScroll(2500, 2500, v, 2000)).toBe(1350);
-  expect(clampScroll(900, 900, v, 2000)).toBe(900);
-  // shorter than the screen: back to the top
-  expect(clampScroll(300, 300, v, 400)).toBe(0);
+test("scrolled down, a list that shrinks shorter than the screen comes back to its top under the bars, not under them", () => {
+  expect(clampScroll(300, 300, BARS, 250)).toBe(-140);
+});
+
+test("once the rows shrink, the list comes back to its foot above the toolbar rather than staying past it", () => {
+  const foot = 2000 - 700 + 83;
+  expect(clampScroll(2500, 2500, BARS, 2000)).toBe(foot);
+  expect(clampScroll(900, 900, BARS, 2000)).toBe(900);
+});
+
+test("resting at its foot above the bottom bar, a content change never pulls the list's end under the bar", () => {
+  // the list at its foot with the next page's spinner showing; the page fails and the footer grows by ~22pt into
+  // "Couldn't load more mail. / Try Again"
+  const content = 3000;
+  const foot = content - BARS.height + BARS.insetBottom;
+  expect(clampScroll(foot, foot, BARS, content + 22)).toBe(foot);
+  expect(clampScroll(foot, foot, BARS, content)).toBe(foot);
+});
+
+test("dragging two fingers down at the foot never scrolls the list back up", () => {
+  const content = 3000;
+  const foot = content - BARS.height + BARS.insetBottom;
+  // the edge zone sits just above the toolbar, not under it
+  const bottom = BARS.height - BARS.insetBottom;
+  expect(edgeScroll(bottom - 10, BARS.top, bottom)).toBeGreaterThan(0);
+  expect(edgeScroll(bottom - 60, BARS.top, bottom)).toBe(0);
+  const step = edgeScroll(bottom - 10, BARS.top, bottom);
+  expect(clampScroll(foot + step, foot, BARS, content)).toBe(foot);
+  // and up, it starts just under the large title, not in the status bar
+  expect(edgeScroll(BARS.top + 10, BARS.top, bottom)).toBeLessThan(0);
 });
 
 test("a pinch at the top of the list keeps the top; scrolled down, it holds the row under the fingers", () => {

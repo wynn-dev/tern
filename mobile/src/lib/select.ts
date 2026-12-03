@@ -48,10 +48,10 @@ export function edgeScroll(y: number, top: number, bottom: number, edge = 56, ma
 }
 
 /**
- * Where the list may be scrolled to: no further down than its foot above the toolbar, and no further up than its top.
- * The top is wherever the list rests when it is further up than its content's top: on iOS the bars' and large title's
- * room sits outside the inset the scroll events report, so the list rests at a negative offset there, and a bound of
- * 0 would yank it under the large title.
+ * Where the list may be scrolled to: no further down than its foot above the toolbar, and no further up than its top
+ * under the bars and large title. `v` gives the room the bars take (UIKit's adjusted inset, which the scroll events
+ * don't report), so the list rests at a negative offset at its top and past its content's end at its foot. A list
+ * already further up than its top (the large title open taller than the room it was given) stays there.
  */
 export function clampScroll(
   y: number,

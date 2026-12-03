@@ -179,6 +179,8 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
         requireToFail={gestures.pick}
         onScroll={gestures.onScroll}
         onContentSizeChange={gestures.onContentSizeChange}
+        // the gestures' jumps are bounded by the list's real ends, under the bars (see useListGestures)
+        scrollToOverflowEnabled
         scrollEventThrottle={16}
         CellRendererComponent={gestures.Cell}
         keyExtractor={threadKey}
