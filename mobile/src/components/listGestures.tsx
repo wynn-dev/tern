@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
 import { densityName, pinchPassed, pinchStep } from "@/lib/density";
 import { haptic } from "@/lib/haptics";
-import { clampScroll, dragPick, edgeScroll, pinchHolds, rowAt, type Frame } from "@/lib/select";
+import { clampScroll, dragPick, edgeScroll, holding, pinchHolds, rowAt, type Frame, type Hold } from "@/lib/select";
 import { threadKey, type Thread } from "@/lib/types";
 import { useDensity } from "@/lib/useDensity";
 import { useUi } from "@/lib/ui";
@@ -32,7 +32,10 @@ export function useListGestures(rows: Thread[]) {
   const contentHeight = useRef(0);
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
-  const [scrollEnabled, setScrollEnabled] = useState(true);
+  // each gesture holds the list still while it runs, and lets go of its own hold only: a pick that ends (or fails, as
+  // it does once a pinch takes the fingers) never turns scrolling back on under a pinch still going
+  const [holds, setHolds] = useState<ReadonlySet<Hold>>(new Set());
+  const hold = (h: Hold, on: boolean) => setHolds((was) => holding(was, h, on));
   // What the header (with its large title) and the bars below cover of the list. The scroll events' contentInset
   // can't say: on iOS it is the scroll view's own inset, 0 here, while UIKit keeps the bars' room in its adjusted
   // inset. The list's own safe area is that room, as the list's scroll view sees it.
@@ -102,7 +105,7 @@ export function useListGestures(rows: Thread[]) {
   const pinchFrom = useRef(1);
   const anchor = useRef<{ key: string; viewY: number; until: number } | null>(null);
   const holdAnchor = (focalY: number) => {
-    if (!pinchHolds(offset.current)) return void (anchor.current = null);
+    if (!pinchHolds(offset.current, viewport().top)) return void (anchor.current = null);
     const i = indexAt(focalY);
     const t = rowsRef.current[i];
     const f = t && frames.current.get(threadKey(t));
@@ -112,7 +115,7 @@ export function useListGestures(rows: Thread[]) {
   const onPickStart = (y: number) => {
     const i = indexAt(y);
     if (i < 0) return;
-    setScrollEnabled(false);
+    hold("pick", true);
     const ui = useUi.getState();
     if (!ui.picked) {
       animatePicking();
@@ -125,7 +128,7 @@ export function useListGestures(rows: Thread[]) {
   const onPickEnd = () => {
     drag.current = null;
     stopScroller();
-    setScrollEnabled(true);
+    hold("pick", false);
   };
 
   // Where the touches began, on the UI thread: one finger's start, and two fingers' midpoint and spread
@@ -175,7 +178,7 @@ export function useListGestures(rows: Thread[]) {
     runOnJS: true,
     onActivate: () => {
       pinchFrom.current = 1;
-      setScrollEnabled(false);
+      hold("pinch", true);
     },
     onUpdate: (e) => {
       const scale = e.scale / pinchFrom.current;
@@ -189,7 +192,7 @@ export function useListGestures(rows: Thread[]) {
       haptic.select();
       AccessibilityInfo.announceForAccessibility(densityName(next));
     },
-    onFinalize: () => setScrollEnabled(true),
+    onFinalize: () => hold("pinch", false),
   });
   const gesture = useCompetingGestures(pinch, pick);
 
@@ -218,5 +221,5 @@ export function useListGestures(rows: Thread[]) {
 
   useEffect(() => stopScroller, []);
 
-  return { gesture, pick, listRef, scrollEnabled, onScroll, onContentSizeChange, Cell };
+  return { gesture, pick, listRef, scrollEnabled: holds.size === 0, onScroll, onContentSizeChange, Cell };
 }

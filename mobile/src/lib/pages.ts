@@ -26,3 +26,24 @@ export function want<T>(p: Pages<T>, value: T): Pages<T> {
 export function drawn<T>(p: Pages<T>, n: number): Pages<T> {
   return p.next?.n === n ? { live: p.next, next: null, n: p.n } : p;
 }
+
+/**
+ * The pages in the order they're drawn, bottom first, and how each shows. A changed page draws under the one on
+ * screen ("under"), not see-through over it: WebKit doesn't paint a page it can't see, so one kept see-through until
+ * it's ready shows a frame of blank white as it comes in (seen in a frame-by-frame recording of Load Images and Show
+ * Quoted Text). Under the old page it paints while hidden by it, and the swap is seamless. The first page has nothing
+ * over it to hide it, so it waits see-through ("hidden") behind the placeholder, as before.
+ */
+export function stacked<T>(p: Pages<T>): { page: Page<T>; as: "live" | "under" | "hidden" }[] {
+  const out: { page: Page<T>; as: "live" | "under" | "hidden" }[] = [];
+  if (p.next) out.push({ page: p.next, as: p.live ? "under" : "hidden" });
+  if (p.live) out.push({ page: p.live, as: "live" });
+  return out;
+}
+
+/**
+ * How long a changed page stays under the one on screen after it has its height, before it takes its place: a page
+ * says its height as soon as it's laid out, a few frames before WebKit has painted it (a short page, the quote shown,
+ * still came in on a blank frame). Hidden under the old page, the wait shows nothing.
+ */
+export const HANDOFF_MS = 120;

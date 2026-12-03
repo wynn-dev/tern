@@ -13,7 +13,7 @@ import { WeekStrip } from "@/components/Calendar/WeekStrip";
 import { Empty } from "@/components/EmptyState";
 import { C } from "@/components/theme";
 import { UndoPill } from "@/components/UndoPill";
-import { addDays, calendarOf, canChange, COLUMN_CHOICES, daySpan, retimed, startOfDay, startOfWeek, useCal } from "@/lib/calendar";
+import { addDays, calendarOf, canChange, COLUMN_CHOICES, daySpan, movedAllDay, retimed, startOfDay, startOfWeek, useCal } from "@/lib/calendar";
 import { api, useAccounts } from "@/lib/client";
 import type { CalEvent } from "@/lib/types";
 import { changeEvent, useCalendarMap, useEvents, useNow, useWeeks } from "@/lib/useCalendar";
@@ -123,6 +123,12 @@ export default function CalendarScreen() {
   // an event dragged to new times (a repeating one asks which times), with Undo in the pill
   const onMove = (e: CalEvent, start: number, end: number) =>
     askScope(e, "Save", (scope) => void changeEvent(e, retimed(e, start, end), { start, end, allDay: false, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }, scope));
+  // an all-day event dragged to other days: the same, by its days
+  const onMoveDays = (e: CalEvent, days: number) =>
+    askScope(e, "Save", (scope) => {
+      const { next, edit } = movedAllDay(e, days);
+      void changeEvent(e, next, edit, scope);
+    });
   // Today is always there, as in Calendar: on today already, it scrolls back to now
   const toToday = () => {
     haptic.select();
@@ -133,8 +139,6 @@ export default function CalendarScreen() {
     <>
       <Stack.Screen options={{ title: mode === "agenda" ? "Calendar" : monthTitle(anchor, addDays(anchor, columns - 1)), headerLargeTitle: false, headerTransparent: false, headerBackTitle: "Inbox" }} />
       <Stack.Toolbar placement="right">
-        <Stack.Toolbar.Button hidden={mode === "agenda" || !regular} icon="chevron.left" onPress={() => go(-columns)} accessibilityLabel={`Previous ${daysWord(columns).toLowerCase()}`} />
-        <Stack.Toolbar.Button hidden={mode === "agenda" || !regular} icon="chevron.right" onPress={() => go(columns)} accessibilityLabel={`Next ${daysWord(columns).toLowerCase()}`} />
         {/* how many days side by side: right on the calendar, as Fantastical has it; a pinch on the grid does the same */}
         <Stack.Toolbar.Menu icon="rectangle.split.3x1" accessibilityLabel="Days Shown">
           <Stack.Toolbar.Menu inline title={regular ? "Days Shown, Unfolded" : "Days Shown, Folded"}>
@@ -147,10 +151,14 @@ export default function CalendarScreen() {
         </Stack.Toolbar.Menu>
         <Stack.Toolbar.Button icon="checklist" onPress={() => router.push("/calendars")} accessibilityLabel="Calendars" />
       </Stack.Toolbar>
+      {/* unfolded, the days step back and on either side of Today, in one pill as on iPad: up in the rail they sat
+          under the back chevron, two "<" one above the other */}
       <Stack.Toolbar>
+        <Stack.Toolbar.Button hidden={mode === "agenda" || !regular} icon="chevron.left" onPress={() => go(-columns)} accessibilityLabel={`Previous ${daysWord(columns).toLowerCase()}`} />
         <Stack.Toolbar.Button onPress={toToday} accessibilityLabel="Today">
           Today
         </Stack.Toolbar.Button>
+        <Stack.Toolbar.Button hidden={mode === "agenda" || !regular} icon="chevron.right" onPress={() => go(columns)} accessibilityLabel={`Next ${daysWord(columns).toLowerCase()}`} />
         <Stack.Toolbar.Spacer />
         {/* the segmented control is its own pill: no second capsule round it */}
         <Stack.Toolbar.View hidesSharedBackground>
@@ -202,7 +210,21 @@ export default function CalendarScreen() {
           />
         ) : (
           <View style={{ flex: 1 }}>
-            {strip ? <Text style={styles.dayTitle} numberOfLines={1} maxFontSizeMultiplier={1.6}>{new Date(anchor).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}</Text> : null}
+            {strip ? (
+              <Text
+                style={styles.dayTitle}
+                numberOfLines={1}
+                maxFontSizeMultiplier={1.6}
+                // VoiceOver can't fling the week strip or swipe the grid a day: a swipe up or down here goes a day either way
+                accessibilityRole="adjustable"
+                accessibilityLabel="Day"
+                accessibilityValue={{ text: new Date(anchor).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }) }}
+                accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
+                onAccessibilityAction={(e) => go(e.nativeEvent.actionName === "increment" ? 1 : -1)}
+              >
+                {new Date(anchor).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}
+              </Text>
+            ) : null}
             <DayGrid
               columns={columns}
               hour={hour}
@@ -215,11 +237,12 @@ export default function CalendarScreen() {
               onEmpty={quickAdd}
               onFirst={setAnchor}
               onWindow={(from, to) => setWin((w) => (w.from === from && w.to === to ? w : { from, to }))}
-              onColumns={(n) => useCal.getState().setColumns(posture, n)}
+              onColumns={(n, first) => useCal.getState().setColumns(posture, n, first)}
               onHour={(h) => useCal.getState().setHour(posture, h)}
               canDrag={canDrag}
               onCreate={onCreate}
               onMove={onMove}
+              onMoveDays={onMoveDays}
               bottomInset={bottom + 64}
               kept={kept}
             />

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { addDays, agendaWhen, atClock, canChange, chipAt, defaultCalendar, draftOf, dragged, eventEdit, firstShown, hoursScrollMax, linkParts, nearestColumns, pinchedColumns, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, slotAt, startOfWeek, guestTally, hourLabel, inviteEvent, isoDay, layoutAllDay, layoutDay, newEvent, nextSlot, overlapsText, plain, withResponse } from "./calendar";
+import { addDays, dayLabel, time, allDayAt, agendaWhen, changedText, edgeSpeed, movedAllDay, pinchedFirst, shiftedDays, timesOf, undoEdit, weeksOf, titleShift, atClock, canChange, chipAt, defaultCalendar, draftOf, dragged, eventEdit, firstShown, hoursScrollMax, linkParts, nearestColumns, pinchedColumns, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, slotAt, startOfWeek, guestTally, hourLabel, inviteEvent, isoDay, layoutAllDay, layoutDay, newEvent, nextSlot, overlapsText, plain, withResponse } from "./calendar";
 import type { CalEvent, Calendar } from "./types";
 
 const DAY0 = new Date(2026, 11, 2).getTime(); // a Wednesday
@@ -20,6 +20,27 @@ test("a pinch sideways snaps to the day counts there are: spread for fewer, wide
   expect(pinchedColumns(5, 0.5)).toBe(7);
   expect(pinchedColumns(1, 0.01)).toBe(7);
 });
+
+test("a sideways pinch keeps the day under the fingers under them, wherever on the grid they are", () => {
+  const W = 350; // the days' width
+  // 3 days from day 10, fingers on the middle of day 11 (the middle column): 5 days keep day 11 in the middle
+  expect(dayIndex(pinchedFirst(DAY0, 11.5, 175, W, 5))).toBe(9);
+  // fingers on the right-hand day (12): it stays the right-hand one at 2 days, and at 1 day it's the one left
+  expect(dayIndex(pinchedFirst(DAY0, 12.5, 292, W, 2))).toBe(11);
+  expect(dayIndex(pinchedFirst(DAY0, 12.5, 292, W, 1))).toBe(12);
+  // on the left-hand day it stays first
+  expect(dayIndex(pinchedFirst(DAY0, 10.2, 23, W, 5))).toBe(10);
+  // the day under the fingers is always on screen, even at the very edge
+  for (const [at, x] of [[10.01, 1], [12.99, 349], [11.5, 175]]) for (const n of [1, 2, 3, 4, 5]) {
+    const first = dayIndex(pinchedFirst(DAY0, at, x, W, n));
+    expect(first).toBeLessThanOrEqual(Math.floor(at));
+    expect(first + n).toBeGreaterThan(Math.floor(at));
+  }
+  // a week is the week of the day under the fingers, from its Monday (DAY0 is a Wednesday: day 12 is a Monday)
+  expect(pinchedFirst(DAY0, 13.5, 100, W, 7)).toBe(startOfWeek(addDays(DAY0, 13)));
+  expect(new Date(pinchedFirst(DAY0, 13.5, 100, W, 7)).getDay()).toBe(1);
+});
+const dayIndex = (d: number) => Math.round((d - DAY0) / 86400_000);
 
 test("a pinch up and down sizes an hour in steps, between a smallest and a largest", () => {
   expect(pinchedHour(52, 1)).toBe(52);
@@ -171,6 +192,37 @@ test("all-day events pack into rows, and past the rows a +N says how many more e
   expect(rowsShown(layoutAllDay(days, [allDay("sat", "2026-12-04", "2026-12-05")], 3), 0, 3)).toBe(0);
 });
 
+test("an all-day event dragged to other days moves by its dates, and sends its days with the last one included", () => {
+  const trip = allDay("trip", "2026-12-02", "2026-12-05");
+  const { next, edit } = movedAllDay(trip, 2);
+  expect([next.start_date, next.end_date]).toEqual(["2026-12-04", "2026-12-07"]);
+  expect(next.start - trip.start).toBe(2 * 86400_000);
+  expect(edit).toEqual({ allDay: true, startDate: "2026-12-04", endDate: "2026-12-06" });
+  // across the end of a month, and back
+  expect(movedAllDay(allDay("x", "2026-11-30", "2026-12-01"), -1).next.start_date).toBe("2026-11-29");
+  expect(shiftedDays(trip, 0)).toBe(trip);
+  // what puts it back: its days, as it had them
+  expect(timesOf(trip)).toEqual({ allDay: true, startDate: "2026-12-02", endDate: "2026-12-04" });
+  expect(timesOf(ev("t", [9, 0], [10, 0]))).toEqual({ start: atClock(DAY0, 540), end: atClock(DAY0, 600) });
+});
+
+test("a long press on the all-day row finds the bar on that day in that row", () => {
+  const bars = [{ a: 0, b: 3, row: 0, id: "trip" }, { a: 2, b: 3, row: 1, id: "talk" }];
+  expect(allDayAt(bars, 1, 0)?.id).toBe("trip");
+  expect(allDayAt(bars, 2, 1)?.id).toBe("talk");
+  expect(allDayAt(bars, 1, 1)).toBeNull();
+  expect(allDayAt(bars, 3, 0)).toBeNull();
+});
+
+test("an all-day bar's title slides with the days to stay on screen, and stops a day short of the bar's end", () => {
+  // a bar from 100 to 400, days 100 wide
+  expect(titleShift(50, 100, 300, 100)).toBe(0); // its start on screen: where it starts
+  expect(titleShift(150, 100, 300, 100)).toBe(50); // scrolled half a day past its start: half a day along, not a jump
+  expect(titleShift(151, 100, 300, 100)).toBe(51);
+  expect(titleShift(390, 100, 300, 100)).toBe(200); // never closer than a day to its end
+  expect(titleShift(500, 100, 50, 100)).toBe(0); // shorter than a day: it doesn't move
+});
+
 test("quick add sends an all-day event's days with the last one included, and an end past midnight on the next day", () => {
   const base = { summary: "  Offsite ", accountId: "a1", calendarId: "primary" };
   expect(newEvent({ ...base, allDay: true, start: atClock(DAY0, 600), end: 0, lastDay: addDays(DAY0, 2) })).toMatchObject({
@@ -298,4 +350,51 @@ test("an all-day event's sheet keeps its days, and notes kept as HTML aren't off
   expect([isoDay(d.start), isoDay(d.lastDay), d.allDay, d.description]).toEqual(["2026-12-02", "2026-12-04", true, undefined]);
   expect(eventEdit(a, d).edit).toEqual({});
   expect(eventEdit(a, { ...d, lastDay: addDays(d.lastDay, 1) }).edit).toEqual({ allDay: true, startDate: "2026-12-02", endDate: "2026-12-05" });
+});
+
+test("the pill says where a moved event went: its time, or its day when it's all day, and whether later times went too", () => {
+  const e = ev("t", [9, 0], [10, 0]);
+  const later = { ...e, start: e.start + 3600_000, end: e.end + 3600_000 };
+  expect(changedText(e, later, "one")).toMatch(/^Moved to 10[:.]00/);
+  expect(changedText(e, later, "following")).toMatch(/^This and later moved to 10[:.]00/);
+  expect(changedText(e, { ...e, summary: "x" }, "one")).toBe("Event changed");
+  const trip = allDay("trip", "2026-12-02", "2026-12-05");
+  expect(changedText(trip, movedAllDay(trip, 2).next, "one")).toMatch(/Moved to .*4/);
+  // a drag to another day names the day, not just the time
+  const nextDay = { ...e, start: e.start + 86400_000, end: e.end + 86400_000 };
+  expect(changedText(e, nextDay, "one")).toBe(`Moved to ${dayLabel(nextDay.start)}, ${time(nextDay.start)}`);
+  expect(changedText(e, nextDay, "one")).not.toBe(`Moved to ${time(nextDay.start)}`);
+  // an edge dragged: its new times, not "moved"
+  const shorter = { ...e, start: e.start + 45 * 60_000 };
+  expect(changedText(e, shorter, "one")).toBe(`Changed to ${time(shorter.start)} – ${time(e.end)}`);
+  expect(changedText(e, shorter, "following")).toBe(`This and later changed to ${time(shorter.start)} – ${time(e.end)}`);
+  const longer = { ...trip, end_date: "2026-12-07", end: trip.end + 2 * 86400_000 };
+  expect(changedText(trip, longer, "one")).toBe(`Changed to ${dayLabel(new Date(2026, 11, 2).getTime())} – ${dayLabel(new Date(2026, 11, 6).getTime())}`);
+});
+
+test("a drag held near an edge scrolls on, faster the nearer it is, and not at all away from the edges", () => {
+  expect(edgeSpeed(300, 100, 700)).toBe(0);
+  expect(edgeSpeed(144, 100, 700)).toBe(0);
+  expect(edgeSpeed(656, 100, 700)).toBe(0);
+  const near = edgeSpeed(690, 100, 700), nearer = edgeSpeed(699, 100, 700);
+  expect(near).toBeGreaterThan(0);
+  expect(nearer).toBeGreaterThan(near);
+  expect(edgeSpeed(760, 100, 700)).toBe(14); // past the edge: as fast as it goes
+  expect(edgeSpeed(110, 100, 700)).toBeLessThan(0); // up, towards the earlier hours
+  expect(edgeSpeed(110, 100, 200)).toBe(0); // a grid too short to have edges to scroll from
+});
+
+test("Undo sends back the times, and only the words the change touched: an untitled event's drag undoes", () => {
+  const e = { ...ev("t", [9, 0], [10, 0]), summary: "" };
+  expect(undoEdit(e, { start: e.start + 3600_000, end: e.end + 3600_000, allDay: false })).toEqual({ start: e.start, end: e.end });
+  const trip = allDay("trip", "2026-12-02", "2026-12-05");
+  expect(undoEdit(trip, movedAllDay(trip, 2).edit)).toEqual({ allDay: true, startDate: "2026-12-02", endDate: "2026-12-04" });
+  const named = { ...e, summary: "Lunch", location: "Café" };
+  expect(undoEdit(named, { summary: "Brunch", location: "" })).toEqual({ start: e.start, end: e.end, summary: "Lunch", location: "Café" });
+});
+
+test("the weeks the grid's days fall in, and none when no days are asked (the agenda)", () => {
+  expect(weeksOf(0, 0)).toEqual([]);
+  expect(weeksOf(DAY0, addDays(DAY0, 3))).toEqual([startOfWeek(DAY0)]);
+  expect(weeksOf(DAY0, addDays(DAY0, 10))).toEqual([startOfWeek(DAY0), addDays(startOfWeek(DAY0), 7)]);
 });

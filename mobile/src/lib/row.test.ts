@@ -21,9 +21,19 @@ test("the row's marks are read too: unread, starred, messages, attachment, the a
   );
 });
 
-test("a row's swipe actions are offered to VoiceOver, worded for the thread's state", () => {
-  expect(rowActions(t).map((a) => a.label)).toEqual(["Archive", "Trash", "Star", "Mark as Unread"]);
-  expect(rowActions({ unread: 1, starred: 1, in_inbox: 0 }).map((a) => a.name)).toEqual(["inbox", "trash", "unstar", "read"]);
+test("VoiceOver's actions rotor has the swipes first, then the rest of the long-press menu, as Mail's does", () => {
+  expect(rowActions(t).map((a) => a.label)).toEqual(["Archive", "Trash", "Star", "Mark as Unread", "Reply", "Reply All", "Forward", "Select", "Report Spam"]);
+  expect(rowActions({ ...t, unread: 1, starred: 1, in_inbox: 0, in_trash: 1, in_spam: 1 }).map((a) => a.name)).toEqual([
+    "inbox", "untrash", "unstar", "read", "reply", "replyAll", "forward", "select", "notspam",
+  ]);
+  // each one carries the menu item it runs, so the rotor and the long press do the same thing
+  expect(rowActions(t)[0].item).toMatchObject({ action: "archive" });
+  expect(rowActions(t).find((a) => a.name === "forward")?.item).toMatchObject({ compose: "forward" });
+});
+
+test("a draft in Drafts has nothing to reply to: its rotor deals with it, without Reply or Forward", () => {
+  const draft = { ...t, draft: { to: [], snippet: "", date: 0 } };
+  expect(rowActions(draft).map((a) => a.name)).toEqual(["archive", "trash", "star", "unread", "select", "spam"]);
 });
 
 test("a search result says where it is; a draft in Drafts reads as who it's to, never as unread", () => {

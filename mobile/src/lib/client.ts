@@ -15,6 +15,7 @@ import type { PairingOffer } from "./pairing";
 import { doneMany, inBatches } from "./select";
 import { useSession } from "./session";
 import { threadKey, type Action, type SendEvent, type Thread, type TernEvent } from "./types";
+import { useMinimised } from "./minimised";
 import { useUi } from "./ui";
 
 export const queryClient = new QueryClient({
@@ -40,6 +41,8 @@ function forgetPlace() {
   useUi.getState().reset();
   useCal.getState().reset();
   useToast.getState().hide();
+  // a draft swiped down is in that Tern's Drafts: it isn't this one's to open
+  useMinimised.getState().clear();
   useConnection.setState({ online: true, lastSeen: null });
 }
 
@@ -158,8 +161,7 @@ function patchCaches(account: string, thread: string, action: Action, was?: Map<
   const removed = new Map<string, Thread>();
   for (const [key, data] of lists) {
     if (!data) continue;
-    const [, view, , mode] = key as unknown as [string, string, string, string];
-    const next = patchList(data, view, mode === "unread", account, thread, action, was?.get(hashKey(key)));
+    const next = relist(key, data, { account, thread, action, was });
     const row = rowIn(data, account, thread);
     if (row && !rowIn(next, account, thread)) removed.set(hashKey(key), row);
     queryClient.setQueryData<InfiniteData<Page>>(key, next);
@@ -171,6 +173,41 @@ function patchCaches(account: string, thread: string, action: Action, was?: Map<
     if (one) queryClient.setQueryData(["thread", account, thread], one);
   };
   return { restore, removed };
+}
+
+type Pending = { account: string; thread: string; action: Action; was?: Map<string, Thread> };
+/** One cached list (by its key) with an action done to it; an undo's `was` holds, by list, the row to put back. */
+function relist(key: readonly unknown[], data: InfiniteData<Page>, { account, thread, action, was }: Pending) {
+  const [, view, , mode] = key as unknown as [string, string, string, string];
+  return patchList(data, view, mode === "unread", account, thread, action, was?.get(hashKey(key)));
+}
+
+/**
+ * The actions Tern hasn't answered yet, oldest first. A list refreshed meanwhile has Tern's state from before them
+ * (an Undo waiting behind its archive hasn't even been sent), so each list that lands gets them done to it again:
+ * the row an Undo put back stays listed, rather than going and coming back once Tern hears the Undo.
+ */
+const unanswered = new Set<Pending>();
+queryClient.getQueryCache().subscribe((e) => {
+  if (!unanswered.size || e.type !== "updated" || e.action.type !== "success" || e.action.manual || e.query.queryKey[0] !== "threads") return;
+  let data = e.query.state.data as InfiniteData<Page> | undefined;
+  if (!data) return;
+  for (const op of unanswered) data = relist(e.query.queryKey, data, op);
+  queryClient.setQueryData(e.query.queryKey, data);
+});
+
+/**
+ * Each thread's actions reach Tern one after another, in the order they were made: an Undo tapped while the archive
+ * is still on its way goes once the archive has answered. Sent together, the two could arrive the other way round,
+ * and the thread would stay archived on Tern while the list shows it back.
+ */
+const inFlight = new Map<string, Promise<unknown>>();
+function inTurn<T>(account: string, thread: string, send: () => Promise<T>): Promise<T> {
+  const key = threadKey({ account_id: account, thread_id: thread });
+  const mine = (inFlight.get(key) ?? Promise.resolve()).catch(() => {}).then(send);
+  inFlight.set(key, mine);
+  void mine.catch(() => {}).finally(() => inFlight.get(key) === mine && inFlight.delete(key));
+  return mine;
 }
 
 const counted: Partial<Record<Action, number>> = { archive: -1, trash: -1, spam: -1 };
@@ -206,13 +243,21 @@ export async function act(account: string, thread: string, action: Action, opts:
       void act(account, thread, back, { undo: removed, reopen: open });
     });
   }
+  const op = { account, thread, action, was: opts.undo };
+  unanswered.add(op);
   try {
-    await api.act(account, thread, action, !!opts.undo);
+    await inTurn(account, thread, () => api.act(account, thread, action, !!opts.undo));
   } catch (e) {
-    restore();
+    // an Undo's lists were taken with the thread already gone, and whether the action it takes back reached Tern
+    // isn't known here (it goes first, and may have failed too): the lists come back as Tern has them instead
+    if (opts.undo) {
+      void queryClient.invalidateQueries({ queryKey: ["threads"] });
+      void queryClient.invalidateQueries({ queryKey: ["thread", account, thread] });
+    } else restore();
     useToast.getState().show(briefly(e, "That didn't work"));
     haptic.error();
   } finally {
+    unanswered.delete(op);
     void queryClient.invalidateQueries({ queryKey: ["accounts"] });
   }
 }
@@ -238,7 +283,10 @@ export async function actMany(rows: Pick<Thread, "account_id" | "thread_id">[], 
       void actMany(rows, back, { undo: removed });
     });
   }
-  const failed = await inBatches(rows.map((r) => () => api.act(r.account_id, r.thread_id, action, !!opts.undo)));
+  // every row is laid over refreshed lists from now, not only once its batch is sent
+  const ops = rows.map((r): Pending => ({ account: r.account_id, thread: r.thread_id, action, was: opts.undo?.get(threadKey(r)) }));
+  for (const op of ops) unanswered.add(op);
+  const failed = await inBatches(ops.map((op) => () => inTurn(op.account, op.thread, () => api.act(op.account, op.thread, action, !!opts.undo)).finally(() => unanswered.delete(op))));
   if (failed) {
     // some went through and some didn't: the lists come back as Tern has them, rather than guessing which
     void queryClient.invalidateQueries({ queryKey: ["threads"] });

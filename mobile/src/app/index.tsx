@@ -15,6 +15,7 @@ import { actMany, useAccounts, useThreads } from "@/lib/client";
 import { useConnection } from "@/lib/connection";
 import { openDraft } from "@/lib/drafts";
 import { listColumnWidth, onSizeClassChange, sizeClass as sizeClassOf } from "@/lib/layout";
+import { unreadLabel } from "@/lib/format";
 import { MAILBOXES, mailboxCount, mailboxTitle } from "@/lib/mailboxes";
 import { useSession } from "@/lib/session";
 import { covered, withRouteAbove } from "@/lib/stack";
@@ -267,11 +268,13 @@ export default function Mail() {
         <Stack.Toolbar.Button hidden={!picking} disabled={!pickedRows.length} icon={offer.trash === "trash" ? "trash" : "trash.slash"} accessibilityLabel={offer.trash === "trash" ? "Trash" : "Restore from Trash"} onPress={() => bulk(offer.trash)} />
         <Stack.Toolbar.Button
           hidden={picking}
-          icon={ui.unreadOnly && unreadFilter ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle"}
-          selected={ui.unreadOnly && unreadFilter}
+          // on, the lines alone sit white on the button's own fill, not a circle in a circle
+          icon={ui.unreadOnly && unreadFilter ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle"}
+          // on, it's filled as Send is: iOS fades a selected button's fill in as it first shows (a launch, after a
+          // search), where a prominent one's is there at once. VoiceOver hears that it's on from its name.
+          variant={ui.unreadOnly && unreadFilter ? "prominent" : "plain"}
           disabled={!unreadFilter}
-          // a name, as Mail's Filter: VoiceOver says "Selected" itself while it's on, so the label needn't say so too
-          accessibilityLabel="Unread Only"
+          accessibilityLabel={unreadLabel(ui.unreadOnly && unreadFilter)}
           accessibilityHint={!unreadFilter ? "Only in the Inbox" : ui.unreadOnly ? "Shows all mail" : "Shows only unread mail"}
           onPress={() => {
             haptic.select();
@@ -295,5 +298,5 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   reader: { flex: 1, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: C.separator },
   none: { flex: 1, alignItems: "center", justifyContent: "center", gap: 10, backgroundColor: C.bg },
-  noneText: { fontSize: 17, color: C.tertiary, fontWeight: "500" },
+  noneText: { fontSize: 17, color: C.secondary, fontWeight: "500" },
 });

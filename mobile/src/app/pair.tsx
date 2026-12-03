@@ -130,6 +130,11 @@ export default function Pair() {
   };
 
   const linkIsOffer = !!parseOffer(link);
+  // what went wrong was about what was in the fields: changing them clears it, as a form in Settings does
+  const edit = (set: (t: string) => void) => (t: string) => {
+    set(t);
+    setError(null);
+  };
 
   const glass = isLiquidGlassAvailable();
   const Card = glass ? GlassView : View;
@@ -147,7 +152,7 @@ export default function Pair() {
         <View style={styles.hero}>
           {/* Tern's own mark, as on its icon */}
           <Image source={require("../../assets/icon.png")} style={styles.mark} accessibilityElementsHidden />
-          <Text style={styles.title}>Pair with Tern</Text>
+          <Text style={styles.title} accessibilityRole="header">Pair with Tern</Text>
           <Text style={styles.lede}>On the computer running Tern, open Settings › Phone › Pair a phone, then scan the code.</Text>
         </View>
 
@@ -156,6 +161,9 @@ export default function Pair() {
             {permission?.granted ? (
               <CameraView
                 style={StyleSheet.absoluteFill}
+                // the viewfinder says what it's for: without it VoiceOver passes over the screen's middle in silence
+                accessible
+                accessibilityLabel="Camera, looking for Tern's pairing code"
                 facing="back"
                 barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
                 onBarcodeScanned={
@@ -206,7 +214,7 @@ export default function Pair() {
             <TextInput
               style={styles.input}
               value={link}
-              onChangeText={setLink}
+              onChangeText={edit(setLink)}
               placeholder="Pairing link or server address"
               placeholderTextColor={C.tertiary}
               autoCapitalize="none"
@@ -226,7 +234,7 @@ export default function Pair() {
               ref={codeField}
               style={styles.input}
               value={code}
-              onChangeText={setCode}
+              onChangeText={edit(setCode)}
               placeholder="Code (not needed with a link)"
               placeholderTextColor={C.tertiary}
               autoCapitalize="characters"
@@ -248,6 +256,9 @@ export default function Pair() {
             onPress={submitManual}
             disabled={busy}
             accessibilityRole="button"
+            // pairing, the spinner takes the word's place: VoiceOver still says what the button is, and that it's busy
+            accessibilityLabel="Pair"
+            accessibilityState={{ busy, disabled: busy }}
           >
             {busy ? <ActivityIndicator color="white" /> : <Text style={styles.primaryText}>Pair</Text>}
           </Pressable>

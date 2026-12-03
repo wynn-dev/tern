@@ -9,6 +9,7 @@ import { onSizeClassChange } from "@/lib/layout";
 import { withoutRoute } from "@/lib/stack";
 import { useUi } from "@/lib/ui";
 import { useSizeClass } from "@/lib/useSizeClass";
+import { useNeighbours } from "@/lib/useNeighbours";
 import { useThreadActions } from "@/lib/useThreadActions";
 
 /** A thread on its own screen, folded. Unfolding pops it, and the reader pane beside the list shows it. */
@@ -21,6 +22,7 @@ export default function ThreadScreen() {
   const selected = useUi((s) => s.selected);
   const sel = selected ?? { account, thread };
   const actions = useThreadActions(sel);
+  const near = useNeighbours(sel);
   const unfolding = useRef(false);
 
   useEffect(() => {
@@ -53,6 +55,9 @@ export default function ThreadScreen() {
     <>
       <Stack.Screen options={{ title: "", headerLargeTitle: false }} />
       <Stack.Toolbar placement="right">
+        {/* the thread above and below in the list, as Mail's chevrons */}
+        <Stack.Toolbar.Button icon="chevron.up" disabled={!near.hasPrev} onPress={near.up} accessibilityLabel="Previous Message" />
+        <Stack.Toolbar.Button icon="chevron.down" disabled={!near.hasNext} onPress={near.down} accessibilityLabel="Next Message" />
         <Stack.Toolbar.Menu icon="ellipsis" accessibilityLabel="More">
           <Stack.Toolbar.MenuAction icon={actions.unread ? "envelope.open" : "envelope.badge"} onPress={actions.unreadToggle}>
             {actions.unread ? "Mark as Read" : "Mark as Unread"}

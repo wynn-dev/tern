@@ -77,6 +77,21 @@ export function pinchedScrollY(from: { y: number; focal: number; hour: number },
   return Math.min(max, Math.max(0, t * hour - from.focal));
 }
 
+/**
+ * The first day after a sideways pinch reached `columns`, so the day under the fingers stays under them: `at` is where
+ * the fingers were on the strip of days when the pinch began (in days from `origin`, 2.5 is halfway across its third
+ * day) and `x` how far that is from the grid's left edge, in points; `width` is the days' width. A week starts on the
+ * Monday of the day under the fingers, as the Days Shown menu's does.
+ */
+export function pinchedFirst(origin: number, at: number, x: number, width: number, columns: number) {
+  const under = Math.floor(at);
+  if (columns === 7) return startOfWeek(addDays(origin, under));
+  const colW = width / columns;
+  // where the strip would start to keep that point still, to a whole day, and never past the day under the fingers
+  const first = Math.min(under, Math.max(under - columns + 1, Math.round(at - x / colW)));
+  return addDays(origin, first);
+}
+
 /** A day's place on the grid's long strip of days, counted from its first. Whole days, whatever the clocks did. */
 export const dayIndex = (first: number, day: number) => Math.round((startOfDay(day) - first) / DAY);
 
@@ -109,6 +124,18 @@ export function dragged(kind: DragKind, span: { start: number; end: number }, da
   return { start: span.start, end: Math.max(span.start + SNAP, span.end + by) };
 }
 
+/**
+ * How fast a drag held near an edge scrolls the grid on, in points a frame: none outside `zone` of either edge, then
+ * faster the nearer the edge (or past it), up to `max`. Negative: towards `lo`.
+ */
+export function edgeSpeed(at: number, lo: number, hi: number, zone = 44, max = 14) {
+  if (hi - lo < zone * 3) return 0;
+  const into = at < lo + zone ? lo + zone - at : at > hi - zone ? -(at - (hi - zone)) : 0;
+  if (!into) return 0;
+  const v = Math.min(max, Math.max(1, (Math.abs(into) / zone) ** 2 * max));
+  return into > 0 ? -v : v;
+}
+
 /** The quarter hour a point on a day's column is in. */
 export const slotAt = (day: number, y: number, hour: number) => atClock(day, Math.min(24 * 60 - SNAP_MINUTES, Math.max(0, Math.floor((y / hour) * 4) * SNAP_MINUTES)));
 
@@ -136,6 +163,60 @@ export function canChange(e: Pick<CalEvent, "organizer" | "attendees">, cal: Pic
 
 /** A timed event at new times, as the grid shows it until Tern answers. */
 export const retimed = (e: CalEvent, start: number, end: number): CalEvent => ({ ...e, start, end });
+
+/** An all-day event so many days on: its dates (and its UTC-midnight start and end with them), as the grid shows it. */
+export const shiftedDays = <T extends Pick<CalEvent, "start" | "end" | "start_date" | "end_date">>(e: T, days: number): T =>
+  days === 0 ? e : { ...e, start: e.start + days * DAY, end: e.end + days * DAY, start_date: isoDay(addDays(fromIsoDay(e.start_date), days)), end_date: isoDay(addDays(fromIsoDay(e.end_date), days)) };
+
+/** What moving an all-day event by a drag sends (its days, the last inclusive), and the event as it will look. */
+export function movedAllDay(e: CalEvent, days: number): { edit: EventEdit; next: CalEvent } {
+  const next = shiftedDays(e, days);
+  return { next, edit: { allDay: true, startDate: next.start_date, endDate: isoDay(addDays(fromIsoDay(next.end_date), -1)) } };
+}
+
+/**
+ * What the pill says of a change: where it moved to (its day too, when that changed, or its day alone when it's all
+ * day), its new times when it got longer or shorter, and how much of a series it took.
+ */
+export function changedText(e: CalEvent, next: CalEvent, scope: "one" | "following") {
+  const later = scope === "following" ? "This and later " : "";
+  if (next.start === e.start && next.end === e.end) return scope === "following" ? "This and later events changed" : "Event changed";
+  const resized = next.end - next.start !== e.end - e.start;
+  if (next.all_day) {
+    const first = dayLabel(fromIsoDay(next.start_date));
+    const to = resized ? `${first} – ${dayLabel(addDays(fromIsoDay(next.end_date), -1))}` : first;
+    return later ? `${later}${resized ? "changed" : "moved"} to ${to}` : `${resized ? "Changed" : "Moved"} to ${to}`;
+  }
+  // to another day, the pill names it: "Moved to 17:00" read as the same day
+  const from = startOfDay(next.start) === startOfDay(e.start) ? time(next.start) : `${dayLabel(next.start)}, ${time(next.start)}`;
+  // a drag of an edge: "Moved to 09:15" read as the whole hour moving
+  const to = resized ? `${from} – ${time(next.end)}` : from;
+  return later ? `${later}${resized ? "changed" : "moved"} to ${to}` : `${resized ? "Changed" : "Moved"} to ${to}`;
+}
+
+/** The weeks (their Mondays, or the locale's first day) the days from..to fall in. Nothing asked (the agenda shows
+ * instead, 0 to 0): none, not the week round 1 January 1970. */
+export function weeksOf(from: number, to: number) {
+  const weeks: number[] = [];
+  if (to > from) for (let w = startOfWeek(from); w < to; w = addDays(w, 7)) weeks.push(w);
+  return weeks;
+}
+
+/** What puts an event's times back as they were: its days when it's all day, else its start and end. */
+export const timesOf = (e: CalEvent): EventEdit =>
+  e.all_day ? { allDay: true, startDate: e.start_date, endDate: isoDay(addDays(fromIsoDay(e.end_date), -1)) } : { start: e.start, end: e.end };
+
+/**
+ * What Undo sends to put back a change: the times as they were, and only the words the change touched. A drag of an
+ * untitled event sent its empty title back too, which Tern refuses ("Give the event a title"), so Undo failed.
+ */
+export function undoEdit(e: CalEvent, edit: EventEdit): EventEdit {
+  const back: EventEdit = timesOf(e);
+  if (edit.summary !== undefined) back.summary = e.summary;
+  if (edit.location !== undefined) back.location = e.location ?? "";
+  if (edit.description !== undefined) back.description = e.description ?? "";
+  return back;
+}
 
 // ---------- words ----------
 
@@ -355,6 +436,20 @@ export function layoutAllDay(days: number[], events: CalEvent[], maxRows = 2) {
   return { bars, rows: maxRows, more };
 }
 
+/** The all-day bar on a day of the layout (by index) in a row, if any: what a long press there lifts. */
+export function allDayAt<T extends { a: number; b: number; row: number }>(bars: T[], index: number, row: number): T | null {
+  return bars.find((x) => x.row === row && x.a <= index && x.b > index) ?? null;
+}
+
+/**
+ * How far an all-day bar's title slides along it, so it stays on screen as the days scroll: to the left edge of the
+ * days on screen (`scrolled`, in the strip's points), but never so far that less than a day of the bar is left for it.
+ */
+export function titleShift(scrolled: number, left: number, width: number, day: number) {
+  "worklet";
+  return Math.min(Math.max(0, width - day), Math.max(0, scrolled - left));
+}
+
 /**
  * How many of an all-day layout's rows the days from index a to b (not b) use: the grid lays out the days either side
  * of the screen too, and a bar only there shouldn't leave an empty row over the days you see.
@@ -502,7 +597,8 @@ type CalState = {
   /** Bring a day on screen, where it is if it already is. */
   showDay: (ms: number) => void;
   setMode: (m: CalMode) => void;
-  setColumns: (p: Posture, n: number) => void;
+  /** How many days, and (a pinch) the first day with them: one change, so the grid redraws once, already in place. */
+  setColumns: (p: Posture, n: number, anchor?: number) => void;
   setHour: (p: Posture, h: number) => void;
   setShown: (n: number) => void;
   setSheet: (e: CalEvent[] | null) => void;
@@ -521,7 +617,7 @@ export const useCal = create<CalState>((set) => ({
   revealAt: (ms) => set((s) => ({ anchor: s.mode === "days" ? firstShown(ms, s.anchor, s.shown) : startOfDay(ms), reveal: { at: ms, n: (s.reveal?.n ?? 0) + 1 } })),
   showDay: (ms) => set((s) => ({ anchor: s.mode === "days" ? firstShown(ms, s.anchor, s.shown) : startOfDay(ms) })),
   setMode: (mode) => set({ mode }),
-  setColumns: (p, n) => set((s) => ({ columns: { ...s.columns, [p]: nearestColumns(n) } })),
+  setColumns: (p, n, anchor) => set((s) => ({ columns: { ...s.columns, [p]: nearestColumns(n) }, ...(anchor !== undefined && { anchor: startOfDay(anchor) }) })),
   setHour: (p, h) => set((s) => ({ hour: { ...s.hour, [p]: Math.min(HOUR_MAX, Math.max(HOUR_MIN, h)) } })),
   setShown: (shown) => set({ shown }),
   setSheet: (sheet) => set({ sheet }),

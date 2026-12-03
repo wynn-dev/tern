@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { answerTitle, attachmentKind, downloaded, draftEdited, foldAttachments, initials, isSvg, linkify, listDate, offersReplyAll, participantsLine, recipientsLine, replyRecipients, replySubject, withoutQuote } from "./format";
+import { accountSubtitle, unreadLabel, wrapsAt, answerTitle, attachmentKind, downloaded, draftEdited, foldAttachments, initials, isSvg, linkify, listDate, offersReplyAll, participantsLine, recipientsLine, replyRecipients, replySubject, withoutQuote } from "./format";
 import type { Message } from "./types";
 
 const now = new Date(2026, 11, 2, 15, 0);
@@ -157,4 +157,25 @@ test("a long run of attachments folds after the first three, saying how many mor
   // one hidden row is no saving: four show whole
   expect(foldAttachments(items.slice(0, 4), false).more).toBeNull();
   expect(foldAttachments(items.slice(0, 5), false).more?.count).toBe(2);
+});
+
+test("an account with no name, on a Tern that says nothing of its calendar, has no line under it in Settings", () => {
+  expect(accountSubtitle({ name: "", calendar: undefined })).toBe("");
+  expect(accountSubtitle({ name: "  ", calendar: undefined })).toBe("");
+  expect(accountSubtitle({ name: "Ada", calendar: undefined })).toBe("Ada");
+  expect(accountSubtitle({ name: "", calendar: { granted: true, status: "ok" } as never })).toBe("Mail, Calendar");
+  expect(accountSubtitle({ name: "Ada", calendar: { granted: false } as never })).toBe("Ada · Mail · Calendar not allowed");
+});
+
+test("an address or host in Settings may break after its @ and its domain's dots at the large sizes, and reads the same", () => {
+  expect(wrapsAt("sam.rivera@gmail.com")).toBe("sam.rivera@\u200Bgmail.\u200Bcom");
+  expect(wrapsAt("forge.tail1234.ts.net:7528")).toBe("forge.\u200Btail1234.\u200Bts.\u200Bnet:7528");
+  // nothing after a trailing dot to break before
+  expect(wrapsAt("end.")).toBe("end.");
+  expect(wrapsAt("sam.rivera@gmail.com").replaceAll("\u200B", "")).toBe("sam.rivera@gmail.com");
+});
+
+test("VoiceOver hears whether the Unread filter is on from its name", () => {
+  expect(unreadLabel(true)).toBe("Unread Only, On");
+  expect(unreadLabel(false)).toBe("Unread Only");
 });

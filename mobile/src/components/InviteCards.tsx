@@ -1,9 +1,10 @@
 import { router } from "expo-router";
 import { SymbolView } from "expo-symbols";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { dayLabel, fromIsoDay, inviteCancelled, inviteEvent, overlapsText, useCal, whenText } from "@/lib/calendar";
 import { useAccounts } from "@/lib/client";
 import { displayName } from "@/lib/format";
+import { accessibilitySize, inviteTitleLines, linesAt } from "@/lib/reader";
 import type { Invite } from "@/lib/types";
 import { useAnswer, useInvites } from "@/lib/useCalendar";
 import { Rsvp } from "./Calendar/Rsvp";
@@ -30,6 +31,9 @@ function InviteCard({ account, thread, invite: inv }: { account: string; thread:
   const accounts = useAccounts().data?.accounts ?? [];
   const email = (id: string) => accounts.find((a) => a.id === id)?.email;
   const answer = useAnswer();
+  const { fontScale } = useWindowDimensions();
+  // at the accessibility sizes the date goes above the title, which then has the card's whole width
+  const stacked = accessibilitySize(fontScale);
   const e = inviteEvent(inv);
   const day = e.all_day ? fromIsoDay(e.start_date) : e.start;
   const cancelled = inviteCancelled(inv);
@@ -48,15 +52,15 @@ function InviteCard({ account, thread, invite: inv }: { account: string; thread:
 
   return (
     <View style={styles.card} accessibilityLabel={`Invitation: ${e.summary}`}>
-      <View style={styles.top}>
+      <View style={[styles.top, stacked && styles.topStacked]}>
         <View style={styles.badge} accessibilityElementsHidden>
           {/* a picture of a date, not text to read: past a point it grows no more, so "DEC" never breaks in two */}
           <Text style={styles.badgeMonth} maxFontSizeMultiplier={1.4}>{dayLabel(day, { month: "short" }).toUpperCase()}</Text>
           <Text style={styles.badgeDay} maxFontSizeMultiplier={1.4}>{new Date(day).getDate()}</Text>
         </View>
-        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <View style={stacked ? { gap: 2 } : { flex: 1, minWidth: 0, gap: 2 }}>
           <View style={styles.titleRow}>
-            <Text style={[styles.title, cancelled && styles.cancelled]} numberOfLines={2}>
+            <Text style={[styles.title, cancelled && styles.cancelled]} numberOfLines={inviteTitleLines(fontScale)}>
               {e.summary || "Untitled event"}
             </Text>
             {cancelled ? <Text style={styles.tagRed}>Cancelled</Text> : inv.ics.method === "REQUEST" && inv.ics.sequence > 0 ? <Text style={styles.tag}>Updated</Text> : null}
@@ -66,12 +70,12 @@ function InviteCard({ account, thread, invite: inv }: { account: string; thread:
             {inv.ics.rrule ? " · repeats" : ""}
           </Text>
           {e.location ? (
-            <Text style={styles.line} numberOfLines={1}>
+            <Text style={styles.line} numberOfLines={linesAt(1, fontScale)}>
               {e.location}
             </Text>
           ) : null}
           {from ? (
-            <Text style={styles.line} numberOfLines={1}>
+            <Text style={styles.line} numberOfLines={linesAt(1, fontScale)}>
               {from}
             </Text>
           ) : null}
@@ -109,10 +113,12 @@ function InviteCard({ account, thread, invite: inv }: { account: string; thread:
 const styles = StyleSheet.create({
   card: { borderRadius: 14, backgroundColor: C.cell, overflow: "hidden", borderCurve: "continuous", borderWidth: StyleSheet.hairlineWidth, borderColor: C.separator },
   top: { flexDirection: "row", gap: 12, padding: 14 },
+  topStacked: { flexDirection: "column", alignItems: "flex-start", gap: 10 },
   badge: { minWidth: 46, borderRadius: 9, overflow: "hidden", backgroundColor: C.bg, alignItems: "center", borderCurve: "continuous" },
   badgeMonth: { width: "100%", textAlign: "center", fontSize: 10, fontWeight: "700", color: "white", backgroundColor: "#ff3b30", paddingVertical: 2, paddingHorizontal: 4, letterSpacing: 0.4 },
   badgeDay: { fontSize: 20, fontWeight: "600", color: C.label, paddingVertical: 3, fontVariant: ["tabular-nums"] },
-  titleRow: { flexDirection: "row", alignItems: "baseline", gap: 8 },
+  // "Updated" or "Cancelled" goes under a title that needs the whole width, rather than squeezing it to a column
+  titleRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: 8 },
   title: { flexShrink: 1, fontSize: 16, fontWeight: "600", color: C.label },
   cancelled: { color: C.secondary, textDecorationLine: "line-through" },
   tag: { fontSize: 12, color: C.secondary },

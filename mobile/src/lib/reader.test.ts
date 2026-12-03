@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { foldRange, newest, readerPlace } from "./reader";
+import { accessibilitySize, foldRange, inviteTitleLines, linesAt, newest, readerPlace } from "./reader";
 
 const msg = (id: string, unread = false) => ({ id, labels: unread ? ["INBOX", "UNREAD"] : ["INBOX"] });
 
@@ -55,4 +55,25 @@ test("a draft below the thread isn't its newest message: the last one sent stays
   const p = readerPlace("a", "t-draft");
   p.see([msg("1"), msg("2"), draft]);
   expect([...p.opened]).toEqual(["2"]);
+});
+
+test("an invite's title gets more lines as the text grows, never fewer than two", () => {
+  expect(inviteTitleLines(1)).toBe(2);
+  expect(inviteTitleLines(0.82)).toBe(2);
+  expect(inviteTitleLines(1.235)).toBe(3);
+  // accessibility extra-extra-extra-large: the words that took two lines take about six
+  expect(inviteTitleLines(3.12)).toBe(7);
+});
+
+test("a one-line cap grows with the text too, so a long place or organizer isn't cut at the large sizes", () => {
+  expect(linesAt(1, 1)).toBe(1);
+  expect(linesAt(1, 1.353)).toBe(2);
+  expect(linesAt(1, 3.12)).toBe(4);
+});
+
+test("side by side goes one above the other only at the accessibility sizes", () => {
+  expect(accessibilitySize(1)).toBe(false);
+  expect(accessibilitySize(1.353)).toBe(false); // extra-extra-extra-large, the largest usual size
+  expect(accessibilitySize(1.647)).toBe(true); // AX1
+  expect(accessibilitySize(3.12)).toBe(true);
 });

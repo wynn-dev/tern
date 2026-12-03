@@ -126,3 +126,168 @@ test("when some of them don't go through, it says how many and fetches the lists
   expect(useToast.getState().text).toBe("1 of 2 didn't go through");
   expect(queryClient.getQueryState(threadsKey(useUi.getState()))?.isInvalidated).toBe(true);
 });
+
+test("Undo tapped while the archive is still on its way is sent only once the archive has answered, so Tern can't get them the wrong way round", async () => {
+  window.width = 900;
+  const asked: string[] = [];
+  let answer!: () => void;
+  globalThis.fetch = (async (url: string) => {
+    asked.push(String(url).replace(/^.*\/t1\//, ""));
+    if (String(url).endsWith("/archive")) await new Promise<void>((r) => (answer = r));
+    return ok(url);
+  }) as unknown as typeof fetch;
+  const archiving = act("a1", "t1", "archive");
+  await new Promise((r) => setTimeout(r, 0));
+  useToast.getState().undo!();
+  await new Promise((r) => setTimeout(r, 0));
+  expect(asked).toEqual(["archive"]);
+  answer();
+  await archiving;
+  await new Promise((r) => setTimeout(r, 0));
+  expect(asked).toEqual(["archive", "inbox?undo=1"]);
+  expect(listed()).toEqual(["t1", "t2", "t3"]);
+});
+
+test("Undo of several picked threads waits for each one's archive too", async () => {
+  window.width = 900;
+  const asked: string[] = [];
+  const answers: (() => void)[] = [];
+  globalThis.fetch = (async (url: string) => {
+    asked.push(String(url).replace(/^.*\/a1\//, ""));
+    if (String(url).endsWith("/archive")) await new Promise<void>((r) => answers.push(r));
+    return ok(url);
+  }) as unknown as typeof fetch;
+  const archiving = actMany([row("t1", 3), row("t3", 1)], "archive");
+  await new Promise((r) => setTimeout(r, 0));
+  useToast.getState().undo!();
+  await new Promise((r) => setTimeout(r, 0));
+  expect(asked).toEqual(["t1/archive", "t3/archive"]);
+  answers.forEach((a) => a());
+  await archiving;
+  await new Promise((r) => setTimeout(r, 10));
+  expect(asked.slice(2).sort()).toEqual(["t1/inbox?undo=1", "t3/inbox?undo=1"]);
+});
+
+/** Tern as it is: it files the thread at once and answers the archive once Gmail has, so the phone's live stream
+ * refreshes the list while the archive is still out (src/server/actions.ts emits its event before the Gmail call). */
+function ternHoldingArchives(ids: string[]) {
+  const archived = new Set<string>();
+  const answers: (() => void)[] = [];
+  globalThis.fetch = (async (url: string) => {
+    const u = String(url);
+    const id = ids.find((t) => u.includes(`/${t}/`));
+    if (id && u.endsWith(`/${id}/archive`)) {
+      archived.add(id);
+      await new Promise<void>((r) => answers.push(r));
+    } else if (id && u.includes(`/${id}/inbox`)) archived.delete(id);
+    return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as unknown as typeof fetch;
+  return { archived, answer: () => answers.splice(0).forEach((r) => r()) };
+}
+
+/** The list on screen, kept by an observer as useThreads keeps it, and fetched from Tern's state. */
+async function listFromTern(archived: Set<string>) {
+  const { InfiniteQueryObserver } = await import("@tanstack/react-query");
+  const observer = new InfiniteQueryObserver(queryClient, {
+    queryKey: threadsKey(useUi.getState()),
+    queryFn: async () => ({ threads: [row("t1", 3), row("t2", 2), row("t3", 1)].filter((t) => !archived.has(t.thread_id)), next: null }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: () => undefined,
+    staleTime: Infinity,
+  });
+  const off = observer.subscribe(() => {});
+  const listed = () => queryClient.getQueryData<InfiniteData<Page>>(threadsKey(useUi.getState()))!.pages.flatMap((p) => p.threads.map((t) => t.thread_id));
+  return { off, listed };
+}
+
+test("a list refresh landing while Undo waits behind the archive keeps the undone thread listed", async () => {
+  window.width = 900;
+  const tern = ternHoldingArchives(["t1"]);
+  const { off, listed } = await listFromTern(tern.archived);
+
+  const archiving = act("a1", "t1", "archive");
+  await new Promise((r) => setTimeout(r, 0));
+  useToast.getState().undo!();
+  await new Promise((r) => setTimeout(r, 0));
+  expect(listed()).toEqual(["t1", "t2", "t3"]);
+  // the archive's own live event (sent before Gmail answered) lands 250 ms on: the list refreshes, as flush() does
+  await queryClient.invalidateQueries({ queryKey: ["threads"] });
+  // Undo was tapped: the thread is still in the list while Tern hasn't heard the Undo yet
+  expect(listed()).toEqual(["t1", "t2", "t3"]);
+  tern.answer();
+  await archiving;
+  await new Promise((r) => setTimeout(r, 0));
+  // Tern has the Undo now, and a refresh shows it as Tern has it
+  await queryClient.invalidateQueries({ queryKey: ["threads"] });
+  expect(listed()).toEqual(["t1", "t2", "t3"]);
+  expect(tern.archived.size).toBe(0);
+  off();
+});
+
+test("a list refresh while the archive is out keeps the thread out, and once Tern has answered a refresh shows its list as it is", async () => {
+  const tern = ternHoldingArchives(["t1"]);
+  const { off, listed } = await listFromTern(new Set());
+  const archiving = act("a1", "t1", "archive");
+  await new Promise((r) => setTimeout(r, 0));
+  // this list is fetched from a Tern that hasn't filed it yet: the archive still on its way keeps it out
+  await queryClient.invalidateQueries({ queryKey: ["threads"] });
+  expect(listed()).toEqual(["t2", "t3"]);
+  tern.answer();
+  await archiving;
+  // answered: the next refresh is Tern's word again
+  await queryClient.invalidateQueries({ queryKey: ["threads"] });
+  expect(listed()).toEqual(["t1", "t2", "t3"]);
+  off();
+});
+
+test("Undo of several picked threads keeps them listed through a refresh while their archives are out", async () => {
+  window.width = 900;
+  const tern = ternHoldingArchives(["t1", "t2"]);
+  const { off, listed } = await listFromTern(tern.archived);
+  const archiving = actMany([{ account_id: "a1", thread_id: "t1" }, { account_id: "a1", thread_id: "t2" }], "archive");
+  await new Promise((r) => setTimeout(r, 0));
+  useToast.getState().undo!();
+  await new Promise((r) => setTimeout(r, 0));
+  await queryClient.invalidateQueries({ queryKey: ["threads"] });
+  expect(listed()).toEqual(["t1", "t2", "t3"]);
+  tern.answer();
+  await archiving;
+  off();
+});
+
+test("offline: archive then Undo, both failing, leave the thread listed", async () => {
+  window.width = 900;
+  let fail!: (e: Error) => void;
+  globalThis.fetch = (async (url: string) => {
+    if (String(url).endsWith("/t1/archive")) return new Promise((_, j) => (fail = j));
+    throw new TypeError("Network request failed");
+  }) as unknown as typeof fetch;
+  const listed = () => queryClient.getQueryData<InfiniteData<Page>>(threadsKey(useUi.getState()))!.pages.flatMap((p) => p.threads.map((t) => t.thread_id));
+  const archiving = act("a1", "t1", "archive");
+  await new Promise((r) => setTimeout(r, 0));
+  useToast.getState().undo!();
+  await new Promise((r) => setTimeout(r, 0));
+  fail(new TypeError("Network request failed"));
+  await archiving;
+  await new Promise((r) => setTimeout(r, 50));
+  expect(listed()).toEqual(["t1", "t2", "t3"]);
+});
+
+test("an Undo that fails after its archive went through leaves the list as Tern has it, without the thread", async () => {
+  window.width = 900;
+  const archived = new Set<string>();
+  globalThis.fetch = (async (url: string) => {
+    const u = String(url);
+    if (u.endsWith("/t1/archive")) {
+      archived.add("t1");
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response(JSON.stringify({ error: "Gmail said no" }), { status: 502, headers: { "content-type": "application/json" } });
+  }) as unknown as typeof fetch;
+  const { off, listed } = await listFromTern(archived);
+  await act("a1", "t1", "archive");
+  useToast.getState().undo!();
+  await new Promise((r) => setTimeout(r, 50));
+  expect(listed()).toEqual(["t2", "t3"]);
+  off();
+});

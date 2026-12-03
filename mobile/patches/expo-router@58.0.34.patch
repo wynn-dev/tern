@@ -1,16 +1,54 @@
+diff --git a/node_modules/expo-router/.bun-tag-10e0a51f5ff32a51 b/.bun-tag-10e0a51f5ff32a51
+new file mode 100644
+index 0000000000000000000000000000000000000000..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
 diff --git a/ios/Toolbar/RouterToolbarHostView.swift b/ios/Toolbar/RouterToolbarHostView.swift
-index b10810d4207786561e53aa93e77cfa0adb2d8d3f..9430bb3e8dc5e7ba76a9105b735c2a06b6dac05d 100644
+index b10810d4207786561e53aa93e77cfa0adb2d8d3f..816de642173b4e40b3d5591ed60927be9592c685 100644
 --- a/ios/Toolbar/RouterToolbarHostView.swift
 +++ b/ios/Toolbar/RouterToolbarHostView.swift
-@@ -112,10 +112,14 @@ class RouterToolbarHostView: RouterViewWithLogger, LinkPreviewMenuUpdatable {
+@@ -13,6 +13,8 @@ class RouterToolbarHostView: RouterViewWithLogger, LinkPreviewMenuUpdatable {
+ 
+   // Batching state for toolbar updates
+   private var hasPendingToolbarUpdate = false
++  // Tern: set while the first items go in, so the rest of that pass goes in with them
++  private var filling = false
+ 
+   private func addRouterToolbarItemAtIndex(
+     _ item: RouterToolbarItemView,
+@@ -42,6 +44,16 @@ class RouterToolbarHostView: RouterViewWithLogger, LinkPreviewMenuUpdatable {
+   }
+ 
+   func updateToolbarItems() {
++    // Tern: the first items go in at once, in the pass that shows the screen, unanimated. Deferred, the toolbar
++    // showed the integrated search alone (UIKit puts it there by itself) until they came a turn or more later.
++    if filling || (findViewController().map { ($0.toolbarItems ?? []).isEmpty } ?? false) {
++      if !filling {
++        filling = true
++        DispatchQueue.main.async { [weak self] in self?.filling = false }
++      }
++      performToolbarUpdate(animated: false)
++      return
++    }
+     // If update already scheduled, skip - the pending async block will handle it
+     if hasPendingToolbarUpdate {
+       return
+@@ -57,7 +69,7 @@ class RouterToolbarHostView: RouterViewWithLogger, LinkPreviewMenuUpdatable {
+     }
+   }
+ 
+-  private func performToolbarUpdate() {
++  private func performToolbarUpdate(animated: Bool? = nil) {
+     if let controller = self.findViewController() {
+       if #available(iOS 18.0, *) {
+         let items = toolbarItemsArray.compactMap { identifier -> UIBarButtonItem? in
+@@ -112,10 +124,14 @@ class RouterToolbarHostView: RouterViewWithLogger, LinkPreviewMenuUpdatable {
            return nil
          }
  
 -        controller.setToolbarItems(items, animated: true)
 +        // Tern: a toolbar that's already showing animates its change; the first items (a cold launch, a screen
 +        // appearing) show at once rather than fading in one by one after the screen is up
-+        let showing = !(controller.toolbarItems ?? []).isEmpty
-+          && controller.navigationController?.isToolbarHidden == false
++        let showing = animated ?? (!(controller.toolbarItems ?? []).isEmpty
++          && controller.navigationController?.isToolbarHidden == false)
 +        controller.setToolbarItems(items, animated: showing)
          controller.navigationController?.setToolbarHidden(
            false,

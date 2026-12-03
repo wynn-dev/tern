@@ -1,6 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { Api } from "./api";
-import { daySpan, eventKey, newEvent, withResponse, type Draft } from "./calendar";
+import { daySpan, DAY, eventKey, fromIsoDay, newEvent, shiftedDays, withResponse, type Draft } from "./calendar";
 import type { CalEvent, EventEdit, Invite, Response, Scope } from "./types";
 
 /**
@@ -93,18 +93,32 @@ function reshape(qc: QueryClient, hit: (x: CalEvent) => boolean, change: (x: Cal
 /**
  * Change an event: the calendar shows it at once (with `following`, every later time of its series moved the same),
  * Tern changes it on Google (which tells the guests), and it's put back if Tern can't. `next` is the event as it will
- * look; `edit` what's sent.
+ * look; `edit` what's sent. With `held`, it's sent once that says to go ahead (true: the Undo has passed), and put back
+ * unsent if it says no: a series split on Google can't be joined again, so its Undo has to come before (null then).
  */
-export async function updateEvent(qc: QueryClient, api: Pick<Api, "updateEvent">, event: CalEvent, next: CalEvent, edit: EventEdit, scope: Scope = "one") {
+export async function updateEvent(qc: QueryClient, api: Pick<Api, "updateEvent">, event: CalEvent, next: CalEvent, edit: EventEdit, scope: Scope = "one", held?: Promise<boolean>) {
   await qc.cancelQueries({ queryKey: ["calendar", "events"] });
   const before = qc.getQueriesData<Events>({ queryKey: ["calendar", "events"] });
+  const putBack = () => {
+    for (const [key, data] of before) qc.setQueryData(key, data);
+  };
   const by = { start: next.start - event.start, end: next.end - event.end };
+  // an all-day series' later times move by whole days, by their dates (a day isn't always 24 hours by the clock)
+  const days = event.all_day && next.all_day ? Math.round((fromIsoDay(next.start_date) - fromIsoDay(event.start_date)) / DAY) : null;
   const fields = { summary: next.summary, location: next.location, description: next.description };
-  reshape(qc, takes(event, scope), (x) => (eventKey(x) === eventKey(event) ? next : { ...x, ...fields, start: x.start + by.start, end: x.end + by.end }));
+  reshape(qc, takes(event, scope), (x) =>
+    eventKey(x) === eventKey(event) ? next : x.all_day && days !== null ? { ...shiftedDays(x, days), ...fields } : { ...x, ...fields, start: x.start + by.start, end: x.end + by.end },
+  );
+  if (held && !(await held)) {
+    putBack();
+    // anything that changed meanwhile comes back from Tern
+    void qc.invalidateQueries({ queryKey: calendarKeys.all });
+    return null;
+  }
   try {
     return (await api.updateEvent(event, edit, scope)).event;
   } catch (e) {
-    for (const [key, data] of before) qc.setQueryData(key, data);
+    putBack();
     throw e;
   } finally {
     void qc.invalidateQueries({ queryKey: calendarKeys.all });
@@ -124,6 +138,7 @@ export async function deleteEvent(qc: QueryClient, api: Pick<Api, "deleteEvent">
   reshape(qc, takes(event, scope), () => null);
   if (!(await held)) {
     putBack();
+    void qc.invalidateQueries({ queryKey: calendarKeys.all });
     return false;
   }
   try {
@@ -135,4 +150,38 @@ export async function deleteEvent(qc: QueryClient, api: Pick<Api, "deleteEvent">
   } finally {
     void qc.invalidateQueries({ queryKey: calendarKeys.all });
   }
+}
+
+type ToastStore = {
+  getState: () => { text: string | null; id: number; show: (text: string, undo?: () => void) => void; hide: () => void };
+  subscribe: (f: (s: { text: string | null; id: number }) => void) => () => void;
+};
+
+/**
+ * "Event deleted · Undo" for a change that waits for its Undo to pass before it goes to Tern: a delete, or a change to a
+ * series' later times (Google splits the series, which can't be put back). The promise says whether to go ahead: false
+ * once Undo is tapped; true once the pill goes (or another takes its place), or after `wait` where no pill shows it.
+ */
+export function holdForUndo(toast: ToastStore, text: string, onUndo: () => void = () => {}, wait = 20_000): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    let done = false;
+    const end = (go: boolean) => {
+      if (done) return;
+      done = true;
+      stop();
+      clearTimeout(timer);
+      resolve(go);
+    };
+    let stop = () => {};
+    toast.getState().show(text, () => {
+      end(false);
+      toast.getState().hide();
+      onUndo();
+    });
+    const id = toast.getState().id;
+    stop = toast.subscribe((s) => {
+      if (s.id !== id || !s.text) end(true);
+    });
+    const timer = setTimeout(() => end(true), wait);
+  });
 }
