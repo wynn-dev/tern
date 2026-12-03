@@ -192,6 +192,11 @@ export type ComposeDraft = {
    * pinned when the draft opens again, as for a new one. `at`: the message of the thread it was begun on.
    */
   pending?: { at?: string };
+  /**
+   * Files it had on the Tern it was written on, which didn't come with it to this one (lib/kept.ts): the composer says
+   * so, to attach them again. Not saved: it's said once, as the draft arrives.
+   */
+  left?: string[];
 };
 
 /** A new draft id: random, as the web's are, so the two never collide. */
@@ -271,7 +276,15 @@ export function fromSaved(s: SavedDraft): ComposeDraft {
  * aren't, so it carries on as a new message with what was written.
  */
 export function asNew(d: ComposeDraft): ComposeDraft {
-  return { id: newDraftId(), mode: "new", from: null, to: d.to, cc: d.cc, bcc: d.bcc, subject: d.subject, body: d.body };
+  const left = d.files?.map((f) => f.filename) ?? [];
+  return { id: newDraftId(), mode: "new", from: null, to: d.to, cc: d.cc, bcc: d.bcc, subject: d.subject, body: d.body, ...(left.length ? { left } : {}) };
+}
+
+/** What the composer says of the files a draft had on the Tern it was written on. */
+export function leftNote(names: string[]) {
+  const them = names.length === 1 ? "it" : "them";
+  const which = names.length === 1 ? names[0] : names.length === 2 ? `${names[0]} and ${names[1]}` : `${names.length} attachments`;
+  return `${which} stayed on the Tern this was written on. Attach ${them} again to send ${them}.`;
 }
 
 /** What a save would keep, to tell whether there's anything new to save. */
