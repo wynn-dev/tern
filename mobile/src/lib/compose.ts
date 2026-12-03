@@ -129,6 +129,17 @@ export const pick = (r: Recipients, c: Address): Recipients => ({ entries: addin
 
 export const without = (r: Recipients, i: number): Recipients => ({ ...r, entries: r.entries.filter((_, j) => j !== i) });
 
+/**
+ * Where the cursor starts: the first field still empty, the body of a reply. A reply reopened before its message had
+ * loaded (pending) has an empty To and Subject only until it loads and they fill: it starts in the body too.
+ */
+export function firstField(mode: Mode, restored?: Pick<ComposeDraft, "mode" | "to" | "subject" | "pending"> | null): "to" | "subject" | "body" {
+  const reply = (restored?.mode ?? mode) === "reply" || (restored?.mode ?? mode) === "replyAll";
+  if (!restored) return reply ? "body" : "to";
+  if (reply && restored.pending) return "body";
+  return !restored.to ? "to" : !restored.subject ? "subject" : "body";
+}
+
 /** A subject is one line: a line break pasted into it (or typed, where it wraps at large text) becomes a space. */
 export const oneLine = (s: string) => s.replace(/[ \t]*[\r\n\u2028\u2029]+[ \t]*/g, " ");
 

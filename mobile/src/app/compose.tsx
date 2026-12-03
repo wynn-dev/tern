@@ -11,7 +11,7 @@ import { C } from "@/components/theme";
 import { pickFiles, pickPhotos, upload, type Picked } from "@/lib/attach";
 import { api, beforeSignOut, useAccounts, useThread, useToast } from "@/lib/client";
 import {
-  adding, answered, breakable, continueList, fitting, fromMailto, invalid, isDraft, leftNote, listAt, listOf, moved, newDraftId, noRecipients, oneLine, opening, parseAddress, pick, recipientsOf, resolve, savedForm, settle, shownAs, suggest, toggleList, typed, without,
+  adding, answered, breakable, continueList, firstField, fitting, fromMailto, invalid, isDraft, leftNote, listAt, listOf, moved, newDraftId, noRecipients, oneLine, opening, parseAddress, pick, recipientsOf, resolve, savedForm, settle, shownAs, suggest, toggleList, typed, without,
   type ComposeDraft, type Contact, type Fields, type DraftFile, type ListKind, type Mode, type Recipients, type Selection,
 } from "@/lib/compose";
 import { discardDraft, isKept, openDraft, SAVE_MS, saveDraft, takeDraft } from "@/lib/drafts";
@@ -433,8 +433,8 @@ function Composer() {
   const bodyRef = useRef<TextInputInstance>(null);
   const refs = { to: useRef<TextInputInstance>(null), cc: useRef<TextInputInstance>(null), bcc: useRef<TextInputInstance>(null) };
   const subjectRef = useRef<TextInputInstance>(null);
-  // the cursor starts where writing starts: the first field that's still empty, the body of a reply
-  const [first] = useState(() => (restored ? (!restored.to ? "to" : !restored.subject ? "subject" : "body") : mode === "reply" || mode === "replyAll" ? "body" : "to"));
+  // the cursor starts where writing starts (lib/compose firstField)
+  const [first] = useState(() => firstField(mode, restored));
 
   // a new message goes from the account the list shows, else the first; a reply or forward from the thread's own
   const scoped = useMemo(() => list.find((a) => a.id === from)?.id ?? list[0]?.id ?? null, [from, list]);

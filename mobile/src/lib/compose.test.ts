@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { adding, noRecipients, parseAddress, breakable, moved, oneLine, answered, asNew, fromMailto, fromSaved, invalid, leftNote, listOf, opening, pick, recipientsOf, resolve, sendInput, settle, shownAs, suggest, toSaved, typed, without, type ComposeDraft, type DraftFile } from "./compose";
+import { adding, firstField, noRecipients, parseAddress, breakable, moved, oneLine, answered, asNew, fromMailto, fromSaved, invalid, leftNote, listOf, opening, pick, recipientsOf, resolve, sendInput, settle, shownAs, suggest, toSaved, typed, without, type ComposeDraft, type DraftFile } from "./compose";
 import type { Message } from "./types";
 
 const msg = (id: string, from: string, labels: string[], extra: Partial<Message> = {}): Message => ({
@@ -228,4 +228,16 @@ test("replying to a name with a quote and a comma in it addresses one person", (
   // and as it's typed or pasted, and as it goes to Tern
   expect(typed(noRecipients, `${to.entries[0]}, `).entries).toEqual(to.entries);
   expect(listOf(to)).toBe(o.to);
+});
+
+test("the cursor starts where writing starts, in a reopened reply's body even before its message loads", () => {
+  expect(firstField("new")).toBe("to");
+  expect(firstField("reply")).toBe("body");
+  const d = { mode: "reply" as const, to: "", subject: "", pending: { at: "m1" } };
+  expect(firstField("reply", d)).toBe("body");
+  expect(firstField("replyAll", { ...d, mode: "replyAll" })).toBe("body");
+  // a forward still needs someone to send it to
+  expect(firstField("forward", { ...d, mode: "forward" })).toBe("to");
+  expect(firstField("new", { mode: "new", to: "a@x.io", subject: "", pending: undefined })).toBe("subject");
+  expect(firstField("reply", { mode: "reply", to: "a@x.io", subject: "Re: hi", pending: undefined })).toBe("body");
 });
