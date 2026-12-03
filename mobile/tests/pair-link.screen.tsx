@@ -178,6 +178,8 @@ test("pairing again with the last Tern takes only the code, and tries every addr
   const field = (els: El[], label: string) => els.find((e) => e.type === TextInput && e.props?.accessibilityLabel === label)!.props!;
   let els = render();
   expect(field(els, "Pairing link or server address").value).toBe("mymac.tailnet.ts.net:7420");
+  // with an address there, the code isn't "not needed"
+  expect(field(els, "Pairing code").placeholder).toBe("Code");
   (field(els, "Pairing code").onChangeText as (t: string) => void)("k7px 2m9q");
   els = render();
   // pairing stays in flight: the addresses asked are what matters

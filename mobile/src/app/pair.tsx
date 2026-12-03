@@ -240,7 +240,8 @@ export default function Pair() {
               style={styles.input}
               value={code}
               onChangeText={edit(setCode)}
-              placeholder="Code (not needed with a link)"
+              // beside an address (the last Tern's, filled in) the code is what's left to type
+              placeholder={link.trim() && !parseOffer(link) ? "Code" : "Code (not needed with a link)"}
               placeholderTextColor={C.tertiary}
               autoCapitalize="characters"
               autoCorrect={false}
