@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef } from "react";
 import { Dimensions, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { SearchBarCommands } from "react-native-screens";
+import { PANE_ARROWS_ROOM, PaneArrows } from "@/components/PaneArrows";
 import { Reader } from "@/components/Reader";
 import { ThreadList } from "@/components/ThreadList";
 import { animatePicking } from "@/components/listGestures";
@@ -238,7 +239,11 @@ export default function Mail() {
                 <Text style={styles.noneText}>{pickedRows.length ? `${pickedRows.length} Selected` : "Select Messages"}</Text>
               </View>
             ) : ui.selected ? (
-              <Reader account={ui.selected.account} thread={ui.selected.thread} />
+              <>
+                <Reader account={ui.selected.account} thread={ui.selected.thread} room={PANE_ARROWS_ROOM} />
+                {/* up and down in the reader's own corner, as iPad Mail has them: the rail is full */}
+                <PaneArrows sel={ui.selected} />
+              </>
             ) : (
               <View style={styles.none}>
                 <SymbolView name="envelope" size={48} weight="light" tintColor={C.quaternary} />
