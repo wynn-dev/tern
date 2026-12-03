@@ -1,6 +1,6 @@
 import { hashKey, QueryClient, useInfiniteQuery, useQuery, type InfiniteData } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { AppState } from "react-native";
+import { AppState, Dimensions } from "react-native";
 import EventSource from "react-native-sse";
 import { create } from "zustand";
 import { applyToThread, DONE, UNDO } from "./actions";
@@ -8,6 +8,7 @@ import { ApiError, createApi, pair } from "./api";
 import { useCal } from "./calendar";
 import { quietWatch, retryDelay, STREAM_QUIET_MS, useConnection } from "./connection";
 import { haptic } from "./haptics";
+import { sizeClass } from "./layout";
 import { nextAfter, patchList, rowIn, type Page } from "./lists";
 import { searchScope } from "./mailboxes";
 import type { PairingOffer } from "./pairing";
@@ -148,6 +149,8 @@ function patchCaches(account: string, thread: string, action: Action, was?: Map<
 }
 
 const counted: Partial<Record<Action, number>> = { archive: -1, trash: -1, spam: -1 };
+/** Is the Duo folded (the list on its own, a thread pushed over it)? */
+const folded = () => sizeClass(Dimensions.get("window").width) === "compact";
 
 /** Does an action on a thread: optimistic everywhere at once, with a haptic, and an Undo for the ones that remove it. */
 export async function act(account: string, thread: string, action: Action, opts: { undo?: Map<string, Thread>; quiet?: boolean; reopen?: boolean } = {}) {
@@ -155,10 +158,11 @@ export async function act(account: string, thread: string, action: Action, opts:
   if (opts.undo) await queryClient.cancelQueries({ queryKey: ["threads"] });
   const ui = useUi.getState();
   const open = ui.selected?.account === account && ui.selected.thread === thread;
-  // beside the list, the next thread opens in the reader, as in Mail, so triage goes on without a tap per thread;
-  // a pushed thread goes back to the list instead (the thread screen). Found before the action takes the row out.
+  // the next thread opens in its place, as in Mail, so triage goes on without a tap per thread: in the reader beside
+  // the list, or on the thread screen when folded (which goes back to the list after the last one). Found before the
+  // action takes the row out.
   const next =
-    counted[action] && open && !ui.threadPushed
+    counted[action] && open
       ? nextAfter(queryClient.getQueryData<InfiniteData<Page>>(threadsKey(ui)), account, thread, queryClient.getQueryData<{ thread: Thread }>(["thread", account, thread])?.thread.last_date)
       : null;
   const { restore, removed } = patchCaches(account, thread, action, opts.undo);
@@ -167,8 +171,9 @@ export async function act(account: string, thread: string, action: Action, opts:
     else haptic.select();
   }
   if (counted[action] && open) ui.select(next && { account: next.account_id, thread: next.thread_id });
-  // undoing what you did to the open thread opens it again beside the list, once it's back in it
-  if (opts.reopen && !ui.threadPushed) ui.select({ account, thread });
+  // undoing what you did to the open thread opens it again where it was: beside the list, or on the thread screen if
+  // that's still showing (the one after it, now); back on the folded list, it stays there
+  if (opts.reopen && (ui.threadPushed || !folded())) ui.select({ account, thread });
   const back = UNDO[action];
   if (back && DONE[action] && !opts.undo) {
     useToast.getState().show(DONE[action]!, () => {

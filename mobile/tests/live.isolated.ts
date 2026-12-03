@@ -28,7 +28,7 @@ const React = await import("react");
 const cleanups: (() => void)[] = [];
 const hooks = { useEffect: (f: () => void | (() => void)) => void cleanups.push(f() ?? (() => {})), useCallback: <F>(f: F) => f, useMemo: <T>(f: () => T) => f(), useSyncExternalStore: (_: unknown, get: () => unknown) => get(), useDebugValue: () => {} };
 mock.module("react", () => ({ ...React, ...hooks, default: { ...React, ...hooks } }));
-mock.module("react-native", () => ({ Alert: { alert: () => {} }, AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) }, Platform: { OS: "ios" } }));
+mock.module("react-native", () => ({ Alert: { alert: () => {} }, AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) }, Dimensions: { get: () => ({ width: 390, height: 800 }) }, Platform: { OS: "ios" } }));
 mock.module("react-native-sse", () => ({ default: FakeStream }));
 mock.module("expo-haptics", () => ({}));
 mock.module("expo-updates", () => ({ isEnabled: false }));

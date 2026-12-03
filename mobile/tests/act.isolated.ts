@@ -1,0 +1,92 @@
+// Archiving or deleting the open thread (src/lib/client.ts's act) opens the next one in its place, as Mail does:
+// in the reader beside the list, and on the folded thread screen too, which goes back to the list only after the
+// last thread. Undo opens it again where it was, and leaves the folded list alone.
+// It mocks react-native and the native modules for the whole process, so it is not a *.test file: `bun run test`
+// runs it in a process of its own.
+import type { InfiniteData } from "@tanstack/react-query";
+import { beforeEach, expect, mock, test } from "bun:test";
+import type { Page } from "../src/lib/lists";
+import type { Thread } from "../src/lib/types";
+
+const window = { width: 390 };
+mock.module("react-native", () => ({
+  Alert: { alert: () => {} },
+  AppState: { addEventListener: () => ({ remove() {} }) },
+  Platform: { OS: "ios" },
+  Dimensions: { get: () => ({ width: window.width, height: 800 }) },
+}));
+mock.module("expo-haptics", () => ({ notificationAsync: async () => {}, selectionAsync: async () => {}, impactAsync: async () => {}, NotificationFeedbackType: { Success: 0, Warning: 1, Error: 2 }, ImpactFeedbackStyle: { Light: 0, Medium: 1, Heavy: 2 } }));
+mock.module("expo-updates", () => ({ isEnabled: false }));
+mock.module("expo-secure-store", () => ({ AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 0, getItemAsync: async () => null, setItemAsync: async () => {}, deleteItemAsync: async () => {} }));
+mock.module("react-native-sse", () => ({ default: class {} }));
+globalThis.fetch = (async () => new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } })) as unknown as typeof fetch;
+
+const { act, queryClient, threadsKey, useToast } = await import("../src/lib/client");
+const { useUi } = await import("../src/lib/ui");
+
+const row = (id: string, last_date: number): Thread =>
+  ({ account_id: "a1", thread_id: id, subject: id, last_date, unread: 0, starred: 0, in_inbox: 1, in_trash: 0, in_spam: 0, labels: [] }) as unknown as Thread;
+
+beforeEach(() => {
+  queryClient.clear();
+  useUi.getState().reset();
+  useUi.getState().setUnreadOnly(false);
+  useToast.getState().hide();
+  const page: Page = { threads: [row("t1", 3), row("t2", 2), row("t3", 1)], next: null };
+  queryClient.setQueryData<InfiniteData<Page>>(threadsKey(useUi.getState()), { pages: [page], pageParams: [undefined] });
+});
+
+const open = (thread: string, pushed: boolean) => {
+  useUi.getState().select({ account: "a1", thread });
+  useUi.getState().setThreadPushed(pushed);
+};
+
+test("archiving on the folded thread screen opens the next thread there", async () => {
+  window.width = 390;
+  open("t1", true);
+  await act("a1", "t1", "archive");
+  expect(useUi.getState().selected).toEqual({ account: "a1", thread: "t2" });
+});
+
+test("trashing the last thread on the folded thread screen goes back to the one above it", async () => {
+  window.width = 390;
+  open("t3", true);
+  await act("a1", "t3", "trash");
+  expect(useUi.getState().selected).toEqual({ account: "a1", thread: "t2" });
+});
+
+test("archiving the only thread left on the folded thread screen goes back to the list", async () => {
+  window.width = 390;
+  queryClient.setQueryData<InfiniteData<Page>>(threadsKey(useUi.getState()), { pages: [{ threads: [row("t1", 3)], next: null }], pageParams: [undefined] });
+  open("t1", true);
+  await act("a1", "t1", "archive");
+  expect(useUi.getState().selected).toBeNull();
+});
+
+test("unfolded, archiving opens the next thread in the reader", async () => {
+  window.width = 900;
+  open("t2", false);
+  await act("a1", "t2", "archive");
+  expect(useUi.getState().selected).toEqual({ account: "a1", thread: "t3" });
+});
+
+test("Undo on the folded thread screen opens the thread again there", async () => {
+  window.width = 390;
+  open("t1", true);
+  await act("a1", "t1", "archive");
+  useToast.getState().undo!();
+  await new Promise((r) => setTimeout(r, 0));
+  expect(useUi.getState().selected).toEqual({ account: "a1", thread: "t1" });
+});
+
+test("Undo once back on the folded list doesn't select a row there", async () => {
+  window.width = 390;
+  open("t1", true);
+  await act("a1", "t1", "archive");
+  // Back to the list: the thread screen lets go of the thread
+  useUi.getState().setThreadPushed(false);
+  useUi.getState().select(null);
+  useToast.getState().undo!();
+  await new Promise((r) => setTimeout(r, 0));
+  expect(useUi.getState().selected).toBeNull();
+});
