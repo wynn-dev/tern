@@ -1,5 +1,6 @@
 import { listAccounts, replaceLabels, setThreadAi, upsertAccount, upsertMessages, type Message } from "./db";
 import { demoInviteTime, seedDemoCalendar } from "./demo-calendar";
+import { demoReadingMail } from "./demo-mail";
 import { textToHtml } from "./mime";
 
 /** Seed three fake accounts with a believable inbox, for `tern serve --demo`. */
@@ -133,8 +134,10 @@ export function seedDemo() {
     draft(1, "demo-draft-offsite", "demo-draft-offsite", ["Dana Kim", "dana@northwind.io"], "Offsite agenda", "Hi Dana,\n\nA first pass at the agenda for the offsite:\n\n- Search quality review\n- Latency budget for Q1\n- Hiring\n\nAnything missing?", 20),
     draft(2, "demo-3-draft", "demo-3", ["Marco Bellini", "marco@lumenhotels.com"], "Re: Website redesign proposal", "Hi Marco,\n\nThanks for the notes. I can have the revised homepage to you by", 2),
   );
-  upsertMessages(msgs);
+  const reading = demoReadingMail(accounts, now);
+  upsertMessages([...msgs, ...reading.messages]);
   for (const [a, t, s] of ai) setThreadAi(a, t, { category: s.category, priority: s.priority, summary: s.summary, needs_reply: !!s.reply });
+  for (const r of reading.ai) setThreadAi(r.account, r.thread, { ...r, needs_reply: false });
   const invite = seeds.findIndex((s) => s.subject.startsWith("Invitation:"));
   seedDemoCalendar(accounts, invite < 0 ? undefined : `demo-${invite}-0`, now);
 }

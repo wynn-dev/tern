@@ -26,6 +26,22 @@ export function messageDate(ms: number, now = new Date()): string {
 }
 
 export const displayName = (a: Pick<Address, "name" | "email">) => a.name?.trim() || a.email.split("@")[0];
+
+/** Who a message went to, in its header: names, "me" for your own addresses, Cc'd people after the rest. */
+export function recipientsLine(m: Pick<Message, "to" | "cc">, mine: string[] = []): string {
+  const own = new Set(mine.map((e) => e.toLowerCase()));
+  const name = (a: Address) => (own.has(a.email.toLowerCase()) ? "me" : displayName(a));
+  const to = m.to.map(name).join(", ");
+  const cc = m.cc.map(name).join(", ");
+  if (!to && !cc) return "To: undisclosed recipients";
+  return [to && `To: ${to}`, cc && `Cc: ${cc}`].filter(Boolean).join("  ");
+}
+
+/** A message's date in full, for its details: "Wednesday 3 December 2026 at 09:41". */
+export function fullDate(ms: number): string {
+  const d = new Date(ms);
+  return `${d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" })} at ${d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
+}
 export const firstName = (a: Pick<Address, "name" | "email">) => displayName(a).split(/\s+/)[0];
 
 /** Who a row names: the one sender, or the first names of everyone, "me" for your own address. */
@@ -77,14 +93,39 @@ export function replyRecipients(messages: Message[], myEmails: string[], all: bo
   return { to: to.join(", "), cc: cc.join(", ") };
 }
 
-/** The text a plain-text message shows: quoted history (lines starting ">", and the "On … wrote:" line above them) trimmed off the end. */
+/**
+ * The text a plain-text message shows: quoted history (lines starting ">", and the "On … wrote:" line above them,
+ * which Gmail wraps onto two lines when it's long) trimmed off the end.
+ */
 export function withoutQuote(text: string): { body: string; quoted: boolean } {
   const lines = text.replace(/\r\n/g, "\n").split("\n");
   let cut = lines.length;
   while (cut > 0 && (lines[cut - 1].startsWith(">") || !lines[cut - 1].trim())) cut--;
   if (cut === lines.length) return { body: text.trim(), quoted: false };
-  if (cut > 0 && /^On .+wrote:$/.test(lines[cut - 1].trim())) cut--;
-  return { body: lines.slice(0, cut).join("\n").trim(), quoted: true };
+  const wrote = /^On .+wrote:$/;
+  if (cut > 0 && wrote.test(lines[cut - 1].trim())) cut--;
+  else if (cut > 1 && /wrote:$/.test(lines[cut - 1].trim()) && wrote.test(`${lines[cut - 2].trim()} ${lines[cut - 1].trim()}`)) cut -= 2;
+  const body = lines.slice(0, cut).join("\n").trim();
+  // nothing written above the quote: it's all there is to show
+  if (!body) return { body: text.trim(), quoted: false };
+  return { body, quoted: true };
+}
+
+/** What kind of file an attachment is, by its type or, as mail often sends application/octet-stream, its name. */
+export function attachmentKind(a: { filename: string; mimeType: string }) {
+  const t = a.mimeType.toLowerCase();
+  const ext = /\.([a-z0-9]+)$/i.exec(a.filename)?.[1]?.toLowerCase() ?? "";
+  const is = (types: RegExp, exts: string[]) => types.test(t) || exts.includes(ext);
+  if (is(/^image\//, ["jpg", "jpeg", "png", "gif", "heic", "webp", "svg"])) return "image";
+  if (is(/pdf$/, ["pdf"])) return "pdf";
+  if (is(/spreadsheet|excel|csv/, ["xls", "xlsx", "csv", "numbers"])) return "spreadsheet";
+  if (is(/presentation|powerpoint/, ["ppt", "pptx", "key"])) return "presentation";
+  if (is(/zip|compressed|x-tar|gzip/, ["zip", "gz", "tgz", "rar", "7z"])) return "archive";
+  if (is(/calendar/, ["ics"])) return "calendar";
+  if (is(/^audio\//, ["mp3", "m4a", "wav"])) return "audio";
+  if (is(/^video\//, ["mp4", "mov", "m4v"])) return "video";
+  if (is(/^text\/|word|document|rtf/, ["doc", "docx", "pages", "txt", "rtf", "md"])) return "document";
+  return "file";
 }
 
 export function fileSize(bytes: number): string {

@@ -18,6 +18,7 @@ import { authUrl, calendarGranted, exchangeCode, gmail, redirectUri } from "./gm
 import { stats } from "./stats";
 import { syncAccount, syncSoon } from "./sync";
 import { checkForUpdate, demoUpdateStatus, installUpdate, UpdateError, updateStatus } from "./update";
+import { demoAttachment } from "./demo-mail";
 import { installedBin, serviceControl } from "../cli/service";
 
 export type AppOptions = { demo: boolean; assets?: Record<string, string> };
@@ -294,7 +295,10 @@ export function createApp(opts: AppOptions) {
   app.get("/api/stats", (c) => c.json(stats(c.req.query("account") || null)));
 
   app.get("/api/attachments/:account/:message/:id", async (c) => {
-    if (opts.demo) return c.text("Attachments aren't available in the demo", 404);
+    if (opts.demo) {
+      const file = demoAttachment(c.req.query("name") ?? "attachment", c.req.query("type") ?? "");
+      return file ? new Response(file.body, { headers: { "content-type": file.type } }) : c.json({ error: "Attachments aren't available in the demo" }, 404);
+    }
     const { data } = await gmail.attachment(c.req.param("account"), c.req.param("message"), c.req.param("id"));
     const name = c.req.query("name") ?? "attachment";
     return new Response(Buffer.from(data, "base64url"), {

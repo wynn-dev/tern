@@ -1,0 +1,65 @@
+/**
+ * Where you are in a conversation, kept by thread while the app runs: which messages are expanded and how far down
+ * you've read. Folding or unfolding the Duo swaps one reader for another (the pushed screen and the pane beside the
+ * list), and the new one picks up here instead of starting over at the top with everything collapsed.
+ */
+export type ReaderPlace = {
+  /** Messages expanded: the unread ones as they arrive, the newest, and any you opened. */
+  opened: Set<string>;
+  /** The reader's scroll offset, as last seen. */
+  y: number;
+  /** Takes in the thread's messages: ones new to this reader open if unread, and the newest stays open from now on. */
+  see(messages: { id: string; labels: string[] }[]): void;
+  toggle(id: string): void;
+  /** A reader shows this thread; call what it returns when it goes. */
+  enter(): () => void;
+  /** Is a reader for this thread on screen, or did one leave just now? Then a new one is a fold or unfold, and carries on from here. */
+  carried(): boolean;
+};
+
+const CARRY_MS = 1500;
+const KEEP = 40;
+const places = new Map<string, ReaderPlace>();
+
+export function readerPlace(account: string, thread: string, now: () => number = Date.now): ReaderPlace {
+  const key = `${account}:${thread}`;
+  let p = places.get(key);
+  if (p) {
+    // most recently used last, so the oldest go first
+    places.delete(key);
+    places.set(key, p);
+    return p;
+  }
+  const seen = new Set<string>();
+  let live = 0;
+  let left = -Infinity;
+  p = {
+    opened: new Set(),
+    y: 0,
+    see(messages) {
+      for (const m of messages) {
+        if (seen.has(m.id)) continue;
+        seen.add(m.id);
+        if (m.labels.includes("UNREAD")) this.opened.add(m.id);
+      }
+      // a reply arriving while you read doesn't fold away the message you were reading
+      const last = messages.at(-1);
+      if (last) this.opened.add(last.id);
+    },
+    toggle(id) {
+      if (this.opened.has(id)) this.opened.delete(id);
+      else this.opened.add(id);
+    },
+    enter() {
+      live++;
+      return () => {
+        live--;
+        left = now();
+      };
+    },
+    carried: () => live > 0 || now() - left < CARRY_MS,
+  };
+  places.set(key, p);
+  if (places.size > KEEP) places.delete(places.keys().next().value!);
+  return p;
+}

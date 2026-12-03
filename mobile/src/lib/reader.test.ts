@@ -1,0 +1,38 @@
+import { expect, test } from "bun:test";
+import { readerPlace } from "./reader";
+
+const msg = (id: string, unread = false) => ({ id, labels: unread ? ["INBOX", "UNREAD"] : ["INBOX"] });
+
+test("unread messages open as they arrive, and stay open once read (they don't fold away under you)", () => {
+  const p = readerPlace("a", "t1");
+  p.see([msg("1"), msg("2", true), msg("3", true)]);
+  expect([...p.opened].sort()).toEqual(["2", "3"]);
+  // opening it marks it read: the refetched messages aren't unread any more
+  p.see([msg("1"), msg("2"), msg("3")]);
+  expect([...p.opened].sort()).toEqual(["2", "3"]);
+});
+
+test("an unread message can be collapsed, and a reply arriving keeps the one you were reading open", () => {
+  const p = readerPlace("a", "t2");
+  p.see([msg("1", true), msg("2")]);
+  p.toggle("1");
+  p.see([msg("1"), msg("2")]);
+  expect(p.opened.has("1")).toBe(false);
+  p.see([msg("1"), msg("2"), msg("3", true)]);
+  expect([...p.opened].sort()).toEqual(["2", "3"]);
+});
+
+test("a reader carries on where the last one was only across a fold, not when the thread is opened again later", () => {
+  let now = 0;
+  const p = readerPlace("a", "t3", () => now);
+  expect(p.carried()).toBe(false);
+  const leave = p.enter();
+  // unfolding: the pane's reader comes while the pushed one is still there
+  expect(p.carried()).toBe(true);
+  leave();
+  now += 300;
+  expect(p.carried()).toBe(true);
+  now += 60_000;
+  expect(p.carried()).toBe(false);
+  expect(readerPlace("a", "t3")).toBe(p);
+});
