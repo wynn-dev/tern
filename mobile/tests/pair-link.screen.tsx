@@ -107,3 +107,40 @@ test("opening Pair from a multi-address tern://pair link asks once", async () =>
   render();
   expect(alerts.length).toBe(1);
 });
+
+test("what went wrong goes once the link or the code is changed", async () => {
+  const { default: Pair } = await import(`${WORK}/src/app/pair.tsx`);
+  const { TextInput } = await import("react-native");
+  type El = { type?: unknown; props?: Record<string, unknown> };
+  const all = (n: unknown, out: El[] = []): El[] => {
+    if (Array.isArray(n)) n.forEach((c) => all(c, out));
+    else if (n && typeof n === "object" && "props" in n) {
+      out.push(n as El);
+      all((n as El).props?.children, out);
+    }
+    return out;
+  };
+  const render = () => {
+    slot = 0;
+    const tree = Pair();
+    queued.splice(0).forEach((f) => f());
+    return all(tree);
+  };
+  const said = (els: El[]) => els.some((e) => typeof e.props?.children === "string" && e.props.children.startsWith("Paste the pairing link"));
+  const field = (els: El[], label: string) => els.find((e) => e.type === TextInput && e.props?.accessibilityLabel === label)!.props!;
+  let els = render();
+  (field(els, "Pairing link or server address").onChangeText as (t: string) => void)("");
+  els = render();
+  (field(els, "Pairing code").onSubmitEditing as () => void)();
+  els = render();
+  expect(said(els)).toBe(true);
+  (field(els, "Pairing link or server address").onChangeText as (t: string) => void)("my");
+  expect(said(render())).toBe(false);
+  // the code field too
+  (field(els, "Pairing link or server address").onChangeText as (t: string) => void)("");
+  (field(render(), "Pairing code").onSubmitEditing as () => void)();
+  els = render();
+  expect(said(els)).toBe(true);
+  (field(els, "Pairing code").onChangeText as (t: string) => void)("A");
+  expect(said(render())).toBe(false);
+});

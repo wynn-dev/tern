@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { adding, firstField, noRecipients, parseAddress, breakable, moved, oneLine, answered, asNew, fromMailto, fromSaved, invalid, leftNote, listOf, opening, pick, recipientsOf, resolve, sendInput, settle, shownAs, suggest, toSaved, typed, without, type ComposeDraft, type DraftFile } from "./compose";
+import { adding, resting, scrollToShow, firstField, noRecipients, parseAddress, breakable, moved, oneLine, answered, asNew, fromMailto, fromSaved, invalid, leftNote, listOf, opening, pick, recipientsOf, resolve, sendInput, settle, shownAs, suggest, toSaved, typed, without, type ComposeDraft, type DraftFile } from "./compose";
 import type { Message } from "./types";
 
 const msg = (id: string, from: string, labels: string[], extra: Partial<Message> = {}): Message => ({
@@ -240,4 +240,30 @@ test("the cursor starts where writing starts, in a reopened reply's body even be
   expect(firstField("forward", { ...d, mode: "forward" })).toBe("to");
   expect(firstField("new", { mode: "new", to: "a@x.io", subject: "", pending: undefined })).toBe("subject");
   expect(firstField("reply", { mode: "reply", to: "a@x.io", subject: "Re: hi", pending: undefined })).toBe("body");
+});
+
+test("a recipient field the cursor has left keeps to its last line of names; one being typed in needs room", () => {
+  const r = { entries: ["Alexandra Konstantinopoulou-Smythe <alexandra.konstantinopoulou@example.dev>"], typing: "" };
+  expect(resting(false, r)).toBe(true);
+  expect(resting(true, r)).toBe(false);
+  // half-typed and left (it settles on blur, but until then it shows): it keeps its room
+  expect(resting(false, { ...r, typing: "bo" })).toBe(false);
+  // empty, the text field is the whole field: a tap or VoiceOver finds it where it always is
+  expect(resting(false, { entries: [], typing: "" })).toBe(false);
+});
+
+test("the subject being typed at the largest sizes is scrolled up above the keyboard, its last line first", () => {
+  const view = { offset: 0, height: 300 };
+  // shows whole already: no scroll
+  expect(scrollToShow({ y: 100, height: 80 }, view)).toBeNull();
+  // its end is under the keyboard: scroll just enough to show it
+  expect(scrollToShow({ y: 250, height: 100 }, view)).toBe(58);
+  // taller than what shows: the files keep their top in view, the subject its end (where the cursor is)
+  expect(scrollToShow({ y: 100, height: 500 }, view)).toBe(92);
+  expect(scrollToShow({ y: 100, height: 500 }, view, 8, "end")).toBe(308);
+  // above what shows: back up to its top
+  expect(scrollToShow({ y: 40, height: 60 }, { offset: 200, height: 300 })).toBe(32);
+  // not laid out yet: nothing to do
+  expect(scrollToShow({ y: 40, height: 0 }, view)).toBeNull();
+  expect(scrollToShow({ y: 40, height: 60 }, { offset: 0, height: 0 })).toBeNull();
 });

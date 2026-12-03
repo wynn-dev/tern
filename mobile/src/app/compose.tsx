@@ -4,14 +4,14 @@ import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect";
 import { SymbolView, type SFSymbol } from "expo-symbols";
 import { haptic } from "@/lib/haptics";
 import { createContext, forwardRef, use, useEffect, useMemo, useRef, useState } from "react";
-import { ActionSheetIOS, ActivityIndicator, Alert, Image, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type ScrollViewInstance, type TextInputInstance } from "react-native";
+import { AccessibilityInfo, ActionSheetIOS, ActivityIndicator, Alert, Image, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type LayoutChangeEvent, type ScrollViewInstance, type TextInputInstance } from "react-native";
 import Animated, { useAnimatedKeyboard, useAnimatedStyle } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { C } from "@/components/theme";
 import { pickFiles, pickPhotos, upload, type Picked } from "@/lib/attach";
 import { api, beforeSignOut, useAccounts, useThread, useToast } from "@/lib/client";
 import {
-  adding, answered, breakable, continueList, firstField, fitting, fromMailto, invalid, isDraft, leftNote, listAt, listOf, moved, newDraftId, noRecipients, oneLine, opening, parseAddress, pick, recipientsOf, resolve, savedForm, settle, shownAs, suggest, toggleList, typed, without,
+  adding, answered, breakable, resting, continueList, firstField, fitting, fromMailto, invalid, isDraft, leftNote, listAt, listOf, moved, newDraftId, noRecipients, oneLine, opening, parseAddress, pick, recipientsOf, resolve, savedForm, scrollToShow, settle, shownAs, suggest, toggleList, typed, without,
   type ComposeDraft, type Contact, type Fields, type DraftFile, type ListKind, type Mode, type Recipients, type Selection,
 } from "@/lib/compose";
 import { discardDraft, isKept, openDraft, SAVE_MS, saveDraft, takeDraft } from "@/lib/drafts";
@@ -21,6 +21,7 @@ import { send as sendHeld } from "@/lib/outbox";
 import { useSession } from "@/lib/session";
 import type { Account, Message } from "@/lib/types";
 import { useUi } from "@/lib/ui";
+import { minimisesOnClose, useMinimised } from "@/lib/minimised";
 
 type Which = "to" | "cc" | "bcc";
 
@@ -33,12 +34,25 @@ const Big = createContext(false);
 export const HEAD_SCALE = 2;
 export const stacksFields = (fontScale: number) => fontScale >= 1.6;
 
-function Field({ label, children, onPress, a11y }: { label: string; children: React.ReactNode; onPress?: () => void; a11y?: { label: string; hint?: string } }) {
+function Field({
+  label,
+  children,
+  onPress,
+  onLayout,
+  a11y,
+}: {
+  label: string;
+  children: React.ReactNode;
+  onPress?: () => void;
+  onLayout?: (e: LayoutChangeEvent) => void;
+  a11y?: { label: string; hint?: string };
+}) {
   const big = use(Big);
   return (
     <Pressable
       style={[styles.field, big && styles.fieldBig]}
       onPress={onPress}
+      onLayout={onLayout}
       disabled={!onPress}
       // a row holding a text field mustn't be one VoiceOver element, or the field inside can't be reached
       accessible={!!a11y}
@@ -67,7 +81,9 @@ const RecipientField = forwardRef<TextInputInstance, {
   onBlur: () => void;
   onSubmit: () => void;
   autoFocus?: boolean;
-}>(function RecipientField({ label, value, onChange, names, onFocus, onBlur, onSubmit, autoFocus }, ref) {
+  /** The cursor is in it. */
+  active: boolean;
+}>(function RecipientField({ label, value, onChange, names, onFocus, onBlur, onSubmit, autoFocus, active }, ref) {
   const [chosen, setChosen] = useState<number | null>(null);
   const big = use(Big);
   const input = useRef<TextInputInstance>(null);
@@ -108,7 +124,9 @@ const RecipientField = forwardRef<TextInputInstance, {
             else if (ref) ref.current = r;
           }}
           accessibilityLabel={label}
-          style={[styles.input, styles.recipientInput, big && styles.inputBig]}
+          // left, it steps out of the lines of names (a tap on the field brings it back), so an address that fills
+          // the last line leaves no empty line under it: a zero basis still wrapped, the name's line a hair too full
+          style={[styles.input, styles.recipientInput, big && styles.inputBig, resting(active, value) && styles.recipientResting]}
           maxFontSizeMultiplier={HEAD_SCALE}
           value={value.typing}
           onChangeText={(t) => {
@@ -417,6 +435,9 @@ function Composer() {
   const view = useRef({ offset: 0, height: 0 });
   const filesAt = useRef({ y: 0, height: 0 });
   const bodyAt = useRef({ y: 0, height: 0 });
+  const subjectAt = useRef({ y: 0, height: 0 });
+  // the cursor's in Subject: kept across the field changing kind as the text size crosses into the large sizes
+  const inSubject = useRef(false);
   const reveal = useRef(0);
   // where the cursor is in the body, and a place to put it after the body's changed for it (a list carried on)
   const cursor = useRef<Selection>({ start: 0, end: 0 });
@@ -499,6 +520,13 @@ function Composer() {
     const end = y + height + 16;
     if (end > v.offset + v.height) scroller.current?.scrollTo({ y: Math.max(0, Math.min(y - 8, end - v.height)), animated: true });
     else if (y < v.offset) scroller.current?.scrollTo({ y: Math.max(0, y - 8), animated: true });
+  };
+  // at the largest sizes the subject wraps and the keyboard covers half the sheet: the line being typed is kept above
+  // it as the keyboard comes up, as the subject grows a line and as the text size changes
+  const showSubject = () => {
+    if (!subjectRef.current?.isFocused()) return;
+    const y = scrollToShow(subjectAt.current, view.current, 12, "end");
+    if (y !== null) scroller.current?.scrollTo({ y, animated: true });
   };
   const startUpload = (p: Picked) => {
     const stop = new AbortController();
@@ -603,6 +631,14 @@ function Composer() {
     }, 300);
     return () => clearTimeout(t);
   }, [fontScale]); // eslint-disable-line react-hooks/exhaustive-deps
+  // crossing into the large sizes, Subject becomes a field that wraps (a new one to iOS), which drops the cursor: it's
+  // put back, so writing goes on where it was
+  const wasBig = useRef(big);
+  useEffect(() => {
+    if (wasBig.current === big) return;
+    wasBig.current = big;
+    if (inSubject.current && !subjectRef.current?.isFocused()) subjectRef.current?.focus();
+  }, [big]);
 
   // Drafts: what's written is saved a moment after each change (to Gmail's Drafts too), so nothing is lost to a
   // crash, a dead battery or closing the app, and it's there on the computer. One opened and left as it was isn't saved.
@@ -654,13 +690,17 @@ function Composer() {
     return () => clearTimeout(t);
   }, [form, sending]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // A draft with something in it holds the sheet open: Cancel and a swipe down both ask first, as in Mail
-  usePreventRemove((dirty || inDrafts) && !leaving, ({ data }) => {
-    const leave = () => setLeaving(() => () => navigation.dispatch(data.action));
+  // Cancel asks what to do with a draft that has something in it, as in Mail; a swipe down puts it away instead (below)
+  const closedOnPurpose = useRef(false);
+  const close = (exit: () => void) => {
+    closedOnPurpose.current = true;
+    setLeaving(() => exit);
+  };
+  const askToClose = (exit: () => void) => {
     const discard = () => {
       done.current = true;
       discardDraft(latest.current);
-      leave();
+      close(exit);
     };
     ActionSheetIOS.showActionSheetWithOptions({ options: ["Delete Draft", "Save Draft", "Cancel"], destructiveButtonIndex: 0, cancelButtonIndex: 2 }, async (i) => {
       if (i === 0) return discard();
@@ -669,7 +709,7 @@ function Composer() {
       const why = await save(true);
       if (!why) {
         useToast.getState().show("Saved to Drafts");
-        return leave();
+        return close(exit);
       }
       haptic.error();
       Alert.alert("Couldn't save the draft", why, [
@@ -677,10 +717,27 @@ function Composer() {
         { text: "Delete Draft", style: "destructive", onPress: discard },
       ]);
     });
-  });
+  };
+  // files still on their way would be lost with the sheet: a swipe down asks first while they are
+  usePreventRemove(attaching && !leaving, ({ data }) => askToClose(() => navigation.dispatch(data.action)));
   useEffect(() => leaving?.(), [leaving]);
 
-  const cancel = () => router.back();
+  // swiped down with something written: the sheet goes and the draft waits in a bar over the toolbar (as Mail's
+  // does), saved to Drafts at once; a tap on the bar opens it again as it was
+  useEffect(() => {
+    const d = latest.current;
+    useMinimised.getState().take(d.id);
+    return () => {
+      if (done.current || !minimisesOnClose({ closedOnPurpose: closedOnPurpose.current, holds: holds.current })) return;
+      const now = latest.current;
+      useMinimised.getState().put(now);
+      // once, here: every screen's pill shows it, and VoiceOver hears where it went
+      AccessibilityInfo.announceForAccessibility("Draft kept at the bottom of the screen");
+      if (now.from) void saveDraft(now, true).catch(() => {});
+    };
+  }, []);
+
+  const cancel = () => (dirty || inDrafts ? askToClose(() => router.back()) : router.back());
 
   const go = async () => {
     if (!account || !canSend) return;
@@ -741,6 +798,7 @@ function Composer() {
           }}
           onSubmit={nextField}
           autoFocus={autoFocus}
+          active={focused === which}
         />
         {focused === which && suggestions.length ? (
           <Suggestions
@@ -780,6 +838,7 @@ function Composer() {
           onLayout={({ nativeEvent }) => {
             view.current.height = nativeEvent.layout.height;
             showFiles();
+            showSubject();
           }}
           onScroll={({ nativeEvent }) => void (view.current.offset = nativeEvent.contentOffset.y)}
           scrollEventThrottle={32}
@@ -826,7 +885,14 @@ function Composer() {
               </Text>
             </Field>
           )}
-          <Field label="Subject:" onPress={() => subjectRef.current?.focus()}>
+          <Field
+            label="Subject:"
+            onPress={() => subjectRef.current?.focus()}
+            onLayout={({ nativeEvent }) => {
+              subjectAt.current = { y: nativeEvent.layout.y, height: nativeEvent.layout.height };
+              showSubject();
+            }}
+          >
             <TextInput
               ref={subjectRef}
               accessibilityLabel="Subject"
@@ -840,7 +906,12 @@ function Composer() {
               scrollEnabled={false}
               value={subject}
               onChangeText={(t) => setSubject(oneLine(t))}
-              onFocus={() => setChoosing(false)}
+              onFocus={() => {
+                inSubject.current = true;
+                setChoosing(false);
+                setTimeout(showSubject, 0);
+              }}
+              onBlur={() => void (inSubject.current = false)}
               autoFocus={first === "subject"}
             />
           </Field>
@@ -938,6 +1009,7 @@ const styles = StyleSheet.create({
   input: { fontSize: 16, color: C.label, paddingVertical: 11 },
   recipients: { flexDirection: "row", flexWrap: "wrap", alignItems: "center" },
   recipientInput: { flexGrow: 1, minWidth: 80 },
+  recipientResting: { position: "absolute", right: 0, bottom: 0, width: 1, minWidth: 0, height: 1, paddingVertical: 0 },
   chip: { borderRadius: 6, paddingHorizontal: 3, marginRight: 1, marginVertical: 8 },
   chipOn: { backgroundColor: C.tint },
   chipText: { fontSize: 16, lineHeight: 22, color: C.tint },
