@@ -180,12 +180,13 @@ export const newDraftId = () =>
   });
 
 /**
- * The draft with the message it answers or carries pinned down (and a forward's files), once that has loaded.
- * A draft written in Gmail already has the quote in its body, so it's left as it is: quoting it again would
- * double the quote and change the draft, which saves it, before anything's been typed.
+ * A new reply or forward with the message it answers or carries pinned down (and a forward's files), once that has
+ * loaded. A draft opened again (`opened`) is left as it was saved, as the web leaves it: what it quotes or carries
+ * was pinned when it was written, and one without is quoted in its own body (a reply drafted in Gmail, or one edited
+ * since), so quoting it again would double the quote and change the draft, which saves it, before anything's typed.
  */
-export function resolve(d: ComposeDraft, original: Message | undefined): ComposeDraft {
-  if (!original || d.mode === "new" || d.original) return d;
+export function resolve(d: ComposeDraft, original: Message | undefined, opened = false): ComposeDraft {
+  if (!original || d.mode === "new" || opened) return d;
   if (d.mode !== "forward") return { ...d, quote: d.quote ?? original.id };
   return {
     ...d,
@@ -223,7 +224,9 @@ export type SavedDraft = {
 export function toSaved(d: ComposeDraft): SavedDraft {
   return {
     id: d.id, accountId: d.from ?? undefined, mode: d.mode === "replyAll" ? "reply" : d.mode, to: d.to, cc: d.cc, bcc: d.bcc, subject: d.subject, text: d.body,
-    threadId: d.mode === "reply" || d.mode === "replyAll" ? d.thread : undefined, quote: d.quote, forward: d.forward, files: d.files, original: d.original,
+    threadId: d.mode === "reply" || d.mode === "replyAll" ? d.thread : undefined, quote: d.quote, forward: d.forward, files: d.files,
+    // Gmail's own body goes only while it's untouched: once edited, the body typed here is the draft, as on the web
+    original: d.original && d.body === d.original.text ? d.original : undefined,
     account: d.account, thread: d.thread, replyAll: d.mode === "replyAll" || undefined,
   };
 }
