@@ -44,7 +44,8 @@ export default function ThreadScreen() {
     if (state) navigation.reset(withoutRoute(state, route.key) as Parameters<typeof navigation.reset>[0]);
   }, [sizeClass, navigation, route.key]);
 
-  // archiving or deleting from here goes back to the list, as in Mail
+  // archiving or deleting from here opens the next thread in its place (lib/client's act), as in Mail; after the
+  // last one there's none, and it goes back to the list
   const wasOpen = useRef(false);
   useEffect(() => {
     if (selected) wasOpen.current = true;
