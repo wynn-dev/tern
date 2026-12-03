@@ -313,6 +313,24 @@ export function forwardFor(m: Message): { text: string; html: string } {
   };
 }
 
+/**
+ * How a draft starts, as Drafts lists it: what you wrote, without the message it answers or carries. A reply's quote
+ * (the "On … wrote:" line, which Gmail may wrap onto two, and the ">" lines under it) and a forward's message are cut,
+ * so a reply with nothing written yet previews as empty rather than as the mail it quotes. `snippet` (Gmail's) stands
+ * in for a draft with no text part, cut the same way.
+ */
+export function draftPreview(text: string, snippet = ""): string {
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  let cut = lines.findIndex((l) => /^-{5,} Forwarded message -{5,}$/.test(l.trim()));
+  if (cut < 0) cut = lines.length;
+  while (cut > 0 && (lines[cut - 1].startsWith(">") || !lines[cut - 1].trim())) cut--;
+  const wrote = /^On .+wrote:$/;
+  if (cut > 0 && wrote.test(lines[cut - 1].trim())) cut--;
+  else if (cut > 1 && /wrote:$/.test(lines[cut - 1].trim()) && wrote.test(`${lines[cut - 2].trim()} ${lines[cut - 1].trim()}`)) cut -= 2;
+  const own = text.trim() ? lines.slice(0, cut).join(" ") : snippet.replace(/\s*(On \S.{4,}? wrote:|-{5,} Forwarded message -{5,}).*$/s, "");
+  return own.replace(/\s+/g, " ").trim().slice(0, 140);
+}
+
 const formatPlain = (a: Address) => (a.name ? `${a.name} <${a.email}>` : a.email);
 
 /** The body you wrote, as the HTML part: the editor's markup in a wrapper that sets a readable default font. */
