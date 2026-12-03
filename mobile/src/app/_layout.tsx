@@ -8,10 +8,12 @@ import { navigationTheme } from "@/components/navigationTheme";
 import { PairLinkPrompt } from "@/components/PairLinkPrompt";
 import { queryClient, useLiveEvents } from "@/lib/client";
 import { useIncomingPair } from "@/lib/incoming";
+import { keepLaunchInbox } from "@/lib/launch";
 import { useSession } from "@/lib/session";
 import { useAppUpdates } from "@/lib/updates";
 
 void SplashScreen.preventAutoHideAsync();
+keepLaunchInbox();
 
 function Live() {
   useLiveEvents();
