@@ -5,7 +5,7 @@ import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-cont
 import { api, queryClient, threadsKey, useAccounts, useThreads, useToast } from "@/lib/client";
 import { sizeClass } from "@/lib/layout";
 import { useConnection } from "@/lib/connection";
-import { animatesRowChange, heldOpen, refreshFailure, refreshWait, withOpen, type Shown } from "@/lib/lists";
+import { animatesRowChange, footOf, heldOpen, refreshFailure, refreshWait, TRYING_MS, withOpen, type Shown } from "@/lib/lists";
 import { emptyCopy, mailboxTitle, placeOf, searchScope, stillListed } from "@/lib/mailboxes";
 import { threadKey, type Thread } from "@/lib/types";
 import { useUi } from "@/lib/ui";
@@ -64,6 +64,24 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
     if (animatesRowChange(was.current, shown)) collapse();
     was.current = shown;
   }, [shown.list, shown.loaded, shown.count]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // the foot of the list: a page that didn't load keeps its row's place until the next one lands (lib/lists footOf)
+  const stuck = useRef<{ list: string; pages: number } | null>(null);
+  const [trying, setTrying] = useState(false);
+  const foot = footOf(
+    { pages: q.data?.pages.length ?? 0, hasNext: q.hasNextPage, fetchingNext: q.isFetchingNextPage, nextFailed: q.isFetchNextPageError, failed: q.isError, fetching: q.isFetching, trying },
+    stuck.current?.list === shown.list ? stuck.current.pages : null,
+  );
+  stuck.current = foot.stuck === null ? null : { list: shown.list, pages: foot.stuck };
+  useEffect(() => {
+    if (foot.fetchNext) void q.fetchNextPage();
+  }, [foot.fetchNext]); // eslint-disable-line react-hooks/exhaustive-deps
+  const tryAgain = useCallback(async () => {
+    setTrying(true);
+    const [r] = await Promise.all([q.fetchNextPage(), new Promise((done) => setTimeout(done, TRYING_MS))]);
+    setTrying(false);
+    if (r.isError) haptic.error();
+  }, [q]);
 
   const colors = useMemo(() => {
     const list = accounts.data?.accounts ?? [];
@@ -166,15 +184,19 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
           ) : undefined
         }
         ListFooterComponent={
-          q.isFetchingNextPage ? (
+          foot.foot === "loading" ? (
             <ActivityIndicator style={styles.more} />
-          ) : q.isFetchNextPageError && rows.length ? (
-            // the next page didn't come: say so where you're looking, with a way to ask again
-            <View style={styles.more} accessibilityRole="alert">
-              <Text style={styles.moreText}>Couldn't load more mail.</Text>
-              <Pressable onPress={() => void q.fetchNextPage()} hitSlop={12} accessibilityRole="button" style={({ pressed }) => pressed && { opacity: 0.4 }}>
-                <Text style={styles.retry}>Try Again</Text>
-              </Pressable>
+          ) : foot.foot !== "none" && rows.length ? (
+            // the next page didn't come: say so where you're looking, with a way to ask again; asking again (or Tern
+            // answering again) shows the spinner in the row's place, so nothing above it moves
+            <View style={styles.more} accessibilityRole={foot.foot === "failed" ? "alert" : undefined}>
+              <View style={[styles.moreBody, foot.foot === "held" && styles.gone]} importantForAccessibility={foot.foot === "held" ? "no-hide-descendants" : "auto"} accessibilityElementsHidden={foot.foot === "held"}>
+                <Text style={styles.moreText}>Couldn't load more mail.</Text>
+                <Pressable onPress={tryAgain} disabled={foot.foot === "held"} hitSlop={12} accessibilityRole="button" style={({ pressed }) => pressed && { opacity: 0.4 }}>
+                  <Text style={styles.retry}>Try Again</Text>
+                </Pressable>
+              </View>
+              {foot.foot === "held" ? <ActivityIndicator style={StyleSheet.absoluteFill} accessibilityLabel="Loading more mail" /> : null}
             </View>
           ) : undefined
         }
@@ -201,7 +223,9 @@ const styles = StyleSheet.create({
   over: { position: "absolute", left: 0, right: 0, pointerEvents: "none" },
   center: { flex: 1, alignItems: "center", justifyContent: "center" },
   scope: { fontSize: 13, color: C.secondary, paddingHorizontal: 28, paddingTop: 2, paddingBottom: 6 },
-  more: { alignItems: "center", gap: 6, paddingVertical: 20, paddingHorizontal: 28 },
+  more: { alignItems: "center", paddingVertical: 20, paddingHorizontal: 28 },
+  moreBody: { alignItems: "center", gap: 6 },
+  gone: { opacity: 0 },
   moreText: { fontSize: 15, color: C.secondary, textAlign: "center" },
   retry: { fontSize: 15, fontWeight: "600", color: C.tint },
 });
