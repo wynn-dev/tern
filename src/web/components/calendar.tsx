@@ -8,9 +8,9 @@ import { useAccounts } from "@/hooks/data";
 import { goingTo } from "@/hooks/keyboard";
 import type { Account } from "@/lib/api";
 import {
-  addDays, allowCalendar, answerable, atClock, calApi, calName, type CalEvent, type Calendar, calendarKey, calendarOf, clockHours, type CalMode, DAY, dayLabel, daySpan, eventKey,
-  fromIsoDay, hourLabel, isoDay, KIND_LABEL, range, RESPONSES, type Response, sameDay, startOfDay, shortTime, startOfWeek, time, useCal, useCalendars, useEvents,
-  useRespond, useSetShown, viewOnlyReason, whenText,
+  addDays, allowCalendar, answerable, atClock, calApi, calName, type CalEvent, type Calendar, calendarKey, calendarOf, clockHours, type CalMode, COLUMN_CHOICES, type Columns,
+  DAY, dayAt, dayLabel, daysBetween, daySpan, eventKey, fromIsoDay, gridRange, hourLabel, isoDay, KIND_LABEL, landing, range, RESPONSES, type Response, sameDay, startOfDay,
+  shortTime, startOfWeek, time, useCal, useCalendars, useEvents, useRespond, useSetShown, viewOnlyReason, visible, whenText,
 } from "@/lib/calendar";
 import { displayName } from "@/lib/format";
 import { useStore } from "@/lib/store";
@@ -43,7 +43,7 @@ const calOf = (map: Map<string, Calendar>, e: CalEvent) => map.get(calendarKey({
 
 export function CalendarView() {
   const { anchor, mode, selected, select } = useCal();
-  const [from, to] = range(anchor, mode);
+  const [from, to] = mode === "week" ? gridRange(anchor) : range(anchor, mode);
   const { data, isLoading, error, refetch } = useEvents(from, to);
   const cals = useCalendarMap();
   const events = useMemo(() => [...(data?.events ?? [])].sort(byTime), [data]);
@@ -56,7 +56,7 @@ export function CalendarView() {
   return (
     <div className="flex min-w-0 flex-1">
       <main className="flex min-w-0 flex-1 flex-col bg-background" aria-label="Calendar">
-        <Header from={from} to={to} mode={mode} />
+        <Header />
         <Notices />
         {error ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-2 text-[13px] text-muted-foreground">
@@ -64,7 +64,7 @@ export function CalendarView() {
             <Button size="sm" variant="outline" onClick={() => void refetch()}>Try again</Button>
           </div>
         ) : mode === "week" ? (
-          <Week from={from} events={events} cals={cals} loading={isLoading} />
+          <Week from={from} to={to} events={events} cals={cals} loading={isLoading} />
         ) : (
           <Agenda from={from} to={to} events={events} cals={cals} />
         )}
@@ -77,8 +77,12 @@ export function CalendarView() {
   );
 }
 
-function Header({ from, to, mode }: { from: number; to: number; mode: CalMode }) {
-  const { setAnchor, setMode, anchor, openDraft } = useCal();
+/** The columns picker's words: "Week" for seven days, "Day" for one. */
+const colsLabel = (n: number) => (n === 7 ? "Week" : n === 1 ? "Day" : `${n} days`);
+
+function Header() {
+  const { setAnchor, setMode, anchor, mode, cols, setCols, goToday, openDraft } = useCal();
+  const [from, to] = visible(anchor, mode, cols);
   const last = addDays(to, -1);
   const a = new Date(from), b = new Date(last);
   const label =
@@ -87,21 +91,25 @@ function Header({ from, to, mode }: { from: number; to: number; mode: CalMode })
       : a.getFullYear() === b.getFullYear()
         ? `${a.toLocaleDateString([], { month: "short" })} – ${b.toLocaleDateString([], { month: "short", year: "numeric" })}`
         : `${a.toLocaleDateString([], { month: "short", year: "numeric" })} – ${b.toLocaleDateString([], { month: "short", year: "numeric" })}`;
-  const thisWeek = startOfWeek(Date.now()) === startOfWeek(anchor);
+  const now = Date.now();
+  const atToday = mode === "week" ? anchor === landing(now, cols) : startOfWeek(now) === startOfWeek(anchor);
+  // the grid pages by the days it shows (the arrow keys go a day at a time); the agenda by a week
+  const page = mode === "week" ? cols : 7;
+  const pageName = mode === "agenda" || cols === 7 ? "week" : cols === 1 ? "day" : `${cols} days`;
   return (
     <header className="flex h-12 shrink-0 items-center gap-1 border-b px-4">
       <h1 className="mr-1 text-[14px] font-semibold tracking-tight">{label}</h1>
       <span className="mr-2 text-[11px] text-muted-foreground tabular-nums">W{isoWeek(from)}</span>
-      <IconButton label="Previous week" kbd="←" onClick={() => setAnchor(addDays(anchor, -7))}>
+      <IconButton label={`Previous ${pageName}`} kbd={mode === "week" ? "⇧←" : "←"} onClick={() => setAnchor(addDays(anchor, -page))}>
         <ChevronLeftIcon />
       </IconButton>
-      <IconButton label="Next week" kbd="→" onClick={() => setAnchor(addDays(anchor, 7))}>
+      <IconButton label={`Next ${pageName}`} kbd={mode === "week" ? "⇧→" : "→"} onClick={() => setAnchor(addDays(anchor, page))}>
         <ChevronRightIcon />
       </IconButton>
       <Tooltip label="Today" kbd="T">
         <button
-          onClick={() => setAnchor(Date.now())}
-          disabled={thisWeek && sameDay(anchor, Date.now())}
+          onClick={goToday}
+          disabled={atToday && (mode === "week" || sameDay(anchor, now))}
           className="ml-0.5 h-6 rounded-md border px-2 text-[12px] font-medium text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-50"
         >
           Today
@@ -109,20 +117,43 @@ function Header({ from, to, mode }: { from: number; to: number; mode: CalMode })
       </Tooltip>
       <div className="flex-1" />
       <div role="group" aria-label="Show as" className="mr-2 flex shrink-0 items-center gap-0.5 text-[12px]">
-        {(["week", "agenda"] as const).map((m) => (
-          <Tooltip key={m} label={m === "week" ? "Week" : "Agenda"} kbd={m === "week" ? "W" : "A"}>
-            <button
-              aria-pressed={mode === m}
-              onClick={() => setMode(m)}
-              className={cn(
-                "rounded px-1.5 py-0.5 outline-none focus-visible:ring-2 focus-visible:ring-brand",
-                mode === m ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {m === "week" ? "Week" : "Agenda"}
-            </button>
+        <DropdownMenu>
+          <Tooltip label="Days side by side" kbd="1–5 · 7">
+            <DropdownMenuTrigger asChild>
+              <button
+                aria-pressed={mode === "week"}
+                className={cn(
+                  "flex items-center gap-0.5 rounded px-1.5 py-0.5 outline-none focus-visible:ring-2 focus-visible:ring-brand",
+                  mode === "week" ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {colsLabel(cols)}
+                <ChevronDownIcon className="size-3 opacity-60" />
+              </button>
+            </DropdownMenuTrigger>
           </Tooltip>
-        ))}
+          <DropdownMenuContent align="end" className="min-w-[140px]">
+            <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">Days side by side</DropdownMenuLabel>
+            {COLUMN_CHOICES.map((n) => (
+              <DropdownMenuItem key={n} onSelect={() => (setCols(n), setMode("week"))}>
+                <span className="flex-1">{n === 1 ? "1 day" : `${n} days`}</span>
+                {mode === "week" && cols === n ? <CheckIcon /> : <kbd aria-hidden>{n}</kbd>}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <Tooltip label="Agenda" kbd="A">
+          <button
+            aria-pressed={mode === "agenda"}
+            onClick={() => setMode("agenda")}
+            className={cn(
+              "rounded px-1.5 py-0.5 outline-none focus-visible:ring-2 focus-visible:ring-brand",
+              mode === "agenda" ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            Agenda
+          </button>
+        </Tooltip>
       </div>
       <Tooltip label="New event" kbd="C">
         <Button size="sm" variant="outline" onClick={() => openDraft()}>
@@ -294,9 +325,9 @@ export function layoutDay(day: number, events: CalEvent[]): Placed[] {
   return out;
 }
 
-/** All-day (and multi-day) events as bars across the week, packed into as few rows as fit. */
-export function layoutAllDay(from: number, events: CalEvent[]) {
-  const to = addDays(from, 7);
+/** All-day (and multi-day) events as bars across the days laid out (a week unless said), packed into as few rows as fit. */
+export function layoutAllDay(from: number, events: CalEvent[], days = 7) {
+  const to = addDays(from, days);
   const rows: number[][] = [];
   const bars: { e: CalEvent; a: number; b: number; row: number }[] = [];
   for (const e of events.filter((e) => e.all_day)) {
@@ -311,21 +342,49 @@ export function layoutAllDay(from: number, events: CalEvent[]) {
   return { bars, rows: rows.length };
 }
 
-function Week({ from, events, cals, loading }: { from: number; events: CalEvent[]; cals: Map<string, Calendar>; loading: boolean }) {
-  const days = Array.from({ length: 7 }, (_, i) => addDays(from, i));
-  const { selected, select, openDraft } = useCal();
+/** The hours' column, fixed at the left while the days scroll under it. */
+const GUTTER = 52;
+
+/**
+ * The days side by side, scrolling sideways through as many as you like: by trackpad, shift and the wheel, or a
+ * finger, coming to rest on a day's edge. The hours stay put at the left; the days' names and the all-day row stay
+ * at the top as you scroll down, and go sideways with the days.
+ */
+function Week({ from, to, events, cals, loading }: { from: number; to: number; events: CalEvent[]; cals: Map<string, Calendar>; loading: boolean }) {
+  const total = daysBetween(from, to);
+  const days = useMemo(() => Array.from({ length: total }, (_, i) => addDays(from, i)), [from, total]);
+  const { anchor, cols, today: backToNow, selected, select, openDraft } = useCal();
   const now = useNow();
   const scroller = useRef<HTMLDivElement>(null);
-  const allDay = useMemo(() => layoutAllDay(from, events), [from, events]);
-  const placed = useMemo(() => days.map((d) => layoutDay(d, events)), [from, events]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [width, setWidth] = useState(0);
+  const w = width > GUTTER ? (width - GUTTER) / cols : 0;
+  const allDay = useMemo(() => layoutAllDay(from, events, total), [from, events, total]);
+  const placed = useMemo(() => days.map((d) => layoutDay(d, events)), [days, events]);
+  const allDayHeight = Math.max(26, allDay.rows * 22 + 6);
 
-  // land on the working day: from just before now this week, from the morning in another; and stay there while
-  // what's above settles (a notice coming in shrinks the grid), until you scroll yourself
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    const inWeek = now >= from && now < addDays(from, 7);
-    const land = () => (el.scrollTop = inWeek ? Math.max(0, (clockHours(now, startOfDay(now)) - 2) * HOUR) : 7.5 * HOUR);
+    const measure = () => setWidth(el.clientWidth);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // down (first, so it doesn't stop a glide sideways): land on the working day, from just before now with today on screen, from the morning without; again on
+  // Today; and stay there while what's above settles (a notice coming in shrinks the grid), until you scroll yourself
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const s = useCal.getState();
+    const [a, b] = visible(s.anchor, "week", s.cols);
+    const t = Date.now();
+    const land = () => {
+      const y = Math.min(el.scrollHeight - el.clientHeight, t >= a && t < b ? Math.max(0, (clockHours(t, startOfDay(t)) - 2) * HOUR) : 7.5 * HOUR);
+      // only when it moves: setting it at all would stop the grid gliding sideways
+      if (Math.abs(el.scrollTop - y) > 1) el.scrollTop = y;
+    };
     land();
     const ro = new ResizeObserver(land);
     ro.observe(el);
@@ -337,107 +396,181 @@ function Week({ from, events, cals, loading }: { from: number; events: CalEvent[
       el.removeEventListener("wheel", mine);
       el.removeEventListener("pointerdown", mine);
     };
-  }, [from]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [backToNow]);
 
-  const grid = "grid grid-cols-[52px_repeat(7,minmax(0,1fr))]";
-  // the rows above the hours keep the room the scrollbar takes below, so the days line up
-  const gutter = "scroll-thin overflow-y-hidden [scrollbar-gutter:stable]";
+  // sideways: the first day on screen is the store's anchor. A scroll of yours that comes to rest sets it; the
+  // buttons, keys and Today set it and the grid glides there
+  const latest = useRef({ from, total, w });
+  latest.current = { from, total, w };
+  const left = useRef(0);
+  const restedOn = useRef<number | null>(null);
+  /** Where the grid is gliding to, from a button or a key, and till when: until it's there, it isn't at rest. */
+  const glide = useRef<{ to: number; until: number } | null>(null);
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const rest = () => {
+      const g = glide.current;
+      if (g && Math.abs(el.scrollLeft - g.to) > 1 && performance.now() < g.until) return;
+      glide.current = null;
+      const { from, total, w } = latest.current;
+      const s = useCal.getState();
+      const day = dayAt(from, total, s.cols, el.scrollLeft, w);
+      if (w && day !== s.anchor) {
+        restedOn.current = day;
+        s.setAnchor(day);
+      }
+    };
+    const onScroll = () => {
+      left.current = el.scrollLeft;
+      // where scrollend isn't, a pause in scrolling stands in for it
+      if (!("onscrollend" in window)) {
+        clearTimeout(timer);
+        timer = setTimeout(rest, 150);
+      }
+    };
+    // a scroll of yours takes over from a glide
+    const yours = () => (glide.current = null);
+    el.addEventListener("scroll", onScroll, { passive: true });
+    el.addEventListener("scrollend", rest);
+    for (const t of ["wheel", "touchstart", "pointerdown"]) el.addEventListener(t, yours, { passive: true });
+    return () => {
+      clearTimeout(timer);
+      el.removeEventListener("scroll", onScroll);
+      el.removeEventListener("scrollend", rest);
+      for (const t of ["wheel", "touchstart", "pointerdown"]) el.removeEventListener(t, yours);
+    };
+  }, []);
+  const laidOut = useRef<{ from: number; w: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el || !w) return;
+    const target = daysBetween(from, anchor) * w;
+    const prev = laidOut.current;
+    laidOut.current = { from, w };
+    const rested = restedOn.current === anchor;
+    restedOn.current = null;
+    // first, or the width or the columns changed: straight there
+    if (!prev || prev.w !== w) {
+      glide.current = null;
+      return void (el.scrollLeft = left.current = target);
+    }
+    // the days laid out moved on by a week or more: what's on screen stays where it was
+    if (prev.from !== from) el.scrollLeft = left.current = left.current + daysBetween(from, prev.from) * w;
+    if (!rested && Math.abs(el.scrollLeft - target) > 1) {
+      glide.current = { to: target, until: performance.now() + 1000 };
+      el.scrollTo({ left: target, behavior: "smooth" });
+    }
+  }, [from, anchor, w]);
+
+  const weekend = (d: number) => [0, 6].includes(new Date(d).getDay());
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className={cn(grid, gutter, "shrink-0 border-b")}>
-        <div />
-        {days.map((d) => {
-          const today = sameDay(d, now);
-          const weekend = [0, 6].includes(new Date(d).getDay());
-          return (
-            <div key={d} className={cn("flex h-10 items-center gap-1.5 border-l px-2 text-[12px]", weekend && "bg-muted/30")}>
-              <span className={cn("text-muted-foreground", today && "text-foreground")}>{dayLabel(d, { weekday: "short" })}</span>
-              <span
-                className={cn(
-                  "flex h-[22px] min-w-[22px] items-center justify-center rounded-full px-1 text-[13px] font-medium tabular-nums",
-                  today ? "bg-foreground text-background" : d < startOfDay(now) ? "text-muted-foreground" : "text-foreground",
-                )}
-              >
-                {new Date(d).getDate()}
-              </span>
-            </div>
-          );
-        })}
-      </div>
-      {/* all-day row */}
-      <div className={cn(grid, gutter, "relative shrink-0 border-b")} style={{ minHeight: 26, height: allDay.rows * 22 + 6 }}>
-        <div className="pt-1.5 pr-2 text-right text-[10px] text-muted-foreground/80">all-day</div>
-        {days.map((d) => (
-          <div key={d} className={cn("border-l", [0, 6].includes(new Date(d).getDay()) && "bg-muted/30")} onDoubleClick={() => openDraft(allDayDraft(d))} />
-        ))}
-        {allDay.bars.map(({ e, a, b, row }) => (
-          <EventChip
-            key={eventKey(e)}
-            e={e}
-            cal={calOf(cals, e)}
-            selected={selected === eventKey(e)}
-            onSelect={() => select(eventKey(e))}
-            past={daySpan(e)[1] <= startOfDay(now)}
-            style={{ position: "absolute", top: 3 + row * 22, height: 19, left: `calc(52px + (100% - 52px) * ${a / 7} + 2px)`, width: `calc((100% - 52px) * ${(b - a) / 7} - 4px)` }}
-          />
-        ))}
-      </div>
-      <div ref={scroller} className="scroll-thin relative min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
-        <div className={cn(grid, "relative")} style={{ height: 24 * HOUR }}>
-          <div className="relative">
-            {Array.from({ length: 23 }, (_, h) => (
-              <span key={h} className="absolute right-2 -translate-y-1/2 text-[10px] text-muted-foreground/80 tabular-nums" style={{ top: (h + 1) * HOUR }}>
-                {hourLabel(h + 1)}
-              </span>
-            ))}
-          </div>
-          {days.map((d, i) => {
-            const today = sameDay(d, now);
-            return (
-              <div
-                key={d}
-                data-day={isoDay(d)}
-                className={cn("relative border-l", [0, 6].includes(new Date(d).getDay()) && "bg-muted/30")}
-                style={{ backgroundImage: `repeating-linear-gradient(to bottom, transparent 0 ${HOUR - 1}px, var(--border) ${HOUR - 1}px ${HOUR}px)` }}
-                onClick={(ev) => {
-                  if (ev.target !== ev.currentTarget) return;
-                  const y = ev.clientY - ev.currentTarget.getBoundingClientRect().top;
-                  const start = atClock(d, Math.floor(y / (HOUR / 2)) * 30);
-                  openDraft({ start, end: start + 3600_000 });
-                }}
-              >
-                {placed[i].map((p) => (
-                  <EventChip
-                    key={eventKey(p.e)}
-                    e={p.e}
-                    cal={calOf(cals, p.e)}
-                    selected={selected === eventKey(p.e)}
-                    onSelect={() => select(eventKey(p.e))}
-                    past={p.e.end <= now}
-                    style={{
-                      position: "absolute",
-                      top: p.top + 1,
-                      height: p.height - 2,
-                      left: `calc(${p.left}% + ${p.leftPx}px)`,
-                      width: `calc(${p.width}% + ${p.widthPx}px)`,
-                      zIndex: selected === eventKey(p.e) ? 30 : p.z,
-                      // one lying on another keeps an edge of its own
-                      ...(p.leftPx > 2 && { outline: "1.5px solid var(--background)" }),
-                    }}
-                    lines={Math.floor((p.room - 8) / 14)}
-                  />
-                ))}
-                {today && (
-                  <div aria-hidden className="pointer-events-none absolute right-0 left-0 z-40 h-px bg-brand" style={{ top: clockHours(now, d) * HOUR }}>
-                    <span className="absolute -top-[3.5px] -left-[4px] size-2 rounded-full bg-brand" />
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <div
+        ref={scroller}
+        data-calendar-grid
+        className="scroll-thin min-h-0 flex-1 overflow-auto overscroll-x-contain"
+        // rests on a day's edge; j/k scroll an event clear of the days' names and the all-day row
+        style={{ scrollSnapType: "x mandatory", scrollPaddingLeft: GUTTER, scrollPaddingTop: 40 + allDayHeight + 2 }}
+      >
+        <div className="relative" style={{ width: w ? GUTTER + total * w : "100%" }}>
+          <div className="sticky top-0 z-30 bg-background">
+            <div className="flex h-10 border-b">
+              <div className="sticky left-0 z-30 shrink-0 bg-background" style={{ width: GUTTER }} />
+              {days.map((d) => {
+                const today = sameDay(d, now);
+                return (
+                  <div key={d} className={cn("flex shrink-0 items-center gap-1.5 overflow-hidden border-l px-2 text-[12px]", weekend(d) && "bg-muted/30")} style={{ width: w }}>
+                    <span className={cn("text-muted-foreground", today && "text-foreground")}>{dayLabel(d, { weekday: "short" })}</span>
+                    <span
+                      className={cn(
+                        "flex h-[22px] min-w-[22px] items-center justify-center rounded-full px-1 text-[13px] font-medium tabular-nums",
+                        today ? "bg-foreground text-background" : d < startOfDay(now) ? "text-muted-foreground" : "text-foreground",
+                      )}
+                    >
+                      {new Date(d).getDate()}
+                    </span>
                   </div>
-                )}
-              </div>
-            );
-          })}
+                );
+              })}
+            </div>
+            {/* all-day row */}
+            <div className="relative flex border-b" style={{ height: allDayHeight }}>
+              <div className="sticky left-0 z-30 shrink-0 bg-background pt-1.5 pr-2 text-right text-[10px] text-muted-foreground/80" style={{ width: GUTTER }}>all-day</div>
+              {days.map((d) => (
+                <div key={d} className={cn("shrink-0 border-l", weekend(d) && "bg-muted/30")} style={{ width: w }} onDoubleClick={() => openDraft(allDayDraft(d))} />
+              ))}
+              {allDay.bars.map(({ e, a, b, row }) => (
+                <EventChip
+                  key={eventKey(e)}
+                  e={e}
+                  cal={calOf(cals, e)}
+                  selected={selected === eventKey(e)}
+                  onSelect={() => select(eventKey(e))}
+                  past={daySpan(e)[1] <= startOfDay(now)}
+                  style={{ position: "absolute", top: 3 + row * 22, height: 19, left: GUTTER + a * w + 2, width: (b - a) * w - 4 }}
+                />
+              ))}
+            </div>
+          </div>
+          <div className="relative flex" style={{ height: 24 * HOUR }}>
+            <div className="sticky left-0 z-20 shrink-0 bg-background" style={{ width: GUTTER }}>
+              {Array.from({ length: 23 }, (_, h) => (
+                <span key={h} className="absolute right-2 -translate-y-1/2 text-[10px] text-muted-foreground/80 tabular-nums" style={{ top: (h + 1) * HOUR }}>
+                  {hourLabel(h + 1)}
+                </span>
+              ))}
+            </div>
+            {days.map((d, i) => {
+              const today = sameDay(d, now);
+              return (
+                <div
+                  key={d}
+                  data-day={isoDay(d)}
+                  // a stacking context of its own: its events stay under the hours and the days' names as they scroll by
+                  className={cn("relative isolate shrink-0 snap-start border-l", weekend(d) && "bg-muted/30")}
+                  style={{ width: w, backgroundImage: `repeating-linear-gradient(to bottom, transparent 0 ${HOUR - 1}px, var(--border) ${HOUR - 1}px ${HOUR}px)` }}
+                  onClick={(ev) => {
+                    if (ev.target !== ev.currentTarget) return;
+                    const y = ev.clientY - ev.currentTarget.getBoundingClientRect().top;
+                    const start = atClock(d, Math.floor(y / (HOUR / 2)) * 30);
+                    openDraft({ start, end: start + 3600_000 });
+                  }}
+                >
+                  {placed[i].map((p) => (
+                    <EventChip
+                      key={eventKey(p.e)}
+                      e={p.e}
+                      cal={calOf(cals, p.e)}
+                      selected={selected === eventKey(p.e)}
+                      onSelect={() => select(eventKey(p.e))}
+                      past={p.e.end <= now}
+                      style={{
+                        position: "absolute",
+                        top: p.top + 1,
+                        height: p.height - 2,
+                        left: `calc(${p.left}% + ${p.leftPx}px)`,
+                        width: `calc(${p.width}% + ${p.widthPx}px)`,
+                        zIndex: selected === eventKey(p.e) ? 30 : p.z,
+                        // one lying on another keeps an edge of its own
+                        ...(p.leftPx > 2 && { outline: "1.5px solid var(--background)" }),
+                      }}
+                      lines={Math.floor((p.room - 8) / 14)}
+                    />
+                  ))}
+                  {today && (
+                    <div aria-hidden className="pointer-events-none absolute right-0 left-0 z-40 h-px bg-brand" style={{ top: clockHours(now, d) * HOUR }}>
+                      <span className="absolute -top-[3.5px] -left-[4px] size-2 rounded-full bg-brand" />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </div>
-        {loading && <Loader2Icon className="absolute top-3 right-3 size-4 animate-spin text-muted-foreground" />}
       </div>
+      {loading && <Loader2Icon className="absolute right-4 bottom-3 size-4 animate-spin text-muted-foreground" />}
     </div>
   );
 }
@@ -485,19 +618,21 @@ function EventChip({
       aria-pressed={selected}
       aria-label={`${title(e)}, ${whenText(e, true)}${cal ? `, ${cal.name}` : ""}${r === "needsAction" ? ", not answered" : r === "declined" ? ", declined" : ""}`}
       className={cn(
-        "group @container overflow-hidden rounded-[5px] border border-l-[3px] border-transparent border-l-(--c) px-1.5 text-left leading-tight outline-none transition-[box-shadow,opacity] duration-100",
+        "group @container rounded-[5px] border border-l-[3px] border-transparent border-l-(--c) px-1.5 text-left leading-tight outline-none transition-[box-shadow,opacity] duration-100",
         "hover:shadow-[0_0_0_1px_color-mix(in_oklch,var(--c)_45%,transparent)] focus-visible:ring-2 focus-visible:ring-brand",
         r === "needsAction" && "border-dashed border-(--c)/70 border-l-solid",
         r === "declined" && "line-through decoration-1 opacity-55",
         past && r !== "declined" && "opacity-60",
         selected && "z-20 opacity-100 shadow-[0_0_0_1.5px_var(--c),0_6px_16px_-6px_rgb(0_0_0/0.25)]",
         compact ? "flex items-start gap-1 py-px leading-[15px]" : "py-[3px]",
+        // clipped rather than hidden, so a bar's title can stay in sight while its first days scroll off
+        e.all_day ? "overflow-clip" : "overflow-hidden",
       )}
       style={{ ...chipStyle(e, cal), ...style }}
     >
       {compact ? (
         <>
-          <span className="truncate text-[11.5px] font-medium">{title(e)}</span>
+          <span className={cn("truncate text-[11.5px] font-medium", e.all_day && "sticky left-[58px]")}>{title(e)}</span>
           {!e.all_day && <span className="hidden shrink-0 text-[10.5px] tabular-nums opacity-70 @[7.5rem]:inline">{shortTime(e.start)}</span>}
         </>
       ) : (
@@ -594,8 +729,6 @@ function Agenda({ from, to, events, cals }: { from: number; to: number; events: 
 
 function TodayPane({ events, cals }: { events: CalEvent[]; cals: Map<string, Calendar> }) {
   const now = useNow();
-  const { anchor, mode } = useCal();
-  const [from, to] = range(anchor, mode);
   // today's events, even with another week on screen
   const { data } = useEvents(startOfDay(now), addDays(startOfDay(now), 1));
   const rest = (data?.events ?? [])
@@ -604,9 +737,9 @@ function TodayPane({ events, cals }: { events: CalEvent[]; cals: Map<string, Cal
     .sort(byTime);
   const unanswered = events.filter((e) => e.self_response === "needsAction" && answerable(e, calOf(cals, e)) && (e.all_day || e.end > now));
   const select = useCal((s) => s.select);
-  const setAnchor = useCal((s) => s.setAnchor);
+  const reveal = useCal((s) => s.reveal);
   const go = (e: CalEvent) => {
-    if (!(order(e) >= from && order(e) < to)) setAnchor(order(e));
+    reveal(order(e));
     select(eventKey(e));
   };
   return (
@@ -640,7 +773,7 @@ function TodayPane({ events, cals }: { events: CalEvent[]; cals: Map<string, Cal
         )}
       </div>
       <footer className="grid shrink-0 grid-cols-2 gap-x-3 gap-y-1 border-t px-4 py-3 text-[11px] text-muted-foreground tabular-nums">
-        {[["J K", "events"], ["← →", "weeks"], ["T", "today"], ["W A", "week, agenda"], ["C", "new event"], ["Y M N", "answer"]].map(([k, l]) => (
+        {[["J K", "events"], ["← →", "days"], ["T", "today"], ["1–5 7", "days shown"], ["W A", "days, agenda"], ["C", "new event"], ["Y M N", "answer"]].map(([k, l]) => (
           <span key={k} className="flex items-center gap-1.5">
             <span className="flex gap-0.5">{k.split(" ").map((x) => <kbd key={x}>{x}</kbd>)}</span>
             {l}
@@ -807,6 +940,9 @@ export function Rsvp({ value, onChange, pending, disabled }: { value: Response |
 
 // ---------- keys ----------
 
+/** How far ← and → go: a day in the grid, or with shift the days it shows; a week in the agenda. */
+export const step = (s: { mode: CalMode; cols: Columns }, shift: boolean) => (s.mode === "agenda" ? 7 : shift ? s.cols : 1);
+
 function useCalendarKeys(events: CalEvent[], cals: Map<string, Calendar>) {
   const latest = useRef(events);
   latest.current = events;
@@ -843,9 +979,10 @@ function useCalendarKeys(events: CalEvent[], cals: Map<string, Calendar>) {
         ArrowDown: () => move(1),
         k: () => move(-1),
         ArrowUp: () => move(-1),
-        ArrowLeft: () => (s.select(null), s.setAnchor(addDays(s.anchor, -7))),
-        ArrowRight: () => (s.select(null), s.setAnchor(addDays(s.anchor, 7))),
-        t: () => s.setAnchor(now),
+        // the grid goes a day at a time (with shift, the days it shows); the agenda a week
+        ArrowLeft: () => (s.select(null), s.setAnchor(addDays(s.anchor, -step(s, ev.shiftKey)))),
+        ArrowRight: () => (s.select(null), s.setAnchor(addDays(s.anchor, step(s, ev.shiftKey)))),
+        t: () => s.goToday(),
         w: () => s.setMode("week"),
         a: () => s.setMode("agenda"),
         c: () => s.openDraft(),
@@ -855,6 +992,7 @@ function useCalendarKeys(events: CalEvent[], cals: Map<string, Calendar>) {
         y: () => answer("accepted"),
         m: () => answer("tentative"),
         n: () => answer("declined"),
+        ...Object.fromEntries(COLUMN_CHOICES.map((n) => [String(n), () => (s.setCols(n), s.setMode("week"))])),
       };
       // Enter on a focused event or button is its own click
       if (ev.key === "Enter" && el.closest("button, a[href]")) return;
@@ -924,7 +1062,7 @@ function QuickAddForm({ draft, onDone }: { draft: Partial<import("@/lib/calendar
   const [from, setFrom] = useState(hhmm(draft.start));
   const [to, setTo] = useState(hhmm(draft.end));
   const qc = useQueryClient();
-  const { setAnchor, select } = useCal();
+  const { reveal, select } = useCal();
 
   const start = at(day, from);
   let end = at(day, to);
@@ -941,7 +1079,7 @@ function QuickAddForm({ draft, onDone }: { draft: Partial<import("@/lib/calendar
       } catch {}
       toast.success(`Added to ${cal!.name}`, { description: `${summary.trim()} · ${whenText(event, true)}` });
       void qc.invalidateQueries({ queryKey: ["calendar"] });
-      setAnchor(order(event));
+      reveal(order(event));
       select(eventKey(event));
       onDone();
     },

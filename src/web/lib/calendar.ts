@@ -144,48 +144,114 @@ export function viewOnlyReason(c: Pick<Calendar, "access" | "kind">) {
 
 export type CalMode = "week" | "agenda";
 const MODE_KEY = "tern-calendar-mode";
+const COLS_KEY = "tern-calendar-columns";
+/** How many days the grid can show side by side. */
+export const COLUMN_CHOICES = [1, 2, 3, 4, 5, 7] as const;
+export type Columns = (typeof COLUMN_CHOICES)[number];
+/** The days a window this wide shows when you haven't picked: a week on a laptop, fewer as it narrows. */
+export const defaultColumns = (width: number): Columns => (width >= 1280 ? 7 : width >= 1024 ? 5 : width >= 800 ? 3 : 1);
+/** The grid's first day to show a day: its Monday for a week of columns, the day itself for fewer. */
+export const landing = (ms: number, cols: number) => (cols === 7 ? startOfWeek(ms) : startOfDay(ms));
+/** The days on screen as a span: the grid's columns from its first day, or the agenda's three weeks. */
+export const visible = (anchor: number, mode: CalMode, cols: number): [number, number] =>
+  mode === "week" ? [startOfDay(anchor), addDays(startOfDay(anchor), cols)] : range(anchor, mode);
+
 type CalState = {
-  /** A day in the period on screen. */
+  /** The grid's first day on screen; in the agenda, a day in its first week. */
   anchor: number;
   mode: CalMode;
+  /** Days side by side in the grid. */
+  cols: Columns;
+  /** Bumped by Today, so the grid scrolls back to now even when the days on screen don't change. */
+  today: number;
   /** The event open on the right. */
   selected: string | null;
   /** Quick add, open with what it starts from. */
   draft: Partial<NewEvent> | null;
   setAnchor: (ms: number) => void;
+  /** Bring a day into view: where it is when it's already on screen, else from its week's Monday (or the day itself, for fewer columns). */
+  reveal: (ms: number) => void;
+  goToday: () => void;
   setMode: (m: CalMode) => void;
+  setCols: (n: Columns) => void;
   select: (key: string | null) => void;
   openDraft: (d?: Partial<NewEvent>) => void;
   closeDraft: () => void;
 };
-const storedMode = (): CalMode => {
+const stored = (key: string) => {
   try {
-    return localStorage.getItem(MODE_KEY) === "agenda" ? "agenda" : "week";
+    return localStorage.getItem(key);
   } catch {
-    return "week";
+    return null;
   }
 };
+const remember = (key: string, value: string) => {
+  try {
+    localStorage.setItem(key, value);
+  } catch {}
+};
+/** The columns this browser was left on, else as many as its window has room for. */
+export function storedColumns(): Columns {
+  const n = Number(stored(COLS_KEY));
+  if ((COLUMN_CHOICES as readonly number[]).includes(n)) return n as Columns;
+  return defaultColumns(typeof window === "undefined" ? 1280 : window.innerWidth);
+}
+const initialCols = storedColumns();
 export const useCal = create<CalState>((set) => ({
-  anchor: startOfDay(Date.now()),
-  mode: typeof localStorage === "undefined" ? "week" : storedMode(),
+  anchor: landing(Date.now(), initialCols),
+  mode: stored(MODE_KEY) === "agenda" ? "agenda" : "week",
+  cols: initialCols,
+  today: 0,
   selected: null,
   draft: null,
   setAnchor: (anchor) => set({ anchor: startOfDay(anchor) }),
+  reveal: (ms) =>
+    set((s) => {
+      const [a, b] = visible(s.anchor, s.mode, s.cols);
+      return ms >= a && ms < b ? {} : { anchor: landing(ms, s.cols) };
+    }),
+  goToday: () => set((s) => ({ anchor: landing(Date.now(), s.cols), today: s.today + 1 })),
   setMode: (mode) => {
-    try {
-      localStorage.setItem(MODE_KEY, mode);
-    } catch {}
+    remember(MODE_KEY, mode);
     set({ mode });
+  },
+  setCols: (cols) => {
+    remember(COLS_KEY, String(cols));
+    // with today on screen, it stays on screen; otherwise the first day stays put
+    set((s) => {
+      const now = Date.now();
+      const [a, b] = visible(s.anchor, "week", s.cols);
+      return { cols, anchor: now >= a && now < b ? landing(now, cols) : s.anchor };
+    });
   },
   select: (selected) => set({ selected }),
   openDraft: (d = {}) => set({ draft: d }),
   closeDraft: () => set({ draft: null }),
 }));
 
-/** The days on screen: the week, or three weeks of agenda from the same Monday, so switching keeps your place. */
+/** The agenda's days: three weeks from the Monday of its day. */
 export function range(anchor: number, mode: CalMode): [number, number] {
   const from = startOfWeek(anchor);
   return [from, addDays(from, mode === "week" ? 7 : 21)];
+}
+
+/** Weeks the grid keeps on either side of its first day, to scroll into without waiting. */
+const AROUND = 3;
+/**
+ * The days the grid lays out and loads: whole weeks around its first day, so a short scroll doesn't change them and
+ * a long one finds days there. They move on a week at a time, once a scroll comes to rest.
+ */
+export function gridRange(anchor: number): [number, number] {
+  const week = startOfWeek(anchor);
+  return [addDays(week, -7 * AROUND), addDays(week, 7 * (AROUND + 1))];
+}
+/** How many days `day` is after `from`, by the calendar: a day the clocks change is still one. */
+export const daysBetween = (from: number, day: number) => Math.round((startOfDay(day) - startOfDay(from)) / DAY);
+/** The day at the grid's left edge for a scroll position, the nearest day edge, kept to the days laid out. */
+export function dayAt(from: number, total: number, cols: number, scrollLeft: number, dayWidth: number) {
+  if (dayWidth <= 0) return from;
+  const i = Math.round(scrollLeft / dayWidth);
+  return addDays(from, Math.max(0, Math.min(total - cols, i)));
 }
 
 // ---------- data ----------

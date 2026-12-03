@@ -87,7 +87,7 @@ function InviteCard({ thread, invite: inv, keys }: { thread: Thread; invite: Inv
   const guests = inv.ics.attendees.length;
   const open = () => {
     if (!inv.event) return;
-    useCal.getState().setAnchor(day);
+    useCal.getState().reveal(day);
     useCal.getState().select(eventKey(inv.event));
     useStore.getState().setView("calendar");
   };
