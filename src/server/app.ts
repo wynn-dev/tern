@@ -330,11 +330,11 @@ export function createApp(opts: AppOptions) {
     return c.json({ ok: true });
   });
 
-  // drafts, by the composer's id: kept here as they're saved, then copied to Gmail's drafts
+  // drafts, by the composer's id: kept here as they're saved, then copied to Gmail's drafts (?now=1: without waiting its turn)
   app.put("/api/drafts/:id", async (c) => {
     const { draft, ...input } = await body<SendInput & { draft?: unknown }>(c);
     needAccount(input.accountId);
-    if (!saveDraft(c.req.param("id"), input as SendInput, draft ?? {}, opts.demo)) return c.json({ error: "This draft has been sent or discarded" }, 409);
+    if (!saveDraft(c.req.param("id"), input as SendInput, draft ?? {}, opts.demo, c.req.query("now") === "1")) return c.json({ error: "This draft has been sent or discarded" }, 409);
     return c.json({ ok: true });
   });
   app.get("/api/drafts/:id", (c) => {
@@ -342,7 +342,7 @@ export function createApp(opts: AppOptions) {
     if (!d) throw fail(404, "This draft isn't kept any more");
     return c.json(d);
   });
-  app.delete("/api/drafts/:id", async (c) => c.json({ ok: await closeDraftFor(c.req.param("id"), opts.demo, "discarded") }));
+  app.delete("/api/drafts/:id", async (c) => c.json({ ok: await closeDraftFor(c.req.param("id"), opts.demo) }));
   // a draft in Drafts, from Gmail or Tern, by its message or the newest in a thread: to carry on writing, or delete
   const draftMessage = async (c: Context) => {
     const { accountId, messageId, threadId } = await body<{ accountId: string; messageId?: string; threadId?: string }>(c);

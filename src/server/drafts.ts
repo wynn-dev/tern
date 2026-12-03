@@ -1,7 +1,7 @@
 import { loadFiles, prepare, SendError, type SendInput } from "./actions";
 import { randomId } from "./crypto";
 import {
-  closeDraft, deleteDraft, deleteMessage, draftFailed, draftForMessage, draftSynced, getAccount, getDraft, getMessage, getThread, pruneDrafts,
+  closeDraft, deleteMessage, draftFailed, draftForMessage, draftSynced, getAccount, getDraft, getMessage, getThread, pruneDrafts,
   putDraft, saveUpload, unsyncedDrafts, upsertMessages, type Address, type DraftRow,
 } from "./db";
 import { events } from "./events";
@@ -16,12 +16,38 @@ import { buildMime, fromGmail, header } from "./mime";
 
 const running = new Map<string, { again: boolean; done: Promise<void> }>();
 
-/** Keep the composer's draft and copy it to Gmail. False for one that's been sent or discarded. */
-export function saveDraft(id: string, input: SendInput, draft: unknown, demo: boolean) {
+/**
+ * Gmail takes a draft whole, files and all, each time it changes: one carrying files goes to it at most this often
+ * while it's being written (Tern has each save at once). Putting it away, a restart and Tern stopping send it at once.
+ */
+export const pacing = { filesMs: 60_000 };
+/** When each draft last went to Gmail, and the copies waiting their turn. */
+const pushed = new Map<string, number>();
+const waiting = new Map<string, { timer: ReturnType<typeof setTimeout>; demo: boolean }>();
+
+/**
+ * Keep the composer's draft and copy it to Gmail: at once (`now`, as it's put away), or, for one carrying files, once
+ * its turn comes. False for one that's been sent or discarded.
+ */
+export function saveDraft(id: string, input: SendInput, draft: unknown, demo: boolean, now = false) {
   if (!getAccount(input.accountId)) throw new SendError("No such account");
   if (!putDraft({ id, accountId: input.accountId, draft: JSON.stringify({ ...(draft as object), id }), input: JSON.stringify(input) })) return false;
-  void syncDraft(id, demo);
+  // the demo's Gmail is here, so there's nothing to upload
+  const files = !demo && Array.isArray(input.attachments) && input.attachments.length > 0;
+  const wait = files && !now ? (pushed.get(id) ?? 0) + pacing.filesMs - Date.now() : 0;
+  if (wait > 0) {
+    if (!waiting.has(id)) waiting.set(id, { demo, timer: setTimeout(() => void syncNow(id), wait) });
+    return true;
+  }
+  void syncNow(id, demo);
   return true;
+}
+
+/** Copy a draft to Gmail now, its turn or not. */
+function syncNow(id: string, demo = waiting.get(id)?.demo ?? false) {
+  clearTimeout(waiting.get(id)?.timer);
+  waiting.delete(id);
+  return syncDraft(id, demo);
 }
 
 /** Bring Gmail's copy of the draft up to date; resolves once it is (or once trying has failed). */
@@ -50,6 +76,7 @@ async function push(id: string, demo: boolean) {
   const row = getDraft(id);
   if (!row || row.closed || (row.syncedAt !== null && row.syncedAt >= row.updatedAt && row.gmailAccount === row.accountId)) return;
   const at = row.updatedAt;
+  pushed.set(id, Date.now());
   try {
     // From changed: the copy in the other account goes, and one is made in this one
     if (row.gmailAccount && row.gmailAccount !== row.accountId) {
@@ -74,8 +101,10 @@ async function push(id: string, demo: boolean) {
       saved = { id: row.gmailId ?? `demo-${id}`, message: { id: mid, threadId } };
     } else {
       const mime = buildMime({ ...ready.out, attachments: await loadFiles(acc.id, ready.files) });
+      // a new message's draft stays in the conversation it's in, so Drafts and the reader keep it where they had it
+      const was = row.gmailId && row.messageId ? getMessage(acc.id, row.messageId) : null;
       try {
-        saved = await gmail.saveDraft(acc.id, mime, ready.threadId, row.gmailId ?? undefined);
+        saved = await gmail.saveDraft(acc.id, mime, ready.threadId ?? was?.thread_id, row.gmailId ?? undefined);
       } catch (e) {
         // deleted in Gmail meanwhile (or sent from there): it's a new draft now
         if (!(row.gmailId && e instanceof GmailError && e.status === 404)) throw e;
@@ -116,11 +145,14 @@ async function dropCopy(row: DraftRow, demo: boolean) {
 }
 
 /**
- * The draft was sent, or discarded: no save brings it back, and its copy leaves Gmail once any save still on its
- * way has landed. A sent one stays a day as closed; a discarded one goes.
+ * The draft was sent, or discarded: its copy leaves Gmail once any save still on its way has landed. It stays a day
+ * as closed, so a save still to come (another tab that has it open) is refused rather than bringing it back.
  */
-export async function closeDraftFor(id: string, demo: boolean, how: "sent" | "discarded") {
+export async function closeDraftFor(id: string, demo: boolean) {
   if (!closeDraft(id)) return false;
+  clearTimeout(waiting.get(id)?.timer);
+  waiting.delete(id);
+  pushed.delete(id);
   await running.get(id)?.done;
   const row = getDraft(id);
   if (row) {
@@ -130,7 +162,6 @@ export async function closeDraftFor(id: string, demo: boolean, how: "sent" | "di
       // Gmail keeps a copy it should have dropped: a sent one is in Sent anyway, a discarded one stays in Drafts
       console.warn(`[drafts] couldn't remove ${id} from Gmail: ${(e as Error).message}`);
     }
-    if (how === "discarded") deleteDraft(id);
   }
   return true;
 }
@@ -189,9 +220,12 @@ export async function openDraft(accountId: string, messageId: string, demo: bool
   }
   // a draft in a conversation is a reply to it; one alone in its thread is new mail
   const answered = getThread(accountId, m.thread_id)?.messages.some((x) => !x.labels.includes("DRAFT"));
+  const html = m.html || undefined;
   const draft = {
     id: crypto.randomUUID(), accountId, mode: answered ? "reply" : "new", threadId: answered ? m.thread_id : undefined,
-    to: m.to.map(recipient).join(", "), cc: m.cc.map(recipient).join(", "), bcc, subject: m.subject, text: m.text, html: m.html || undefined,
+    to: m.to.map(recipient).join(", "), cc: m.cc.map(recipient).join(", "), bcc, subject: m.subject, text: m.text, html,
+    // its body as Gmail has it, kept as it is until the body's edited (the composer shows a cut-down copy)
+    original: { html, text: m.text },
     files: files.length ? files : undefined,
   };
   const input: SendInput = {
@@ -206,7 +240,7 @@ export async function openDraft(accountId: string, messageId: string, demo: bool
 export async function discardMessage(accountId: string, messageId: string, demo: boolean): Promise<{ ok: boolean; id?: string }> {
   const ours = draftForMessage(accountId, messageId);
   // `id`: Tern's draft, which may be open in a composer that should let it go too
-  if (ours) return { ok: await closeDraftFor(ours.id, demo, "discarded"), id: ours.id };
+  if (ours) return { ok: await closeDraftFor(ours.id, demo), id: ours.id };
   const m = getMessage(accountId, messageId);
   if (!m?.labels.includes("DRAFT")) throw new SendError("This draft isn't in Tern any more");
   if (!demo) {
@@ -225,5 +259,6 @@ export function resumeDrafts(demo: boolean) {
 
 /** Before Tern stops: let the drafts on their way to Gmail get there, up to `ms`. Ones that don't go at the next start. */
 export async function drainDrafts(ms = 10_000) {
+  for (const id of [...waiting.keys()]) void syncNow(id);
   await Promise.race([Promise.all([...running.values()].map((r) => r.done)), Bun.sleep(ms)]);
 }

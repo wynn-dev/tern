@@ -68,7 +68,8 @@ test("Esc saves it to Drafts at once and says so, with an Open that brings it ba
   write({ id: "w3" });
   s().putAwayCompose();
   await Bun.sleep(5);
-  expect(calls.map((c) => c.key)).toEqual(["PUT /api/drafts/w3"]);
+  // to Gmail at once too, not when its turn comes
+  expect(calls.map((c) => c.key)).toEqual(["PUT /api/drafts/w3?now=1"]);
   expect(toasts()).toContain("Saved to Drafts");
   expect(stored.has("tern-open-draft")).toBe(false);
   action("Saved to Drafts").onClick({ preventDefault() {} });
@@ -101,7 +102,7 @@ test("a draft sent or deleted elsewhere (409) says so, and Esc keeps what it hol
   s().putAwayCompose();
   await Bun.sleep(5);
   expect(calls).toHaveLength(1);
-  expect(calls[0].key).not.toBe("PUT /api/drafts/w5");
+  expect(calls[0].key).not.toBe("PUT /api/drafts/w5?now=1");
   expect(calls[0].body).toMatchObject({ text: "Half a thought" });
   expect(toasts()).toContain("Saved to Drafts");
 });
@@ -130,8 +131,8 @@ test("a page reloaded with a draft open opens it again, saying whether Gmail has
   expect(s().compose).toBeNull();
 });
 
-test("Drafts opens a Gmail draft with its HTML cut down to what the composer writes, and deletes one in Gmail", async () => {
-  // cleanPaste needs a document (test/compose.test.ts covers it): a draft with a base skips it
+test("Drafts opens one of Tern's drafts as it was, and deletes one in Gmail", async () => {
+  // one from Gmail is shown cut down, which needs a document: test/composer.dom.tsx opens those
   server({ "POST /api/drafts/open": { draft: { id: "g1", mode: "new", to: "", cc: "", subject: "From Gmail", text: "hi", html: "<div>hi</div>", base: "x" } } });
   await drafts.openFromDrafts("a", { threadId: "t1" });
   expect(calls[0]).toMatchObject({ key: "POST /api/drafts/open", body: { accountId: "a", threadId: "t1" } });
@@ -159,4 +160,39 @@ test("deleting from the reader the draft open in the composer closes it there, w
   expect(s().compose).toMatchObject({ text: "Half a thought" });
   expect(s().compose!.id).not.toBe("w8");
   expect(calls.map((c) => c.key)).toEqual([`PUT /api/drafts/${s().compose!.id}`]);
+});
+
+test("a draft opened from Drafts saves only once it's edited: not as it opens, nor on Esc, nor for an edit undone", async () => {
+  server({ "POST /api/drafts/open": { draft: { id: "g2", accountId: "a", mode: "new", to: "bo@x.io", cc: "", subject: "Kept", text: "as it was", base: "x" } } });
+  await drafts.openFromDrafts("a", { messageId: "m2" });
+  // the composer sets it up: its base (from when it was written) says it's edited, but Tern has it as it is
+  drafts.draftOpened(liveDraft()!);
+  drafts.scheduleSave(liveDraft()!, true);
+  await Bun.sleep(drafts.SAVE_MS + 100);
+  expect(drafts.unsavedEdits()).toBe(false);
+  s().putAwayCompose();
+  await Bun.sleep(5);
+  expect(calls.map((c) => c.key)).toEqual(["POST /api/drafts/open"]);
+
+  // opened again and typed in, then the typing undone before it saved: nothing to save
+  await drafts.openFromDrafts("a", { messageId: "m2" });
+  drafts.draftOpened(liveDraft()!);
+  editCompose({ ...liveDraft()!, text: "as it was, and more" });
+  drafts.scheduleSave(liveDraft()!, true);
+  // the tab closing now would lose it: the browser asks first
+  expect(drafts.unsavedEdits()).toBe(true);
+  editCompose({ ...liveDraft()!, text: "as it was" });
+  drafts.scheduleSave(liveDraft()!, true);
+  expect(drafts.unsavedEdits()).toBe(false);
+  await Bun.sleep(drafts.SAVE_MS + 100);
+  expect(calls.filter((c) => c.key.startsWith("PUT"))).toEqual([]);
+
+  // a real edit saves once, and Esc after it has nothing more to save
+  editCompose({ ...liveDraft()!, subject: "Kept, and changed" });
+  drafts.scheduleSave(liveDraft()!, true);
+  await Bun.sleep(drafts.SAVE_MS + 100);
+  expect(calls.filter((c) => c.key.startsWith("PUT")).map((c) => c.body?.subject)).toEqual(["Kept, and changed"]);
+  s().putAwayCompose();
+  await Bun.sleep(5);
+  expect(calls.filter((c) => c.key.startsWith("PUT"))).toHaveLength(1);
 });

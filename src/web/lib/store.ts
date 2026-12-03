@@ -35,6 +35,8 @@ export type ComposeDraft = {
   generated?: boolean;
   /** What it held once the composer set it up (the signature in, say): edits are measured from here. */
   base?: string;
+  /** A draft written in Gmail: its body as Gmail has it, which is what's saved and sent until the body is edited. */
+  original?: { html?: string; text: string };
 };
 
 /** What the Inbox lists: only unread threads, or all of them. */

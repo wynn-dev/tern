@@ -91,7 +91,8 @@ test("Undo, or Open on a failed send, while another draft with edits is open los
   expect(calls).toContain("DELETE /api/send/s3");
   // A is back, and kept in Drafts again; B was put away there
   expect(useStore.getState().compose).toMatchObject({ id: "A", subject: "About A" });
-  expect(calls).toContain("PUT /api/drafts/B");
+  // put away, so it goes to Gmail without waiting its turn
+  expect(calls).toContain("PUT /api/drafts/B?now=1");
   expect(calls).toContain("PUT /api/drafts/A");
 
   // a failed send's Open does the same with A, and the server can forget the send
@@ -103,6 +104,6 @@ test("Undo, or Open on a failed send, while another draft with edits is open los
   f.action.onClick({ preventDefault() {} });
   await Bun.sleep(5);
   expect(useStore.getState().compose!.id).toBe("C");
-  expect(after).toContain("PUT /api/drafts/A");
+  expect(after).toContain("PUT /api/drafts/A?now=1");
   expect(after).toContain("DELETE /api/outbox/s4");
 });

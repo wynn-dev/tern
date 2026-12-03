@@ -265,7 +265,7 @@ export async function send(input: SendInput, demo: boolean, draft?: unknown): Pr
 function draftGone(draft: unknown, demo: boolean) {
   try {
     const d = typeof draft === "string" ? JSON.parse(draft) : draft;
-    if (d && typeof d.id === "string") return closeDraftFor(d.id, demo, "sent");
+    if (d && typeof d.id === "string") return closeDraftFor(d.id, demo);
   } catch {}
 }
 

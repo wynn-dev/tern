@@ -32,6 +32,11 @@ export const useSaveState = (id: string) => useSyncExternalStore(subscribe, () =
 
 /** Drafts Tern has: closing one keeps it there, and the bin deletes it there. */
 const kept = new Set<string>();
+/** What Tern has of each, as it would send it: a draft is saved again only once it holds something else. */
+const savedAs = new Map<string, string>();
+const print = (d: ComposeDraft) => JSON.stringify(draftInput(d, d.accountId ?? ""));
+/** Holds something Tern doesn't have yet: changed since it was saved (or opened), or edited, for one never saved. */
+const unsaved = (d: ComposeDraft, edited: boolean) => (savedAs.has(d.id) ? print(d) !== savedAs.get(d.id) : edited);
 /** Discarded here: a save still due for one isn't made. */
 const gone = new Set<string>();
 /** Sent (or held for Undo): no save till it comes back. */
@@ -62,25 +67,30 @@ const stopTimer = (id: string) => {
 /** The newest copy of draft `d`: what the composer holds, if it's still open there. */
 const newest = (d: ComposeDraft) => (liveDraft()?.id === d.id ? liveDraft()! : d);
 
-/** Save it now. True once Tern has it; `keepalive` for a page that's going away. */
-export function saveNow(d: ComposeDraft, keepalive = false): Promise<boolean> {
+/**
+ * Save it now. True once Tern has it. `keepalive` for a page that's going away; `now` for one put away, which goes
+ * to Gmail without waiting its turn (one with files goes there at most once a minute while it's written).
+ */
+export function saveNow(d: ComposeDraft, keepalive = false, now = keepalive): Promise<boolean> {
   stopTimer(d.id);
   // a page going away can't wait its turn
-  if (keepalive) return save(d, true);
-  return after(d.id, () => save(d, false)) as Promise<boolean>;
+  if (keepalive) return save(d, true, true);
+  return after(d.id, () => save(d, false, now)) as Promise<boolean>;
 }
 
-async function save(d: ComposeDraft, keepalive: boolean) {
+async function save(d: ComposeDraft, keepalive: boolean, now: boolean) {
   {
     const at = newest(d);
     // no account yet (they're still loading): the next change saves it
     if (gone.has(d.id) || away.has(d.id) || !at.accountId) return false;
     setStatus(d.id, { state: "saving" });
     try {
-      await api.saveDraft(d.id, draftInput(at, at.accountId), keepable(at), keepalive);
+      const was = print(at);
+      await api.saveDraft(d.id, draftInput(at, at.accountId), keepable(at), keepalive, now);
       // discarded while it was on its way: the delete queued behind it takes it away again
       if (gone.has(d.id)) return false;
       kept.add(d.id);
+      savedAs.set(d.id, was);
       setStatus(d.id, { state: "saved" });
       if (useStore.getState().compose?.id === d.id) remember(d.id);
       return true;
@@ -89,6 +99,7 @@ async function save(d: ComposeDraft, keepalive: boolean) {
       if (e instanceof ApiError && e.status === 409) {
         gone.add(d.id);
         kept.delete(d.id);
+        savedAs.delete(d.id);
         // still open here: the composer says so, and Esc keeps what it holds as a new draft
         if (liveDraft()?.id === d.id) setStatus(d.id, { state: "gone" });
         else status.delete(d.id);
@@ -100,11 +111,31 @@ async function save(d: ComposeDraft, keepalive: boolean) {
   }
 }
 
-/** The composer's draft changed: save it a moment after the last change, if there's anything to keep. */
+/**
+ * The composer's draft changed: save it a moment after the last change, if it holds something Tern doesn't have.
+ * `edited`: it has edits of its own since it opened (or was written for you), for one that was never saved.
+ */
 export function scheduleSave(d: ComposeDraft, edited: boolean) {
-  if ((!edited && !kept.has(d.id)) || away.has(d.id)) return;
+  if (away.has(d.id)) return;
   stopTimer(d.id);
-  timers.set(d.id, setTimeout(() => void saveNow(d), SAVE_MS));
+  if (unsaved(d, edited)) timers.set(d.id, setTimeout(() => void saveNow(d), SAVE_MS));
+}
+
+/**
+ * The composer has set the draft up (its body in the editor): one already in Drafts is saved again only once it's
+ * edited, so opening a draft and closing it leaves it as it was, in Gmail too.
+ */
+export function draftOpened(d: ComposeDraft) {
+  if (!kept.has(d.id) || queue.has(d.id) || status.get(d.id)?.state === "failed") return;
+  // what the editor did as it opened isn't an edit
+  stopTimer(d.id);
+  savedAs.set(d.id, print(d));
+}
+
+/** The draft open in the composer has edits Tern doesn't have yet: closing the tab now would lose them. */
+export function unsavedEdits() {
+  const d = liveDraft();
+  return !!d && !away.has(d.id) && (timers.has(d.id) || queue.has(d.id) || status.get(d.id)?.state === "failed");
 }
 
 /** It's being sent: no save is due any more (a send held for Undo keeps its draft till it goes). */
@@ -136,14 +167,14 @@ const openAgain = (d: ComposeDraft) => {
   useStore.getState().openCompose(newest(d));
 };
 
-/** Esc or X: what's written stays in Drafts, a toast says so, and Open brings it back. */
+/** Esc or X: what's written stays in Drafts, a toast says so, and Open brings it back. One unchanged is left as it is. */
 export function putAway(d: ComposeDraft, edited: boolean) {
   forget(d.id);
   stopTimer(d.id);
-  if (!edited && !kept.has(d.id)) return;
+  if (!unsaved(d, edited)) return;
   // sent or deleted elsewhere while it was open: what it holds is kept as a new draft
   const copy = keepable(gone.has(d.id) ? { ...d, id: crypto.randomUUID() } : d);
-  void saveNow(copy).then((ok) => {
+  void saveNow(copy, false, true).then((ok) => {
     if (ok) toast("Saved to Drafts", { id: `draft-${copy.id}`, duration: 3000, action: { label: "Open", onClick: () => openAgain(copy) } });
     else if (!gone.has(copy.id)) toast.error(`Couldn't save the draft: ${status.get(d.id)?.error ?? "Tern didn't answer"}`, { duration: Infinity, closeButton: true, action: { label: "Open", onClick: () => openAgain(copy) } });
   });
@@ -158,6 +189,7 @@ export function discard(d: ComposeDraft, edited: boolean) {
   if (!edited && !was) return;
   gone.add(d.id);
   kept.delete(d.id);
+  savedAs.delete(d.id);
   status.delete(d.id);
   // after any save on its way, so that one doesn't bring it back
   if (was) void after(d.id, () => api.deleteDraft(d.id).catch(() => {}));
@@ -189,6 +221,7 @@ export function moved(from: ComposeDraft, to: ComposeDraft) {
   if (!kept.has(from.id) && !queue.has(from.id)) return;
   gone.add(from.id);
   kept.delete(from.id);
+  savedAs.delete(from.id);
   void after(from.id, () => api.deleteDraft(from.id).catch(() => {}));
   void saveNow(to);
 }
@@ -224,12 +257,15 @@ export async function restoreOpenDraft() {
   }
 }
 
-/** Open a draft from Drafts: one of Tern's as it was, or one written in Gmail, its HTML cut down to what the composer writes. */
+/**
+ * Open a draft from Drafts: one of Tern's as it was, or one written in Gmail, shown cut down to what the composer
+ * writes. Gmail's own body is what's kept until the body's edited.
+ */
 export async function openFromDrafts(accountId: string, which: DraftRef) {
   try {
     const d = (await api.openDraft(accountId, which)) as ComposeDraft;
-    // Tern's own were written in the composer (they have a base); Gmail's come with Gmail's markup
-    if (d.html && !d.base) d.html = cleanPaste(d.html);
+    // Gmail's body, untouched so far, comes with Gmail's markup; the editor's own is already cut down
+    if (d.html && d.html === d.original?.html) d.html = cleanPaste(d.html);
     kept.add(d.id);
     gone.delete(d.id);
     if (!status.has(d.id)) status.set(d.id, { state: "saved" });
@@ -250,6 +286,7 @@ export async function discardFromDrafts(accountId: string, which: DraftRef): Pro
       stopTimer(id);
       gone.add(id);
       kept.delete(id);
+      savedAs.delete(id);
       status.delete(id);
       useStore.getState().closeCompose();
       discarded(open, "Draft deleted", "From Gmail too.");

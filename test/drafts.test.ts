@@ -9,7 +9,7 @@ process.env.TERN_HOME = dir;
 const db = await import("../src/server/db");
 const { seal } = await import("../src/server/crypto");
 const { quota } = await import("../src/server/gmail");
-const { resumeDrafts, syncDraft } = await import("../src/server/drafts");
+const { pacing, resumeDrafts, syncDraft } = await import("../src/server/drafts");
 const { createApp } = await import("../src/server/app");
 
 const live = createApp({ demo: false });
@@ -120,13 +120,24 @@ test("a sent draft leaves Drafts, in Gmail too, and a save still on its way can'
   expect((await call("GET", "/api/drafts/d7")).status).toBe(404);
 });
 
-test("discarding a draft deletes it here and in Gmail", async () => {
+test("discarding a draft deletes it here and in Gmail, and a later save (another tab) can't bring it back", async () => {
   await save("d8", { to: "bo@x.io", subject: "Never mind" });
   const row = db.getDraft("d8")!;
   expect(await call("DELETE", "/api/drafts/d8")).toMatchObject({ status: 200, ok: true });
   expect(gmail.drafts.has(row.gmailId!)).toBe(false);
   expect(db.getMessage("a", row.messageId!)).toBeNull();
-  expect(db.getDraft("d8")).toBeNull();
+  expect(await call("GET", "/api/drafts/d8")).toMatchObject({ status: 404 });
+  // a tab that still has it open saves: it's told the draft is gone, and Gmail doesn't get it again
+  expect(await save("d8", { to: "bo@x.io", subject: "Never mind", text: "still typing" })).toMatchObject({ status: 409 });
+  expect([...gmail.drafts.values()].some((d) => subject(d.mime) === "Never mind")).toBe(false);
+});
+
+test("deleted from Drafts in another tab, the draft open in this one can't put it back either", async () => {
+  await save("d8b", { to: "bo@x.io", subject: "Scrap this" });
+  const row = db.getDraft("d8b")!;
+  expect(await call("POST", "/api/drafts/discard", { accountId: "a", messageId: row.messageId })).toMatchObject({ status: 200, ok: true, id: "d8b" });
+  expect(await save("d8b", { to: "bo@x.io", subject: "Scrap this", text: "ab" })).toMatchObject({ status: 409 });
+  expect([...gmail.drafts.values()].some((d) => subject(d.mime) === "Scrap this")).toBe(false);
 });
 
 test("a draft written in Gmail opens with its Bcc and files, and saving it replaces that Gmail draft", async () => {
@@ -142,6 +153,8 @@ test("a draft written in Gmail opens with its Bcc and files, and saving it repla
   const { status, draft } = await call("POST", "/api/drafts/open", { accountId: "a", messageId: "gm1" });
   expect(status).toBe(200);
   expect(draft).toMatchObject({ mode: "new", to: "Bo <bo@x.io>", bcc: "boss@x.io", subject: "From my phone", text: "typed on the train" });
+  // Gmail's body as it is, which the composer keeps until the body's edited
+  expect(draft!.original).toEqual({ text: "typed on the train" });
   const files = draft!.files as { upload: string; filename: string }[];
   expect(files.map((f) => f.filename)).toEqual(["ticket.txt"]);
   expect(new TextDecoder().decode(db.getUpload(files[0].upload)!.data)).toBe("ticket");
@@ -154,6 +167,67 @@ test("a draft written in Gmail opens with its Bcc and files, and saving it repla
   expect(now.mime).toContain('filename="ticket.txt"');
   // opened again, by its new message: the same draft of ours
   expect((await call("POST", "/api/drafts/open", { accountId: "a", messageId: now.messageId })).draft).toMatchObject({ id, subject: "From my desk" });
+});
+
+test("a draft with files goes to Gmail at most once a minute while it's written, and at once when it's put away", async () => {
+  db.saveUpload({ id: "pf1", filename: "plan.pdf", mimeType: "application/pdf", size: 4, data: new TextEncoder().encode("plan") });
+  const input = { accountId: "a", to: "bo@x.io", text: "see attached", attachments: [{ upload: "pf1" }] };
+  const put = (subject: string, now = "") => call("PUT", `/api/drafts/d11${now}`, { ...input, subject, draft: { id: "d11", mode: "new", subject } });
+  await put("Plan v1");
+  await syncDraft("d11", false);
+  const gid = db.getDraft("d11")!.gmailId!;
+  expect(subject(gmail.drafts.get(gid)!.mime)).toBe("Plan v1");
+  const pushes = () => gmail.draftSaves.filter((s) => s.id === gid).length;
+  const was = pushes();
+  // typing on: Tern has each save, and Gmail, which would take the file again each time, waits its turn
+  expect((await put("Plan v2")).status).toBe(200);
+  await put("Plan v3");
+  await Bun.sleep(20);
+  expect(pushes()).toBe(was);
+  expect(JSON.parse(db.getDraft("d11")!.draft).subject).toBe("Plan v3");
+  // put away (Esc): it goes now
+  await put("Plan v4", "?now=1");
+  await syncDraft("d11", false);
+  expect(pushes()).toBe(was + 1);
+  expect(subject(gmail.drafts.get(gid)!.mime)).toBe("Plan v4");
+  // and once its turn comes, without being asked
+  pacing.filesMs = 30;
+  try {
+    await put("Plan v5");
+    await Bun.sleep(80);
+    await syncDraft("d11", false);
+    expect(subject(gmail.drafts.get(gid)!.mime)).toBe("Plan v5");
+  } finally {
+    pacing.filesMs = 60_000;
+  }
+});
+
+test("files on a draft still in Drafts are kept however old; other old uploads go", async () => {
+  db.saveUpload({ id: "old1", filename: "a.txt", mimeType: "text/plain", size: 1, data: new TextEncoder().encode("a") });
+  db.saveUpload({ id: "old2", filename: "b.txt", mimeType: "text/plain", size: 1, data: new TextEncoder().encode("b") });
+  await save("d12", { to: "bo@x.io", subject: "Keeps a file", attachments: [{ upload: "old1" }] });
+  // a start long after: everything is past its time
+  db.pruneUploads(-1);
+  expect(db.getUpload("old1")).not.toBeNull();
+  expect(db.getUpload("old2")).toBeNull();
+  // once it's gone from Drafts, so can its file
+  await call("DELETE", "/api/drafts/d12");
+  db.pruneUploads(-1);
+  expect(db.getUpload("old1")).toBeNull();
+});
+
+test("a new message's draft stays in its conversation as it's saved again, so the reader and Drafts keep finding it", async () => {
+  await save("d13", { to: "bo@x.io", subject: "Plans", text: "v1" });
+  const first = db.getDraft("d13")!;
+  const thread = db.getMessage("a", first.messageId!)!.thread_id;
+  await save("d13", { to: "bo@x.io", subject: "Plans", text: "v2" });
+  const now = db.getDraft("d13")!;
+  expect(now.messageId).not.toBe(first.messageId);
+  expect(db.getMessage("a", now.messageId!)!.thread_id).toBe(thread);
+  // what the reader shows for that conversation, and its Edit and Delete, still work
+  expect((await call("GET", `/api/threads/a/${thread}`)).status).toBe(200);
+  expect((await call("POST", "/api/drafts/open", { accountId: "a", threadId: thread })).draft).toMatchObject({ id: "d13", text: "v2" });
+  expect(await call("POST", "/api/drafts/discard", { accountId: "a", threadId: thread })).toMatchObject({ status: 200, ok: true, id: "d13" });
 });
 
 test("in the demo a draft is a message in Drafts, in the thread it answers", async () => {
