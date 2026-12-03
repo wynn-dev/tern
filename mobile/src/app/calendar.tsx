@@ -216,7 +216,8 @@ export default function CalendarScreen() {
         ) : null}
         {q.error && !q.events?.length ? (
           <View style={styles.center}>
-            <View style={{ height: 220 }}>
+            {/* at least the empty state's usual box, taller as its words grow, so they never run under Try Again */}
+            <View style={{ minHeight: 220 }}>
               <Empty icon="calendar.badge.exclamationmark" title="Couldn't Load the Calendar" line={q.error.message} />
             </View>
             <Pressable onPress={() => void q.refetch()} accessibilityRole="button" hitSlop={10} disabled={q.fetching}>

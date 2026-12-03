@@ -37,3 +37,11 @@ test("the event sheet's answer marks follow light and dark, and its names get mo
   expect(icons).not.toMatch(/#[0-9a-f]{3,8}\b/i);
   expect(src).toMatch(/<Text style=\{styles\.itemText\} numberOfLines=\{linesAt\(1, fontScale\)\}>\s*\{g\.self \? "You"/);
 });
+
+// The calendar's load error sat in a 220 pt box: at the accessibility sizes its title and reason ran out of it and
+// under "Try Again".
+test("the calendar's load error grows with its words", () => {
+  const src = readFileSync(join(import.meta.dir, "..", "app", "calendar.tsx"), "utf8");
+  expect(src).toContain("<View style={{ minHeight: 220 }}>");
+  expect(src).not.toContain("<View style={{ height: 220 }}>");
+});
