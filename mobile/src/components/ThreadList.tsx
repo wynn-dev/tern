@@ -150,11 +150,18 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
         onEndReachedThreshold={0.6}
         // a page that failed waits for Try Again, rather than asking again each time the end comes into view
         onEndReached={() => q.hasNextPage && !q.isFetchingNextPage && !q.isFetchNextPageError && void q.fetchNextPage()}
+        // what the list is: the account it's scoped to, and while you search, where the results are from. Folded,
+        // iOS hides the title bar while the search field is up, so this is the only place that still says it
         ListHeaderComponent={
-          scoped ? (
-            <Text style={styles.scope} numberOfLines={1}>
-              <Text style={{ color: scoped.color }}>● </Text>
-              {scoped.email}
+          scoped || (query && rows.length) ? (
+            <Text style={styles.scope} numberOfLines={1} accessibilityRole="header">
+              {query && rows.length ? `Results in ${mailboxTitle(searchScope(view))}${scoped ? " · " : ""}` : null}
+              {scoped ? (
+                <>
+                  <Text style={{ color: scoped.color }}>● </Text>
+                  {scoped.email}
+                </>
+              ) : null}
             </Text>
           ) : undefined
         }
