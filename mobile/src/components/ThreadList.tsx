@@ -1,6 +1,8 @@
 import { haptic } from "@/lib/haptics";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, KeyboardAvoidingView, LayoutAnimation, Pressable, RefreshControl, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, KeyboardAvoidingView, LayoutAnimation, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+// Gesture Handler's list, so its scroll waits for two fingers to be a pick or not (see listGestures)
+import { FlatList, GestureDetector, RefreshControl } from "react-native-gesture-handler";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import { api, queryClient, threadsKey, useAccounts, useThreads, useToast } from "@/lib/client";
 import { sizeClass } from "@/lib/layout";
@@ -9,7 +11,9 @@ import { animatesRowChange, footOf, heldOpen, refreshFailure, refreshWait, TRYIN
 import { emptyCopy, mailboxTitle, placeOf, searchScope, stillListed } from "@/lib/mailboxes";
 import { threadKey, type Thread } from "@/lib/types";
 import { useUi } from "@/lib/ui";
+import { useDensity } from "@/lib/useDensity";
 import { Empty } from "./EmptyState";
+import { useListGestures } from "./listGestures";
 import { ThreadRow } from "./ThreadRow";
 import { C } from "./theme";
 
@@ -37,7 +41,9 @@ export function ThreadList({ onOpen }: { onOpen: (t: Thread) => void }) {
 function List({ onOpen }: { onOpen: (t: Thread) => void }) {
   const q = useThreads();
   const accounts = useAccounts();
-  const { selected, account, view, unreadOnly, query } = useUi();
+  const { selected, account, view, unreadOnly, query, picked } = useUi();
+  const picking = !!picked;
+  const lines = useDensity((s) => s.lines);
   const [refreshing, setRefreshing] = useState(false);
 
   // the open thread, held so the Unread view keeps showing it after it's read
@@ -87,6 +93,7 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
     const list = accounts.data?.accounts ?? [];
     return list.length > 1 && !account ? new Map(list.map((a) => [a.id, a])) : null;
   }, [accounts.data, account]);
+  const mine = useMemo(() => accounts.data?.accounts.map((a) => a.email) ?? [], [accounts.data]);
   const me = useMemo(() => (accounts.data?.accounts.length === 1 ? accounts.data.accounts[0].email : undefined), [accounts.data]);
   const scoped = accounts.data?.accounts.find((a) => a.id === account);
 
@@ -135,11 +142,17 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
           pushes={pushes}
           fontScale={fontScale}
           onPress={onOpen}
+          lines={lines}
+          mine={mine}
+          picking={picking}
+          picked={!!picked?.has(threadKey(item))}
         />
       );
     },
-    [selKey, colors, me, places, pushes, fontScale, onOpen],
+    [selKey, colors, me, places, pushes, fontScale, onOpen, lines, mine, picking, picked],
   );
+
+  const gestures = useListGestures(rows);
 
   // The list scrolls under the see-through header and bars. An empty list's message sits over it, in the part left
   // between them, rather than in it: centred in what you see, and still while you drag. The list under it still
@@ -157,8 +170,17 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
 
   return (
     <View style={styles.fill}>
+      <GestureDetector gesture={gestures.gesture}>
       <FlatList
+        ref={gestures.listRef}
         data={rows}
+        // picking (two fingers dragging down the rows) and pinching hold the list still under the fingers
+        scrollEnabled={gestures.scrollEnabled}
+        requireToFail={gestures.pick}
+        onScroll={gestures.onScroll}
+        onContentSizeChange={gestures.onContentSizeChange}
+        scrollEventThrottle={16}
+        CellRendererComponent={gestures.Cell}
         keyExtractor={threadKey}
         renderItem={renderItem}
         contentInsetAdjustmentBehavior="automatic"
@@ -205,6 +227,7 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
         windowSize={11}
         style={{ backgroundColor: C.bg }}
       />
+      </GestureDetector>
       {/* a search's keyboard covers the bottom, with the search field just above it (about as tall as the bars). Always
           mounted, so it has heard the keyboard come up even when the list only empties after (a search typed to no match). */}
       <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={insets.bottom} style={[styles.over, { top: insets.top, bottom: insets.bottom }]}>
@@ -214,7 +237,8 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
   );
 }
 
-const Separator = () => <View style={styles.sep} />;
+// picking, the rows' text moves over for the circles, and the lines between them with it
+const Separator = () => <View style={[styles.sep, useUi((s) => !!s.picked) && { marginLeft: 28 + 36 }]} />;
 
 const styles = StyleSheet.create({
   sep: { height: StyleSheet.hairlineWidth, backgroundColor: C.separator, marginLeft: 28 },

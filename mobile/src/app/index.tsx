@@ -1,23 +1,25 @@
 import { router, Stack, useNavigation } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { haptic } from "@/lib/haptics";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { Dimensions, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { SearchBarCommands } from "react-native-screens";
 import { Reader } from "@/components/Reader";
 import { ThreadList } from "@/components/ThreadList";
+import { animatePicking } from "@/components/listGestures";
 import { UndoPill } from "@/components/UndoPill";
 import { explainOffline } from "@/components/offline";
 import { C } from "@/components/theme";
-import { useAccounts } from "@/lib/client";
+import { actMany, useAccounts, useThreads } from "@/lib/client";
 import { useConnection } from "@/lib/connection";
 import { openDraft } from "@/lib/drafts";
 import { listColumnWidth, onSizeClassChange, sizeClass as sizeClassOf } from "@/lib/layout";
 import { MAILBOXES, mailboxCount, mailboxTitle } from "@/lib/mailboxes";
 import { useSession } from "@/lib/session";
 import { covered, withRouteAbove } from "@/lib/stack";
-import type { Thread } from "@/lib/types";
+import { bulkOffer, pickTitle } from "@/lib/select";
+import { threadKey, type Action, type Thread } from "@/lib/types";
 import { useSizeClass } from "@/lib/useSizeClass";
 import { useThreadActions } from "@/lib/useThreadActions";
 import { useUi } from "@/lib/ui";
@@ -41,6 +43,28 @@ export default function Mail() {
   const actions = useThreadActions(regular ? ui.selected : null);
   const online = useConnection((s) => s.online);
   const { fontScale } = useWindowDimensions();
+
+  // Select: the picked threads, as the list has them, and what they offer done to all of them at once
+  const picking = !!ui.picked;
+  const threads = useThreads();
+  const pickedRows = useMemo(() => {
+    if (!ui.picked) return [];
+    const seen = new Set<string>();
+    return (threads.data?.pages.flatMap((p) => p.threads) ?? []).filter((t) => ui.picked!.has(threadKey(t)) && !seen.has(threadKey(t)) && !!seen.add(threadKey(t)));
+  }, [ui.picked, threads.data]);
+  const offer = bulkOffer(pickedRows);
+  const allKeys = () => (threads.data?.pages.flatMap((p) => p.threads) ?? []).map(threadKey);
+  const allPicked = picking && pickedRows.length > 0 && pickedRows.length >= new Set(allKeys()).size;
+  const endPicking = () => {
+    animatePicking();
+    useUi.getState().endPicking();
+  };
+  // done to all of them, Select ends, as in Mail
+  const bulk = (action: Action) => {
+    if (!pickedRows.length) return;
+    void actMany(pickedRows, action);
+    endPicking();
+  };
 
   const openThread = useCallback((t: Thread) => {
     // a draft in Drafts opens to be finished, as on the computer; beside the list, its conversation shows under it
@@ -109,7 +133,7 @@ export default function Mail() {
         options={{
           headerLargeTitle: !regular,
           headerTitleStyle: regular ? { fontSize: Math.round(22 * Math.min(fontScale, 1.5)), fontWeight: "700" } : undefined,
-          title,
+          title: picking ? pickTitle(pickedRows.length) : title,
           headerBackTitle: title,
         }}
       />
@@ -122,7 +146,10 @@ export default function Mail() {
         onCancelButtonPress={() => search("")}
       />
       <Stack.Toolbar placement="left">
-        <Stack.Toolbar.Menu icon="tray.2" accessibilityLabel="Mailboxes">
+        <Stack.Toolbar.Button hidden={!picking} onPress={() => (allPicked ? useUi.getState().setPicked(new Set()) : useUi.getState().setPicked(new Set(allKeys())))}>
+          {allPicked ? "Deselect All" : "Select All"}
+        </Stack.Toolbar.Button>
+        <Stack.Toolbar.Menu hidden={picking} icon="tray.2" accessibilityLabel="Mailboxes">
           <Stack.Toolbar.Menu inline title="Mailboxes">
             {MAILBOXES.map((m) => (
               <Stack.Toolbar.MenuAction key={m.view} icon={m.icon} isOn={ui.view === m.view} subtitle={mailboxCount(m.view, accounts.data?.counts, ui.account)} onPress={() => ui.setView(m.view)}>
@@ -155,11 +182,14 @@ export default function Mail() {
       </Stack.Toolbar>
       <Stack.Toolbar placement="right">
         {/* the open thread's actions, in the bar while the reader is beside the list (the toolbar takes no fragments) */}
-        <Stack.Toolbar.Button hidden={!showActions} icon={actions.inInbox ? "archivebox" : "tray.and.arrow.down"} onPress={actions.archive} accessibilityLabel={actions.inInbox ? "Archive" : "Move to Inbox"} />
-        <Stack.Toolbar.Button hidden={!showActions} icon={actions.inTrash ? "trash.slash" : "trash"} onPress={actions.trash} accessibilityLabel={actions.inTrash ? "Restore from Trash" : "Trash"} />
+        <Stack.Toolbar.Button hidden={!picking} variant="done" onPress={endPicking}>
+          Done
+        </Stack.Toolbar.Button>
+        <Stack.Toolbar.Button hidden={!showActions || picking} icon={actions.inInbox ? "archivebox" : "tray.and.arrow.down"} onPress={actions.archive} accessibilityLabel={actions.inInbox ? "Archive" : "Move to Inbox"} />
+        <Stack.Toolbar.Button hidden={!showActions || picking} icon={actions.inTrash ? "trash.slash" : "trash"} onPress={actions.trash} accessibilityLabel={actions.inTrash ? "Restore from Trash" : "Trash"} />
         {/* Star sits in the Reply menu, as Flag does in Mail's: with it in the rail as well, the rail ran out of room and
             hid Search and New Message under "•••" */}
-        <Stack.Toolbar.Menu hidden={!showActions} icon="arrowshape.turn.up.left" accessibilityLabel="Reply">
+        <Stack.Toolbar.Menu hidden={!showActions || picking} icon="arrowshape.turn.up.left" accessibilityLabel="Reply">
           <Stack.Toolbar.MenuAction icon="arrowshape.turn.up.left" onPress={actions.reply}>Reply</Stack.Toolbar.MenuAction>
           {actions.canReplyAll ? (
             <Stack.Toolbar.MenuAction icon="arrowshape.turn.up.left.2" onPress={actions.replyAll}>Reply All</Stack.Toolbar.MenuAction>
@@ -177,7 +207,7 @@ export default function Mail() {
             <Stack.Toolbar.MenuAction icon="xmark.bin" destructive onPress={actions.spam}>Report Spam</Stack.Toolbar.MenuAction>
           )}
         </Stack.Toolbar.Menu>
-        <Stack.Toolbar.Button icon="calendar" onPress={() => router.push("/calendar")} accessibilityLabel="Calendar" />
+        <Stack.Toolbar.Button hidden={picking} icon="calendar" onPress={() => router.push("/calendar")} accessibilityLabel="Calendar" />
         {/* the rail holds nine buttons: offline beside an open thread, the offline button takes Settings' place and its
             alert leads there, as that's where to go when the computer is gone for good (else Search and New Message
             would drop into an overflow menu) */}
@@ -189,7 +219,7 @@ export default function Mail() {
           accessibilityLabel="Can't reach Tern"
           accessibilityHint="Shows why, and tries again"
         />
-        <Stack.Toolbar.Button hidden={showActions && !online} icon="gearshape" onPress={openSettings} accessibilityLabel="Settings" />
+        <Stack.Toolbar.Button hidden={(showActions && !online) || picking} icon="gearshape" onPress={openSettings} accessibilityLabel="Settings" />
       </Stack.Toolbar>
 
       {/* the list is the first view on the screen, all the way down, so the large title collapses as it scrolls.
@@ -200,7 +230,13 @@ export default function Mail() {
         </View>
         {regular ? (
           <View style={styles.reader}>
-            {ui.selected ? (
+            {picking ? (
+              // the reader waits while you pick, saying how many it would act on, as Mail's on the iPad
+              <View style={styles.none}>
+                <SymbolView name={pickedRows.length ? "checkmark.circle" : "circle.dashed"} size={48} weight="light" tintColor={C.quaternary} />
+                <Text style={styles.noneText}>{pickedRows.length ? `${pickedRows.length} Selected` : "Select Messages"}</Text>
+              </View>
+            ) : ui.selected ? (
               <Reader account={ui.selected.account} thread={ui.selected.thread} />
             ) : (
               <View style={styles.none}>
@@ -214,7 +250,23 @@ export default function Mail() {
       {/* the bottom bar goes after the list: it renders a view of its own, and UIKit looks for the list along each
           first subview to collapse the large title as it scrolls */}
       <Stack.Toolbar>
+        {/* picking: what to do to them all, Mark first (as Mail's), then the two that take them out of the list */}
+        <Stack.Toolbar.Menu hidden={!picking} disabled={!pickedRows.length} title="Mark" icon="envelope.badge" accessibilityLabel="Mark">
+          <Stack.Toolbar.MenuAction icon={offer.read === "read" ? "envelope.open" : "envelope.badge"} onPress={() => bulk(offer.read)}>
+            {offer.read === "read" ? "Mark as Read" : "Mark as Unread"}
+          </Stack.Toolbar.MenuAction>
+          <Stack.Toolbar.MenuAction icon={offer.star === "star" ? "star" : "star.slash"} onPress={() => bulk(offer.star)}>
+            {offer.star === "star" ? "Star" : "Unstar"}
+          </Stack.Toolbar.MenuAction>
+          <Stack.Toolbar.MenuAction icon="xmark.bin" destructive onPress={() => bulk("spam")}>
+            Report Spam
+          </Stack.Toolbar.MenuAction>
+        </Stack.Toolbar.Menu>
+        <Stack.Toolbar.Spacer hidden={!picking} />
+        <Stack.Toolbar.Button hidden={!picking} disabled={!pickedRows.length} icon={offer.archive === "archive" ? "archivebox" : "tray.and.arrow.down"} accessibilityLabel={offer.archive === "archive" ? "Archive" : "Move to Inbox"} onPress={() => bulk(offer.archive)} />
+        <Stack.Toolbar.Button hidden={!picking} disabled={!pickedRows.length} icon={offer.trash === "trash" ? "trash" : "trash.slash"} accessibilityLabel={offer.trash === "trash" ? "Trash" : "Restore from Trash"} onPress={() => bulk(offer.trash)} />
         <Stack.Toolbar.Button
+          hidden={picking}
           icon={ui.unreadOnly && unreadFilter ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle"}
           selected={ui.unreadOnly && unreadFilter}
           disabled={!unreadFilter}
@@ -226,8 +278,8 @@ export default function Mail() {
             ui.setUnreadOnly(!ui.unreadOnly);
           }}
         />
-        <Stack.Toolbar.SearchBarSlot />
-        <Stack.Toolbar.Button icon="square.and.pencil" accessibilityLabel="New Message" onPress={() => router.push({ pathname: "/compose", params: { mode: "new" } })}>
+        <Stack.Toolbar.SearchBarSlot hidden={picking} />
+        <Stack.Toolbar.Button hidden={picking} icon="square.and.pencil" accessibilityLabel="New Message" onPress={() => router.push({ pathname: "/compose", params: { mode: "new" } })}>
           New Message
         </Stack.Toolbar.Button>
       </Stack.Toolbar>
