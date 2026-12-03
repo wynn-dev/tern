@@ -1,7 +1,8 @@
 import { Directory, File, Paths } from "expo-file-system";
 import { SymbolView, type SFSymbol } from "expo-symbols";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Modal, Pressable, Share, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Image, Modal, Pressable, ScrollView, Share, StyleSheet, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 import { attachmentKind, fileSize } from "@/lib/format";
 import { useSession } from "@/lib/session";
@@ -75,6 +76,8 @@ function Viewer({ target, onClose }: { target: Target; onClose: () => void }) {
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  // the sheet spans the screen: on the folded Duo its bar would run under the status strip down the side
+  const { left, right } = useSafeAreaInsets();
   useEffect(() => {
     let live = true;
     setError(null);
@@ -90,7 +93,7 @@ function Viewer({ target, onClose }: { target: Target; onClose: () => void }) {
 
   return (
     <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-      <View style={styles.sheet}>
+      <View style={[styles.sheet, { paddingLeft: left, paddingRight: right }]}>
         <View style={styles.bar}>
           <Pressable onPress={onClose} hitSlop={10} style={styles.barButton} accessibilityRole="button" accessibilityLabel="Done">
             <Text style={styles.done}>Done</Text>
@@ -109,7 +112,9 @@ function Viewer({ target, onClose }: { target: Target; onClose: () => void }) {
             <SymbolView name="square.and.arrow.up" size={20} tintColor={C.tint} />
           </Pressable>
         </View>
-        {file ? (
+        {file && attachmentKind(target.a) === "image" ? (
+          <Photo uri={file.uri} />
+        ) : file ? (
           <WebView
             source={{ uri: file.uri }}
             allowingReadAccessToURL={file.parentDirectory.uri}
@@ -146,6 +151,28 @@ function Viewer({ target, onClose }: { target: Target; onClose: () => void }) {
         )}
       </View>
     </Modal>
+  );
+}
+
+/** An image, fitted and centred, pinched to zoom, as Photos and Quick Look show one (a web view pins it to the top). */
+function Photo({ uri }: { uri: string }) {
+  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
+  return (
+    <ScrollView
+      style={{ flex: 1 }}
+      contentContainerStyle={{ flexGrow: 1 }}
+      onLayout={(e) => setSize({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height })}
+      maximumZoomScale={5}
+      minimumZoomScale={1}
+      bouncesZoom
+      centerContent
+      showsHorizontalScrollIndicator={false}
+      showsVerticalScrollIndicator={false}
+    >
+      {size ? (
+        <Image source={{ uri }} style={size} resizeMode="contain" accessibilityIgnoresInvertColors />
+      ) : null}
+    </ScrollView>
   );
 }
 

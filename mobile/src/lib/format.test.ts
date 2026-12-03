@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { attachmentKind, draftEdited, initials, listDate, participantsLine, recipientsLine, replyRecipients, replySubject, withoutQuote } from "./format";
+import { attachmentKind, draftEdited, initials, linkify, listDate, participantsLine, recipientsLine, replyRecipients, replySubject, withoutQuote } from "./format";
 import type { Message } from "./types";
 
 const now = new Date(2026, 11, 2, 15, 0);
@@ -82,4 +82,23 @@ test("attachmentKind by type, or by name when the type is generic", () => {
   expect(attachmentKind({ filename: "notes.docx", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" })).toBe("document");
   expect(attachmentKind({ filename: "invite.ics", mimeType: "text/calendar" })).toBe("calendar");
   expect(attachmentKind({ filename: "blob", mimeType: "application/octet-stream" })).toBe("file");
+});
+
+test("linkify: web and mail addresses, and international phone numbers, but not order numbers or dates", () => {
+  const links = (t: string) =>
+    linkify(t)
+      .filter((p) => p.href)
+      .map((p) => [p.text, p.href]);
+  expect(links("see https://lumenhotels.com/spa. Or mail ana+web@lumenhotels.com")).toEqual([
+    ["https://lumenhotels.com/spa", "https://lumenhotels.com/spa"],
+    ["ana+web@lumenhotels.com", "mailto:ana+web@lumenhotels.com"],
+  ]);
+  expect(links("Call me on +34 612 345 678 if easier.")).toEqual([["+34 612 345 678", "tel:+34612345678"]]);
+  expect(links("+1 (415) 555-0100 | northwind.io")).toEqual([["+1 (415) 555-0100", "tel:+14155550100"]]);
+  expect(links("Receipt #2381-0042, paid 2026-12-03, up +18% on Q3, ref 0612 345 678")).toEqual([]);
+  expect(
+    linkify("Call +34 612 345 678.")
+      .map((p) => p.text)
+      .join(""),
+  ).toBe("Call +34 612 345 678.");
 });

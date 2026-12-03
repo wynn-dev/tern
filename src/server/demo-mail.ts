@@ -1,3 +1,4 @@
+import { deflateSync } from "node:zlib";
 import type { Account, Message } from "./db";
 
 /**
@@ -145,14 +146,48 @@ ${story("market", "Food", "What to cook from a January market", "Bitter leaves, 
  * The demo's attachments, made up on the spot: a one-page PDF naming the file, or a picture for an image. Other kinds
  * have nothing behind them, as a file Gmail can't fetch, so the phone's error state shows too.
  */
-export function demoAttachment(name: string, type: string): { body: string; type: string } | null {
+export function demoAttachment(name: string, type: string): { body: string | Uint8Array<ArrayBuffer>; type: string } | null {
   if (type === "application/pdf") return { body: onePagePdf(name.replace(/\.pdf$/i, "")), type };
-  if (type.startsWith("image/"))
-    return {
-      type: "image/svg+xml",
-      body: `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800" viewBox="0 0 1200 800"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e9c46a"/><stop offset=".5" stop-color="#f4a261"/><stop offset="1" stop-color="#2a9d8f"/></linearGradient></defs><rect width="1200" height="800" fill="url(#g)"/><circle cx="880" cy="300" r="160" fill="#fff" opacity=".35"/><rect x="120" y="460" width="520" height="200" rx="24" fill="#264653" opacity=".85"/><text x="160" y="575" font-family="Helvetica" font-size="56" fill="#fff">${name.replace(/[<&]/g, "")}</text></svg>`,
-    };
+  // a real PNG: a phone opens a file by its name, so SVG text in a .png or .jpg shows as a broken image
+  if (type.startsWith("image/")) return { body: gradientPng(600, 400), type: "image/png" };
   return null;
+}
+
+/** A warm diagonal gradient, written as an uncompressed-filter RGB PNG. */
+function gradientPng(w: number, h: number): Uint8Array<ArrayBuffer> {
+  const raw = Buffer.alloc((w * 3 + 1) * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const t = (x / w + y / h) / 2;
+      const o = y * (w * 3 + 1) + 1 + x * 3;
+      raw[o] = Math.round(233 - 191 * t);
+      raw[o + 1] = Math.round(196 - 39 * t);
+      raw[o + 2] = Math.round(106 + 37 * t);
+    }
+  }
+  const chunk = (kind: string, data: Buffer) => {
+    const head = Buffer.alloc(8);
+    head.writeUInt32BE(data.length);
+    head.write(kind, 4, "latin1");
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])));
+    return Buffer.concat([head, data, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr.set([8, 2, 0, 0, 0], 8);
+  const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  return new Uint8Array(Buffer.concat([sig, chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]));
+}
+
+function crc32(b: Buffer): number {
+  let c = ~0;
+  for (const byte of b) {
+    c ^= byte;
+    for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+  }
+  return ~c >>> 0;
 }
 
 function onePagePdf(title: string): string {

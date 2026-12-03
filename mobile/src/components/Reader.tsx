@@ -5,7 +5,7 @@ import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { ActivityIndicator, LayoutAnimation, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ScrollViewInstance } from "react-native";
 import { ApiError } from "@/lib/api";
 import { act, queryClient, useAccounts, useThread } from "@/lib/client";
-import { avatarColor, displayName, fullDate, initials, messageDate, recipientsLine, subjectOf, withoutQuote } from "@/lib/format";
+import { avatarColor, displayName, fullDate, initials, linkify, messageDate, recipientsLine, subjectOf, withoutQuote } from "@/lib/format";
 import { rowIn, type Page } from "@/lib/lists";
 import { foldRange, isDraft, newest, readerPlace } from "@/lib/reader";
 import type { Address, Message, Thread } from "@/lib/types";
@@ -14,21 +14,22 @@ import { MailBody, openLink, QuoteToggle } from "./MailBody";
 import { C } from "./theme";
 
 const EXPAND = LayoutAnimation.create(220, LayoutAnimation.Types.easeInEaseOut, LayoutAnimation.Properties.opacity);
-
-/** Web links and mail addresses in a plain-text message (one capture group, so split() keeps them at odd indexes). */
-const LINK_RE = /(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"]|[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,})/gi;
+/**
+ * The subject and its chips grow with Dynamic Type up to twice their size, as Mail's titles do: past that, one long
+ * word (a subject's, an account's address) is wider than the folded Duo and breaks mid-word.
+ */
+const TITLE_MAX = 2;
 
 function Linked({ text }: { text: string }) {
-  const parts = text.split(LINK_RE);
   return (
     <Text style={styles.text} selectable>
-      {parts.map((p, i) =>
-        i % 2 ? (
-          <Text key={i} style={{ color: C.tint }} onPress={() => openLink(p.includes("://") ? p : `mailto:${p}`)} accessibilityRole="link">
-            {p}
+      {linkify(text).map((p, i) =>
+        p.href ? (
+          <Text key={i} style={{ color: C.tint }} onPress={() => openLink(p.href!)} accessibilityRole="link">
+            {p.text}
           </Text>
         ) : (
-          p
+          p.text
         ),
       )}
     </Text>
@@ -122,15 +123,16 @@ function MessageView({ m, open, onToggle, last, sep, mine }: { m: Message; open:
             <Pressable
               onPress={() => setDetails((v) => !v)}
               hitSlop={{ top: 4, bottom: 10 }}
-              style={({ pressed }) => pressed && { opacity: 0.55 }}
+              style={({ pressed }) => [styles.toRow, pressed && { opacity: 0.55 }]}
               accessibilityRole="button"
               accessibilityLabel={recipients.replace(/^To:/, "To").replace("  Cc:", ", Cc")}
               accessibilityHint={details ? "Hides the addresses" : "Shows the addresses and the full date"}
             >
+              {/* the names give way to the link, not the other way round */}
               <Text style={styles.to} numberOfLines={1}>
                 {recipients}
-                <Text style={styles.more}>{details ? "  Hide" : "  Details"}</Text>
               </Text>
+              <Text style={[styles.to, styles.more]}>{details ? "Hide" : "Details"}</Text>
             </Pressable>
           ) : null}
         </View>
@@ -234,7 +236,11 @@ function ThreadReader({ account, thread }: { account: string; thread: string }) 
     const gone = q.error instanceof ApiError && q.error.status === 404;
     return (
       <ScrollView style={{ backgroundColor: C.bg }} contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.page}>
-        {row ? <Text style={styles.subject}>{subjectOf(row.subject)}</Text> : null}
+        {row ? (
+          <Text style={styles.subject} maxFontSizeMultiplier={TITLE_MAX}>
+            {subjectOf(row.subject)}
+          </Text>
+        ) : null}
         <View style={styles.state}>
           {q.isError ? (
             <>
@@ -285,25 +291,31 @@ function ThreadReader({ account, thread }: { account: string; thread: string }) 
       }}
       onScrollBeginDrag={() => (restoring.current = null)}
     >
-      <Text style={styles.subject} selectable accessibilityRole="header">
+      <Text style={styles.subject} maxFontSizeMultiplier={TITLE_MAX} selectable accessibilityRole="header">
         {subjectOf(t.subject)}
       </Text>
       <View style={styles.chips}>
         {multi && acc ? (
           <View style={styles.chip}>
             <View style={[styles.chipDot, { backgroundColor: acc.color }]} />
-            <Text style={styles.chipText}>{acc.email}</Text>
+            <Text style={styles.chipText} maxFontSizeMultiplier={TITLE_MAX} numberOfLines={1} ellipsizeMode="middle">
+              {acc.email}
+            </Text>
           </View>
         ) : null}
         {t.starred ? (
           <View style={styles.chip}>
             <SymbolView name="star.fill" size={11} tintColor={C.orange} />
-            <Text style={styles.chipText}>Starred</Text>
+            <Text style={styles.chipText} maxFontSizeMultiplier={TITLE_MAX}>
+              Starred
+            </Text>
           </View>
         ) : null}
         {labels.map((l) => (
           <View key={l} style={styles.chip}>
-            <Text style={styles.chipText}>{l}</Text>
+            <Text style={styles.chipText} maxFontSizeMultiplier={TITLE_MAX} numberOfLines={1}>
+              {l}
+            </Text>
           </View>
         ))}
       </View>
@@ -367,9 +379,9 @@ const styles = StyleSheet.create({
   retryText: { fontSize: 15, fontWeight: "600", color: C.tint },
   subject: { fontSize: 24, lineHeight: 29, fontWeight: "700", color: C.label, letterSpacing: -0.5 },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 10, marginBottom: 6 },
-  chip: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 9, paddingVertical: 4, borderRadius: 999, backgroundColor: C.fill },
+  chip: { flexDirection: "row", alignItems: "center", maxWidth: "100%", gap: 5, paddingHorizontal: 9, paddingVertical: 4, borderRadius: 999, backgroundColor: C.fill },
   chipDot: { width: 8, height: 8, borderRadius: 4 },
-  chipText: { fontSize: 13, color: C.secondary },
+  chipText: { flexShrink: 1, fontSize: 13, color: C.secondary },
   summary: { flexDirection: "row", gap: 8, padding: 12, marginTop: 8, borderRadius: 14, backgroundColor: C.fill },
   summaryText: { flex: 1, fontSize: 15, lineHeight: 20, color: C.label },
   message: { paddingTop: 16, paddingBottom: 14 },
@@ -381,8 +393,9 @@ const styles = StyleSheet.create({
   date: { flexShrink: 0, maxWidth: "55%", fontSize: 13, color: C.secondary },
   dateStacked: { fontSize: 13, color: C.secondary, marginTop: 2 },
   snippet: { fontSize: 15, lineHeight: 20, color: C.secondary, marginTop: 2 },
-  to: { fontSize: 14, color: C.secondary, marginTop: 2 },
-  more: { color: C.tint },
+  toRow: { flexDirection: "row", gap: 8, marginTop: 2 },
+  to: { flexShrink: 1, fontSize: 14, color: C.secondary },
+  more: { flexShrink: 0, color: C.tint },
   details: { gap: 6, marginBottom: 14, padding: 12, borderRadius: 12, backgroundColor: C.fill },
   detailRow: { flexDirection: "row", gap: 10 },
   detailLabel: { width: 40, fontSize: 14, lineHeight: 19, color: C.secondary },

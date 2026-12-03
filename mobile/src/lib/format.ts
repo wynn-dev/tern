@@ -111,6 +111,29 @@ export function withoutQuote(text: string): { body: string; quoted: boolean } {
   return { body, quoted: true };
 }
 
+/**
+ * A plain-text message's links: web addresses, mail addresses, and phone numbers written the international way
+ * (+34 612 345 678), which a signature gives and nothing else looks like; a bare run of digits may be an order number.
+ * One capture group, so split() keeps the links at odd indexes.
+ */
+const LINK_RE = /(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"]|[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}|\+\d(?:[ .-]?\(?\d+\)?){2,}\d*)/gi;
+
+/** The text in pieces, each link with where it goes (Tern's composer for an address, the phone for a number). */
+export function linkify(text: string): { text: string; href?: string }[] {
+  return text
+    .split(LINK_RE)
+    .map((t, i) => {
+      if (!(i % 2)) return { text: t };
+      if (t.includes("://")) return { text: t, href: t };
+      if (t.startsWith("+")) {
+        const digits = t.replace(/\D/g, "");
+        return digits.length >= 8 ? { text: t, href: `tel:+${digits}` } : { text: t };
+      }
+      return { text: t, href: `mailto:${t}` };
+    })
+    .filter((p) => p.text);
+}
+
 /** What kind of file an attachment is, by its type or, as mail often sends application/octet-stream, its name. */
 export function attachmentKind(a: { filename: string; mimeType: string }) {
   const t = a.mimeType.toLowerCase();
