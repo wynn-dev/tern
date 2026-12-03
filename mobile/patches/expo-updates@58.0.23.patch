@@ -1,0 +1,108 @@
+diff --git a/ios/EXUpdates/SelectionPolicy/LauncherSelectionPolicyFilterAware.swift b/ios/EXUpdates/SelectionPolicy/LauncherSelectionPolicyFilterAware.swift
+index 94ae31e220ef70c4c2546713b0d5ace9b5f6f0a0..5171be17e2a8800e10bc0dc7f905d1ce18e0745b 100644
+--- a/ios/EXUpdates/SelectionPolicy/LauncherSelectionPolicyFilterAware.swift
++++ b/ios/EXUpdates/SelectionPolicy/LauncherSelectionPolicyFilterAware.swift
+@@ -22,7 +22,9 @@ public final class LauncherSelectionPolicyFilterAware: NSObject, LauncherSelecti
+   public func launchableUpdate(fromUpdates updates: [Update], filters: [String: Any]?) -> Update? {
+     return updates
+       .filter { runtimeVersion == $0.runtimeVersion && SelectionPolicies.doesUpdate($0, matchFilters: filters) }
+-      .filter { ($0.url == nil && $0.requestHeaders == nil) || ($0.url == config.updateUrl && $0.requestHeaders == config.requestHeaders) }
++      // Tern: no url or headers filter. The app points updates at its paired Tern with its own key, so re-pairing (a new
++      // key, or another address for the same Tern) changes both; every stored update was signed by the app's key
++      // whichever Tern it came from, and stays launchable
+       .sorted { $0.commitTime > $1.commitTime }.first
+   }
+ }
+diff --git a/ios/EXUpdates/SelectionPolicy/LoaderSelectionPolicyFilterAware.swift b/ios/EXUpdates/SelectionPolicy/LoaderSelectionPolicyFilterAware.swift
+index 0df4329b96d8ded7e1d113ca8dde410fd215f8d9..2316d15192c2a8b593fa29de15427b145f2be563 100644
+--- a/ios/EXUpdates/SelectionPolicy/LoaderSelectionPolicyFilterAware.swift
++++ b/ios/EXUpdates/SelectionPolicy/LoaderSelectionPolicyFilterAware.swift
+@@ -34,26 +34,9 @@ public final class LoaderSelectionPolicyFilterAware: NSObject, LoaderSelectionPo
+       return true
+     }
+ 
+-    // if new update doesn't match the configured URL, don't load it
+-    if newUpdate.url != nil && newUpdate.url != config.updateUrl {
+-      return false
+-    }
+-
+-    // if new update doesn't match the configured request headers, don't load it
+-    if newUpdate.requestHeaders != nil && newUpdate.requestHeaders != config.requestHeaders {
+-      return false
+-    }
+-
+-    // if the launched update no longer matches the configured URL, we should load the new update
+-    if launchedUpdate.url != nil && launchedUpdate.url != config.updateUrl {
+-      return true
+-    }
+-
+-    // if the launched update no longer matches the configured request headers, we should load the new update
+-    if launchedUpdate.requestHeaders != nil && launchedUpdate.requestHeaders != config.requestHeaders {
+-      return true
+-    }
+-
++    // Tern: no url or headers checks (see LauncherSelectionPolicyFilterAware): updates, and this build's own code,
++    // compete on their commit time alone, so a newer TestFlight build wins over an older update, and the same update
++    // isn't taken again after re-pairing
+     return launchedUpdate.commitTime.compare(newUpdate.commitTime) == .orderedAscending
+   }
+ 
+diff --git a/ios/EXUpdates/SelectionPolicy/ReaperSelectionPolicyFilterAware.swift b/ios/EXUpdates/SelectionPolicy/ReaperSelectionPolicyFilterAware.swift
+index 1d97809c27462cb1a547adf24d79cfc6d1525e89..780f71517286f1c2d832c8b01dfac3e68949fc2f 100644
+--- a/ios/EXUpdates/SelectionPolicy/ReaperSelectionPolicyFilterAware.swift
++++ b/ios/EXUpdates/SelectionPolicy/ReaperSelectionPolicyFilterAware.swift
+@@ -60,8 +60,9 @@ public final class ReaperSelectionPolicyFilterAware: NSObject, ReaperSelectionPo
+     }
+ 
+     // Embedded rows from previous binaries cannot be launched and must not occupy fallback slots.
++    // Tern: nor can updates for other native code, so the slot kept for rolling back holds one this binary can run
+     let launchableOlderUpdates = olderUpdates.filter {
+-      $0.status != .StatusEmbedded || $0.updateId == embeddedUpdateId
++      ($0.status != .StatusEmbedded || $0.updateId == embeddedUpdateId) && $0.runtimeVersion == launchedUpdate.runtimeVersion
+     }
+     let maxOlderUpdatesToKeep = maxUpdatesToKeep - 1
+     let matchingUpdatesToKeep = launchableOlderUpdates
+diff --git a/ios/EXUpdates/UpdatesConfig.swift b/ios/EXUpdates/UpdatesConfig.swift
+index bfb41a2bc265cda2d616fc527a841d786672f3f8..2ec4fa7db499542ae62fa9bbec35851dab310e55 100644
+--- a/ios/EXUpdates/UpdatesConfig.swift
++++ b/ios/EXUpdates/UpdatesConfig.swift
+@@ -425,9 +425,8 @@ public final class UpdatesConfig: NSObject {
+     fromDictionary config: [String: Any],
+     configOverride: UpdatesConfigOverride?
+   ) -> Bool {
+-    if getDisableAntiBrickingMeasures(fromDictionary: config) && configOverride != nil {
+-      return false
+-    }
++    // Tern: the override only points this same app at the user's own server, so the embedded update stays a
++    // launchable fallback (a bad or missing download, or a newer TestFlight build)
+     return getOriginalHasEmbeddedUpdate(fromDictionary: config)
+   }
+ 
+diff --git a/utils/build/createManifestForBuildAsync.js b/utils/build/createManifestForBuildAsync.js
+index 2eb3031e099fd8a1e6882afe9b7483a899264d4b..cc72d4944e5ed6b9384c22895e4ddad25c47f946 100644
+--- a/utils/build/createManifestForBuildAsync.js
++++ b/utils/build/createManifestForBuildAsync.js
+@@ -80,7 +80,8 @@ async function createManifestForBuildAsync(platform, projectRoot, destinationDir
+     }
+     const manifest = {
+         id: _crypto().default.randomUUID(),
+-        commitTime: new Date().getTime(),
++        // Tern: the commit's time, so a build and an update of the same main compare by commit, not by when each was built
++        commitTime: Number(process.env.EXPO_UPDATES_COMMIT_TIME) || new Date().getTime(),
+         assets: []
+     };
+     assets.forEach(function(asset) {
+diff --git a/utils/src/createManifestForBuildAsync.ts b/utils/src/createManifestForBuildAsync.ts
+index 4e86c74c4f4b2287f0590c9a845571bbcdc7f790..b8ba80decae19bbb36446a36ebf795cf8ef1aed6 100644
+--- a/utils/src/createManifestForBuildAsync.ts
++++ b/utils/src/createManifestForBuildAsync.ts
+@@ -54,7 +54,8 @@ export async function createManifestForBuildAsync(
+ 
+   const manifest: EmbeddedManifest = {
+     id: crypto.randomUUID(),
+-    commitTime: new Date().getTime(),
++    // Tern: the commit's time, so a build and an update of the same main compare by commit, not by when each was built
++    commitTime: Number(process.env.EXPO_UPDATES_COMMIT_TIME) || new Date().getTime(),
+     assets: [],
+   };
+ 

@@ -25,10 +25,23 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the date of the iPhone app's last commit (scripts/phone-update.ts)
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.3
       - run: bun install --frozen-lockfile
+
+      # the iPhone app's JavaScript for this commit, signed: Tern serves it to paired phones as an over-the-air update
+      # (src/server/updates-phone.ts). The app config's env must match ios.yml's, as it's part of the fingerprint.
+      - name: iPhone app update
+        env:
+          TERN_UPDATES_KEY: ${{ secrets.TERN_UPDATES_KEY }}
+          TERN_BUNDLE_ID: dev.wynn.tern
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          (cd mobile && bun install --frozen-lockfile)
+          bun scripts/phone-update.ts
 
       # what `bun run build` does, once per target. Every binary carries the same build identity
       # (commit and time), which build.json publishes for running Terns to compare theirs against.

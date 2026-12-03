@@ -11,16 +11,21 @@ import { calendarAccount, eventsBetween, getCalendar, getEvent, listCalendars, t
 import { EFFORTS, type Effort, loadConfig, saveConfig, type Config } from "./config";
 import { randomId, seal, sign, verify } from "./crypto";
 import * as db from "./db";
-import { browserOrigin, clientAddress, CODE_TTL, deviceFor, hostOf, isLocal, knownHost, newCode, pair, PairError, pairingHost, pairingLink, reachableUrls, revoke, whenRevoked } from "./devices";
+import { browserOrigin, clientAddress, CODE_TTL, deviceFor, deviceForUpdateKey, hostOf, isLocal, knownHost, newCode, pair, PairError, pairingHost, pairingLink, reachableUrls, revoke, whenRevoked } from "./devices";
 import { closeDraftFor, discardMessage, draftIn, getSavedDraft, openDraft, saveDraft } from "./drafts";
 import { events } from "./events";
 import { authUrl, calendarGranted, exchangeCode, gmail, redirectUri } from "./gmail";
 import { stats } from "./stats";
 import { syncAccount, syncSoon } from "./sync";
 import { checkForUpdate, demoUpdateStatus, installUpdate, UpdateError, updateStatus } from "./update";
+import { appInfo, assetResponse, DEV_DIR, filesIn, loadUpdate, manifestResponse, type PhoneUpdate } from "./updates-phone";
 import { installedBin, serviceControl } from "../cli/service";
 
-export type AppOptions = { demo: boolean; assets?: Record<string, string> };
+/**
+ * `phoneUpdate`: the iPhone app's update files embedded in the binary (scripts/embed.ts); without them, the ones
+ * scripts/phone-update.ts wrote to dist/phone-update, if any.
+ */
+export type AppOptions = { demo: boolean; assets?: Record<string, string>; phoneUpdate?: Record<string, string> };
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
@@ -65,6 +70,9 @@ const needThread = (accountId: unknown, threadId: unknown) => {
   if (typeof accountId !== "string" || typeof threadId !== "string" || !db.hasThread(accountId, threadId)) throw fail(404, "No such conversation");
 };
 
+/** What an iPhone app update key opens: the update's manifest and its files, nothing else. */
+const PHONE_UPDATE_PATH = /^\/api\/app\/(update|assets\/[^/]+)$/;
+
 export function createApp(opts: AppOptions) {
   const app = new Hono();
 
@@ -78,6 +86,9 @@ export function createApp(opts: AppOptions) {
    * SameSite=Strict cookie, so this is the one way in it could borrow.
    */
   const access = async (c: Context): Promise<"ok" | "sign-in" | "wrong-host"> => {
+    // the iPhone app's updates, fetched by expo-updates with the key it keeps (devices.ts, deviceForUpdateKey)
+    const updateKey = c.req.header("tern-update-key");
+    if (updateKey !== undefined && PHONE_UPDATE_PATH.test(c.req.path)) return deviceForUpdateKey(updateKey) ? "ok" : "sign-in";
     const bearer = c.req.header("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1] ?? (c.req.path === "/api/events" ? c.req.query("token") : undefined);
     if (bearer !== undefined) {
       const d = deviceFor(bearer);
@@ -502,6 +513,18 @@ export function createApp(opts: AppOptions) {
     const r = await installUpdate(serviceControl, installedBin());
     return c.json({ ...r, status: updateStatus() });
   });
+
+  // ---------- the iPhone app's own updates (updates-phone.ts) ----------
+  // checked once, on first ask: a signature or a file that doesn't match means no update, never a broken one
+  let phoneUpdate: Promise<PhoneUpdate | null> | null = null;
+  const currentPhoneUpdate = () =>
+    (phoneUpdate ??= loadUpdate(opts.phoneUpdate ?? filesIn(DEV_DIR)).then(({ update, problem }) => {
+      if (problem) console.error(`[phone-update] not offering the iPhone app's update: ${problem}`);
+      return update;
+    }));
+  app.get("/api/app", async (c) => c.json(appInfo(await currentPhoneUpdate())));
+  app.get("/api/app/update", async (c) => manifestResponse(await currentPhoneUpdate(), c.req.raw));
+  app.get("/api/app/assets/:key", async (c) => assetResponse(await currentPhoneUpdate(), c.req.param("key")));
 
   // ---------- live updates ----------
   app.get("/api/events", (c) =>

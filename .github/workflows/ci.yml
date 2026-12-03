@@ -15,5 +15,8 @@ jobs:
         with:
           bun-version: 1.4.3
       - run: bun install --frozen-lockfile
+      # the iPhone app's tests (bun test finds them under mobile/) check its installed, patched packages
+      - run: bun install --frozen-lockfile
+        working-directory: mobile
       - run: bun test
       - run: bun run typecheck

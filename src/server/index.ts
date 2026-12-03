@@ -23,14 +23,18 @@ export async function serve(opts: { demo?: boolean; port?: number; host?: string
   resumeDrafts(demo);
 
   let assets: Record<string, string> | undefined;
+  let phoneUpdate: Record<string, string> | undefined;
   try {
     // @ts-ignore generated at build time
-    assets = (await import("./assets.gen")).assets;
+    const gen = await import("./assets.gen");
+    assets = gen.assets;
+    // a build with no update for the iPhone app embeds none; from source, dist/phone-update is read instead
+    phoneUpdate = gen.phoneUpdate && Object.keys(gen.phoneUpdate).length ? gen.phoneUpdate : undefined;
   } catch {
     // dev: served from dist/web on disk
   }
 
-  const app = createApp({ demo, assets });
+  const app = createApp({ demo, assets, phoneUpdate });
   const port = opts.port ?? cfg.port;
   const hostname = opts.host ?? cfg.host;
   const server = Bun.serve({ port, hostname, fetch: app.fetch, idleTimeout: 0 });
