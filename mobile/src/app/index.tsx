@@ -68,6 +68,7 @@ export default function Mail() {
     endPicking();
   };
 
+  const searchBar = useRef<SearchBarCommands>(null);
   const openThread = useCallback((t: Thread) => {
     // a draft in Drafts opens to be finished, as on the computer; beside the list, its conversation shows under it
     if (useUi.getState().view === "drafts") {
@@ -76,6 +77,9 @@ export default function Mail() {
       return;
     }
     useUi.getState().select({ account: t.account_id, thread: t.thread_id });
+    // a search's result opened beside the list: the keyboard goes, as Mail's, so it isn't over half the message (the
+    // query and its results stay)
+    searchBar.current?.blur();
     if (useUi.getState().threadPushed) return;
     if (sizeClassOf(Dimensions.get("window").width) === "compact") {
       useUi.getState().setThreadPushed(true);
@@ -112,7 +116,6 @@ export default function Mail() {
   useEffect(() => () => void (typing.current && clearTimeout(typing.current)), []);
   // switching Tern starts the list afresh (its Inbox, no query): the field's text goes too, with a search still waiting
   // on its pause, rather than standing over a list it no longer filters
-  const searchBar = useRef<SearchBarCommands>(null);
   const token = useSession((s) => s.pairing?.token);
   const paired = useRef(token);
   useEffect(() => {
