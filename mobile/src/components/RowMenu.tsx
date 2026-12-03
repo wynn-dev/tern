@@ -14,6 +14,16 @@ import { animatePicking } from "./listGestures";
 import { MailBody } from "./MailBody";
 import { C } from "./theme";
 
+/** Does what a row's menu item says, from its long-press menu or VoiceOver's actions rotor. */
+export function runRowItem(t: Thread, item: RowMenuItem) {
+  if (item.action) return void act(t.account_id, t.thread_id, item.action);
+  if (item.compose) return router.push({ pathname: "/compose", params: { mode: item.compose, account: t.account_id, thread: t.thread_id } });
+  // Select: picking starts with this row picked, as a long press in Photos or Files does
+  if (item.id !== "select") return;
+  animatePicking();
+  useUi.getState().startPicking([threadKey(t)]);
+}
+
 /**
  * A list row's long press, as Mail's: the row lifts, the thread's newest message shows above it as it will read
  * (nothing is marked read), and the actions sit under it, so a mail can be checked and dealt with without opening it.
@@ -23,14 +33,7 @@ export function RowMenu({ thread: t, mine, onOpen, children }: { thread: Thread;
   const [open, setOpen] = useState(false);
   const win = useWindowDimensions();
   const size = previewSize(win.width, win.height);
-  const run = (item: RowMenuItem) => {
-    if (item.action) return void act(t.account_id, t.thread_id, item.action);
-    if (item.compose) return router.push({ pathname: "/compose", params: { mode: item.compose, account: t.account_id, thread: t.thread_id } });
-    // Select: picking starts with this row picked, as a long press in Photos or Files does
-    if (item.id !== "select") return;
-    animatePicking();
-    useUi.getState().startPicking([threadKey(t)]);
-  };
+  const run = (item: RowMenuItem) => runRowItem(t, item);
   // the thread loads as the preview opens (not before: a list of rows would ask for every thread), and Reply All
   // goes once its newest message turns out to reach only one person
   const q = useThread(open ? t.account_id : undefined, open ? t.thread_id : undefined);

@@ -11,7 +11,8 @@ type Props = { icon: Parameters<typeof SymbolView>[0]["name"]; title: string; li
  */
 export function Empty({ icon, title, line, tint }: Props) {
   return (
-    <View style={styles.center}>
+    // one thing to VoiceOver: the title and its line together, the icon left out
+    <View style={styles.center} accessible accessibilityLabel={line ? `${title}. ${line}` : title}>
       <SymbolView name={icon} size={44} tintColor={tint ?? C.tertiary} weight="light" />
       <Text style={styles.title}>{title}</Text>
       {line ? <Text style={styles.line}>{line}</Text> : null}

@@ -295,5 +295,5 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   reader: { flex: 1, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: C.separator },
   none: { flex: 1, alignItems: "center", justifyContent: "center", gap: 10, backgroundColor: C.bg },
-  noneText: { fontSize: 17, color: C.tertiary, fontWeight: "500" },
+  noneText: { fontSize: 17, color: C.secondary, fontWeight: "500" },
 });

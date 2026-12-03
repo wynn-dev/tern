@@ -16,10 +16,12 @@ export const GRID_TEXT_MAX = 1.3;
  * (and where) when there's room. One that's over keeps its text readable, in grey on a paler tint. Your answer shows in it: an outline only while you haven't answered, fainter for a maybe, struck
  * through for a no.
  */
-export function EventChip({ e, cal, past, style, onPress, lines, titleStyle }: {
+export function EventChip({ e, cal, past, style, onPress, lines, titleStyle, actions, onAction }: {
   e: CalEvent; cal?: Calendar; past: boolean; style: ViewStyle; onPress: () => void; /** Lines of text it has room for. */ lines: number;
   /** Moves the title along the chip (an all-day bar's title keeps to the days on screen as they scroll). */
   titleStyle?: ComponentProps<typeof Animated.View>["style"];
+  /** VoiceOver's actions rotor: moving and resizing it without a drag (lib/a11y). */
+  actions?: { name: string; label: string }[]; onAction?: (name: string) => void;
 }) {
   const color = colorOf(e, cal);
   const r = e.self_response;
@@ -35,6 +37,8 @@ export function EventChip({ e, cal, past, style, onPress, lines, titleStyle }: {
       onPress={onPress}
       accessibilityRole="button"
       accessibilityLabel={[title(e), whenText(e, true), r && r !== "accepted" ? RESPONSE_WORD[r] : null, e.location, cal?.name].filter(Boolean).join(", ")}
+      accessibilityActions={actions?.length ? actions : undefined}
+      onAccessibilityAction={onAction ? (ev) => onAction(ev.nativeEvent.actionName) : undefined}
       style={({ pressed }) => [
         styles.chip,
         // not answered yet: an outline only (a dashed border takes one width all round on iOS)

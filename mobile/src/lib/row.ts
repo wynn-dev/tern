@@ -1,5 +1,6 @@
 import { displayName, firstName, listDate, participantsLine, subjectOf } from "./format";
-import type { Action, Thread } from "./types";
+import { menuFor, type RowMenuItem } from "./rowMenu";
+import type { Thread } from "./types";
 
 /** Who a draft in Drafts is to, as Gmail's rows say it: the one name, or first names; nobody yet when it's empty. */
 export function draftTo(d: NonNullable<Thread["draft"]>): string {
@@ -46,15 +47,21 @@ export function fullSwipeAt(rowWidth: number, buttons: number) {
   return Math.max(buttons + 16, rowWidth * 0.6);
 }
 
+/** A row's action for VoiceOver's actions rotor: a long-press menu item, under the name VoiceOver hands back. */
+export type RowA11yAction = { name: string; label: string; item: RowMenuItem };
+
 /**
- * The row's swipe actions, for VoiceOver's actions rotor (a swipe can't be done with VoiceOver on): the same
- * actions, worded as the buttons say them.
+ * A row's actions, for VoiceOver's actions rotor (a swipe can't be done with VoiceOver on, and a long press is
+ * a double tap held): what a swipe does first, in the swipe's order, then the rest of the long-press menu, as Mail's
+ * rotor offers Archive, Trash, Flag and Mark first. Worded as the long-press menu says them. A draft in Drafts
+ * opens in the composer, so it has nothing to reply to.
  */
-export function rowActions(t: Pick<Thread, "unread" | "starred" | "in_inbox">): { name: Action; label: string }[] {
-  return [
-    t.in_inbox ? { name: "archive", label: "Archive" } : { name: "inbox", label: "Move to Inbox" },
-    { name: "trash", label: "Trash" },
-    t.starred ? { name: "unstar", label: "Unstar" } : { name: "star", label: "Star" },
-    t.unread ? { name: "read", label: "Mark as Read" } : { name: "unread", label: "Mark as Unread" },
-  ];
+export function rowActions(t: Pick<Thread, "unread" | "starred" | "in_inbox" | "in_trash" | "in_spam" | "draft">): RowA11yAction[] {
+  const items = menuFor(t).flat();
+  const swiped = ["archive", "inbox", "trash", "untrash", "star", "unstar", "read", "unread"];
+  const order = (i: RowMenuItem) => (swiped.includes(i.id) ? swiped.indexOf(i.id) : swiped.length);
+  return items
+    .filter((i) => !(t.draft && i.compose))
+    .sort((a, b) => order(a) - order(b))
+    .map((item) => ({ name: item.id, label: item.title, item }));
 }

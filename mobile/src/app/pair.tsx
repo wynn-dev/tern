@@ -147,7 +147,7 @@ export default function Pair() {
         <View style={styles.hero}>
           {/* Tern's own mark, as on its icon */}
           <Image source={require("../../assets/icon.png")} style={styles.mark} accessibilityElementsHidden />
-          <Text style={styles.title}>Pair with Tern</Text>
+          <Text style={styles.title} accessibilityRole="header">Pair with Tern</Text>
           <Text style={styles.lede}>On the computer running Tern, open Settings › Phone › Pair a phone, then scan the code.</Text>
         </View>
 
@@ -156,6 +156,9 @@ export default function Pair() {
             {permission?.granted ? (
               <CameraView
                 style={StyleSheet.absoluteFill}
+                // the viewfinder says what it's for: without it VoiceOver passes over the screen's middle in silence
+                accessible
+                accessibilityLabel="Camera, looking for Tern's pairing code"
                 facing="back"
                 barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
                 onBarcodeScanned={
@@ -248,6 +251,9 @@ export default function Pair() {
             onPress={submitManual}
             disabled={busy}
             accessibilityRole="button"
+            // pairing, the spinner takes the word's place: VoiceOver still says what the button is, and that it's busy
+            accessibilityLabel="Pair"
+            accessibilityState={{ busy, disabled: busy }}
           >
             {busy ? <ActivityIndicator color="white" /> : <Text style={styles.primaryText}>Pair</Text>}
           </Pressable>
