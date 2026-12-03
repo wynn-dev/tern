@@ -308,7 +308,7 @@ export function createApp(opts: AppOptions) {
   app.get("/api/attachments/:account/:message/:id", async (c) => {
     if (opts.demo) {
       const file = demoAttachment(c.req.query("name") ?? "attachment", c.req.query("type") ?? "");
-      return file ? new Response(file.body, { headers: { "content-type": file.type } }) : c.json({ error: "Attachments aren't available in the demo" }, 404);
+      return file ? new Response(file.body, { headers: { "content-type": file.type, ...(file.length ? { "content-length": String(file.length) } : {}) } }) : c.json({ error: "Attachments aren't available in the demo" }, 404);
     }
     const { data } = await gmail.attachment(c.req.param("account"), c.req.param("message"), c.req.param("id"));
     const name = c.req.query("name") ?? "attachment";

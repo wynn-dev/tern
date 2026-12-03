@@ -98,6 +98,20 @@ export function unwrapDocument(html: string): { html: string; page?: string } {
   return { html: opened ? `${out}</div>` : `<div id="tern-body">${out}</div>`, page };
 }
 
+/**
+ * With no initial scale, WebKit fits a page laid out `width` wide to the screen; pinching goes from there. The full
+ * page's own padding (`pad`, each side) is added, or its right-hand edge was cut off by that much.
+ */
+const viewport = (o: { full?: boolean; width?: number }, pad: number) =>
+  !o.full
+    ? "width=device-width, initial-scale=1, maximum-scale=4"
+    : o.width && o.width > 0
+      ? `width=${Math.ceil(o.width + 2 * pad)}, minimum-scale=0.25, maximum-scale=5`
+      : "width=device-width, initial-scale=1, minimum-scale=0.25, maximum-scale=5";
+
+/** A designed mail's page colour, as its card takes it, for the placeholder shown while it draws. */
+export const pageOf = (html: string): string | undefined => unwrapDocument(html).page;
+
 const csp = (remote: boolean) =>
   [
     "default-src 'none'",
@@ -123,9 +137,10 @@ export function sanitize(html: string): string {
  * Written mail is dark in dark mode, its near-black inline colours lifted by the script (`data-dark`); designed mail
  * keeps its light page and is scaled to fit (`data-designed`), where a written mail's wide table scrolls on its own.
  * `full` is the page a mail scaled to fit is read on at its own size: never scaled, its page colour edge to edge,
- * panned and pinched like a web page (`data-full`).
+ * panned and pinched like a web page (`data-full`). `width`, the mail's own width there, opens it fitted to the
+ * screen, as Safari opens a wide page, rather than at 100% with its right-hand side off screen.
  */
-export function mailDocument(html: string, opts: { remote: boolean; dark: boolean; scale?: number; designed?: boolean; full?: boolean }): string {
+export function mailDocument(html: string, opts: { remote: boolean; dark: boolean; scale?: number; designed?: boolean; full?: boolean; width?: number }): string {
   const designed = opts.designed ?? isDesigned(html);
   const scheme = designed ? "light" : opts.dark ? "dark" : "light";
   const fg = scheme === "dark" ? "#f2f2f7" : "#1c1c1e";
@@ -133,14 +148,15 @@ export function mailDocument(html: string, opts: { remote: boolean; dark: boolea
   const size = Math.round(16 * Math.min(Math.max(opts.scale ?? 1, 0.8), 3.2) * 10) / 10;
   const mail = unwrapDocument(sanitize(html));
   const page = designed ? (mail.page ?? "#fff") : "transparent";
+  const pad = designed ? 12 : 16;
   const card = opts.full
-    ? `padding:${designed ? "12px" : "16px"};`
+    ? `padding:${pad}px;`
     : designed
       ? `background:${page};border-radius:12px;padding:${opts.dark ? "12px" : "8px 0"};`
       : "";
   return `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${csp(opts.remote)}">
-<meta name="viewport" content="width=device-width, initial-scale=1, ${opts.full ? "minimum-scale=0.25, maximum-scale=5" : "maximum-scale=4"}">
+<meta name="viewport" content="${viewport(opts, pad)}">
 <meta name="color-scheme" content="${scheme}">
 <style>
 html,body{margin:0;padding:0;background:${opts.full ? page : "transparent"}!important;-webkit-text-size-adjust:100%;}

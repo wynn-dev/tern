@@ -22,18 +22,22 @@ const hooks = {
     return [states[i], (v: unknown) => void (states[i] = typeof v === "function" ? (v as (p: unknown) => unknown)(states[i]) : v)];
   },
   useMemo: (f: () => unknown) => f(),
+  // effects don't run here: the page the reader wants is already the first one it draws
+  useEffect: () => {},
 };
 mock.module("react", () => ({ ...realReact, ...hooks, default: { ...realReact, ...hooks } }));
 mock.module("react-native", () => ({
   PlatformColor: (n: string) => n,
   Linking: { openURL: async () => {} },
-  Modal, Pressable: Host("Pressable"), Text: Host("Text"), View: Host("View"),
+  ActivityIndicator: Host("ActivityIndicator"), Modal, Pressable: Host("Pressable"), Text: Host("Text"), View: Host("View"),
   StyleSheet: { create: (s: unknown) => s, hairlineWidth: 0.5 },
   useColorScheme: () => "dark",
   useWindowDimensions: () => ({ fontScale: 1, width: 390 }),
 }));
 const WebView = Host("WebView");
 mock.module("react-native-webview", () => ({ WebView }));
+// the placeholder's pulse: never drawn here (a component's body runs only when this test calls it)
+mock.module("react-native-reanimated", () => ({ default: { View: Host("Animated.View") }, cancelAnimation: () => {}, Easing: { inOut: () => {}, ease: 0 }, useAnimatedStyle: () => ({}), useReducedMotion: () => false, useSharedValue: (v: unknown) => ({ value: v }), withRepeat: () => 0, withTiming: () => 0 }));
 mock.module("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ left: 0, right: 0, top: 0, bottom: 0 }) }));
 const pushed: unknown[] = [];
 mock.module("expo-router", () => ({ router: { push: (to: unknown) => void pushed.push(to) } }));
@@ -65,15 +69,17 @@ function FullSizeOf(props: Record<string, unknown>, onClose: () => void) {
 test("the full-size page runs the measuring script, as the reader's does", () => {
   // a written mail wider than the folded screen, its text near-black: scaled to fit, then pinched open
   const props = { id: "m1", html: '<div style="width:900px"><font color="#111111">Your receipt</font></div>', text: "Your receipt", title: "Receipt" };
+  // the page draws out of sight, reports its height and goes on screen; a pinch on it opens the sheet
+  const drawing = find(render(props), (e) => e.type === WebView)[0];
+  expect(typeof drawing.props.onMessage).toBe("function");
+  (drawing.props.onMessage as (e: unknown) => void)({ nativeEvent: { data: JSON.stringify({ height: 300, zoom: 0.43 }) } });
   const reader = find(render(props), (e) => e.type === WebView)[0];
-  expect(typeof reader.props.onMessage).toBe("function");
-  (reader.props.onMessage as (e: unknown) => void)({ nativeEvent: { data: JSON.stringify({ height: 300, zoom: 0.43 }) } });
   (reader.props.onMessage as (e: unknown) => void)({ nativeEvent: { data: JSON.stringify({ pinch: true }) } });
   const sheet = find(render(props), (e) => typeof e.type === "function" && (e.type as { name?: string }).name === "FullSize")[0];
   expect(sheet).toBeDefined();
-  expect(String(sheet.props.html)).toContain("data-dark");
   slot = 100;
   const page = find((sheet.type as (p: unknown) => unknown)(sheet.props), (e) => e.type === WebView)[0];
+  expect(String((page.props.source as { html: string }).html)).toContain("data-dark");
   expect(page.props.injectedJavaScript).toBeDefined();
   // without an onMessage, iOS never injects it: the near-black text stays near-black on the dark sheet
   expect(typeof page.props.onMessage).toBe("function");
