@@ -72,6 +72,26 @@ export const subjectOf = (s: string | null | undefined) => s?.trim() || "(no sub
 /** "Re: " once, however many the subject already has. */
 export const replySubject = (s: string) => (/^re:/i.test(s.trim()) ? s.trim() : `Re: ${s.trim()}`);
 
+/**
+ * Whether answering this one message offers Reply All, as Mail and Gmail do: when it has more than one person on it
+ * besides you. Answering your own message to two people, Reply already reaches both; Reply All is still there, as in
+ * Mail and Gmail, so a group conversation always shows it.
+ */
+export function offersReplyAll(m: Pick<Message, "from_email" | "to" | "cc">, myEmails: string[]): boolean {
+  const mine = new Set(myEmails.map((e) => e.toLowerCase()));
+  const others = new Set([m.from_email, ...m.to.map((a) => a.email), ...m.cc.map((a) => a.email)].map((e) => e.toLowerCase()).filter((e) => e && !mine.has(e)));
+  return others.size > 1;
+}
+
+/** The title of the sheet that answers one message: whose it is and when, and the start of what it says. */
+export function answerTitle(m: Pick<Message, "from_name" | "from_email" | "internal_date" | "snippet">, myEmails: string[], now = new Date()): { title: string; message?: string } {
+  const own = myEmails.some((e) => e.toLowerCase() === m.from_email.toLowerCase());
+  const who = own ? "You" : displayName({ name: m.from_name, email: m.from_email });
+  const words = m.snippet.replace(/\s+/g, " ").trim();
+  const message = words.length > 90 ? `${words.slice(0, 89).replace(/[\s,.;:]+\S*$/, "")}…` : words;
+  return { title: `${who} · ${messageDate(m.internal_date, now)}`, ...(message && { message }) };
+}
+
 /** Who a reply goes to: the last message's sender, or, replying to your own, its recipients. `all` adds everyone else but you. */
 export function replyRecipients(messages: Message[], myEmails: string[], all: boolean): { to: string; cc: string } {
   const mine = new Set(myEmails.map((e) => e.toLowerCase()));

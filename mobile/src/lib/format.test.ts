@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { attachmentKind, draftEdited, isSvg, initials, linkify, listDate, participantsLine, recipientsLine, replyRecipients, replySubject, withoutQuote } from "./format";
+import { answerTitle, attachmentKind, draftEdited, isSvg, initials, linkify, listDate, offersReplyAll, participantsLine, recipientsLine, replyRecipients, replySubject, withoutQuote } from "./format";
 import type { Message } from "./types";
 
 const now = new Date(2026, 11, 2, 15, 0);
@@ -39,6 +39,29 @@ test("reply goes to the last sender who isn't me; reply all adds the rest but me
   expect(replyRecipients(thread, ["me@x.dev"], false)).toEqual({ to: "ada@x.dev", cc: "" });
   expect(replyRecipients(thread, ["ME@x.dev"], true)).toEqual({ to: "ada@x.dev", cc: "bob@x.dev, cy@x.dev" });
   expect(replyRecipients([msg("me@x.dev", ["ada@x.dev"])], ["me@x.dev"], false)).toEqual({ to: "ada@x.dev", cc: "" });
+});
+
+test("Reply All is offered when a message has more than one person on it besides me, mine included, as in Mail and Gmail", () => {
+  // from Ada to me alone: Reply is all there is
+  expect(offersReplyAll(msg("ada@x.dev", ["me@x.dev"]), ["me@x.dev"])).toBe(false);
+  // from Ada to me and Bob, or Cc'ing Cy
+  expect(offersReplyAll(msg("ada@x.dev", ["me@x.dev", "bob@x.dev"]), ["me@x.dev"])).toBe(true);
+  expect(offersReplyAll(msg("ada@x.dev", ["me@x.dev"], ["cy@x.dev"]), ["ME@x.dev"])).toBe(true);
+  // my own message: to Ada alone, no; to Ada and Bob, yes (it was hidden, as Reply already reaches both)
+  expect(offersReplyAll(msg("me@x.dev", ["ada@x.dev"]), ["me@x.dev"])).toBe(false);
+  expect(offersReplyAll(msg("me@x.dev", ["ada@x.dev", "bob@x.dev"]), ["me@x.dev"])).toBe(true);
+  // another of my own addresses on it isn't another person
+  expect(offersReplyAll(msg("ada@x.dev", ["me@x.dev", "me@work.dev"]), ["me@x.dev", "me@work.dev"])).toBe(false);
+});
+
+test("the answer sheet names the message: who and when, and how it starts", () => {
+  const m = { ...msg("ada@x.dev", ["me@x.dev"]), from_name: "Ada Lovelace", internal_date: new Date(2026, 11, 2, 9, 41).getTime(), snippet: "Lunch  on\nFriday?" };
+  expect(answerTitle(m, ["me@x.dev"], now)).toEqual({ title: `Ada Lovelace · Today at ${new Date(m.internal_date).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`, message: "Lunch on Friday?" });
+  expect(answerTitle({ ...m, from_email: "ME@x.dev" }, ["me@x.dev"], now).title).toStartWith("You · Today at");
+  const long = answerTitle({ ...m, snippet: "word ".repeat(40) }, [], now).message!;
+  expect(long.length).toBeLessThanOrEqual(90);
+  expect(long).toEndWith("word…");
+  expect(answerTitle({ ...m, snippet: "" }, [], now).message).toBeUndefined();
 });
 
 test("withoutQuote trims quoted history off the end", () => {

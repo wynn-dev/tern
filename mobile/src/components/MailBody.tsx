@@ -2,8 +2,9 @@ import { router } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import * as WebBrowser from "expo-web-browser";
 import { useMemo, useState } from "react";
-import { Linking, Pressable, StyleSheet, Text, useColorScheme, useWindowDimensions, View } from "react-native";
-import { WebView } from "react-native-webview";
+import { Linking, Modal, Pressable, StyleSheet, Text, useColorScheme, useWindowDimensions, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { WebView, type WebViewProps } from "react-native-webview";
 import { hasRemoteContent, isDesigned, mailDocument, MEASURE_SCRIPT, splitQuote } from "@/lib/html";
 import { C } from "./theme";
 
@@ -32,6 +33,28 @@ export function QuoteToggle({ shown, onPress }: { shown: boolean; onPress: () =>
   );
 }
 
+/** A mail's links and data go to the app, never load in its page: what the reader's page and the full-size one share. */
+const PAGE: Partial<WebViewProps> = {
+  originWhitelist: ["about:*", "data:*"],
+  injectedJavaScript: MEASURE_SCRIPT,
+  javaScriptEnabled: true,
+  onShouldStartLoadWithRequest: (r) => {
+    if (r.url === "about:blank" || r.url.startsWith("about:") || r.url.startsWith("data:")) return true;
+    if (r.navigationType === "click" || r.isTopFrame) openLink(r.url);
+    return false;
+  },
+  dataDetectorTypes: DETECT,
+  allowsLinkPreview: true,
+  textInteractionEnabled: true,
+  incognito: true,
+  cacheEnabled: false,
+  setSupportMultipleWindows: false,
+  automaticallyAdjustContentInsets: false,
+};
+
+/** Under this, a mail scaled to fit (a 680 px receipt on the folded Duo) is too small to read: it offers its own size. */
+const SMALL = 0.7;
+
 /** Messages whose images you loaded: they stay loaded while the app runs, through a fold or unfold and opening it again. */
 const loaded = new Set<string>();
 
@@ -39,19 +62,22 @@ const loaded = new Set<string>();
  * One message's HTML, in a WebView as tall as its content (the reader scrolls, not the mail), with remote images
  * held back until you ask, like the web app, and the history a reply quotes folded under •••.
  */
-export function MailBody({ id, html }: { id: string; html: string }) {
+export function MailBody({ id, html, title }: { id: string; html: string; title?: string }) {
   const dark = useColorScheme() === "dark";
   const { fontScale } = useWindowDimensions();
   const [remote, setRemote] = useState(() => loaded.has(id));
   const [showQuote, setShowQuote] = useState(false);
   const [height, setHeight] = useState(60);
+  const [zoom, setZoom] = useState(1);
+  const [full, setFull] = useState(false);
   const hasRemote = useMemo(() => hasRemoteContent(html), [html]);
   const split = useMemo(() => splitQuote(html), [html]);
   // decided on the whole mail, so showing the quote doesn't turn the page light or dark
   const designed = useMemo(() => isDesigned(html), [html]);
+  const shown = showQuote ? html : split.body;
   const source = useMemo(
-    () => ({ html: mailDocument(showQuote ? html : split.body, { remote, dark, scale: fontScale, designed }), baseUrl: "about:blank" }),
-    [html, split.body, showQuote, remote, dark, fontScale, designed],
+    () => ({ html: mailDocument(shown, { remote, dark, scale: fontScale, designed }), baseUrl: "about:blank" }),
+    [shown, remote, dark, fontScale, designed],
   );
 
   return (
@@ -68,36 +94,74 @@ export function MailBody({ id, html }: { id: string; html: string }) {
         </Pressable>
       ) : null}
       <WebView
-        originWhitelist={["about:*", "data:*"]}
+        {...PAGE}
         source={source}
         style={{ height, backgroundColor: "transparent" }}
         containerStyle={{ backgroundColor: "transparent" }}
         opaque={false}
         scrollEnabled={false}
-        injectedJavaScript={MEASURE_SCRIPT}
-        javaScriptEnabled
         onMessage={(e) => {
           try {
-            const { height: h } = JSON.parse(e.nativeEvent.data) as { height: number };
-            if (h > 0 && Math.abs(h - height) > 1) setHeight(h);
+            const m = JSON.parse(e.nativeEvent.data) as { height?: number; zoom?: number; pinch?: boolean };
+            if (m.pinch) setFull(true);
+            if (m.zoom) setZoom(m.zoom);
+            if (m.height && m.height > 0 && Math.abs(m.height - height) > 1) setHeight(m.height);
           } catch {}
         }}
-        onShouldStartLoadWithRequest={(r) => {
-          if (r.url === "about:blank" || r.url.startsWith("about:") || r.url.startsWith("data:")) return true;
-          if (r.navigationType === "click" || r.isTopFrame) openLink(r.url);
-          return false;
-        }}
-        dataDetectorTypes={DETECT}
-        allowsLinkPreview
-        textInteractionEnabled
-        incognito
-        cacheEnabled={false}
-        setSupportMultipleWindows={false}
-        automaticallyAdjustContentInsets={false}
         contentInsetAdjustmentBehavior="never"
       />
-      {split.quote ? <QuoteToggle shown={showQuote} onPress={() => setShowQuote((v) => !v)} /> : null}
+      {split.quote || zoom < SMALL ? (
+        <View style={styles.below}>
+          {split.quote ? <QuoteToggle shown={showQuote} onPress={() => setShowQuote((v) => !v)} /> : <View />}
+          {zoom < SMALL ? (
+            <Pressable
+              onPress={() => setFull(true)}
+              hitSlop={{ top: 8, bottom: 8, left: 12, right: 4 }}
+              style={({ pressed }) => [styles.pill, pressed && { opacity: 0.5 }]}
+              accessibilityRole="button"
+              accessibilityLabel="Actual Size"
+              accessibilityHint="Opens the mail at its own size, to pinch and zoom"
+            >
+              <SymbolView name="plus.magnifyingglass" size={15} weight="semibold" tintColor={C.secondary} />
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+      {full ? (
+        <FullSize title={title} html={mailDocument(shown, { remote, dark, scale: fontScale, designed, full: true })} designed={designed} onClose={() => setFull(false)} />
+      ) : null}
     </View>
+  );
+}
+
+/**
+ * A mail scaled to fit, at its own size: a sheet over the reader, panned and pinched like a web page, as a receipt's
+ * small print needs. The reader can't zoom one message in place among the others.
+ */
+function FullSize({ title, html, designed, onClose }: { title?: string; html: string; designed: boolean; onClose: () => void }) {
+  const { left, right } = useSafeAreaInsets();
+  const source = useMemo(() => ({ html, baseUrl: "about:blank" }), [html]);
+  return (
+    <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+      <View style={[styles.sheet, { paddingLeft: left, paddingRight: right }]}>
+        <View style={styles.bar}>
+          <Pressable onPress={onClose} hitSlop={10} style={styles.barButton} accessibilityRole="button" accessibilityLabel="Done">
+            <Text style={styles.done}>Done</Text>
+          </Pressable>
+          <Text style={styles.title} numberOfLines={1} accessibilityRole="header">
+            {title ?? ""}
+          </Text>
+          <View style={styles.barButton} />
+        </View>
+        <WebView
+          {...PAGE}
+          source={source}
+          style={{ flex: 1, backgroundColor: designed ? "#fff" : C.bg }}
+          bounces
+          contentInsetAdjustmentBehavior="never"
+        />
+      </View>
+    </Modal>
   );
 }
 
@@ -105,4 +169,11 @@ const styles = StyleSheet.create({
   remote: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 9, paddingHorizontal: 12, marginBottom: 12, borderRadius: 10, backgroundColor: C.fill },
   remoteText: { flex: 1, fontSize: 13, lineHeight: 17, color: C.secondary },
   quoteToggle: { alignSelf: "flex-start", alignItems: "center", justifyContent: "center", marginTop: 10, width: 44, height: 26, borderRadius: 13, backgroundColor: C.fill },
+  below: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  pill: { alignItems: "center", justifyContent: "center", marginTop: 10, width: 44, height: 26, borderRadius: 13, backgroundColor: C.fill },
+  sheet: { flex: 1, backgroundColor: C.groupedBg },
+  bar: { flexDirection: "row", alignItems: "center", gap: 8, height: 56, paddingHorizontal: 16, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
+  barButton: { width: 64, height: 44, justifyContent: "center" },
+  done: { fontSize: 17, fontWeight: "600", color: C.tint },
+  title: { flex: 1, textAlign: "center", fontSize: 17, fontWeight: "600", color: C.label },
 });
