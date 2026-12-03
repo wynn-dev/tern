@@ -99,11 +99,12 @@ const SEND_TIMEOUT = 30_000;
 
 /**
  * Tern's HTTP API, as the web app uses it, with this phone's token. `onUnauthorized`: the token it sent was refused
- * (revoked). `onReachable`: whether Tern answered at all, after every request.
+ * (revoked). `onReachable`: whether Tern answered at all, after every request, with the token it was asked with, so an
+ * answer that comes back after unpairing or pairing again can be told apart.
  */
 export function createApi(
   conn: () => Connection,
-  opts: { fetch?: Fetch; onUnauthorized?: (token: string | null) => void; onReachable?: (ok: boolean) => void } = {},
+  opts: { fetch?: Fetch; onUnauthorized?: (token: string | null) => void; onReachable?: (ok: boolean, token: string | null) => void } = {},
 ) {
   const f = opts.fetch ?? ((url, init) => fetch(url, init));
 
@@ -121,10 +122,10 @@ export function createApi(
         body: body === undefined ? undefined : JSON.stringify(body),
       }, method === "GET" ? GET_TIMEOUT : SEND_TIMEOUT);
     } catch {
-      opts.onReachable?.(false);
+      opts.onReachable?.(false, token);
       throw new ApiError(0, UNREACHABLE);
     }
-    opts.onReachable?.(true);
+    opts.onReachable?.(true, token);
     if (res.status === 401) {
       opts.onUnauthorized?.(token);
       throw await errorOf(res);

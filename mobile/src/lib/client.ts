@@ -7,7 +7,7 @@ import { create } from "zustand";
 import { applyToThread, DONE, UNDO } from "./actions";
 import { ApiError, createApi } from "./api";
 import { useCal } from "./calendar";
-import { retryDelay, useConnection } from "./connection";
+import { quietWatch, retryDelay, STREAM_QUIET_MS, useConnection } from "./connection";
 import { nextAfter, patchList, rowIn, type Page } from "./lists";
 import { searchScope } from "./mailboxes";
 import { useSession } from "./session";
@@ -45,7 +45,14 @@ export const api = createApi(
     const p = useSession.getState().pairing;
     return { server: p?.server ?? "", token: p?.token ?? null };
   },
-  { onUnauthorized: refused, onReachable: (ok) => useConnection.getState().report(ok) },
+  {
+    onUnauthorized: refused,
+    // an answer (or none) for a pairing that's gone says nothing about this one: a check still under way when the
+    // phone unpaired would otherwise mark the next pairing offline before it asked anything
+    onReachable: (ok, token) => {
+      if (useSession.getState().pairing?.token === token) useConnection.getState().report(ok);
+    },
+  },
 );
 
 export const threadsKey = (p: { view: string; account: string | null; unreadOnly: boolean; query: string }) =>
@@ -172,7 +179,7 @@ export function useLiveEvents() {
   const pairing = useSession((s) => s.pairing);
   useEffect(() => {
     if (!pairing) return;
-    let es: EventSource | null = null;
+    let es: EventSource<"ping"> | null = null;
     let pending: TernEvent[] = [];
     let timer: ReturnType<typeof setTimeout> | null = null;
     let retry: ReturnType<typeof setTimeout> | null = null;
@@ -181,6 +188,16 @@ export function useLiveEvents() {
     // Tern went unanswered since the stream last opened (or before it ever did): what's on screen is stale or a failure
     let missed = !useConnection.getState().online;
     let live = false;
+    let ended = false;
+    // a stream that goes quiet without an error is asked about: Tern answering gets a fresh stream (and a refresh,
+    // as it reopens), no answer turns the phone offline and the probe takes over
+    const quiet = quietWatch(STREAM_QUIET_MS, () => {
+      es?.close();
+      live = false;
+      void api.session().catch(() => {}).then(() => {
+        if (!ended && !live && useConnection.getState().online && AppState.currentState === "active") open();
+      });
+    });
     const flush = () => {
       timer = null;
       const batch = pending;
@@ -206,11 +223,11 @@ export function useLiveEvents() {
     };
     // while Tern doesn't answer, ask it again, less often each time; an answer flips `online` and reopens below
     const probe = () => {
-      if (retry || AppState.currentState !== "active") return;
+      if (ended || retry || AppState.currentState !== "active") return;
       retry = setTimeout(async () => {
         await api.session().catch(() => {});
         retry = null;
-        if (useConnection.getState().online) return;
+        if (ended || useConnection.getState().online) return;
         misses++;
         probe();
       }, retryDelay(misses));
@@ -218,12 +235,18 @@ export function useLiveEvents() {
     const open = () => {
       es?.close();
       live = false;
-      es = new EventSource(`${pairing.server}/api/events`, {
+      es = new EventSource<"ping">(`${pairing.server}/api/events`, {
         headers: pairing.token ? { Authorization: `Bearer ${pairing.token}` } : {},
         pollingInterval: 3000,
         timeoutBeforeConnection: 0,
+        // Tern writes "\n": said up front, as the stream otherwise guesses from the first answer and, when that's
+        // empty (a stream that ends before its first ping), warns about it in development
+        lineEndingCharacter: "\n",
       });
+      quiet.heard();
+      es.addEventListener("ping", quiet.heard);
       es.addEventListener("message", (m) => {
+        quiet.heard();
         if (!m.data) return;
         try {
           pending.push(JSON.parse(m.data) as TernEvent);
@@ -233,6 +256,7 @@ export function useLiveEvents() {
         timer ??= setTimeout(flush, 250);
       });
       es.addEventListener("open", () => {
+        quiet.heard();
         live = true;
         useConnection.getState().report(true);
         // the stream reopened, or opened only once Tern answered again: whatever happened meanwhile was missed (a
@@ -248,6 +272,7 @@ export function useLiveEvents() {
         // no answer at all: the stream doesn't try again by itself after that, so the probe takes over
         if (!e.xhrStatus) {
           es?.close();
+          quiet.stop();
           live = false;
           useConnection.getState().report(false);
         }
@@ -274,15 +299,18 @@ export function useLiveEvents() {
         if (!useConnection.getState().online) probe();
       } else if (s === "background") {
         es?.close();
+        quiet.stop();
         live = false;
         if (retry) clearTimeout(retry);
         retry = null;
       }
     });
     return () => {
+      ended = true;
       sub.remove();
       offline();
       es?.close();
+      quiet.stop();
       if (timer) clearTimeout(timer);
       if (retry) clearTimeout(retry);
     };
