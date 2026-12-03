@@ -1,17 +1,18 @@
 import { useQuery } from "@tanstack/react-query";
 import { router, Stack, useLocalSearchParams, useNavigation, usePreventRemove } from "expo-router";
 import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect";
+import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import { SymbolView, type SFSymbol } from "expo-symbols";
 import { haptic } from "@/lib/haptics";
-import { createContext, forwardRef, use, useEffect, useMemo, useRef, useState } from "react";
-import { AccessibilityInfo, ActionSheetIOS, ActivityIndicator, Alert, Image, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type LayoutChangeEvent, type ScrollViewInstance, type TextInputInstance } from "react-native";
-import Animated, { useAnimatedKeyboard, useAnimatedStyle } from "react-native-reanimated";
+import { createContext, forwardRef, use, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ActionSheetIOS, ActivityIndicator, Alert, Image, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type LayoutChangeEvent, type ScrollViewInstance, type TextInputInstance, type ViewInstance } from "react-native";
+import Animated, { useAnimatedKeyboard, useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { C } from "@/components/theme";
 import { pickFiles, pickPhotos, upload, type Picked } from "@/lib/attach";
 import { api, beforeSignOut, useAccounts, useThread, useToast } from "@/lib/client";
 import {
-  adding, answered, breakable, resting, continueList, firstField, fitting, fromMailto, invalid, isDraft, leftNote, listAt, listOf, moved, newDraftId, noRecipients, oneLine, opening, parseAddress, pick, recipientsOf, resolve, savedForm, scrollToShow, settle, shownAs, suggest, toggleList, typed, without,
+  adding, answered, breakable, chipLine, dropLine, moveEntry, otherLines, resting, continueList, firstField, fitting, fromMailto, invalid, isDraft, leftNote, listAt, listOf, moved, newDraftId, noRecipients, oneLine, opening, parseAddress, pick, recipientsOf, resolve, savedForm, scrollToShow, settle, shownAs, suggest, toggleList, typed, without,
   type ComposeDraft, type Contact, type Fields, type DraftFile, type ListKind, type Mode, type Recipients, type Selection,
 } from "@/lib/compose";
 import { discardDraft, isKept, openDraft, SAVE_MS, saveDraft, takeDraft } from "@/lib/drafts";
@@ -40,17 +41,23 @@ function Field({
   onPress,
   onLayout,
   a11y,
+  ref,
+  lit,
 }: {
   label: string;
   children: React.ReactNode;
   onPress?: () => void;
   onLayout?: (e: LayoutChangeEvent) => void;
   a11y?: { label: string; hint?: string };
+  ref?: React.Ref<ViewInstance>;
+  /** A recipient dragged over it lands here. */
+  lit?: boolean;
 }) {
   const big = use(Big);
   return (
     <Pressable
-      style={[styles.field, big && styles.fieldBig]}
+      ref={ref}
+      style={[styles.field, big && styles.fieldBig, lit && styles.fieldLit]}
       onPress={onPress}
       onLayout={onLayout}
       disabled={!onPress}
@@ -68,14 +75,80 @@ function Field({
   );
 }
 
+const LINE_LABEL = { to: "To", cc: "Cc", bcc: "Bcc" } as const;
+
+/**
+ * Holding a recipient lifts it (a drag to another line moves it there, as in Mail; let go where it was, and its menu
+ * opens). The composer draws the lifted copy over everything, so it can cross from one field to another.
+ */
+type ChipDrag = {
+  lift: (i: number, at: { x: number; y: number; absX: number; absY: number }) => void;
+  move: (absX: number, absY: number) => void;
+  drop: (moved: boolean) => void;
+  end: () => void;
+};
+
+/** A recipient done: its name in the tint colour (red when it isn't an address), a tap to select it. */
+function Chip({ i, label, name, address, bad, on, lifted, moves, onPress, onRemove, onMoveTo, drag }: {
+  i: number; label: string; name: string; address: string; bad: boolean; on: boolean; lifted: boolean; moves: readonly Which[];
+  onPress: () => void; onRemove: () => void; onMoveTo: (to: Which) => void; drag: ChipDrag;
+}) {
+  // the gesture keeps the callbacks it was made with: it reaches the latest through this
+  const live = useRef(drag);
+  live.current = drag;
+  const start = useRef({ x: 0, y: 0 });
+  const pan = usePanGesture({
+    runOnJS: true,
+    activateAfterLongPress: 350,
+    maxPointers: 1,
+    onActivate: (e) => {
+      start.current = { x: e.absoluteX, y: e.absoluteY };
+      live.current.lift(i, { x: e.x, y: e.y, absX: e.absoluteX, absY: e.absoluteY });
+    },
+    onUpdate: (e) => live.current.move(e.absoluteX, e.absoluteY),
+    onDeactivate: (e) => {
+      if (!e.canceled) live.current.drop(Math.hypot(e.absoluteX - start.current.x, e.absoluteY - start.current.y) > 8);
+    },
+    onFinalize: () => live.current.end(),
+  });
+  return (
+    <GestureDetector gesture={pan}>
+      <Pressable
+        onPress={onPress}
+        accessibilityRole="button"
+        accessibilityLabel={`${label} ${name}${bad ? ", not an email address" : ""}`}
+        accessibilityValue={name !== address ? { text: address } : undefined}
+        accessibilityHint="Double tap to select, then delete to remove"
+        accessibilityActions={[{ name: "delete", label: "Remove" }, ...moves.map((w) => ({ name: w, label: `Move to ${LINE_LABEL[w]}` }))]}
+        onAccessibilityAction={({ nativeEvent }) => {
+          const a = nativeEvent.actionName;
+          if (a === "delete") onRemove();
+          else if (moves.includes(a as Which)) onMoveTo(a as Which);
+        }}
+        style={[styles.chip, on && styles.chipOn, lifted && styles.chipLifted]}
+        hitSlop={{ top: 6, bottom: 6 }}
+      >
+        <Text style={[styles.chipText, bad && styles.chipBad, on && styles.chipTextOn]} numberOfLines={2} maxFontSizeMultiplier={HEAD_SCALE}>
+          {breakable(name)}
+          {on ? "" : ","}
+        </Text>
+      </Pressable>
+    </GestureDetector>
+  );
+}
+
 /**
  * To, Cc or Bcc as Mail has them: the addresses done are names in the tint colour (red when they aren't an address),
- * and the cursor sits after them. Backspace at the start selects the last one, and again removes it.
+ * and the cursor sits after them. Backspace at the start selects the last one, and again removes it. Every line of
+ * names is as tall as the field's first (the label's), the line being typed on too, and what's typed starts where the
+ * names' text does.
  */
 const RecipientField = forwardRef<TextInputInstance, {
+  which: Which;
   label: string;
   value: Recipients;
   onChange: (r: Recipients) => void;
+  onMoveTo: (i: number, to: Which) => void;
   names: Map<string, string>;
   onFocus: () => void;
   onBlur: () => void;
@@ -83,38 +156,50 @@ const RecipientField = forwardRef<TextInputInstance, {
   autoFocus?: boolean;
   /** The cursor is in it. */
   active: boolean;
-}>(function RecipientField({ label, value, onChange, names, onFocus, onBlur, onSubmit, autoFocus, active }, ref) {
+  /** Its row, for where a dragged recipient lands. */
+  rowRef: React.Ref<ViewInstance>;
+  /** A recipient dragged from another line would land here. */
+  lit: boolean;
+  /** Which of its recipients is being dragged. */
+  lifted: number | null;
+  drag: ChipDrag;
+}>(function RecipientField({ which, label, value, onChange, onMoveTo, names, onFocus, onBlur, onSubmit, autoFocus, active, rowRef, lit, lifted, drag }, ref) {
   const [chosen, setChosen] = useState<number | null>(null);
   const big = use(Big);
+  const { fontScale } = useWindowDimensions();
   const input = useRef<TextInputInstance>(null);
   const focus = () => input.current?.focus();
+  const moves = otherLines(which);
   return (
-    <Field label={`${label}:`} onPress={focus}>
-      <View style={styles.recipients}>
+    <Field label={`${label}:`} onPress={focus} ref={rowRef} lit={lit}>
+      <View style={[styles.recipients, big && styles.recipientsBig]}>
         {value.entries.map((e, i) => {
-          const name = shownAs(e, names);
-          const bad = invalid({ entries: [e], typing: "" }).length > 0;
           const on = chosen === i;
           return (
-            <Pressable
+            <Chip
               key={`${i}:${e}`}
+              i={i}
+              label={label}
+              name={shownAs(e, names)}
+              address={parseAddress(e).email || e}
+              bad={invalid({ entries: [e], typing: "" }).length > 0}
+              on={on}
+              lifted={lifted === i}
+              moves={moves}
               onPress={() => {
                 setChosen(on ? null : i);
                 focus();
               }}
-              accessibilityRole="button"
-              accessibilityLabel={`${label} ${name}${bad ? ", not an email address" : ""}`}
-              accessibilityHint="Double tap to select, then delete to remove"
-              accessibilityActions={[{ name: "delete", label: "Remove" }]}
-              onAccessibilityAction={() => onChange(without(value, i))}
-              style={[styles.chip, on && styles.chipOn]}
-              hitSlop={{ top: 6, bottom: 6 }}
-            >
-              <Text style={[styles.chipText, bad && styles.chipBad, on && styles.chipTextOn]} numberOfLines={2} maxFontSizeMultiplier={HEAD_SCALE}>
-                {breakable(name)}
-                {on ? "" : ","}
-              </Text>
-            </Pressable>
+              onRemove={() => {
+                setChosen(null);
+                onChange(without(value, i));
+              }}
+              onMoveTo={(to) => {
+                setChosen(null);
+                onMoveTo(i, to);
+              }}
+              drag={drag}
+            />
           );
         })}
         <TextInput
@@ -126,7 +211,7 @@ const RecipientField = forwardRef<TextInputInstance, {
           accessibilityLabel={label}
           // left, it steps out of the lines of names (a tap on the field brings it back), so an address that fills
           // the last line leaves no empty line under it: a zero basis still wrapped, the name's line a hair too full
-          style={[styles.input, styles.recipientInput, big && styles.inputBig, resting(active, value) && styles.recipientResting]}
+          style={[styles.input, styles.recipientInput, { minHeight: chipLine(fontScale) }, resting(active, value) && styles.recipientResting]}
           maxFontSizeMultiplier={HEAD_SCALE}
           value={value.typing}
           onChangeText={(t) => {
@@ -499,6 +584,83 @@ function Composer() {
     return suggest(contacts.data?.contacts ?? [], r.typing, taken);
   }, [focused, to, cc, bcc, contacts.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // ---------- recipients moved between To, Cc and Bcc ----------
+  const moveTo = (which: Which, i: number, to: Which) => {
+    haptic.select();
+    if (to !== "to") setShowCc(true);
+    setPeople((f) => moveEntry(f, which, i, to));
+  };
+  // held: the recipient lifts and follows the finger over the fields, the line under it lit; let go on another line and
+  // it moves there (onto "Cc/Bcc, From:" too, which opens Cc), or where it started and its menu opens
+  const box = useRef<ViewInstance>(null);
+  const rows = { to: useRef<ViewInstance>(null), cc: useRef<ViewInstance>(null), bcc: useRef<ViewInstance>(null), more: useRef<ViewInstance>(null) };
+  const [lift, setLift] = useState<{ which: Which; i: number; name: string; bad: boolean } | null>(null);
+  const [over, setOver] = useState<Which | null>(null);
+  const lifting = useRef<{ which: Which; i: number; over: Which | null; lines: { which: Which; y: number; height: number }[]; origin: { x: number; y: number }; grab: { x: number; y: number } } | null>(null);
+  const ghost = useSharedValue({ x: 0, y: 0 });
+  const ghostStyle = useAnimatedStyle(() => ({ transform: [{ translateX: ghost.value.x }, { translateY: ghost.value.y }, { scale: 1.08 }] }));
+  const dragFor = (which: Which): ChipDrag => ({
+    lift: (i, at) => {
+      const entry = field[which][0].entries[i];
+      if (entry === undefined) return;
+      const l = { which, i, over: which as Which | null, lines: [] as { which: Which; y: number; height: number }[], origin: { x: 0, y: 0 }, grab: { x: at.x, y: at.y } };
+      lifting.current = l;
+      // where the copy is drawn from, and where each line is, measured once as it lifts (nothing scrolls under it)
+      box.current?.measureInWindow((x, y) => {
+        l.origin = { x, y };
+        ghost.value = { x: at.absX - x - at.x - GHOST_PAD.h, y: at.absY - y - at.y - GHOST_PAD.v };
+      });
+      const measure = (w: Which, ref: React.RefObject<ViewInstance | null>) =>
+        ref.current?.measureInWindow((_x, y, _w, height) => void l.lines.push({ which: w, y, height }));
+      if (showCc) (["to", "cc", "bcc"] as const).forEach((w) => measure(w, rows[w]));
+      else {
+        measure("to", rows.to);
+        measure("cc", rows.more);
+      }
+      haptic.lifted();
+      setLift({ which, i, name: shownAs(entry, names), bad: invalid({ entries: [entry], typing: "" }).length > 0 });
+      setOver(which);
+    },
+    move: (absX, absY) => {
+      const l = lifting.current;
+      if (!l) return;
+      ghost.value = { x: absX - l.origin.x - l.grab.x - GHOST_PAD.h, y: absY - l.origin.y - l.grab.y - GHOST_PAD.v };
+      const now = dropLine(l.lines, absY);
+      if (now === l.over) return;
+      l.over = now;
+      setOver(now);
+      if (now && now !== l.which) haptic.select();
+    },
+    drop: (dragged) => {
+      const l = lifting.current;
+      if (!l) return;
+      if (!dragged) return chipMenu(l.which, l.i);
+      if (l.over && l.over !== l.which) moveTo(l.which, l.i, l.over);
+    },
+    end: () => {
+      lifting.current = null;
+      setLift(null);
+      setOver(null);
+    },
+  });
+  // held and let go without dragging: what can be done with it, as Mail's menu on a name
+  const chipMenu = (which: Which, i: number) => {
+    const entry = field[which][0].entries[i];
+    if (entry === undefined) return;
+    const name = shownAs(entry, names);
+    const email = parseAddress(entry).email;
+    const moves = otherLines(which);
+    ActionSheetIOS.showActionSheetWithOptions(
+      { title: name, message: email && email !== name ? email : undefined, options: [...moves.map((w) => `Move to ${LINE_LABEL[w]}`), "Remove", "Cancel"], destructiveButtonIndex: moves.length, cancelButtonIndex: moves.length + 1 },
+      (k) => {
+        if (k < moves.length) return moveTo(which, i, moves[k]);
+        if (k !== moves.length) return;
+        haptic.select();
+        field[which][1]((r) => without(r, i));
+      },
+    );
+  };
+
   const pickFrom = () => {
     if (list.length < 2 || fromLocked) return;
     Keyboard.dismiss();
@@ -631,14 +793,24 @@ function Composer() {
     }, 300);
     return () => clearTimeout(t);
   }, [fontScale]); // eslint-disable-line react-hooks/exhaustive-deps
-  // crossing into the large sizes, Subject becomes a field that wraps (a new one to iOS), which drops the cursor: it's
-  // put back, so writing goes on where it was
+  // crossing into the large sizes, Subject becomes a field that wraps. React Native swaps its UIKit field in place,
+  // which drops the cursor (put back before anything else runs, so writing goes on where it was) and leaves the return
+  // key behind: the new field has a plain ⏎ for Next. It's only set again when the prop changes, so the field gets
+  // the default key for a frame and then Next again, which sets it on the new field and the keyboard with it. (A new
+  // key doesn't help: Fabric hands the same native field back from its recycling pool, old props and all.)
   const wasBig = useRef(big);
-  useEffect(() => {
+  const [rekey, setRekey] = useState(false);
+  useLayoutEffect(() => {
     if (wasBig.current === big) return;
     wasBig.current = big;
+    setRekey(true);
     if (inSubject.current && !subjectRef.current?.isFocused()) subjectRef.current?.focus();
   }, [big]);
+  useEffect(() => {
+    if (!rekey) return;
+    const t = setTimeout(() => setRekey(false), 50);
+    return () => clearTimeout(t);
+  }, [rekey]);
 
   // Drafts: what's written is saved a moment after each change (to Gmail's Drafts too), so nothing is lost to a
   // crash, a dead battery or closing the app, and it's there on the computer. One opened and left as it was isn't saved.
@@ -730,9 +902,8 @@ function Composer() {
     return () => {
       if (done.current || !minimisesOnClose({ closedOnPurpose: closedOnPurpose.current, holds: holds.current })) return;
       const now = latest.current;
+      // every screen's bar shows it; the one you're back on takes VoiceOver to it (UndoPill)
       useMinimised.getState().put(now);
-      // once, here: every screen's pill shows it, and VoiceOver hears where it went
-      AccessibilityInfo.announceForAccessibility("Draft kept at the bottom of the screen");
       if (now.from) void saveDraft(now, true).catch(() => {});
     };
   }, []);
@@ -787,9 +958,15 @@ function Composer() {
       <>
         <RecipientField
           ref={refs[which]}
+          which={which}
           label={label}
           value={value}
           onChange={set}
+          onMoveTo={(i, to) => moveTo(which, i, to)}
+          rowRef={rows[which]}
+          lit={!!lift && over === which && lift.which !== which}
+          lifted={lift?.which === which ? lift.i : null}
+          drag={dragFor(which)}
           names={names}
           onFocus={() => setFocused(which)}
           onBlur={() => {
@@ -831,10 +1008,12 @@ function Composer() {
         )}
       </Stack.Toolbar>
       {/* the content ends above the keyboard (and the bar), so the caret is scrolled into view as you write */}
-      <View style={{ flex: 1, backgroundColor: C.bg }}>
+      <View ref={box} style={{ flex: 1, backgroundColor: C.bg }}>
         <ScrollView
           ref={scroller}
           style={{ flex: 1 }}
+          // a recipient being dragged holds the sheet still
+          scrollEnabled={!lift}
           onLayout={({ nativeEvent }) => {
             view.current.height = nativeEvent.layout.height;
             showFiles();
@@ -874,6 +1053,8 @@ function Composer() {
           ) : (
             <Field
               label="Cc/Bcc, From:"
+              ref={rows.more}
+              lit={!!lift && over === "cc"}
               onPress={() => {
                 setShowCc(true);
                 setTimeout(() => refs.cc.current?.focus(), 0);
@@ -896,7 +1077,8 @@ function Composer() {
             <TextInput
               ref={subjectRef}
               accessibilityLabel="Subject"
-              returnKeyType="next"
+              // Next, but for a frame as it starts or stops wrapping (see rekey)
+              returnKeyType={rekey ? "default" : "next"}
               submitBehavior="submit"
               onSubmitEditing={() => bodyRef.current?.focus()}
               style={[styles.input, big && styles.inputBig]}
@@ -991,14 +1173,26 @@ function Composer() {
         </ScrollView>
         {inBody ? <ComposeBar list={listHere} inset={{ left, right }} onPhotos={() => void attach(pickPhotos)} onFiles={() => void attach(pickFiles)} onList={onList} /> : null}
         <Animated.View style={room} />
+        {lift ? (
+          <Animated.View pointerEvents="none" style={[styles.ghost, ghostStyle]}>
+            <Text style={[styles.chipText, lift.bad && styles.chipBad]} numberOfLines={1} maxFontSizeMultiplier={HEAD_SCALE}>
+              {lift.name}
+            </Text>
+          </Animated.View>
+        ) : null}
       </View>
     </>
   );
 }
 
+/** How far the lifted copy of a recipient reaches past its name. */
+const GHOST_PAD = { h: 5, v: 4 };
+
 const styles = StyleSheet.create({
   field: { flexDirection: "row", alignItems: "flex-start", minHeight: 44, marginLeft: 16, paddingRight: 16, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
   fieldBody: { flex: 1, minHeight: 44, justifyContent: "center" },
+  // a dragged recipient's landing line: lit, its edges inset from the sheet's, what's in it where it was
+  fieldLit: { backgroundColor: C.selected, borderRadius: 10, marginLeft: 8, paddingLeft: 8, marginRight: 8, paddingRight: 8 },
   fieldBig: { flexDirection: "column", alignItems: "stretch" },
   fieldBodyBig: { flex: 0, minHeight: 0 },
   labelBig: { paddingTop: 8, paddingBottom: 0 },
@@ -1007,10 +1201,19 @@ const styles = StyleSheet.create({
   label: { fontSize: 16, lineHeight: 22, color: C.secondary, marginRight: 6, paddingVertical: 11 },
   // no lineHeight: on a one-line field iOS keeps it as Dynamic Type grows the font, and cuts the text's top off
   input: { fontSize: 16, color: C.label, paddingVertical: 11 },
-  recipients: { flexDirection: "row", flexWrap: "wrap", alignItems: "center" },
-  recipientInput: { flexGrow: 1, minWidth: 80 },
+  // each line chipLine tall (a name's 22 pt and 5 pt either side), 6 pt more over the first and under the last: one
+  // line is the label's 44 pt row, its text on the label's line
+  recipients: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", paddingVertical: 6 },
+  recipientsBig: { paddingTop: 0, paddingBottom: 4 },
+  recipientInput: { flexGrow: 1, minWidth: 80, paddingVertical: 0 },
   recipientResting: { position: "absolute", right: 0, bottom: 0, width: 1, minWidth: 0, height: 1, paddingVertical: 0 },
-  chip: { borderRadius: 6, paddingHorizontal: 3, marginRight: 1, marginVertical: 8 },
+  // the name's text starts where typed text does (its selected fill reaches 3 pt either side of it)
+  chip: { borderRadius: 6, paddingHorizontal: 3, marginLeft: -3, marginRight: 3, marginVertical: 5 },
+  chipLifted: { opacity: 0.3 },
+  ghost: {
+    position: "absolute", left: 0, top: 0, paddingHorizontal: 3 + GHOST_PAD.h, paddingVertical: GHOST_PAD.v, borderRadius: 10, backgroundColor: C.cell,
+    shadowColor: "#000", shadowOpacity: 0.18, shadowRadius: 12, shadowOffset: { width: 0, height: 4 },
+  },
   chipOn: { backgroundColor: C.tint },
   chipText: { fontSize: 16, lineHeight: 22, color: C.tint },
   chipTextOn: { color: "white" },
