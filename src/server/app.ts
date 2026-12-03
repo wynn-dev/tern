@@ -159,13 +159,15 @@ export function createApp(opts: AppOptions) {
   app.post("/api/devices/pair", async (c) => {
     const cfg = loadConfig();
     // a password session is signed in at whatever name it opened Tern by (tailscale serve, a LAN or short MagicDNS name):
-    // that's the one name sure to reach Tern from outside, so the QR offers it first, and the phone may pair there.
+    // the QR offers it too, and the phone may pair there. It goes last: the phone keeps the first address that answers,
+    // and a LAN name stops answering once the phone leaves home, so the public URL and Tailscale addresses come first.
+    // Behind tailscale serve Tern knows none of those, so there it's the only one.
     // Without a password, access let only this machine in, and only at a name Tern goes by.
     const session = signedIn(c, cfg);
     if (!session && !(await knownHost(c.req.raw, cfg))) throw fail(403, WRONG_HOST);
     const via = session ? browserOrigin(c.req.raw) : null;
     const { code, expires } = newCode(Date.now(), via && hostOf(via));
-    const urls = [...new Set([...(via ? [via] : []), ...(await reachableUrls(cfg))])];
+    const urls = [...new Set([...(await reachableUrls(cfg)), ...(via ? [via] : [])])];
     return c.json({ code, expiresAt: expires, ttl: CODE_TTL, urls, link: pairingLink(urls, code) });
   });
   app.delete("/api/devices/:id", (c) => {

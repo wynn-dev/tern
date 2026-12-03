@@ -267,9 +267,10 @@ test("a password browser over Tailscale shows a pairing code, and the phone pair
       const res = await call(env, "POST", "/api/devices/pair", { headers: { ...headers, cookie, origin } });
       expect(res.status).toBe(200);
       const { code, urls, link } = (await res.json()) as { code: string; urls: string[]; link: string };
-      // the address the browser reached Tern at is the one sure to work from outside, so the QR offers it first
-      expect(urls[0]).toBe(origin);
-      expect(new URL(link).searchParams.getAll("url")[0]).toBe(origin);
+      // the QR offers the address the browser reached Tern at; behind tailscale serve it's the only one
+      expect(urls).toContain(origin);
+      expect(new URL(link).searchParams.getAll("url")).toEqual(urls);
+      if (serve === "127.0.0.1") expect(urls).toEqual([origin]);
       // the phone pairs there, and nowhere a rebinding page could be
       expect((await call(PHONE, "POST", "/api/pair", { body: { code }, headers: { host: "attacker.example" } })).status).toBe(403);
       const paired = await call(PHONE, "POST", "/api/pair", { body: { code, name: "iPhone" }, headers });
@@ -308,4 +309,29 @@ test("a browser on this computer at a name Tern doesn't know is told what to do 
   const { error } = (await res.json()) as { error: string };
   expect(error).not.toContain("its own address");
   expect(error).toContain("tern password");
+});
+
+// The phone keeps the first QR address that answers (mobile/src/lib/api.ts pair()). A password browser on the home
+// network, at this Mac's LAN name, must not push the Tailscale address (publicUrl) out of first place: the phone,
+// paired at home, would keep the LAN name and lose Tern as soon as it leaves the Wi-Fi.
+test("a password browser at a LAN name keeps the Tailscale address first in the QR", async () => {
+  const cfg = loadConfig();
+  const pub = "https://mymac.tail1234.ts.net";
+  saveConfig({ ...cfg, passwordHash: await Bun.password.hash("pw"), publicUrl: pub });
+  setServeAddress({ hostname: "0.0.0.0", port: 7420 });
+  try {
+    const env = from("192.168.1.30");
+    const host = `${hostname().toLowerCase()}:7420`;
+    const headers = { host };
+    const login = await call(env, "POST", "/api/login", { body: { password: "pw" }, headers });
+    const cookie = login.headers.get("set-cookie")!.split(";")[0];
+    const res = await call(env, "POST", "/api/devices/pair", { headers: { ...headers, cookie, origin: `http://${host}` } });
+    expect(res.status).toBe(200);
+    const { urls } = (await res.json()) as { urls: string[] };
+    expect(urls[0]).toBe(pub);
+    expect(urls).toContain(`http://${host}`);
+  } finally {
+    saveConfig(cfg);
+    setServeAddress({ hostname: "127.0.0.1", port: 7420 });
+  }
 });
