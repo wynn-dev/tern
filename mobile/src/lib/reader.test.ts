@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { accessibilitySize, foldRange, inviteTitleLines, linesAt, newest, readerPlace } from "./reader";
+import { accessibilitySize, detailLabelWidth, foldRange, inviteTitleLines, linesAt, newest, readerPlace } from "./reader";
 
 const msg = (id: string, unread = false) => ({ id, labels: unread ? ["INBOX", "UNREAD"] : ["INBOX"] });
 
@@ -76,4 +76,13 @@ test("side by side goes one above the other only at the accessibility sizes", ()
   expect(accessibilitySize(1.353)).toBe(false); // extra-extra-extra-large, the largest usual size
   expect(accessibilitySize(1.647)).toBe(true); // AX1
   expect(accessibilitySize(3.12)).toBe(true);
+});
+
+test("Details' labels widen with the text, and go over their values at the accessibility sizes", () => {
+  expect(detailLabelWidth(1)).toBe(40);
+  expect(detailLabelWidth(0.82)).toBe(40);
+  // the largest of the usual sizes: "From" at 19 pt needs about 43 pt
+  expect(detailLabelWidth(1.353)).toBeGreaterThanOrEqual(46);
+  expect(detailLabelWidth(1.647)).toBeNull();
+  expect(detailLabelWidth(3.12)).toBeNull();
 });
