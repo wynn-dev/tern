@@ -77,6 +77,8 @@ g.fetch = async (url: string, init?: RequestInit) => {
     return json({ id: "s1", sendAt: Date.now() + 5000 });
   }
   if (path === "/api/contacts") return json({ contacts: [] });
+  // Settings › Phone lists the paired phones
+  if (path === "/api/devices") return json({ devices: [] });
   if (path === "/api/drafts/open") return json({ draft: gmailDraft });
   if (init?.method === "PUT" && path.startsWith("/api/drafts/")) saves.push(JSON.parse(String(init.body)));
   if (init?.method === "PATCH") patched.push({ path, body: JSON.parse(String(init.body)) });
