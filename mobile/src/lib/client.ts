@@ -39,7 +39,6 @@ function forgetPlace() {
   useConnection.setState({ online: true, lastSeen: null });
 }
 
-/** Ends this phone's pairing: forgets the token and everything shown with it, back to the pairing screen. */
 /** What's open and written (a composer's draft) is kept on the phone, for the Tern paired now, before the pairing ends. */
 async function keepOpen() {
   for (const keep of beforeSignOut) keep();
@@ -47,6 +46,7 @@ async function keepOpen() {
   if (beforeSignOut.size) await new Promise((r) => setTimeout(r, 0));
 }
 
+/** Ends this phone's pairing: forgets the token and everything shown with it, back to the pairing screen. */
 export async function signOut(why?: string) {
   await keepOpen();
   queryClient.clear();

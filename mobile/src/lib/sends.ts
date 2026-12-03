@@ -9,13 +9,18 @@ export type OutboxSend = { id: string; accountId: string; status: "held" | "send
 /**
  * What became of the phone's held sends while it wasn't listening (the app closed or in the background during the
  * hold): which went, which Gmail refused, which are still held (and can still be taken back), and which to forget.
- * Ones Tern no longer has were taken back, or went long ago; ones for another Tern are another pairing's.
+ * Ones Tern no longer has were taken back, or went long ago; ones for another Tern wait for a pairing with it again.
  */
 export function outcome(pending: Pending[], server: string, sends: OutboxSend[]) {
   const by = new Map(sends.map((s) => [s.id, s]));
   const out = { sent: [] as [Pending, OutboxSend][], failed: [] as [Pending, OutboxSend][], held: [] as [Pending, OutboxSend][], keep: [] as Pending[] };
   for (const p of pending) {
-    const s = p.server === server ? by.get(p.id) : undefined;
+    // another Tern's: kept until the phone is paired with that Tern again, which can still say how it went
+    if (p.server !== server) {
+      out.keep.push(p);
+      continue;
+    }
+    const s = by.get(p.id);
     if (!s) continue;
     if (s.status === "sent") out.sent.push([p, s]);
     else if (s.status === "failed") out.failed.push([p, s]);

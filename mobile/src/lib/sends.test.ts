@@ -9,8 +9,8 @@ test("reopened after the hold: what went, what Gmail refused, what's still held,
   expect(r.sent.map(([x]) => x.id)).toEqual(["a"]);
   expect(r.failed.map(([x]) => x.id)).toEqual(["b"]);
   expect(r.held.map(([x]) => x.id)).toEqual(["c"]);
-  // still held or on its way to Gmail: asked again next time; e was taken back, f is another Tern's
-  expect(r.keep.map((x) => x.id)).toEqual(["c", "d"]);
+  // still held or on its way to Gmail: asked again next time; e was taken back; f is another Tern's, kept for it
+  expect(r.keep.map((x) => x.id)).toEqual(["c", "d", "f"]);
 });
 
 test("the pill names the one message that went, or counts them", () => {
