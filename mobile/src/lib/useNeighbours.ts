@@ -1,8 +1,8 @@
 import { useEffect, useMemo } from "react";
 import { AccessibilityInfo } from "react-native";
-import { useThread, useThreads } from "./client";
+import { queryClient, threadsKey, useThread, useThreads } from "./client";
 import { subjectOf } from "./format";
-import { neighbours } from "./lists";
+import { leave, neighbours, trailFor } from "./lists";
 import { threadKey, type Thread } from "./types";
 import { useUi, type Selected } from "./ui";
 
@@ -17,6 +17,9 @@ export function arrivedBy(key: string, now = Date.now()): "up" | "down" | null {
   return arriving?.key === key && now - arriving.at < 1000 ? arriving.way : null;
 }
 
+/** The thread as the reader last loaded it, which knows of an archive the trail's copy doesn't. */
+const cached = (t: Thread) => queryClient.getQueryData<{ thread: Thread }>(["thread", t.account_id, t.thread_id])?.thread ?? t;
+
 /**
  * The open thread's neighbours in the list it was opened from, and going to them, as Mail's up and down chevrons:
  * the reader shows the one above or below, and the list's selection moves with it (unfolded later, the list shows the thread you came to).
@@ -27,13 +30,20 @@ export function useNeighbours(sel: Selected | null) {
   const open = useThread(sel?.account, sel?.thread).data?.thread ?? null;
   const account = sel?.account;
   const thread = sel?.thread;
-  const n = useMemo(() => (account && thread ? neighbours(list.data, open, account, thread) : { prev: null, next: null, last: false }), [list.data, open, account, thread]);
+  const ui = useUi();
+  const key = threadsKey(ui).join("\u0000");
+  const unreadList = ui.view === "inbox" && ui.unreadOnly && !ui.query;
+  const n = useMemo(
+    () => (account && thread ? neighbours(list.data, open, account, thread, trailFor(key, unreadList, cached)) : { prev: null, next: null, last: false }),
+    [list.data, open, account, thread, key, unreadList],
+  );
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = list;
   useEffect(() => {
     if (n.last && hasNextPage && !isFetchingNextPage) void fetchNextPage();
   }, [n.last, hasNextPage, isFetchingNextPage, fetchNextPage]);
   const go = (t: Thread | null, way: "up" | "down") => {
     if (!t) return;
+    if (open) leave(key, open);
     arriving = { key: threadKey(t), way, at: Date.now() };
     useUi.getState().select({ account: t.account_id, thread: t.thread_id });
     // VoiceOver hears where the chevron went, as the page under it changes without moving its focus
