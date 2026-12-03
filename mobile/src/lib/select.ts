@@ -1,0 +1,97 @@
+import type { Action } from "./types";
+
+/**
+ * Picking several threads at once, as Mail's Select does: by tapping rows, or by dragging two fingers down the list,
+ * which picks every row the fingers pass (or, started on a picked row, unpicks them), and back up again undoes it.
+ */
+
+/** Where a row sits in the list's content, as its cell last laid out. */
+export type Frame = { y: number; height: number };
+
+/**
+ * The row under a point of the list's content (its y in the content, the scroll offset added): the one it's in, or
+ * past either end the first or the last, so a drag past the loaded rows still reaches them. -1 when there are none.
+ */
+export function rowAt(frames: (Frame | undefined)[], y: number): number {
+  let last = -1;
+  for (let i = 0; i < frames.length; i++) {
+    const f = frames[i];
+    if (!f) continue;
+    if (y < f.y) return last < 0 ? i : last;
+    if (y < f.y + f.height) return i;
+    last = i;
+  }
+  return last;
+}
+
+/**
+ * A drag's picks: what was picked when it began, with every row from where it began to where it is now picked, or
+ * unpicked when it began on a picked row. Rows it passed and came back over are as they were before it began.
+ */
+export function dragPick(before: ReadonlySet<string>, keys: readonly string[], from: number, to: number): Set<string> {
+  const out = new Set(before);
+  if (from < 0 || to < 0) return out;
+  const adding = !before.has(keys[from]);
+  const [a, b] = from <= to ? [from, to] : [to, from];
+  for (let i = a; i <= b && i < keys.length; i++) {
+    if (adding) out.add(keys[i]);
+    else out.delete(keys[i]);
+  }
+  return out;
+}
+
+/** How fast a drag near the list's top or bottom edge scrolls it (points a frame), deeper in the edge faster: 0 elsewhere. */
+export function edgeScroll(y: number, top: number, bottom: number, edge = 56, max = 14): number {
+  if (y < top + edge) return -Math.round(max * Math.min(1, (top + edge - y) / edge));
+  if (y > bottom - edge) return Math.round(max * Math.min(1, (y - (bottom - edge)) / edge));
+  return 0;
+}
+
+/** The title while picking: how many, as Mail's "3 Selected"; before the first pick, what to do. */
+export const pickTitle = (n: number) => (n ? `${n} Selected` : "Select Messages");
+
+/** What the pill says after acting on several at once, with Undo. Only the actions that take threads out of a list say anything. */
+export function doneMany(action: Action, n: number): string | null {
+  const them = `${n} conversation${n === 1 ? "" : "s"}`;
+  switch (action) {
+    case "archive":
+      return `Archived ${them}`;
+    case "trash":
+      return `Moved ${them} to Trash`;
+    case "spam":
+      return `Marked ${them} as spam`;
+    default:
+      return null;
+  }
+}
+
+/**
+ * The bulk actions the picked rows offer, as Mail's: Archive when any is in the Inbox (else Move to Inbox), and the
+ * mark that changes something for most of them (Mark as Read while any is unread, Star while any isn't starred).
+ */
+export function bulkOffer(rows: { unread: number; starred: number; in_inbox: number; in_trash: number }[]) {
+  return {
+    archive: rows.some((t) => t.in_inbox) ? ("archive" as const) : ("inbox" as const),
+    trash: rows.length > 0 && rows.every((t) => t.in_trash) ? ("untrash" as const) : ("trash" as const),
+    read: rows.some((t) => t.unread) ? ("read" as const) : ("unread" as const),
+    star: rows.some((t) => !t.starred) ? ("star" as const) : ("unstar" as const),
+  };
+}
+
+/** Runs the tasks a few at a time, as Tern's phone asks: how many failed. */
+export async function inBatches(tasks: (() => Promise<unknown>)[], at = 4): Promise<number> {
+  let failed = 0;
+  let next = 0;
+  const worker = async () => {
+    while (next < tasks.length) {
+      const task = tasks[next++];
+      try {
+        await task();
+      } catch {
+        failed++;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(at, tasks.length) }, worker));
+  return failed;
+}

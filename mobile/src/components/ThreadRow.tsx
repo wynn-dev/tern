@@ -7,8 +7,11 @@ import { scheduleOnRN } from "react-native-worklets";
 import { act } from "@/lib/client";
 import { haptic } from "@/lib/haptics";
 import { listDate, participantsLine, subjectOf } from "@/lib/format";
+import type { PreviewLines } from "@/lib/density";
 import { draftTo, fullSwipeAt, rowActions, rowLabel, stacksDate } from "@/lib/row";
-import type { Action, Thread } from "@/lib/types";
+import { threadKey, type Action, type Thread } from "@/lib/types";
+import { useUi } from "@/lib/ui";
+import { RowMenu } from "./RowMenu";
 import { SwipeHaptic } from "./SwipeHaptic";
 import { C } from "./theme";
 
@@ -27,11 +30,20 @@ type Props = {
   /** The text size setting's scale, to keep the unread dot level with the sender's name at every size. */
   fontScale: number;
   onPress: (t: Thread) => void;
+  /** How many lines of each mail's preview the list shows (pinched on the list). */
+  lines: PreviewLines;
+  /** Your addresses, for the long-press preview's To line and its Reply All. */
+  mine: string[];
+  /** Picking threads to act on at once (Select): a tap picks the row, and the swipes and the long press rest. */
+  picking: boolean;
+  picked: boolean;
 };
 
 /** The sender line's height at the default text size (17 pt San Francisco), which the unread dot centres on. */
 const FIRST_LINE = 20.3;
 const DOT = 10;
+/** Select's circle, as Mail's, centred on the sender line like the dot. */
+const CHECK = 22;
 
 const ACTION_W = 78;
 /** How far the row moves right before letting go toggles read. */
@@ -101,7 +113,7 @@ function RightActions({ t, progress, translation, rowWidth, onArm, run }: {
   );
 }
 
-function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, place, placeIcon, pushes, fontScale, onPress }: Props) {
+function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, place, placeIcon, pushes, fontScale, onPress, lines, mine, picking, picked }: Props) {
   const ref = useRef<SwipeableMethods>(null);
   const draft = t.draft;
   const unread = t.unread > 0;
@@ -133,9 +145,86 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, pl
     }, 160);
   };
 
+  const press = () => {
+    if (!picking) return onPress(t);
+    haptic.select();
+    useUi.getState().togglePicked(threadKey(t));
+  };
+
+  const row = (
+    <Pressable
+      onPress={press}
+      onLayout={(e) => {
+        width.current = e.nativeEvent.layout.width;
+        rowWidth.value = width.current;
+      }}
+      style={({ pressed }) => [styles.row, lines === 0 && styles.rowDense, (selected || pressed || picked) && { backgroundColor: C.selected }]}
+      accessibilityRole="button"
+      accessibilityLabel={rowLabel(t, { me, account: accountColor ? accountEmail : undefined, place })}
+      // picking, VoiceOver says whether it's picked, and a double tap picks it, as Mail's Select does
+      accessibilityState={picking ? { selected: picked } : undefined}
+      accessibilityHint={picking ? (picked ? "Double tap to deselect" : "Double tap to select") : undefined}
+      accessibilityActions={picking ? undefined : rowActions(t)}
+      onAccessibilityAction={(e) => run(e.nativeEvent.actionName as Action)}
+    >
+      {picking ? (
+        <View style={[styles.check, { paddingTop: Math.max(0, Math.round(FIRST_LINE * fontScale - CHECK)) / 2 }]}>
+          <SymbolView name={picked ? "checkmark.circle.fill" : "circle"} size={CHECK} weight="regular" tintColor={picked ? C.tint : C.tertiary} />
+        </View>
+      ) : null}
+      <View style={[styles.gutter, { paddingTop: Math.max(0, Math.round(FIRST_LINE * fontScale - DOT)) / 2 }]}>
+        {marked ? <View style={[styles.dot, { backgroundColor: C.blue }]} /> : null}
+        {t.starred ? <SymbolView name="star.fill" size={11} tintColor={C.orange} style={{ marginTop: marked ? 6 : 0 }} /> : null}
+      </View>
+      <View style={styles.body}>
+        <View style={styles.top}>
+          <Text style={[styles.from, marked && styles.fromUnread]} numberOfLines={stacked ? 2 : 1}>
+            {draft ? (
+              // a draft reads as Gmail's do: who it's going to, under its marker
+              <>
+                <Text style={{ color: C.red }}>Draft</Text>
+                <Text style={styles.to}> to </Text>
+                {draftTo(draft)}
+              </>
+            ) : (
+              participantsLine(t, me)
+            )}
+            {t.count > 1 ? <Text style={styles.count}>{`  ${t.count}`}</Text> : null}
+          </Text>
+          {stacked ? null : <Meta t={t} accountColor={accountColor} />}
+          {pushes && !picking ? <SymbolView name="chevron.right" size={11} weight="semibold" tintColor={C.tertiary} style={{ marginLeft: 5 }} /> : null}
+        </View>
+        {/* at the largest text sizes the date has a line of its own, so the sender's name isn't cut to a few letters */}
+        {stacked ? (
+          <View style={styles.top}>
+            <Meta t={t} accountColor={accountColor} />
+          </View>
+        ) : null}
+        <Text style={[styles.subject, marked && styles.subjectUnread]} numberOfLines={1}>
+          {subjectOf(t.subject)}
+        </Text>
+        {/* pinched all the way in, the list is sender and subject alone, as Mail's with no preview lines */}
+        {lines ? (
+          <Text style={styles.snippet} numberOfLines={lines}>
+            {draft ? draft.snippet || "Nothing written yet" : t.summary || t.snippet}
+          </Text>
+        ) : null}
+        {place ? (
+          <View style={styles.place}>
+            {placeIcon ? <SymbolView name={placeIcon} size={Math.round(12 * Math.min(fontScale, 2))} tintColor={C.secondary} /> : null}
+            <Text style={styles.placeText} numberOfLines={1}>
+              {place}
+            </Text>
+          </View>
+        ) : null}
+      </View>
+    </Pressable>
+  );
+
   return (
     <Swipeable
       ref={ref}
+      enabled={!picking}
       // the row follows the finger, as in Mail, so a full swipe is a swipe across, not further than the screen
       friction={1}
       leftThreshold={LEFT_THRESHOLD}
@@ -163,62 +252,12 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, pl
         return <RightActions t={t} progress={progress} translation={tr} rowWidth={rowWidth} onArm={onArm} run={run} />;
       }}
     >
-      <Pressable
-        onPress={() => onPress(t)}
-        onLayout={(e) => {
-          width.current = e.nativeEvent.layout.width;
-          rowWidth.value = width.current;
-        }}
-        style={({ pressed }) => [styles.row, (selected || pressed) && { backgroundColor: C.selected }]}
-        accessibilityRole="button"
-        accessibilityLabel={rowLabel(t, { me, account: accountColor ? accountEmail : undefined, place })}
-        accessibilityActions={rowActions(t)}
-        onAccessibilityAction={(e) => run(e.nativeEvent.actionName as Action)}
-      >
-        <View style={[styles.gutter, { paddingTop: Math.max(0, Math.round(FIRST_LINE * fontScale - DOT)) / 2 }]}>
-          {marked ? <View style={[styles.dot, { backgroundColor: C.blue }]} /> : null}
-          {t.starred ? <SymbolView name="star.fill" size={11} tintColor={C.orange} style={{ marginTop: marked ? 6 : 0 }} /> : null}
-        </View>
-        <View style={styles.body}>
-          <View style={styles.top}>
-            <Text style={[styles.from, marked && styles.fromUnread]} numberOfLines={stacked ? 2 : 1}>
-              {draft ? (
-                // a draft reads as Gmail's do: who it's going to, under its marker
-                <>
-                  <Text style={{ color: C.red }}>Draft</Text>
-                  <Text style={styles.to}> to </Text>
-                  {draftTo(draft)}
-                </>
-              ) : (
-                participantsLine(t, me)
-              )}
-              {t.count > 1 ? <Text style={styles.count}>{`  ${t.count}`}</Text> : null}
-            </Text>
-            {stacked ? null : <Meta t={t} accountColor={accountColor} />}
-            {pushes ? <SymbolView name="chevron.right" size={11} weight="semibold" tintColor={C.tertiary} style={{ marginLeft: 5 }} /> : null}
-          </View>
-          {/* at the largest text sizes the date has a line of its own, so the sender's name isn't cut to a few letters */}
-          {stacked ? (
-            <View style={styles.top}>
-              <Meta t={t} accountColor={accountColor} />
-            </View>
-          ) : null}
-          <Text style={[styles.subject, marked && styles.subjectUnread]} numberOfLines={1}>
-            {subjectOf(t.subject)}
-          </Text>
-          <Text style={styles.snippet} numberOfLines={2}>
-            {draft ? draft.snippet || "Nothing written yet" : t.summary || t.snippet}
-          </Text>
-          {place ? (
-            <View style={styles.place}>
-              {placeIcon ? <SymbolView name={placeIcon} size={Math.round(12 * Math.min(fontScale, 2))} tintColor={C.secondary} /> : null}
-              <Text style={styles.placeText} numberOfLines={1}>
-                {place}
-              </Text>
-            </View>
-          ) : null}
-        </View>
-      </Pressable>
+      {/* a draft opens in the composer: it has no thread to preview or answer */}
+      {picking || draft ? row : (
+        <RowMenu thread={t} mine={mine} onOpen={onPress}>
+          {row}
+        </RowMenu>
+      )}
     </Swipeable>
   );
 }
@@ -238,6 +277,8 @@ export const ThreadRow = memo(ThreadRowImpl);
 
 const styles = StyleSheet.create({
   row: { flexDirection: "row", paddingVertical: 10, paddingRight: 16, backgroundColor: C.bg },
+  rowDense: { paddingVertical: 8 },
+  check: { width: 36, alignItems: "flex-end" },
   gutter: { width: 28, alignItems: "center" },
   dot: { width: DOT, height: DOT, borderRadius: DOT / 2 },
   body: { flex: 1, minWidth: 0 },
