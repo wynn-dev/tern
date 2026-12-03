@@ -11,31 +11,57 @@ import { CALENDAR_SCOPES } from "./gmail";
  */
 
 const H = 3600_000;
-const local = (day: number, h: number, m = 0) => {
-  const d = new Date(day);
-  d.setHours(h, m, 0, 0);
-  return d.getTime();
-};
-const addDays = (ms: number, n: number) => {
-  const d = new Date(ms);
-  d.setDate(d.getDate() + n);
-  return d.getTime();
-};
-const iso = (ms: number) => {
-  const d = new Date(ms);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-};
-const monday = (now: number) => {
-  const d = new Date(now);
-  d.setHours(0, 0, 0, 0);
-  return addDays(d.getTime(), -((d.getDay() + 6) % 7));
-};
 
-/** The invite in the demo inbox is for the next working day, 10:00–11:00. */
+/**
+ * The demo lives in Amsterdam, as its calendars say (time_zone below): its days and hours are Amsterdam's whatever
+ * zone the server runs in, so the invite's mail, its card and the calendar agree on a phone there. A server in UTC
+ * put the 10:00 meeting at 11:00 on the card while the mail still said 10:00.
+ */
+export const DEMO_TZ = "Europe/Amsterdam";
+const fields = new Intl.DateTimeFormat("en-US", { timeZone: DEMO_TZ, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" });
+/** The demo zone's wall clock at `ms`, as if it were UTC. */
+const wallOf = (ms: number) => {
+  const p = Object.fromEntries(fields.formatToParts(ms).map((x) => [x.type, Number(x.value)]));
+  return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+};
+/** The moment the demo zone's clock reads this wall time (a UTC-coded wall time). */
+const atWall = (wall: number) => {
+  const guess = wall - (wallOf(wall) - wall);
+  return wall - (wallOf(guess) - guess);
+};
+/** `day` (any moment of it) at h:m in the demo zone. */
+const local = (day: number, h: number, m = 0) => {
+  const d = new Date(wallOf(day));
+  return atWall(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), h, m));
+};
+/** Midnight `n` days after `ms`'s day, in the demo zone. */
+const addDays = (ms: number, n: number) => {
+  const d = new Date(wallOf(ms));
+  return atWall(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + n));
+};
+const iso = (ms: number) => new Date(wallOf(ms)).toISOString().slice(0, 10);
+/** 0 is Sunday, in the demo zone. */
+const weekday = (ms: number) => new Date(wallOf(ms)).getUTCDay();
+const monday = (now: number) => addDays(now, -((weekday(now) + 6) % 7));
+
+/** The invite in the demo inbox is for the next working day, 10:00–11:00 in Amsterdam. */
 export function demoInviteTime(now = Date.now()) {
-  let day = addDays(new Date(now).setHours(0, 0, 0, 0), 1);
-  while ([0, 6].includes(new Date(day).getDay())) day = addDays(day, 1);
+  let day = addDays(now, 1);
+  while ([0, 6].includes(weekday(day))) day = addDays(day, 1);
   return { start: local(day, 10), end: local(day, 11) };
+}
+
+/**
+ * The invite's time as its mail words it, in the demo zone, from the time itself: Google's mail names the zone, so a
+ * phone elsewhere still reads it right beside the card, which shows the phone's own time.
+ */
+export function demoInviteWords(t: { start: number; end: number }, f: "short" | "long" | "summary") {
+  const date = new Intl.DateTimeFormat("en-GB", { timeZone: DEMO_TZ, ...(f === "short" ? { weekday: "short", day: "numeric", month: "short" } : { weekday: "long", day: "numeric", month: "long" }) } as const).format(t.start);
+  const time = (ms: number) => new Intl.DateTimeFormat("en-GB", { timeZone: DEMO_TZ, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(ms);
+  const zone = new Intl.DateTimeFormat("en-GB", { timeZone: DEMO_TZ, timeZoneName: f === "short" ? "short" : "long" }).formatToParts(t.start).find((p) => p.type === "timeZoneName")?.value;
+  if (f === "short") return `${date} ${time(t.start)} (${zone})`;
+  // the summary, as Tern's AI writes one, in a phone's words: no zone
+  return f === "summary" ? `${date} ${time(t.start)}–${time(t.end)}` : `${date} · ${time(t.start)} – ${time(t.end)} (${zone} - Amsterdam)`;
 }
 
 const PLAN_UID = "7kq0c4planning@google.com";
@@ -122,10 +148,10 @@ export function seedDemoCalendar(accounts: Account[], inviteMessageId: string | 
     { id: "mom", summary: "Mom's birthday", start: day(6), end: day(7) },
     { id: "noor", summary: "Pick up Noor", start: at(4, 16, 30), end: at(4, 17) },
   ]);
-  const y = new Date(now).getFullYear();
+  const y = Number(iso(now).slice(0, 4));
   cal(personal, { id: "en.dutch#holiday@group.v.calendar.google.com", name: "Holidays in the Netherlands", color: "#16a765", access: "reader", kind: "holiday", position: 2 }, [
     [`${y}-12-05`, "Sinterklaas"], [`${y}-12-25`, "Christmas Day"], [`${y}-12-26`, "Boxing Day"], [`${y + 1}-01-01`, "New Year's Day"], [`${y + 1}-04-27`, "King's Day"],
-  ].map(([d, summary], i) => ({ id: `hol${i}`, summary, start: { date: d }, end: { date: iso(addDays(new Date(`${d}T12:00`).getTime(), 1)) }, transparency: "transparent" })));
+  ].map(([d, summary], i) => ({ id: `hol${i}`, summary, start: { date: d }, end: { date: iso(addDays(atWall(Date.parse(`${d}T12:00Z`)), 1)) }, transparency: "transparent" })));
   // shared as free/busy only: Google sends times and nothing else
   cal(personal, { id: "jordan.lee@gmail.com", name: "Jordan Lee", color: "#ffad46", access: "freeBusyReader", kind: "shared", position: 3 }, [
     { id: "jb1", start: at(2, 12), end: at(2, 13) },

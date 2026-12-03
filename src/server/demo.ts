@@ -1,5 +1,5 @@
 import { listAccounts, replaceLabels, setThreadAi, upsertAccount, upsertMessages, type Message } from "./db";
-import { demoInviteTime, seedDemoCalendar } from "./demo-calendar";
+import { demoInviteTime, demoInviteWords, seedDemoCalendar } from "./demo-calendar";
 import { demoReadingMail } from "./demo-mail";
 import { textToHtml } from "./mime";
 
@@ -19,8 +19,7 @@ export function seedDemo() {
   const H = 3600_000;
   // the invite is for the next working day, so it's in the week the calendar opens on
   const plan = demoInviteTime(now);
-  const when = (f: "short" | "long") =>
-    `${new Date(plan.start).toLocaleDateString("en-GB", f === "short" ? { weekday: "short", day: "numeric", month: "short" } : { weekday: "long", day: "numeric", month: "long" })} 10:00${f === "long" ? " – 11:00" : ""}`;
+  const when = (f: "short" | "long" | "summary") => demoInviteWords(plan, f);
   type Seed = {
     acc: number; from: [string, string]; subject: string; body: string; ago: number; unread?: boolean; starred?: boolean;
     category: string; priority: number; summary: string; reply?: boolean; replies?: { from: [string, string] | "me"; body: string; ago: number }[];
@@ -72,7 +71,7 @@ export function seedDemo() {
       body: "Hi! Love how it turned out. Two small things: can we swap the photos on the Haus am See project (use the ones in the shared folder), and change the contact address to studio@fischer-arch.de?\n\nThank you!\nElena",
       replies: [{ from: "me", body: "Hi Elena, of course. I'll get both done tomorrow morning.", ago: 29 }, { from: ["Elena Fischer", "elena@fischer-arch.de"], body: "Perfect, thanks so much!", ago: 28 }] },
     { acc: 1, from: ["Google Calendar", "calendar-notification@google.com"], labels: ["Search infra"], subject: `Invitation: Search infra planning @ ${when("short")}`, ago: 33, category: "work", priority: 2,
-      summary: `Planning meeting ${when("long")}, invited by Priya`,
+      summary: `Planning meeting ${when("summary")}, invited by Priya`,
       body: `Search infra planning\n${when("long")}\nOrganizer: Priya Natarajan\nJoin with Google Meet` },
     { acc: 0, from: ["Strava", "no-reply@strava.com"], subject: "Jordan gave you kudos", ago: 40, category: "social", priority: 0,
       summary: "Jordan gave kudos on your Sunday long run",
