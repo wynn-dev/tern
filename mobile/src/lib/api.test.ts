@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ApiError, createApi, isTailscale, pair, UNREACHABLE, unreachableMessage } from "./api";
+import { ApiError, briefly, createApi, isTailscale, pair, readWait, UNREACHABLE, unreachableMessage } from "./api";
 
 type Call = { url: string; init?: RequestInit };
 const fake = (handler: (url: string, init?: RequestInit) => Response | Promise<Response>) => {
@@ -127,4 +127,34 @@ test("a late answer is reported with the token it was asked with, not the one he
   answer();
   await asked;
   expect(seen).toEqual([[false, "old"]]);
+});
+
+test("once Tern is known not to answer, a read gives up sooner, and a send waits as long as ever", async () => {
+  expect(readWait(true)).toBeLessThan(readWait(false));
+  const waits: number[] = [];
+  const realTimeout = globalThis.setTimeout;
+  // the wait each request was given, without waiting it out: every request is aborted at once
+  globalThis.setTimeout = ((fn: () => void, ms: number) => {
+    waits.push(ms);
+    return realTimeout(fn, 0);
+  }) as typeof setTimeout;
+  try {
+    let offline = false;
+    const { f } = fake((_, init) => new Promise<Response>((_, no) => init?.signal?.addEventListener("abort", () => no(new Error("aborted")))));
+    const api = createApi(() => ({ server: "http://s", token: "t" }), { fetch: f, offline: () => offline });
+    await api.threads({ view: "all" }).catch(() => {});
+    offline = true;
+    const e = await api.threads({ view: "all" }).catch((e) => e);
+    await api.act("a", "t", "archive").catch(() => {});
+    expect(e.message).toBe(UNREACHABLE);
+    expect(waits).toEqual([readWait(false), readWait(true), 30_000]);
+  } finally {
+    globalThis.setTimeout = realTimeout;
+  }
+});
+
+test("a toast says briefly that Tern can't be reached, and anything else in Tern's words", () => {
+  expect(briefly(new ApiError(0, UNREACHABLE), "That didn't work")).toBe("Can't reach Tern right now.");
+  expect(briefly(new ApiError(404, "No such conversation"), "That didn't work")).toBe("No such conversation");
+  expect(briefly("??", "That didn't work")).toBe("That didn't work");
 });

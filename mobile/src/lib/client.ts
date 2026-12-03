@@ -4,7 +4,7 @@ import { AppState, Dimensions } from "react-native";
 import EventSource from "react-native-sse";
 import { create } from "zustand";
 import { applyToThread, DONE, UNDO } from "./actions";
-import { ApiError, createApi, pair } from "./api";
+import { ApiError, briefly, createApi, pair } from "./api";
 import { useCal } from "./calendar";
 import { quietWatch, retryDelay, STREAM_QUIET_MS, useConnection } from "./connection";
 import { haptic } from "./haptics";
@@ -88,6 +88,7 @@ export const api = createApi(
     onReachable: (ok, token) => {
       if (useSession.getState().pairing?.token === token) useConnection.getState().report(ok);
     },
+    offline: () => !useConnection.getState().online,
   },
 );
 
@@ -199,7 +200,7 @@ export async function act(account: string, thread: string, action: Action, opts:
     await api.act(account, thread, action, !!opts.undo);
   } catch (e) {
     restore();
-    useToast.getState().show(e instanceof Error ? e.message : "That didn't work");
+    useToast.getState().show(briefly(e, "That didn't work"));
     haptic.error();
   } finally {
     void queryClient.invalidateQueries({ queryKey: ["accounts"] });
