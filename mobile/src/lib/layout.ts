@@ -12,6 +12,24 @@ export const sizeClass = (width: number): SizeClass => (width >= REGULAR_MIN_WID
 /** The list column beside the reader: about 40% of the window, never too narrow to read a row or too wide for the reader. */
 export const listColumnWidth = (width: number) => Math.round(Math.min(420, Math.max(320, width * 0.4)));
 
+/** The reader pane beside the list: what's left of the window between the rail's insets. */
+export const readerPaneWidth = (width: number, insets: { left: number; right: number }) => width - insets.left - insets.right - listColumnWidth(width);
+
+/** The narrowest the subject's lines may be beside the pane's arrows: a few words of a 24 pt title. */
+const SUBJECT_MIN_LINE = 220;
+
+/**
+ * How the reader's subject keeps clear of the up and down arrows floating in the pane's top corner (`room` from the
+ * pane's right edge, `below` their foot under the page's top padding): it wraps short of them where its lines still
+ * hold a few words, as iPad Mail's does; in a narrow pane (the Duo folded and turned sideways) it starts under them
+ * instead, else a long subject ran down the whole pane a word a line.
+ */
+export function subjectClear(room: number, below: number, pane: number, side: number): { paddingRight: number } | { paddingTop: number } | null {
+  if (!room) return null;
+  const right = Math.max(0, room - side + 8);
+  return pane - 2 * side - right >= SUBJECT_MIN_LINE ? { paddingRight: right } : { paddingTop: below };
+}
+
 /**
  * What the navigation stack should do when the size class changes with a thread open, so the thread stays open
  * across folding and unfolding without the list jumping:

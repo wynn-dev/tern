@@ -17,7 +17,7 @@ test("Tern unreachable: nothing to say here (the app says it's offline elsewhere
 test("a Tern from before /api/app (its web page answers, no api): the computer needs updating", () => {
   expect(compatibility({}, me)).toEqual({ kind: "server-older" });
   expect(compatibility({ api: "1" }, me)).toEqual({ kind: "server-older" });
-  expect(compatMessage({ kind: "server-older" })?.title).toBe("Update Tern on your computer");
+  expect(compatMessage({ kind: "server-older" })?.title).toBe("Update Tern on Your Computer");
 });
 
 test("an older API on the computer: the computer needs updating", () => {

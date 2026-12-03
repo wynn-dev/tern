@@ -8,7 +8,7 @@ import { api, queryClient, threadsKey, useAccounts, useThreads, useToast } from 
 import { sizeClass } from "@/lib/layout";
 import { useConnection } from "@/lib/connection";
 import { animatesRowChange, footOf, heldOpen, refreshFailure, refreshWait, TRYING_MS, withOpen, type Shown } from "@/lib/lists";
-import { emptyCopy, mailboxTitle, placeOf, searchScope, stillListed } from "@/lib/mailboxes";
+import { emptyCopy, mailboxTitle, noMailYet, placeOf, searchScope, stillListed } from "@/lib/mailboxes";
 import { threadKey, type Thread } from "@/lib/types";
 import { useShallow } from "zustand/react/shallow";
 import { useUi } from "@/lib/ui";
@@ -161,10 +161,13 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
 
   const emptyMessage = () => {
     if (q.isPending) return <View style={styles.center}><ActivityIndicator /></View>;
-    if (q.isError) return <Empty icon="wifi.exclamationmark" title="Can't load mail" line={q.error.message} />;
+    if (q.isError) return <Empty icon="wifi.exclamationmark" title="Can't Load Mail" line={q.error.message} />;
+    // a Tern with no account yet, or only accounts on their first sync: no mailbox's own words would be true
+    const first = noMailYet(owned);
+    if (first) return <Empty {...first} />;
     if (query) return <Empty icon="magnifyingglass" title="No Results" line={`Nothing in ${mailboxTitle(searchScope(view))} matches “${query}”.`} />;
-    if (view === "inbox" && unreadOnly) return <Empty icon="checkmark.circle" title="Zero unread" line="You've read everything in your inbox." tint={C.label} />;
-    if (view === "inbox") return <Empty icon="tray" title="Inbox zero" line="Nothing left in your inbox." />;
+    if (view === "inbox" && unreadOnly) return <Empty icon="checkmark.circle" title="Zero Unread" line="You've read everything in your inbox." tint={C.label} />;
+    if (view === "inbox") return <Empty icon="tray" title="Inbox Zero" line="Nothing left in your inbox." />;
     return <Empty {...emptyCopy(view)} />;
   };
 

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { listColumnWidth, onSizeClassChange, pillBottom, sizeClass } from "./layout";
+import { listColumnWidth, onSizeClassChange, pillBottom, readerPaneWidth, sizeClass, subjectClear } from "./layout";
 
 test("size class follows the window's width, not the device", () => {
   expect(sizeClass(375)).toBe("compact");
@@ -28,4 +28,21 @@ test("the pills sit over a bottom toolbar, and low beside the Duo's rail", () =>
   expect(pillBottom({ left: 62, right: 62 })).toBe(64);
   // the iPhone Duo, folded or unfolded: the rail's inset on the right
   expect(pillBottom({ left: 0, right: 64 })).toBe(20);
+});
+
+test("the reader pane is what the list column and the rail leave", () => {
+  expect(readerPaneWidth(900, { left: 0, right: 0 })).toBe(540);
+  expect(readerPaneWidth(900, { left: 0, right: 64 })).toBe(476);
+  expect(readerPaneWidth(700, { left: 0, right: 64 })).toBe(316);
+});
+
+test("a long subject wraps beside the pane's arrows only when its lines stay a few words wide", () => {
+  // no arrows (folded, or a thread opened on its own): nothing to clear
+  expect(subjectClear(0, 50, 476, 18)).toBeNull();
+  // a wide pane: the subject's lines stop short of the arrows
+  expect(subjectClear(108, 42, 476, 18)).toEqual({ paddingRight: 98 });
+  // a narrow pane (landscape beside the list): a word a line beside the arrows, so the subject starts under them
+  expect(subjectClear(108, 42, 316, 18)).toEqual({ paddingTop: 42 });
+  // exactly at the narrowest line still wraps beside them
+  expect(subjectClear(108, 42, 36 + 98 + 220, 18)).toEqual({ paddingRight: 98 });
 });

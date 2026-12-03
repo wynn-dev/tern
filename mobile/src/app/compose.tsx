@@ -722,7 +722,7 @@ function Composer() {
     try {
       picked = await pick();
     } catch (e) {
-      Alert.alert("Couldn't open that", e instanceof Error ? e.message : String(e));
+      Alert.alert("Couldn't Open That", e instanceof Error ? e.message : String(e));
       return;
     }
     if (!picked.length) return;
@@ -732,7 +732,7 @@ function Composer() {
     if (over.length) {
       haptic.warning();
       Alert.alert(
-        over.length > 1 ? "Too large to attach" : `“${over[0].filename}” is too large`,
+        over.length > 1 ? "Too Large to Attach" : `“${over[0].filename}” is too large`,
         `${over.length > 1 ? `${over.map((f) => `“${f.filename}”`).join(", ")} would` : "It would"} take this message over 25 MB, the most Gmail sends.`,
       );
     }
@@ -884,7 +884,7 @@ function Composer() {
         return close(exit);
       }
       haptic.error();
-      Alert.alert("Couldn't save the draft", why, [
+      Alert.alert("Couldn't Save the Draft", why, [
         { text: "Keep Editing", style: "cancel", isPreferred: true },
         { text: "Delete Draft", style: "destructive", onPress: discard },
       ]);
@@ -922,7 +922,7 @@ function Composer() {
       done.current = false;
       setSending(false);
       haptic.error();
-      Alert.alert("Couldn't send", e instanceof Error ? e.message : String(e));
+      Alert.alert("Couldn't Send", e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -931,7 +931,7 @@ function Composer() {
     if (uploads.length) {
       const failed = uploads.filter((u) => u.error);
       haptic.warning();
-      if (attaching) return Alert.alert("Still attaching", "This message can go once its files have reached Tern.");
+      if (attaching) return Alert.alert("Still Attaching", "This message can go once its files have reached Tern.");
       return Alert.alert(failed.length > 1 ? "Some files weren't attached" : `“${failed[0].p.filename}” wasn't attached`, "Try it again, or remove it to send without it.");
     }
     // the address being typed counts: settle every field so what's sent is what's shown

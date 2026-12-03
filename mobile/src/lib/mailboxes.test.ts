@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { applyToThread } from "./actions";
-import { emptyCopy, MAILBOXES, mailboxCount, mailboxTitle, placeOf, searchScope, stillListed } from "./mailboxes";
+import { emptyCopy, MAILBOXES, noMailYet, mailboxCount, mailboxTitle, placeOf, searchScope, stillListed } from "./mailboxes";
 import type { Thread } from "./types";
 
 const t = { account_id: "a", thread_id: "t", subject: "", snippet: "", last_date: 0, participants: [], count: 1, unread: 1, starred: 0, in_inbox: 1, in_sent: 0, in_trash: 0, in_spam: 0, has_attachments: 0, labels: [], category: null, priority: null, summary: null, needs_reply: null, ai_at: null } satisfies Thread;
@@ -32,9 +32,9 @@ test("a search from the Inbox looks through All Mail, so archived mail is found;
 });
 
 test("each empty mailbox says what it is, with its own icon", () => {
-  expect(emptyCopy("trash")).toMatchObject({ icon: "trash", title: "Trash is empty" });
-  expect(emptyCopy("starred")).toMatchObject({ icon: "star", title: "No starred mail" });
-  expect(emptyCopy("label:Clients")).toMatchObject({ icon: "tag", title: "Nothing labelled Clients" });
+  expect(emptyCopy("trash")).toMatchObject({ icon: "trash", title: "Trash Is Empty" });
+  expect(emptyCopy("starred")).toMatchObject({ icon: "star", title: "No Starred Mail" });
+  expect(emptyCopy("label:Clients")).toMatchObject({ icon: "tag", title: "Nothing Labelled Clients" });
   expect(emptyCopy("category:updates")).toMatchObject({ icon: "tray", title: "Nothing in Updates" });
 });
 
@@ -56,7 +56,7 @@ test("Drafts is a mailbox, after Sent, counted across accounts as the desktop ap
   expect(mailboxCount("drafts", counts, "b")).toBe("1 draft");
   // an older Tern doesn't count drafts: nothing shown rather than "NaN"
   expect(mailboxCount("drafts", { categories: {}, accounts: { a: { inbox: 0, inboxUnread: 0, needsReply: 0, categories: {} } } }, null)).toBeUndefined();
-  expect(emptyCopy("drafts")).toMatchObject({ icon: "doc", title: "No drafts" });
+  expect(emptyCopy("drafts")).toMatchObject({ icon: "doc", title: "No Drafts" });
   expect(stillListed("drafts", applyToThread(t, "trash"), false)).toBe(false);
   expect(stillListed("drafts", applyToThread(t, "archive"), false)).toBe(true);
 });
@@ -74,4 +74,13 @@ test("a search result says which mailbox it's in, then its labels", () => {
   expect(placeOf({ ...t, in_trash: 1, labels: ["TRASH", "Label_1"] }, name)).toEqual({ icon: "trash", text: "Trash · Clients" });
   expect(placeOf({ ...t, in_inbox: 0, in_spam: 1, labels: ["SPAM"] }, name)).toEqual({ icon: "xmark.bin", text: "Spam" });
   expect(placeOf({ ...t, labels: ["INBOX", "Label_1", "Label_2", "Label_3"] }, name)).toEqual({ icon: "tray", text: "Inbox · Clients, Receipts +1" });
+});
+
+test("a new Tern with no account says so, rather than Zero Unread; accounts on their first sync say they're coming", () => {
+  expect(noMailYet(undefined)).toBeNull();
+  expect(noMailYet([])).toMatchObject({ title: "No Accounts Yet", icon: "person.crop.circle.badge.plus" });
+  expect(noMailYet([{ status: "syncing" }, { status: "syncing" }])).toMatchObject({ title: "Getting Your Mail", busy: true });
+  // one account in is enough: the list's own empty state is true again
+  expect(noMailYet([{ status: "syncing" }, { status: "idle" }])).toBeNull();
+  expect(noMailYet([{ status: "idle" }])).toBeNull();
 });

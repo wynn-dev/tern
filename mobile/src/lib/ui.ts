@@ -39,7 +39,7 @@ type UiState = {
   /** Opens a thread, or moves to another, keeping the chevrons' order; null closes it, and the order goes with it. */
   select: (s: Selected | null) => void;
   /** Opens a thread from a list, with the list's order as it shows now. */
-  openFrom: (s: Selected, order: Order) => void;
+  openFrom: (s: Selected, order: Order | null) => void;
   /** Back to how the app opens, for a fresh pairing. */
   reset: () => void;
 };

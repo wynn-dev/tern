@@ -1,15 +1,21 @@
 import { listAccounts, replaceLabels, setThreadAi, upsertAccount, upsertMessages, type Message } from "./db";
 import { demoInviteTime, demoInviteWords, seedDemoCalendar } from "./demo-calendar";
-import { demoBulkMail, demoReadingMail } from "./demo-mail";
+import { demoBulkMail, demoEdgeMail, demoReadingMail } from "./demo-mail";
 import { textToHtml } from "./mime";
 
 /** Seed three fake accounts with a believable inbox, for `tern serve --demo`. */
 export function seedDemo() {
-  if (listAccounts().length) return;
+  // a Tern with no accounts yet, as a new user first pairs with it (TERN_DEMO_EMPTY=1)
+  if (listAccounts().length || process.env.TERN_DEMO_EMPTY) return;
+  // mail at the edges, with a fourth account whose name and address are long (TERN_DEMO_EDGES=1)
+  const edges = !!process.env.TERN_DEMO_EDGES;
   const accounts = [
     upsertAccount({ id: "personal", email: "sam.rivera@gmail.com", name: "Sam Rivera", token: null }),
     upsertAccount({ id: "work", email: "sam@northwind.io", name: "Sam Rivera", token: null }),
     upsertAccount({ id: "studio", email: "hello@studiok.dev", name: "Studio K", token: null }),
+    ...(edges
+      ? [upsertAccount({ id: "consulting", email: "alexandra.konstantinopoulou@consultancy-partners-international.example", name: "Alexandra Konstantinopoulou-Wetherington", token: null })]
+      : []),
   ];
   // user labels; like Gmail's, their ids are only unique within an account
   const labelNames = [["Family", "Trips"], ["Search infra", "Receipts"], ["Clients", "Receipts"]];
@@ -138,6 +144,7 @@ export function seedDemo() {
   // a big mailbox, only when asked for (TERN_DEMO_BULK=600): for measuring the phone's list with hundreds of threads
   const bulk = Number(process.env.TERN_DEMO_BULK) || 0;
   if (bulk > 0) upsertMessages(demoBulkMail(accounts, now, bulk));
+  if (edges) upsertMessages(demoEdgeMail(accounts, now));
   for (const [a, t, s] of ai) setThreadAi(a, t, { category: s.category, priority: s.priority, summary: s.summary, needs_reply: !!s.reply });
   for (const r of reading.ai) setThreadAi(r.account, r.thread, { ...r, needs_reply: false });
   const invite = seeds.findIndex((s) => s.subject.startsWith("Invitation:"));

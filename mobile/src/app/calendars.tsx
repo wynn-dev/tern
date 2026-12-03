@@ -2,6 +2,7 @@ import { router, Stack } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Toggle } from "@/components/Toggle";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { C, GROUP_RADIUS } from "@/components/theme";
 import { calendarKey, calName, KIND_LABEL, viewOnlyReason } from "@/lib/calendar";
 import type { Calendar } from "@/lib/types";
@@ -11,6 +12,8 @@ const ORDER: Record<Calendar["kind"], number> = { primary: 0, own: 1, shared: 2,
 
 /** Every calendar of every account, each with a switch: the ones off stay off the calendar here and in Tern on the computer. */
 export default function Calendars() {
+  // folded, the Duo's rail runs down the right edge, over the sheet: the groups stop short of it, as Settings' do
+  const { left, right } = useSafeAreaInsets();
   const { data, isLoading } = useCalendars();
   const { accounts } = useCalendarAccounts();
   const cals = data?.calendars ?? [];
@@ -21,7 +24,7 @@ export default function Calendars() {
       <Stack.Toolbar placement="right">
         <Stack.Toolbar.Button icon="checkmark" variant="prominent" onPress={() => router.back()} accessibilityLabel="Done" />
       </Stack.Toolbar>
-      <ScrollView style={{ backgroundColor: C.groupedBg }} contentContainerStyle={styles.page} contentInsetAdjustmentBehavior="automatic">
+      <ScrollView style={{ backgroundColor: C.groupedBg }} contentContainerStyle={[styles.page, { paddingLeft: 16 + left, paddingRight: 16 + right }]} contentInsetAdjustmentBehavior="automatic">
         {isLoading ? <ActivityIndicator style={{ marginTop: 40 }} /> : null}
         {accounts.map((a) => {
           const mine = cals.filter((c) => c.account_id === a.id).sort((x, y) => ORDER[x.kind] - ORDER[y.kind] || x.name.localeCompare(y.name));

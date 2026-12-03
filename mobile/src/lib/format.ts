@@ -25,7 +25,8 @@ export function messageDate(ms: number, now = new Date()): string {
   return `${date} at ${time}`;
 }
 
-export const displayName = (a: Pick<Address, "name" | "email">) => a.name?.trim() || a.email.split("@")[0];
+/** Who someone is, as Mail names them: their name, or with none their whole address ("alerts" alone says nothing of whose). */
+export const displayName = (a: Pick<Address, "name" | "email">) => a.name?.trim() || a.email;
 
 /** Who a message went to, in its header: names, "me" for your own addresses, Cc'd people after the rest. */
 export function recipientsLine(m: Pick<Message, "to" | "cc">, mine: string[] = []): string {
@@ -42,12 +43,13 @@ export function fullDate(ms: number): string {
   const d = new Date(ms);
   return `${d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" })} at ${d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
 }
-export const firstName = (a: Pick<Address, "name" | "email">) => displayName(a).split(/\s+/)[0];
+/** A short name among several: the first of their name, or with none the address's own part. */
+export const firstName = (a: Pick<Address, "name" | "email">) => a.name?.trim().split(/\s+/)[0] || a.email.split("@")[0];
 
 /** Who a row names: the one sender, or the first names of everyone, "me" for your own address. */
 export function participantsLine(t: Pick<Thread, "participants">, me?: string): string {
   const ps = t.participants ?? [];
-  if (!ps.length) return "(no sender)";
+  if (!ps.length) return "No Sender";
   if (ps.length === 1) return ps[0].email === me ? "Me" : displayName(ps[0]);
   const names = ps.map((p) => (p.email === me ? "me" : firstName(p)));
   return [...new Set(names)].slice(0, 3).join(", ") + (ps.length > 3 ? ` +${ps.length - 3}` : "");
@@ -67,7 +69,36 @@ export function avatarColor(email: string): string {
   return AVATAR[Math.abs(h) % AVATAR.length];
 }
 
-export const subjectOf = (s: string | null | undefined) => s?.trim() || "(no subject)";
+/**
+ * Which way a text reads, by its first letter that has a direction (Unicode's rule for a paragraph): Arabic or Hebrew
+ * mail right to left, the rest left to right. Digits and punctuation before it don't decide.
+ */
+export function textDirection(s: string | null | undefined): "rtl" | "ltr" {
+  const m = /\p{L}/u.exec(s ?? "");
+  return m && /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/.test(m[0]) ? "rtl" : "ltr";
+}
+
+/**
+ * A long plain text in blocks of at most about `max` characters, each ending at a line break where it can (else at a
+ * space): iOS draws one Text in one layer, and a 4,000-line log in one is taller than it will draw, so it shows blank.
+ * The line break between two blocks is the blocks' own edge; a short text is one block.
+ */
+export function textBlocks(s: string, max = 3000): string[] {
+  const out: string[] = [];
+  let rest = s;
+  while (rest.length > max) {
+    const nl = rest.lastIndexOf("\n", max);
+    const sp = nl > 0 ? -1 : rest.lastIndexOf(" ", max);
+    const at = nl > 0 ? nl : sp > 0 ? sp : max;
+    out.push(rest.slice(0, at));
+    rest = rest.slice(nl > 0 || sp > 0 ? at + 1 : at);
+  }
+  out.push(rest);
+  return out;
+}
+
+/** A subject to show, or Mail's "No Subject" for none. */
+export const subjectOf = (s: string | null | undefined) => s?.trim() || "No Subject";
 
 /** "Re: " once, however many the subject already has. */
 export const replySubject = (s: string) => (/^re:/i.test(s.trim()) ? s.trim() : `Re: ${s.trim()}`);
