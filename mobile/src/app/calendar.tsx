@@ -13,7 +13,7 @@ import { WeekStrip } from "@/components/Calendar/WeekStrip";
 import { Empty } from "@/components/EmptyState";
 import { C } from "@/components/theme";
 import { UndoPill } from "@/components/UndoPill";
-import { addDays, calendarOf, canChange, COLUMN_CHOICES, daySpan, retimed, startOfDay, startOfWeek, useCal } from "@/lib/calendar";
+import { addDays, calendarOf, canChange, COLUMN_CHOICES, daySpan, movedAllDay, retimed, startOfDay, startOfWeek, useCal } from "@/lib/calendar";
 import { api, useAccounts } from "@/lib/client";
 import type { CalEvent } from "@/lib/types";
 import { changeEvent, useCalendarMap, useEvents, useNow, useWeeks } from "@/lib/useCalendar";
@@ -123,6 +123,12 @@ export default function CalendarScreen() {
   // an event dragged to new times (a repeating one asks which times), with Undo in the pill
   const onMove = (e: CalEvent, start: number, end: number) =>
     askScope(e, "Save", (scope) => void changeEvent(e, retimed(e, start, end), { start, end, allDay: false, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }, scope));
+  // an all-day event dragged to other days: the same, by its days
+  const onMoveDays = (e: CalEvent, days: number) =>
+    askScope(e, "Save", (scope) => {
+      const { next, edit } = movedAllDay(e, days);
+      void changeEvent(e, next, edit, scope);
+    });
   // Today is always there, as in Calendar: on today already, it scrolls back to now
   const toToday = () => {
     haptic.select();
@@ -215,11 +221,12 @@ export default function CalendarScreen() {
               onEmpty={quickAdd}
               onFirst={setAnchor}
               onWindow={(from, to) => setWin((w) => (w.from === from && w.to === to ? w : { from, to }))}
-              onColumns={(n) => useCal.getState().setColumns(posture, n)}
+              onColumns={(n, first) => useCal.getState().setColumns(posture, n, first)}
               onHour={(h) => useCal.getState().setHour(posture, h)}
               canDrag={canDrag}
               onCreate={onCreate}
               onMove={onMove}
+              onMoveDays={onMoveDays}
               bottomInset={bottom + 64}
               kept={kept}
             />

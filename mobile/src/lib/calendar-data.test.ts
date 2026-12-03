@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import { createApi } from "./api";
-import { atClock, dayOf, startOfDay } from "./calendar";
-import { calendarKeys, createEvent, deleteEvent, respondToEvent, respondToInvite, updateEvent } from "./calendar-data";
+import { atClock, dayOf, movedAllDay, startOfDay } from "./calendar";
+import { create } from "zustand";
+import { calendarKeys, createEvent, deleteEvent, holdForUndo, respondToEvent, respondToInvite, updateEvent } from "./calendar-data";
 import type { CalEvent, Invite } from "./types";
 
 // the phone's real API client over a fake server, and a real query cache: what the screens show is what's cached
@@ -212,4 +213,72 @@ test("deleting this and later times of a series takes the later ones off too; a 
   const ok = server();
   await deleteEvent(qc, ok.api, series[1], "following");
   expect(cached(qc, day, day + WEEK).map((x) => x.id)).toEqual(["yoga_0"]);
+});
+
+test("a change to this and later times waits for its Undo: shown at once, sent once the Undo has passed, and Undo drops it unsent", async () => {
+  const series = [0, 1, 2].map((i) => ev(`yoga_${i}`, { recurring_id: "yoga", start: atClock(day + i * 86400_000, 600), end: atClock(day + i * 86400_000, 660) }));
+  const next = { ...series[1], start: series[1].start + 3600_000, end: series[1].end + 3600_000 };
+  const edit = { start: next.start, end: next.end };
+  // the Undo passes: sent then, with what Tern made of it back
+  const qc = new QueryClient();
+  qc.setQueryData(calendarKeys.events(day, day + WEEK), { events: series });
+  const { calls, api } = server(() => json({ event: { ...next, id: "yoga_split" } }));
+  let go!: (v: boolean) => void;
+  const done = updateEvent(qc, api, series[1], next, edit, "following", new Promise((r) => (go = r)));
+  await new Promise((r) => setTimeout(r, 5));
+  expect(cached(qc, day, day + WEEK).map((x) => x.start - series[0].start)).toEqual([0, 86400_000 + 3600_000, 2 * 86400_000 + 3600_000]);
+  expect(calls).toEqual([]);
+  go(true);
+  expect((await done)?.id).toBe("yoga_split");
+  expect(calls.map((c) => c.body)).toEqual([{ ...edit, scope: "following" }]);
+  // Undo: every time back where it was, and Tern never hears of it
+  const qc2 = new QueryClient();
+  qc2.setQueryData(calendarKeys.events(day, day + WEEK), { events: series });
+  const s2 = server();
+  expect(await updateEvent(qc2, s2.api, series[1], next, edit, "following", Promise.resolve(false))).toBeNull();
+  expect(cached(qc2, day, day + WEEK)).toEqual(series);
+  expect(s2.calls).toEqual([]);
+});
+
+test("an all-day series dragged a day on moves its later days by their dates too", async () => {
+  const days = ["2026-12-02", "2026-12-09", "2026-12-16"];
+  const series = days.map((d, i) => ev(`off_${i}`, { recurring_id: "off", all_day: 1, start_date: d, end_date: `2026-12-${String(Number(d.slice(8)) + 1).padStart(2, "0")}`, start: Date.UTC(2026, 11, Number(d.slice(8))), end: Date.UTC(2026, 11, Number(d.slice(8)) + 1) }));
+  const qc = new QueryClient();
+  qc.setQueryData(calendarKeys.events(day, day + 3 * WEEK), { events: series });
+  const { calls, api } = server(() => json({ event: series[1] }));
+  const { next, edit } = movedAllDay(series[1], 1);
+  await updateEvent(qc, api, series[1], next, edit, "following", Promise.resolve(true));
+  expect(cached(qc, day, day + 3 * WEEK).map((x) => [x.id, x.start_date, x.end_date])).toEqual([
+    ["off_0", "2026-12-02", "2026-12-03"], ["off_1", "2026-12-10", "2026-12-11"], ["off_2", "2026-12-17", "2026-12-18"],
+  ]);
+  expect(calls[0].body).toEqual({ allDay: true, startDate: "2026-12-10", endDate: "2026-12-10", scope: "following" });
+});
+
+test("a held change goes ahead once its pill goes or another takes its place, and not if Undo is tapped", async () => {
+  const toast = () => create<{ text: string | null; undo: (() => void) | null; id: number; show: (t: string, u?: () => void) => void; hide: () => void }>((set) => ({
+    text: null, undo: null, id: 0,
+    show: (text, undo) => set((s) => ({ text, undo: undo ?? null, id: s.id + 1 })),
+    hide: () => set({ text: null, undo: null }),
+  }));
+  // Undo tapped
+  const a = toast();
+  let undone = 0;
+  const held = holdForUndo(a, "This and later moved to 11:00", () => undone++);
+  expect(a.getState().text).toBe("This and later moved to 11:00");
+  a.getState().undo!();
+  expect(await held).toBe(false);
+  expect(undone).toBe(1);
+  expect(a.getState().text).toBeNull();
+  // the pill goes by itself
+  const b = toast();
+  const gone = holdForUndo(b, "Event deleted");
+  b.getState().hide();
+  expect(await gone).toBe(true);
+  // another pill takes its place
+  const c = toast();
+  const replaced = holdForUndo(c, "Event deleted");
+  c.getState().show("Archived");
+  expect(await replaced).toBe(true);
+  // nowhere showing it: it goes ahead after the wait
+  expect(await holdForUndo(toast(), "Event deleted", undefined, 5)).toBe(true);
 });

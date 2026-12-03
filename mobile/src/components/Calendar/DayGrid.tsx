@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View, type ScrollViewInstance } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View, type ScrollViewInstance, type ViewInstance } from "react-native";
 import { GestureDetector, usePanGesture, usePinchGesture } from "react-native-gesture-handler";
-import Animated, { useAnimatedRef, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue } from "react-native-reanimated";
+import Animated, { useAnimatedRef, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import {
-  addDays, atClock, calendarOf, chipAt, clockHours, colorOf, dayIndex, dayLabel, dragged, eventKey, hourLabel, layoutAllDay, layoutDay,
-  hoursScrollMax, pinchedColumns, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, slotAt, startOfDay, time, title, useCal, daySpan, type DragKind, type Placed,
+  addDays, allDayAt, atClock, calendarOf, edgeSpeed, chipAt, clockHours, colorOf, dayIndex, dayLabel, dragged, eventKey, hourLabel, layoutAllDay, layoutDay,
+  hoursScrollMax, pinchedColumns, pinchedFirst, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, slotAt, startOfDay, time, title, useCal, daySpan, titleShift, type DragKind, type Placed,
 } from "@/lib/calendar";
 import { haptic } from "@/lib/haptics";
 import type { CalEvent, Calendar } from "@/lib/types";
@@ -42,8 +42,9 @@ type Props = {
   onFirst: (day: number) => void;
   /** The days drawn (those on screen and some either side), to fetch their events. */
   onWindow: (from: number, to: number) => void;
-  /** A pinch sideways (columns) or up and down (an hour's height) reached a new step. */
-  onColumns: (n: number) => void;
+  /** A pinch sideways reached a new number of days, and the first day that keeps the one under the fingers in place. */
+  onColumns: (n: number, first: number) => void;
+  /** Up and down, a new hour's height. */
   onHour: (h: number) => void;
   /** Whether an event can be dragged: one on a calendar you can write to, that you organize. */
   canDrag: (e: CalEvent) => boolean;
@@ -51,6 +52,8 @@ type Props = {
   onCreate: (start: number, end: number) => void;
   /** An event dragged to new times. */
   onMove: (e: CalEvent, start: number, end: number) => void;
+  /** An all-day event dragged so many days on. */
+  onMoveDays: (e: CalEvent, days: number) => void;
   /** Room under the last hour for a toolbar floating over the grid. */
   bottomInset?: number;
   /** The hour scrolled to, kept by the calendar screen while it's open. */
@@ -175,7 +178,8 @@ export function DayGrid(p: Props) {
 
   // ---------- pinching ----------
   const [pinching, setPinching] = useState(false);
-  const pinch = useRef<{ axis: "x" | "y" | null; columns: number; hour: number; y: number; focal: number; shown: number; at: number }>({ axis: null, columns, hour: HOUR, y: 0, focal: 0, shown: columns, at: HOUR });
+  // x: the strip (in days) and the grid's edge (in points) under the fingers when the pinch began
+  const pinch = useRef({ axis: null as "x" | "y" | null, columns, hour: HOUR, y: 0, focal: 0, shown: columns, at: HOUR, day: 0, x: 0, origin: 0 });
   const pendingY = useRef<number | null>(null);
   useLayoutEffect(() => {
     if (pendingY.current === null) return;
@@ -193,7 +197,9 @@ export function DayGrid(p: Props) {
     },
     onActivate: (e) => {
       const l = live.current;
-      Object.assign(pinch.current, { columns: l.columns, hour: l.HOUR, y: y.current, focal: e.focalY - top, shown: l.columns, at: l.HOUR });
+      const x = Math.max(0, e.focalX - GUTTER);
+      const day = l.colW ? (scrollX.value + x) / l.colW : 0;
+      Object.assign(pinch.current, { columns: l.columns, hour: l.HOUR, y: y.current, focal: e.focalY - top, shown: l.columns, at: l.HOUR, day, x, origin: l.origin });
       setPinching(true);
     },
     onUpdate: (e) => {
@@ -203,7 +209,9 @@ export function DayGrid(p: Props) {
         if (n === s.shown) return;
         s.shown = n;
         haptic.select();
-        live.current.p.onColumns(n);
+        // the day under the fingers stays under them, as the hour does up and down
+        const l = live.current;
+        l.p.onColumns(n, pinchedFirst(s.origin, s.day, s.x, l.colW * l.columns, n));
       } else if (s.axis === "y") {
         const h = pinchedHour(s.hour, e.scale);
         if (h === s.at) return;
@@ -228,6 +236,59 @@ export function DayGrid(p: Props) {
   };
   const placedRef = useRef({ placed, lo });
   placedRef.current = { placed, lo };
+  // where the finger is on screen, and how that maps onto the days (which scroll under it near the edges)
+  const rootRef = useRef<ViewInstance>(null);
+  const finger = useRef({ absX: 0, absY: 0, offX: 0, offY: 0 });
+  const frame = useRef({ x: 0, y: 0, w: 0, h: 0 });
+  const stepped = useRef(0);
+  const follow = (d: Drag) => {
+    const { colW: w, HOUR: h } = live.current;
+    const f = finger.current;
+    const x = f.absX + f.offX + scrollX.value;
+    const yy = f.absY + f.offY + y.current;
+    const days = d.kind === "move" ? Math.floor(x / w) - d.col0 : 0;
+    const at = dragged(d.kind === "create" ? "end" : d.kind, d.from, days, ((yy - d.y0) / h) * 60);
+    if (at.start === d.at.start && at.end === d.at.end) return;
+    haptic.select();
+    setDragBoth({ ...d, at });
+  };
+  // held near an edge, the grid scrolls on under the finger, as Calendar's does: up or down through the hours, the
+  // faster the nearer the edge, and a day at a time sideways
+  useEffect(() => {
+    if (!drag) return;
+    const t = setInterval(() => {
+      const d = dragRef.current;
+      const { colW: w, HOUR: h, columns: n, p: props } = live.current;
+      if (!d || !w) return;
+      const f = finger.current, fr = frame.current;
+      const vTop = fr.y + top, vBottom = fr.y + fr.h - (props.bottomInset ?? 0);
+      const v = edgeSpeed(f.absY, vTop, vBottom);
+      let moved = false;
+      if (v) {
+        const max = hoursScrollMax(h, props.bottomInset ?? 0, viewHeight.current);
+        const to = Math.min(max, Math.max(0, y.current + v));
+        if (to !== y.current) {
+          scroll.current?.scrollTo({ y: to, animated: false });
+          keep(to);
+          moved = true;
+        }
+      }
+      const side = d.kind === "move" ? edgeSpeed(f.absX, fr.x + GUTTER, fr.x + fr.w, 28) : 0;
+      const now = Date.now();
+      if (side && now - stepped.current > 550) {
+        stepped.current = now;
+        const i = Math.round(scrollX.value / w) + Math.sign(side);
+        hScroll.current?.scrollTo({ x: i * w, animated: false });
+        scrollX.value = i * w;
+        lastI.value = i;
+        setFirst(i);
+        settle(i);
+        moved = true;
+      } else if (!side) stepped.current = n > 1 ? now - 250 : now;
+      if (moved) follow(d);
+    }, 16);
+    return () => clearInterval(t);
+  }, [!!drag]);
   const dragGesture = usePanGesture({
     runOnJS: true,
     activateAfterLongPress: 300,
@@ -235,6 +296,9 @@ export function DayGrid(p: Props) {
     onActivate: (e) => {
       const { colW: w, origin: o, HOUR: h, p: props } = live.current;
       if (!w) return;
+      finger.current = { absX: e.absoluteX, absY: e.absoluteY, offX: e.x - e.absoluteX - scrollX.value, offY: e.y - e.absoluteY - y.current };
+      rootRef.current?.measureInWindow((x, yy, fw, fh) => (frame.current = { x, y: yy, w: fw, h: fh }));
+      stepped.current = Date.now();
       const col = Math.floor(e.x / w);
       const day = addDays(o, col);
       const inDay = placedRef.current.placed[col - placedRef.current.lo];
@@ -256,14 +320,9 @@ export function DayGrid(p: Props) {
       haptic.lifted();
     },
     onUpdate: (e) => {
+      Object.assign(finger.current, { absX: e.absoluteX, absY: e.absoluteY });
       const d = dragRef.current;
-      if (!d) return;
-      const { colW: w, HOUR: h } = live.current;
-      const days = d.kind === "move" ? Math.floor(e.x / w) - d.col0 : 0;
-      const at = dragged(d.kind === "create" ? "end" : d.kind, d.from, days, ((e.y - d.y0) / h) * 60);
-      if (at.start === d.at.start && at.end === d.at.end) return;
-      haptic.select();
-      setDragBoth({ ...d, at });
+      if (d) follow(d);
     },
     onDeactivate: (e) => {
       const d = dragRef.current;
@@ -277,7 +336,56 @@ export function DayGrid(p: Props) {
       if (dragRef.current) setDragBoth(null);
     },
   });
-  const still = pinching || !!drag;
+
+  // ---------- dragging an all-day event to other days ----------
+  const [dayDrag, setDayDrag] = useState<{ e: CalEvent; col0: number; days: number } | null>(null);
+  const dayDragRef = useRef<typeof dayDrag>(null);
+  const setDayDragBoth = (d: typeof dayDrag) => {
+    dayDragRef.current = d;
+    setDayDrag(d);
+  };
+  const allDayRef = useRef({ allDay, lo });
+  allDayRef.current = { allDay, lo };
+  const dayDragGesture = usePanGesture({
+    runOnJS: true,
+    activateAfterLongPress: 300,
+    maxPointers: 1,
+    onActivate: (e) => {
+      const { colW: w, p: props } = live.current;
+      if (!w) return;
+      // the row scrolls with the days: where the press is on the strip
+      const col = Math.floor((e.x + scrollX.value) / w);
+      const { allDay: l, lo: from } = allDayRef.current;
+      const hit = allDayAt(l.bars, col - from, Math.floor((e.y - 3) / ALL_DAY_ROW));
+      if (!hit) return;
+      if (!props.canDrag(hit.e)) {
+        haptic.warning();
+        return;
+      }
+      setDayDragBoth({ e: hit.e, col0: col, days: 0 });
+      haptic.lifted();
+    },
+    onUpdate: (e) => {
+      const d = dayDragRef.current;
+      const w = live.current.colW;
+      if (!d || !w) return;
+      const days = Math.floor((e.x + scrollX.value) / w) - d.col0;
+      if (days === d.days) return;
+      haptic.select();
+      setDayDragBoth({ ...d, days });
+    },
+    onDeactivate: (e) => {
+      const d = dayDragRef.current;
+      setDayDragBoth(null);
+      if (d && !e.canceled && d.days) live.current.p.onMoveDays(d.e, d.days);
+    },
+    onFinalize: () => {
+      if (dayDragRef.current) setDayDragBoth(null);
+    },
+  });
+  const lifted = dayDrag ? allDay.bars.find((x) => eventKey(x.e) === eventKey(dayDrag.e)) : undefined;
+
+  const still = pinching || !!drag || !!dayDrag;
 
   // where a drag would put it: its day's column, its new times
   const ghost = drag && colW ? (() => {
@@ -290,7 +398,7 @@ export function DayGrid(p: Props) {
 
   return (
     <GestureDetector gesture={pinchGesture}>
-      <View style={styles.root} onLayout={(ev) => setWidth(ev.nativeEvent.layout.width)} collapsable={false}>
+      <View ref={rootRef} style={styles.root} onLayout={(ev) => setWidth(ev.nativeEvent.layout.width)} collapsable={false}>
         {multi ? (
           <View style={styles.headRow}>
             <Animated.View style={[styles.strip, headStyle]}>
@@ -313,18 +421,22 @@ export function DayGrid(p: Props) {
             <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={styles.allDayLabel} numberOfLines={1} adjustsFontSizeToFit>
               all-day
             </Text>
-            <View style={styles.allDayDays}>
+            <GestureDetector gesture={dayDragGesture}>
+            <View style={styles.allDayDays} collapsable={false}>
               <Animated.View style={[styles.strip, headStyle]}>
                 {allDay.bars.map(({ e, a, b, row }) => (
-                  <EventChip
+                  <AllDayBar
                     key={eventKey(e)}
                     e={e}
-                    cal={calendarOf(cals, e)}
+                    cals={cals}
                     past={daySpan(e)[1] <= today}
-                    lines={1}
                     onPress={() => onEvent(e)}
-                    // begun on a day off to the left: its title waits at the first day on screen, as Calendar's does
-                    style={{ top: 3 + row * ALL_DAY_ROW, height: ALL_DAY_ROW - 3, left: (lo + a) * colW + 2, width: (b - a) * colW - 4, paddingVertical: 2, paddingLeft: 8 + Math.max(0, Math.min(first, lo + b - 1) - (lo + a)) * colW }}
+                    left={(lo + a) * colW}
+                    width={(b - a) * colW}
+                    top={row * ALL_DAY_ROW}
+                    colW={colW}
+                    scrollX={scrollX}
+                    faded={!!dayDrag && eventKey(dayDrag.e) === eventKey(e)}
                   />
                 ))}
                 {allDay.more.map((m) => (
@@ -340,8 +452,15 @@ export function DayGrid(p: Props) {
                     </Text>
                   </Pressable>
                 ))}
+                {dayDrag && lifted ? (
+                  // lifted: over the days it would move to, with a shadow under it
+                  <View pointerEvents="none" style={[styles.ghost, { position: "absolute", left: 0, top: 0, width: TOTAL * colW, height: allDayH }]}>
+                    <AllDayBar e={lifted.e} cals={cals} past={false} onPress={() => {}} left={(lo + lifted.a + dayDrag.days) * colW} width={(lifted.b - lifted.a) * colW} top={lifted.row * ALL_DAY_ROW} colW={colW} scrollX={scrollX} />
+                  </View>
+                ) : null}
               </Animated.View>
             </View>
+            </GestureDetector>
           </View>
         ) : null}
         <ScrollView
@@ -465,6 +584,30 @@ export function DayGrid(p: Props) {
         </ScrollView>
       </View>
     </GestureDetector>
+  );
+}
+
+/**
+ * A bar in the all-day row. Its title keeps to the days on screen: one that began on a day off to the left slides along
+ * as the days scroll, as Calendar's does, rather than jumping from day to day.
+ */
+function AllDayBar({ e, cals, past, onPress, left, width, top, colW, scrollX, faded }: { e: CalEvent; cals: Map<string, Calendar>; past: boolean; onPress: () => void; left: number; width: number; top: number; colW: number; scrollX: SharedValue<number>; faded?: boolean }) {
+  // the chip's room for text: its width less its padding and the gap either side
+  const room = width - 4 - 13;
+  const titleStyle = useAnimatedStyle(() => {
+    const by = titleShift(scrollX.value, left, width, colW);
+    return { transform: [{ translateX: by }], width: Math.max(0, room - by) };
+  }, [left, width, colW, room]);
+  return (
+    <EventChip
+      e={e}
+      cal={calendarOf(cals, e)}
+      past={past}
+      lines={1}
+      onPress={onPress}
+      titleStyle={titleStyle}
+      style={{ top: 3 + top, height: ALL_DAY_ROW - 3, left: left + 2, width: width - 4, paddingVertical: 2, paddingLeft: 8, ...(faded && { opacity: 0.3 }) }}
+    />
   );
 }
 

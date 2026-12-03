@@ -1,4 +1,6 @@
+import type { ComponentProps } from "react";
 import { Pressable, StyleSheet, Text, View, type ViewStyle } from "react-native";
+import Animated from "react-native-reanimated";
 import { busyOnly, colorOf, RESPONSE_WORD, time, tint, title, whenText } from "@/lib/calendar";
 import type { CalEvent, Calendar } from "@/lib/types";
 import { C } from "../theme";
@@ -14,11 +16,20 @@ export const GRID_TEXT_MAX = 1.3;
  * (and where) when there's room. One that's over keeps its text readable, in grey on a paler tint. Your answer shows in it: an outline only while you haven't answered, fainter for a maybe, struck
  * through for a no.
  */
-export function EventChip({ e, cal, past, style, onPress, lines }: { e: CalEvent; cal?: Calendar; past: boolean; style: ViewStyle; onPress: () => void; /** Lines of text it has room for. */ lines: number }) {
+export function EventChip({ e, cal, past, style, onPress, lines, titleStyle }: {
+  e: CalEvent; cal?: Calendar; past: boolean; style: ViewStyle; onPress: () => void; /** Lines of text it has room for. */ lines: number;
+  /** Moves the title along the chip (an all-day bar's title keeps to the days on screen as they scroll). */
+  titleStyle?: ComponentProps<typeof Animated.View>["style"];
+}) {
   const color = colorOf(e, cal);
   const r = e.self_response;
   const busy = busyOnly(e, cal);
   const unanswered = r === "needsAction";
+  const name = (
+    <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={[styles.title, past && { color: C.secondary }, r === "declined" && styles.struck]} numberOfLines={Math.max(1, lines - (lines > 1 && !e.all_day ? 1 : 0))}>
+      {title(e)}
+    </Text>
+  );
   return (
     <Pressable
       onPress={onPress}
@@ -36,9 +47,7 @@ export function EventChip({ e, cal, past, style, onPress, lines }: { e: CalEvent
       {/* the tint, over an opaque chip: one beside or over another never shows the other through */}
       <View style={[StyleSheet.absoluteFill, { backgroundColor: unanswered ? "transparent" : tint(color, (r === "tentative" || busy ? 0.12 : r === "declined" ? 0.08 : 0.22) * (past ? 0.6 : 1)) }]} />
       <View style={[styles.bar, { backgroundColor: color }, (unanswered || past) && { opacity: 0.5 }]} />
-      <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={[styles.title, past && { color: C.secondary }, r === "declined" && styles.struck]} numberOfLines={Math.max(1, lines - (lines > 1 && !e.all_day ? 1 : 0))}>
-        {title(e)}
-      </Text>
+      {titleStyle ? <Animated.View style={titleStyle}>{name}</Animated.View> : name}
       {lines > 1 && !e.all_day ? (
         <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={styles.time} numberOfLines={1}>
           {time(e.start)}

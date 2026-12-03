@@ -2,8 +2,8 @@ import { keepPreviousData, useQueries, useQuery, type UseQueryResult } from "@ta
 import { haptic } from "./haptics";
 import { useEffect, useMemo, useState } from "react";
 import { Alert, AppState } from "react-native";
-import { addDays, answeredText, calendarKey, DEFAULT_COLUMNS, DEFAULT_HOUR, eventKey, HOUR_MAX, HOUR_MIN, nearestColumns, startOfWeek, time, useCal, type Posture } from "./calendar";
-import { calendarKeys, deleteEvent, respondToEvent, respondToInvite, updateEvent } from "./calendar-data";
+import { addDays, answeredText, calendarKey, DEFAULT_COLUMNS, DEFAULT_HOUR, eventKey, HOUR_MAX, HOUR_MIN, nearestColumns, startOfWeek, time, timesOf, changedText, useCal, type Posture } from "./calendar";
+import { calendarKeys, deleteEvent, holdForUndo, respondToEvent, respondToInvite, updateEvent } from "./calendar-data";
 import { api, queryClient, useAccounts, useToast } from "./client";
 import { readLocal, writeLocal } from "./local";
 import type { CalEvent, Calendar, EventEdit, Invite, Response, Scope } from "./types";
@@ -174,21 +174,25 @@ export function useFresh(events: CalEvent[]) {
 }
 
 /**
- * Change an event (new times from a drag on the grid, or the edit sheet): at once on the calendar, with Undo in the pill
- * while it's one time's change. A change to a series' later times splits it on Google; Undo can't put that back.
+ * Change an event (new times from a drag on the grid, or the edit sheet): at once on the calendar, with Undo in the pill.
+ * One time's change goes at once, and Undo changes it back. A change to a series' later times splits it on Google,
+ * which Undo couldn't put back: it waits for the pill to go before it's sent, as a delete does, and Undo just drops it.
  */
 export async function changeEvent(e: CalEvent, next: CalEvent, edit: EventEdit, scope: Scope = "one", { inSheet = false } = {}) {
   try {
+    if (!inSheet && scope === "following") {
+      const held = holdForUndo(useToast, changedText(e, next, scope), () => haptic.select());
+      return await updateEvent(queryClient, api, e, next, edit, scope, held);
+    }
     const saved = await updateEvent(queryClient, api, e, next, edit, scope);
-    if (inSheet) return saved;
-    const said = next.start !== e.start || next.end !== e.end ? `Moved to ${time(next.start)}` : "Event changed";
-    const back: EventEdit = { start: e.start, end: e.end, summary: e.summary, location: e.location, description: e.description };
+    if (inSheet || !saved) return saved;
     const undo = () => {
       useToast.getState().hide();
       haptic.select();
-      void changeEvent(saved, { ...saved, start: e.start, end: e.end, summary: e.summary, location: e.location, description: e.description }, back, "one", { inSheet: true });
+      const was = { start: e.start, end: e.end, all_day: e.all_day, start_date: e.start_date, end_date: e.end_date };
+      void changeEvent(saved, { ...saved, ...was, summary: e.summary, location: e.location, description: e.description }, { ...timesOf(e), summary: e.summary, location: e.location, description: e.description }, "one", { inSheet: true });
     };
-    useToast.getState().show(said, scope === "one" ? undo : undefined);
+    useToast.getState().show(changedText(e, next, scope), undo);
     return saved;
   } catch (err) {
     failed("Couldn't change the event", err);
@@ -201,27 +205,7 @@ export async function changeEvent(e: CalEvent, next: CalEvent, edit: EventEdit, 
  * place), put back if Tern can't. Guests hear of it from Google.
  */
 export async function removeEvent(e: CalEvent, scope: Scope = "one") {
-  const toast = useToast.getState();
-  let undone = false;
-  const held = new Promise<boolean>((resolve) => {
-    toast.show(scope === "following" ? "Deleted this and later events" : "Event deleted", () => {
-      undone = true;
-      resolve(false);
-      useToast.getState().hide();
-      haptic.select();
-    });
-    const id = useToast.getState().id;
-    const stop = useToast.subscribe((s) => {
-      if (s.id === id && s.text) return;
-      stop();
-      resolve(!undone);
-    });
-    // the pill goes by itself on the calendar; anywhere it isn't shown, the delete goes ahead after as long
-    setTimeout(() => {
-      stop();
-      resolve(!undone);
-    }, 20_000);
-  });
+  const held = holdForUndo(useToast, scope === "following" ? "Deleted this and later events" : "Event deleted", () => haptic.select());
   try {
     await deleteEvent(queryClient, api, e, scope, held);
   } catch (err) {
