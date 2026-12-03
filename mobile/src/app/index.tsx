@@ -19,7 +19,8 @@ import { useConnection } from "@/lib/connection";
 import { openDraft } from "@/lib/drafts";
 import { listColumnWidth, onSizeClassChange, readerPaneWidth, sizeClass as sizeClassOf } from "@/lib/layout";
 import { unreadLabel } from "@/lib/format";
-import { MAILBOXES, mailboxCount, mailboxTitle } from "@/lib/mailboxes";
+import { accountChoiceSubtitle, MAILBOXES, mailboxCount, mailboxTitle } from "@/lib/mailboxes";
+import { dotImage } from "@/lib/dot";
 import { useSession } from "@/lib/session";
 import { covered, withRouteAbove } from "@/lib/stack";
 import { bulkOffer, pickTitle } from "@/lib/select";
@@ -187,11 +188,18 @@ export default function Mail() {
           ) : null}
           {list.length > 1 ? (
             <Stack.Toolbar.Menu inline title="Accounts">
-              <Stack.Toolbar.MenuAction icon="person.2" isOn={!ui.account} onPress={() => ui.setAccount(null)}>
+              <Stack.Toolbar.MenuAction icon="person.2" isOn={!ui.account} onPress={() => ui.setAccount(null)} subtitle={accountChoiceSubtitle(ui.view, accounts.data?.counts, null)}>
                 All Accounts
               </Stack.Toolbar.MenuAction>
+              {/* each account in its own colour, as the list marks its rows, with what the mailbox in view holds for it */}
               {list.map((a) => (
-                <Stack.Toolbar.MenuAction key={a.id} icon="person.crop.circle" isOn={ui.account === a.id} onPress={() => ui.setAccount(a.id)} subtitle={a.name || undefined}>
+                <Stack.Toolbar.MenuAction
+                  key={a.id}
+                  icon={dotImage(a.color) ?? "person.crop.circle"}
+                  isOn={ui.account === a.id}
+                  onPress={() => ui.setAccount(a.id)}
+                  subtitle={accountChoiceSubtitle(ui.view, accounts.data?.counts, a)}
+                >
                   {a.email}
                 </Stack.Toolbar.MenuAction>
               ))}
