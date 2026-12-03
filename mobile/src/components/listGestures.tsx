@@ -5,7 +5,7 @@ import { useSharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { densityName, pinchPassed, pinchStep } from "@/lib/density";
 import { haptic } from "@/lib/haptics";
-import { clampScroll, dragPick, edgeScroll, rowAt, type Frame } from "@/lib/select";
+import { clampScroll, dragPick, edgeScroll, pinchHolds, rowAt, type Frame } from "@/lib/select";
 import { threadKey, type Thread } from "@/lib/types";
 import { useDensity } from "@/lib/useDensity";
 import { useUi } from "@/lib/ui";
@@ -92,6 +92,7 @@ export function useListGestures(rows: Thread[]) {
   const pinchFrom = useRef(1);
   const anchor = useRef<{ key: string; viewY: number; until: number } | null>(null);
   const holdAnchor = (focalY: number) => {
+    if (!pinchHolds(offset.current)) return void (anchor.current = null);
     const i = indexAt(focalY);
     const t = rowsRef.current[i];
     const f = t && frames.current.get(threadKey(t));
