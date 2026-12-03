@@ -338,6 +338,11 @@ export const time = (ms: number) => new Date(ms).toLocaleTimeString(undefined, {
 export const dayLabel = (ms: number, o: Intl.DateTimeFormatOptions = { weekday: "short", day: "numeric", month: "short" }) =>
   new Date(ms).toLocaleDateString(undefined, o);
 export const longDay = (ms: number) => dayLabel(ms, { weekday: "long", day: "numeric", month: "long" });
+/**
+ * What VoiceOver says the day strip shows as it scrolls, in place of UIKit's page count ("page 245 of 487"): the day
+ * on screen, or the first and last of them.
+ */
+export const stripStatus = (first: number, columns: number) => (columns > 1 ? `${longDay(first)} to ${longDay(addDays(first, columns - 1))}` : longDay(first));
 /** An hour of the grid's gutter, as the clock reads: "9 AM", "09:00". */
 /** "4 PM" on a 12-hour clock; "16:00" on a 24-hour one, as Calendar writes it (not a bare "16"). */
 export const hourLabel = (h: number, locale?: string) => {

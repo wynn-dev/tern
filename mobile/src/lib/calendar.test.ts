@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { addDays, addMonths, busyDays, allDaySpan, chipSlop, fitsLine, focusHour, monthWeeks, onScreen, sameMonth, stickyShift, tapSlops, textWidth, titleFit, dayLabel, time, allDayAt, agendaWhen, changedText, edgeSpeed, movedAllDay, pinchedFirst, shiftedDays, timesOf, undoEdit, weeksOf, titleShift, atClock, canChange, chipAt, defaultCalendar, draftOf, dragged, eventEdit, firstShown, hoursScrollMax, linkParts, nearestColumns, pinchedColumns, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, slotAt, startOfWeek, guestTally, hourLabel, inviteEvent, isoDay, layoutAllDay, layoutDay, newEvent, nextSlot, overlapsText, plain, withResponse } from "./calendar";
+import { addDays, addMonths, busyDays, allDaySpan, chipSlop, fitsLine, focusHour, monthWeeks, onScreen, sameMonth, stickyShift, tapSlops, textWidth, titleFit, dayLabel, time, allDayAt, agendaWhen, changedText, edgeSpeed, movedAllDay, pinchedFirst, shiftedDays, timesOf, undoEdit, weeksOf, titleShift, atClock, canChange, chipAt, defaultCalendar, draftOf, dragged, eventEdit, firstShown, hoursScrollMax, linkParts, nearestColumns, pinchedColumns, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, slotAt, startOfWeek, guestTally, hourLabel, inviteEvent, isoDay, layoutAllDay, layoutDay, newEvent, nextSlot, overlapsText, plain, withResponse, stripStatus, longDay } from "./calendar";
 import type { CalEvent, Calendar } from "./types";
 
 const DAY0 = new Date(2026, 11, 2).getTime(); // a Wednesday
@@ -509,4 +509,12 @@ test("the days with something on: a timed event's day, every day of an all-day o
   const days = busyDays([trip, lunch], addDays(DAY0, -1), addDays(DAY0, 7));
   expect([...days].sort()).toEqual([addDays(DAY0, -1), DAY0, addDays(DAY0, 1)]);
   expect(busyDays([trip], addDays(DAY0, 1), addDays(DAY0, 7)).size).toBe(1);
+});
+
+test("VoiceOver hears the days the strip shows as it scrolls, not a page count", () => {
+  const thu = new Date(2026, 11, 3).getTime();
+  expect(stripStatus(thu, 1)).toBe(longDay(thu));
+  expect(stripStatus(thu, 3)).toBe(`${longDay(thu)} to ${longDay(new Date(2026, 11, 5).getTime())}`);
+  // across a month's end
+  expect(stripStatus(new Date(2026, 11, 29).getTime(), 7)).toBe(`${longDay(new Date(2026, 11, 29).getTime())} to ${longDay(new Date(2027, 0, 4).getTime())}`);
 });

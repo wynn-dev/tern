@@ -5,13 +5,14 @@ import Animated, { useAnimatedRef, useAnimatedScrollHandler, useAnimatedStyle, u
 import { scheduleOnRN } from "react-native-worklets";
 import {
   addDays, allDayAt, atClock, calendarOf, edgeSpeed, chipAt, clockHours, colorOf, dayIndex, dayLabel, dragged, eventKey, hourLabel, layoutAllDay, layoutDay,
-  hoursScrollMax, allDaySpan, tapSlops, fitsLine, focusHour, onScreen, stickyShift, pinchedColumns, pinchedFirst, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, slotAt, startOfDay, time, title, useCal, daySpan, titleShift, type DragKind, type Placed, type More,
+  hoursScrollMax, allDaySpan, tapSlops, fitsLine, focusHour, onScreen, stickyShift, pinchedColumns, pinchedFirst, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, slotAt, startOfDay, stripStatus, time, title, useCal, daySpan, titleShift, type DragKind, type Placed, type More,
 } from "@/lib/calendar";
 import { eventSteps, stepDays, stepped } from "@/lib/a11y";
 import { haptic } from "@/lib/haptics";
 import type { CalEvent, Calendar } from "@/lib/types";
 import { C } from "../theme";
 import { EventChip, GRID_TEXT_MAX } from "./EventChip";
+import { ScrollStatus } from "../../../modules/tern-scroll-status";
 
 const GUTTER = 50;
 const HEAD = 40;
@@ -586,6 +587,7 @@ export function DayGrid(p: Props) {
             >
               <GestureDetector gesture={dragGesture}>
                 <View style={{ width: TOTAL * colW, height: 24 * HOUR }} collapsable={false}>
+                  <ScrollStatus status={stripStatus(addDays(origin, first), columns)} style={styles.status} pointerEvents="none" />
                   <View pointerEvents="none" style={[styles.rules, { left: lo * colW, width: (hi - lo) * colW }]}>
                     {range(1, 24).map((h) => (
                       <View key={h} style={[styles.rule, { top: h * HOUR }]} />
@@ -767,6 +769,8 @@ function Chip({ pl, slop, colW, cals, now, onEvent, lifted, canDrag, onMove, scr
 }
 
 const styles = StyleSheet.create({
+  // VoiceOver's word for where the strip is: nothing to see or touch
+  status: { position: "absolute", width: 0, height: 0 },
   root: { flex: 1, backgroundColor: C.bg },
   headRow: { height: HEAD, marginLeft: GUTTER, overflow: "hidden", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
   strip: { position: "absolute", top: 0, bottom: 0, left: 0 },
