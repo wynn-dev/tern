@@ -236,7 +236,11 @@ export default function CalendarScreen() {
               onMore={openEvents}
               onEmpty={quickAdd}
               onFirst={setAnchor}
-              onWindow={(from, to) => setWin((w) => (w.from === from && w.to === to ? w : { from, to }))}
+              // whole weeks, as they're fetched: a swipe draws the screen again once a week, not at every day
+              onWindow={(a, b) => {
+                const from = startOfWeek(a), to = addDays(startOfWeek(addDays(b, -1)), 7);
+                setWin((w) => (w.from === from && w.to === to ? w : { from, to }));
+              }}
               onColumns={(n, first) => useCal.getState().setColumns(posture, n, first)}
               onHour={(h) => useCal.getState().setHour(posture, h)}
               canDrag={canDrag}
