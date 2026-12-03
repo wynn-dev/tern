@@ -63,6 +63,13 @@ export function clampScroll(
   return Math.max(top, Math.min(y, Math.max(top, contentHeight - v.height + v.insetBottom)));
 }
 
+/**
+ * Whether a pinch holds the row under the fingers in place, or leaves the list where it is: a list resting at its top
+ * (at or above its content's top, under the large title) stays at its top, so the first rows never slide under the
+ * title, and the list could not be scrolled back above 0 for them anyway.
+ */
+export const pinchHolds = (offset: number) => offset > 0;
+
 /** The title while picking: how many, as Mail's "3 Selected"; before the first pick, what to do. */
 export const pickTitle = (n: number) => (n ? `${n} Selected` : "Select Messages");
 

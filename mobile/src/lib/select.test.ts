@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { DEFAULT_LINES, densityName, pinchPassed, pinchStep } from "./density";
-import { bulkOffer, clampScroll, doneMany, dragPick, edgeScroll, inBatches, pickTitle, rowAt } from "./select";
+import { bulkOffer, clampScroll, doneMany, dragPick, edgeScroll, inBatches, pickTitle, pinchHolds, rowAt } from "./select";
 
 const frames = [
   { y: 40, height: 90 },
@@ -69,6 +69,12 @@ test("once the rows shrink, the list comes back to its foot rather than staying 
   expect(clampScroll(900, 900, v, 2000)).toBe(900);
   // shorter than the screen: back to the top
   expect(clampScroll(300, 300, v, 400)).toBe(0);
+});
+
+test("a pinch at the top of the list keeps the top; scrolled down, it holds the row under the fingers", () => {
+  expect(pinchHolds(-140)).toBe(false);
+  expect(pinchHolds(0)).toBe(false);
+  expect(pinchHolds(320)).toBe(true);
 });
 
 test("the title counts what's picked", () => {
