@@ -43,7 +43,8 @@ export default function Settings() {
   // at the accessibility text sizes an address takes up to 3 lines, breaking at its @ and dots, rather than "forge.tail…"
   const lines = addressLines(useWindowDimensions().fontScale);
   const pairing = useSession((s) => s.pairing);
-  const { online, lastSeen } = useConnection();
+  const online = !useConnection((s) => s.offlineShown);
+  const lastSeen = useConnection((s) => s.lastSeen);
   const accounts = useAccounts();
   const list = accounts.data?.accounts ?? [];
   // the build number from the build itself: after an over-the-air update, expoConfig is the update's, built without one

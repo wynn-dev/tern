@@ -77,3 +77,18 @@ export function routePairLink(path: string, at: { initial: boolean; paired: bool
   if (at.initial) return { path, hold: offer };
   return at.paired ? { path: null, hold: offer } : { path, hold: null };
 }
+
+/**
+ * A code typed for a server address: when the address is one of the last Tern's (kept as the pairing ended), every
+ * address that Tern offered is tried, the typed one first, as a scanned code would: the Tailscale name may answer
+ * where the Wi-Fi address doesn't. Null when the address isn't one.
+ */
+export function offerFor(address: string, code: string, last: string[]): PairingOffer | null {
+  const server = serverUrl(address);
+  const c = cleanCode(code);
+  if (!server || !c) return null;
+  return { urls: last.includes(server) ? [server, ...last.filter((u) => u !== server)] : [server], code: c };
+}
+
+/** What the Pair screen's address field starts with: the last Tern's first address, as typed (no http://). */
+export const lastAddress = (last: string[]) => (last[0] ? last[0].replace(/^http:\/\//, "") : "");

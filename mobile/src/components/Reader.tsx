@@ -11,6 +11,7 @@ import { subjectClear } from "@/lib/layout";
 import { rowIn, type Page } from "@/lib/lists";
 import { detailLabelWidth, foldRange, isDraft, newest, readerPlace } from "@/lib/reader";
 import { arrivedBy } from "@/lib/useNeighbours";
+import { useToday } from "@/lib/useToday";
 import type { Address, Message, Thread } from "@/lib/types";
 import { addressMenu } from "./address";
 import { Attachments } from "./Attachments";
@@ -133,7 +134,9 @@ const MessageView = memo(function MessageView({ m, open, onToggle, last, sep, mi
   const from = displayName({ name: m.from_name, email: m.from_email });
   // at the accessibility text sizes the name gets its own line, the date under it
   const stacked = useWindowDimensions().fontScale >= 1.6;
-  const date = messageDate(m.internal_date);
+  // "Today at 9:41" turns into "Yesterday at 9:41" at midnight, with the thread left open
+  const today = useToday();
+  const date = messageDate(m.internal_date, new Date(today));
   // the newest message is always open, so its header isn't a button (and VoiceOver doesn't call it dimmed)
   const toggle = last ? undefined : () => onToggle(m.id);
   return (
@@ -218,12 +221,13 @@ const editDraft = (m: Message) => router.push({ pathname: "/compose", params: { 
 /** A draft begun in this conversation, as Mail shows one: a row to tap and go on writing, not a mail to read. */
 function DraftRow({ m, sep, onEdit }: { m: Message; sep: boolean; onEdit: () => void }) {
   const to = m.to.map((a) => displayName(a)).join(", ");
+  const date = messageDate(m.internal_date, new Date(useToday()));
   return (
     <Pressable
       onPress={onEdit}
       style={({ pressed }) => [styles.message, sep && styles.messageSep, pressed && { opacity: 0.55 }]}
       accessibilityRole="button"
-      accessibilityLabel={`Draft${to ? ` to ${to}` : ""}, ${messageDate(m.internal_date)}${m.snippet ? `, ${m.snippet}` : ""}`}
+      accessibilityLabel={`Draft${to ? ` to ${to}` : ""}, ${date}${m.snippet ? `, ${m.snippet}` : ""}`}
       accessibilityHint="Opens it to go on writing"
     >
       <View style={styles.head}>
@@ -236,7 +240,7 @@ function DraftRow({ m, sep, onEdit }: { m: Message; sep: boolean; onEdit: () => 
               Draft
             </Text>
             <Text style={styles.date} numberOfLines={1}>
-              {messageDate(m.internal_date)}
+              {date}
             </Text>
           </View>
           <Text style={[styles.snippet, !m.snippet && { fontStyle: "italic" }]} numberOfLines={2}>

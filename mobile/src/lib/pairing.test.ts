@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { cleanCode, isLoopback, offerFromPath, offersServer, parseOffer, routePairLink, serverUrl } from "./pairing";
+import { cleanCode, isLoopback, lastAddress, offerFor, offerFromPath, offersServer, parseOffer, routePairLink, serverUrl } from "./pairing";
 
 describe("parseOffer", () => {
   test("reads every address in order and the code", () => {
@@ -73,5 +73,29 @@ describe("a pairing link opened from outside the app", () => {
     expect(offersServer(offer, "http://100.101.1.2:7420")).toBe(true);
     expect(offersServer(offer, "http://100.101.1.2:7420/")).toBe(true);
     expect(offersServer(offer, "http://other.ts.net:7420")).toBe(false);
+  });
+});
+
+describe("pairing again with the last Tern", () => {
+  const last = ["http://mymac.tailnet.ts.net:7420", "http://100.64.1.2:7420", "http://192.168.1.5:7420"];
+
+  test("the address field starts with the address it was reached at, as you'd type it", () => {
+    expect(lastAddress(last)).toBe("mymac.tailnet.ts.net:7420");
+    expect(lastAddress(["https://tern.example.com"])).toBe("https://tern.example.com");
+    expect(lastAddress([])).toBe("");
+  });
+
+  test("a code for one of its addresses tries all of them, that one first", () => {
+    expect(offerFor("mymac.tailnet.ts.net:7420", "k7px 2m9q", last)).toEqual({ urls: last, code: "K7PX2M9Q" });
+    expect(offerFor("http://192.168.1.5:7420/", "K7PX2M9Q", last)?.urls).toEqual(["http://192.168.1.5:7420", "http://mymac.tailnet.ts.net:7420", "http://100.64.1.2:7420"]);
+  });
+
+  test("another address is tried on its own", () => {
+    expect(offerFor("other.local:7420", "K7PX2M9Q", last)).toEqual({ urls: ["http://other.local:7420"], code: "K7PX2M9Q" });
+  });
+
+  test("no code, or no address, is no offer", () => {
+    expect(offerFor("mymac.tailnet.ts.net:7420", " ", last)).toBeNull();
+    expect(offerFor("mailto:x@y.z", "K7PX2M9Q", last)).toBeNull();
   });
 });

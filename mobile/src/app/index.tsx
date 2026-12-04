@@ -19,7 +19,8 @@ import { useConnection } from "@/lib/connection";
 import { openDraft } from "@/lib/drafts";
 import { listColumnWidth, onSizeClassChange, readerPaneWidth, sizeClass as sizeClassOf } from "@/lib/layout";
 import { unreadLabel } from "@/lib/format";
-import { MAILBOXES, mailboxCount, mailboxTitle } from "@/lib/mailboxes";
+import { accountChoiceSubtitle, MAILBOXES, mailboxCount, mailboxTitle } from "@/lib/mailboxes";
+import { dotImage } from "@/lib/dot";
 import { useSession } from "@/lib/session";
 import { covered, withRouteAbove } from "@/lib/stack";
 import { bulkOffer, pickTitle } from "@/lib/select";
@@ -54,7 +55,7 @@ export default function Mail() {
   const noAccounts = !!accounts.data && !list.length;
   const labels = [...new Set((accounts.data?.labels ?? []).filter((l) => !ui.account || l.account_id === ui.account).map((l) => l.name))].sort();
   const actions = useThreadActions(regular ? ui.selected : null);
-  const online = useConnection((s) => s.online);
+  const online = !useConnection((s) => s.offlineShown);
   const { fontScale } = useWindowDimensions();
 
   // Select: the picked threads, as the list has them, and what they offer done to all of them at once
@@ -99,6 +100,15 @@ export default function Mail() {
       useUi.getState().setThreadPushed(true);
       router.push({ pathname: "/thread/[account]/[thread]", params: { account: t.account_id, thread: t.thread_id } });
     }
+  }, []);
+
+  // opening where you were after iOS ended the app (lib/launch.ts): folded, the open thread is pushed over the list at
+  // once, as it was; unfolded it's in the reader beside it already
+  useEffect(() => {
+    const s = useUi.getState();
+    if (!s.selected || s.threadPushed || sizeClassOf(Dimensions.get("window").width) !== "compact") return;
+    s.setThreadPushed(true);
+    router.push({ pathname: "/thread/[account]/[thread]", params: { account: s.selected.account, thread: s.selected.thread, instant: "1" } });
   }, []);
 
   // folding with a thread in the reader pane pushes it, so it stays what you're looking at
@@ -187,11 +197,18 @@ export default function Mail() {
           ) : null}
           {list.length > 1 ? (
             <Stack.Toolbar.Menu inline title="Accounts">
-              <Stack.Toolbar.MenuAction icon="person.2" isOn={!ui.account} onPress={() => ui.setAccount(null)}>
+              <Stack.Toolbar.MenuAction icon="person.2" isOn={!ui.account} onPress={() => ui.setAccount(null)} subtitle={accountChoiceSubtitle(ui.view, accounts.data?.counts, null)}>
                 All Accounts
               </Stack.Toolbar.MenuAction>
+              {/* each account in its own colour, as the list marks its rows, with what the mailbox in view holds for it */}
               {list.map((a) => (
-                <Stack.Toolbar.MenuAction key={a.id} icon="person.crop.circle" isOn={ui.account === a.id} onPress={() => ui.setAccount(a.id)} subtitle={a.name || undefined}>
+                <Stack.Toolbar.MenuAction
+                  key={a.id}
+                  icon={dotImage(a.color) ?? "person.crop.circle"}
+                  isOn={ui.account === a.id}
+                  onPress={() => ui.setAccount(a.id)}
+                  subtitle={accountChoiceSubtitle(ui.view, accounts.data?.counts, a)}
+                >
                   {a.email}
                 </Stack.Toolbar.MenuAction>
               ))}

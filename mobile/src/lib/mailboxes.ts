@@ -111,3 +111,11 @@ export function placeOf(
   if (!box) return { icon: "tag", text: shown };
   return { icon: box.icon, text: shown ? `${box.title} · ${shown}` : box.title };
 }
+
+/**
+ * What the account menu says under an account (or under All Accounts, `account` null): its name, and what the
+ * mailbox you're in holds for it, as Mail's account list counts each inbox ("Priya Shah · 3 unread").
+ */
+export function accountChoiceSubtitle(view: string, counts: Counts | undefined, account: Pick<Account, "id" | "name"> | null): string | undefined {
+  return [account?.name?.trim(), mailboxCount(view, counts, account?.id ?? null)].filter(Boolean).join(" · ") || undefined;
+}

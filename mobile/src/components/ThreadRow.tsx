@@ -37,6 +37,8 @@ type Props = {
   /** Picking threads to act on at once (Select): a tap picks the row, and the swipes and the long press rest. */
   picking: boolean;
   picked: boolean;
+  /** The start of today (lib/useToday): its date says "Yesterday" once the day turns over, not last night's time. */
+  today: number;
 };
 
 /** The sender line's height at the default text size (17 pt San Francisco), which the unread dot centres on. */
@@ -118,7 +120,7 @@ function RightActions({ t, progress, translation, rowWidth, onArm, run }: {
   );
 }
 
-function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, place, placeIcon, pushes, fontScale, onPress, lines, mine, picking, picked }: Props) {
+function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, place, placeIcon, pushes, fontScale, onPress, lines, mine, picking, picked, today }: Props) {
   const ref = useRef<SwipeableMethods>(null);
   const draft = t.draft;
   const unread = t.unread > 0;
@@ -168,7 +170,7 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, pl
       }}
       style={({ pressed }) => [styles.row, lines === 0 && styles.rowDense, (selected || pressed || picked) && { backgroundColor: C.selected }]}
       accessibilityRole="button"
-      accessibilityLabel={rowLabel(t, { me, account: accountColor ? accountEmail : undefined, place })}
+      accessibilityLabel={rowLabel(t, { me, account: accountColor ? accountEmail : undefined, place, now: new Date(today) })}
       // picking, VoiceOver says whether it's picked, and a double tap picks it, as Mail's Select does
       accessibilityState={picking ? { selected: picked } : undefined}
       accessibilityHint={picking ? (picked ? "Double tap to deselect" : "Double tap to select") : undefined}
@@ -202,13 +204,13 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, pl
             )}
             {t.count > 1 ? <Text style={styles.count}>{`  ${t.count}`}</Text> : null}
           </Text>
-          {stacked ? null : <Meta t={t} accountColor={accountColor} />}
+          {stacked ? null : <Meta t={t} accountColor={accountColor} today={today} />}
           {pushes && !picking ? <SymbolView name="chevron.right" size={11} weight="semibold" tintColor={C.tertiary} style={{ marginLeft: 5 }} /> : null}
         </View>
         {/* at the largest text sizes the date has a line of its own, so the sender's name isn't cut to a few letters */}
         {stacked ? (
           <View style={styles.top}>
-            <Meta t={t} accountColor={accountColor} />
+            <Meta t={t} accountColor={accountColor} today={today} />
           </View>
         ) : null}
         <Text style={[styles.subject, marked && styles.subjectUnread]} numberOfLines={1}>
@@ -274,12 +276,12 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, pl
 }
 
 /** The marks by the date: the account's colour in a mixed list, an attachment, and the date (a draft's own). */
-function Meta({ t, accountColor }: { t: Thread; accountColor: string | null }) {
+function Meta({ t, accountColor, today }: { t: Thread; accountColor: string | null; today: number }) {
   return (
     <>
       {accountColor ? <View style={[styles.account, { backgroundColor: accountColor }]} /> : null}
       {t.has_attachments ? <SymbolView name="paperclip" size={12} tintColor={C.secondary} style={{ marginRight: 4 }} /> : null}
-      <Text style={styles.date}>{listDate(t.draft?.date ?? t.last_date)}</Text>
+      <Text style={styles.date}>{listDate(t.draft?.date ?? t.last_date, new Date(today))}</Text>
     </>
   );
 }

@@ -1,0 +1,41 @@
+diff --git a/ios/helpers/image/RNSImageLoadingHelper.mm b/ios/helpers/image/RNSImageLoadingHelper.mm
+index c979ad3bc8cac1a82f291cef1aabfdd2bbbcba4b..9661078d0fdd5d60de30de17cb65b989a0e14038 100644
+--- a/ios/helpers/image/RNSImageLoadingHelper.mm
++++ b/ios/helpers/image/RNSImageLoadingHelper.mm
+@@ -13,6 +13,14 @@
+   RCTImageSource *imageSource = [RCTConvert RCTImageSource:jsonImageSource];
+   RCTAssert(imageSource != nil, @"[RNScreens] Expected nonnil image source");
+ 
++  // A data URI is already in memory: decode it now. A menu item takes its image when its menu is built (UIKit copies
++  // the items), so one that comes later from the loader never shows.
++  UIImage *dataImage = [RNSImageLoadingHelper imageFromDataURL:imageSource.request.URL scale:imageSource.scale];
++  if (dataImage != nil) {
++    imageLoadingCompletionBlock([RNSImageLoadingHelper handleRenderingModeForImage:dataImage isTemplate:isTemplate]);
++    return;
++  }
++
+ #if !defined(NDEBUG) // We're in debug mode here
+   if (imageSource.packagerAsset) {
+     // We use `+ [RCTConvert UIImage:]` only in debug mode, because it is deprecated, however
+@@ -59,6 +67,21 @@
+       }];
+ }
+ 
+++ (nullable UIImage *)imageFromDataURL:(nullable NSURL *)url scale:(CGFloat)scale
++{
++  NSString *s = url.absoluteString;
++  if (![s hasPrefix:@"data:"]) {
++    return nil;
++  }
++  NSRange comma = [s rangeOfString:@","];
++  if (comma.location == NSNotFound || ![[s substringToIndex:comma.location] hasSuffix:@";base64"]) {
++    return nil;
++  }
++  NSData *data = [[NSData alloc] initWithBase64EncodedString:[s substringFromIndex:comma.location + 1]
++                                                     options:NSDataBase64DecodingIgnoreUnknownCharacters];
++  return data != nil ? [UIImage imageWithData:data scale:scale > 0 ? scale : 1] : nil;
++}
++
+ + (nullable UIImage *)symbolImageNamed:(nonnull NSString *)name
+ {
+   UIImage *image = [UIImage systemImageNamed:name];
