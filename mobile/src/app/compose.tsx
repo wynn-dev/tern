@@ -18,7 +18,7 @@ import {
 } from "@/lib/compose";
 import { discardDraft, isKept, isWaiting, openDraft, SAVE_MS, saveDraft, takeDraft } from "@/lib/drafts";
 import { chipSheet } from "@/lib/address";
-import { attachmentKind, displayName, draftEdited, fileSize, messageDate, withoutQuote } from "@/lib/format";
+import { attachmentKind, displayName, draftEdited, fileSize, originalHeading, withoutQuote } from "@/lib/format";
 import { keepOpenDraft } from "@/lib/kept";
 import { send as sendHeld } from "@/lib/outbox";
 import { useSession } from "@/lib/session";
@@ -279,7 +279,8 @@ function Original({ m, mode }: { m: Message; mode: Mode }) {
   const [open, setOpen] = useState(false);
   const text = (mode === "forward" ? m.text : withoutQuote(m.text).body).trim() || m.snippet;
   const who = m.from_name ? `${m.from_name} <${m.from_email}>` : m.from_email;
-  const heading = mode === "forward" ? "Forwarded message" : `On ${messageDate(m.internal_date)}, ${displayName({ name: m.from_name, email: m.from_email })} wrote:`;
+  // as the message will carry it: "On Wed, 2 Dec 2026 at 04:10, Mom wrote:", not "On Today at …"
+  const { heading, meta } = originalHeading(m, mode);
   return (
     <Pressable
       onPress={() => setOpen((o) => !o)}
@@ -290,11 +291,7 @@ function Original({ m, mode }: { m: Message; mode: Mode }) {
       accessibilityHint={open ? "Double tap to show less" : "Double tap to show all of it"}
     >
       <Text style={styles.originalHead}>{heading}</Text>
-      {mode === "forward" ? (
-        <Text style={styles.originalMeta}>
-          {`From: ${who}\n${messageDate(m.internal_date)}\nSubject: ${m.subject}`}
-        </Text>
-      ) : null}
+      {meta ? <Text style={styles.originalMeta}>{meta}</Text> : null}
       <View style={styles.quote}>
         <Text style={styles.originalText} numberOfLines={open ? undefined : 4}>
           {text}
