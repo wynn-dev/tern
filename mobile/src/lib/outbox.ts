@@ -48,8 +48,9 @@ const goneFrom = (id: string) =>
 
 /**
  * Tern says a reply went before Gmail has let go of its draft, so the conversation can come back with it once more:
- * it stays left out till the conversation comes back without it, or for `ms` at most (Gmail that never lets go keeps
- * it in Drafts there too, so it shows again).
+ * it stays left out till the conversation comes back without it. After `ms`, a conversation fetched since that still
+ * has it means Gmail kept it (it's in Drafts there too), so it shows again. A copy cached from before says nothing (one
+ * you've left isn't refetched): the conversation is fetched then, open or not, and the draft stays out till that lands.
  */
 export const afterSent = { ms: 30_000 };
 function goneOnceLeft(id: string) {
@@ -59,14 +60,21 @@ function goneOnceLeft(id: string) {
   const hash = hashKey(key);
   const still = () => !!queryClient.getQueryData<{ messages?: { draft_id?: string }[] }>(key)?.messages?.some((m) => m.draft_id === g.draft);
   if (!still()) return void goneFrom(id);
+  const since = Date.now();
+  const fresh = () => (queryClient.getQueryCache().get(hash)?.state.dataUpdatedAt ?? 0) > since;
+  let late = false;
   const done = () => {
     clearTimeout(cap);
     off();
     goneFrom(id);
   };
-  const cap = setTimeout(done, afterSent.ms);
+  const cap = setTimeout(() => {
+    late = true;
+    if (fresh()) return done();
+    void queryClient.refetchQueries({ queryKey: key, exact: true, type: "all" });
+  }, afterSent.ms);
   const off = queryClient.getQueryCache().subscribe((e) => {
-    if (e.query.queryHash === hash && !still()) done();
+    if (e.query.queryHash === hash && (!still() || (late && fresh()))) done();
   });
 }
 
