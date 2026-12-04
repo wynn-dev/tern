@@ -648,6 +648,9 @@ test("one time of a repeating event: only that time changes, or is deleted", asy
   expect(r.status).toBe(200);
   expect(g.calls.map((c) => [c.method, c.path])).toEqual([["PATCH", `calendars/${g.email}/events/${third.id}`]]);
   expect(times(id, g.email, "weekly")).toEqual([10, 178, 347, 514, 682, 850]);
+  // the sheet it goes back to still says how it repeats: Google's copy of one time leaves the rule out
+  expect(r.json.event).toMatchObject({ id: third.id, recurring_id: "weekly", rrule: third.rrule });
+  expect(third.rrule).toBeTruthy();
 
   g.calls = [];
   expect((await call("DELETE", path(id, g.email, third.id) + "?scope=one")).status).toBe(200);

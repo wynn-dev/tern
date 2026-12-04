@@ -784,6 +784,8 @@ export async function editEvent(accountId: string, calendarId: string, eventId: 
     saved = fromGoogle(accountId, calendarId, made) ?? edited;
     if (target !== ev.id || rule === "") applyEvents(accountId, calendarId, [], [target]);
     applyEvents(accountId, calendarId, [saved], []);
+    // as Tern keeps it: Google's copy of one time of a series leaves out the rule, which is the series' own
+    saved = getEvent(accountId, calendarId, saved.id) ?? saved;
   }
   emit(accountId);
   return saved;
