@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { addDays, addMonths, busyDays, allDaySpan, chipSlop, fitsLine, focusHour, monthWeeks, onScreen, sameMonth, stickyShift, tapSlops, textWidth, titleFit, dayLabel, time, allDayAt, agendaWhen, changedText, edgeSpeed, movedAllDay, pinchedFirst, shiftedDays, timesOf, undoEdit, weeksOf, titleShift, atClock, canChange, chipAt, dayAt, defaultCalendar, draftOf, dragged, eventEdit, firstShown, hoursScrollMax, letGoAt, linkParts, nearestColumns, pinchedColumns, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, stripMoves, stripWindow, slotAt, startOfWeek, guestTally, hourLabel, inviteEvent, isoDay, layoutAllDay, layoutDay, newEvent, nextSlot, overlapsText, plain, withResponse, stripStatus, longDay } from "./calendar";
+import { addDays, addMonths, busyDays, allDaySpan, chipSlop, fitsLine, focusHour, monthWeeks, onScreen, sameMonth, stickyShift, tapSlops, textWidth, titleFit, dayLabel, time, allDayAt, agendaWhen, changedText, edgeSpeed, movedAllDay, pinchedFirst, shiftedDays, timesOf, undoEdit, weeksOf, titleShift, atClock, canChange, chipAt, dayAt, defaultCalendar, draftOf, dragged, eventEdit, firstShown, hoursScrollMax, letGoAt, linkParts, nearestColumns, pinchedColumns, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, stripMoves, stripWindow, slotAt, startOfWeek, guestTally, hourLabel, inviteEvent, isoDay, layoutAllDay, layoutDay, newEvent, nextSlot, overlapsText, plain, withResponse, stripStatus, longDay, alertsShown, alertText, eventAlerts, typedGuests } from "./calendar";
 import type { CalEvent, Calendar } from "./types";
 
 const DAY0 = new Date(2026, 11, 2).getTime(); // a Wednesday
@@ -589,4 +589,66 @@ test("VoiceOver hears the days the strip shows as it scrolls, not a page count",
   expect(stripStatus(thu, 3)).toBe(`${longDay(thu)} to ${longDay(new Date(2026, 11, 5).getTime())}`);
   // across a month's end
   expect(stripStatus(new Date(2026, 11, 29).getTime(), 7)).toBe(`${longDay(new Date(2026, 11, 29).getTime())} to ${longDay(new Date(2027, 0, 4).getTime())}`);
+});
+
+test("guests in the edit sheet: only a changed list is sent; kept guests keep their answers, new ones haven't answered", () => {
+  const me = { name: "Sam", email: "sam@x.io", response: "accepted" as const, self: true, organizer: true };
+  const ana = { name: "Ana", email: "ana@x.io", response: "accepted" as const, comment: "Late" };
+  const bo = { name: "", email: "bo@x.io", response: "declined" as const };
+  const e = ev("m", [9, 0], [10, 0], { attendees: [me, ana, bo] });
+  const d = draftOf(e);
+  // you aren't one of the guests you can take off
+  expect(d.guests!.map((g) => g.email)).toEqual(["ana@x.io", "bo@x.io"]);
+  expect(eventEdit(e, { ...d, guests: [...d.guests!].reverse() }).edit).toEqual({});
+  const { edit, next } = eventEdit(e, { ...d, guests: [d.guests![0], { name: "Cy", email: "cy@x.io" }] });
+  expect(edit).toEqual({ guests: ["ana@x.io", "cy@x.io"] });
+  expect(next.attendees).toEqual([me, ana, { name: "Cy", email: "cy@x.io", response: "needsAction" }]);
+  // a new event's guests go as addresses
+  expect(newEvent({ ...d, guests: [{ name: "Cy", email: "cy@x.io" }] }).guests).toEqual(["cy@x.io"]);
+  expect("guests" in newEvent({ ...d, guests: [] })).toBe(false);
+});
+
+test("alerts: an event keeps its calendar's until it has its own, emails stay, and the words read as Calendar's", () => {
+  const cal = { default_reminders: [{ method: "popup", minutes: 10 }, { method: "email", minutes: 60 }] };
+  expect(alertsShown(null, cal, false)).toEqual([10]);
+  // Google's calendar alerts are for events with times
+  expect(alertsShown(null, cal, true)).toEqual([]);
+  expect(alertsShown([], cal, false)).toEqual([]);
+  expect(eventAlerts(null)).toBeNull();
+  expect(eventAlerts({ useDefault: true })).toBeNull();
+  expect(eventAlerts({ useDefault: false, overrides: [{ method: "popup", minutes: 5 }, { method: "email", minutes: 30 }, { method: "popup", minutes: 60 }] })).toEqual([60, 5]);
+
+  const e = ev("a", [9, 0], [10, 0], { reminders: { useDefault: false, overrides: [{ method: "email", minutes: 1440 }, { method: "popup", minutes: 10 }] } });
+  const d = draftOf(e);
+  expect(d.alerts).toEqual([10]);
+  expect(eventEdit(e, d).edit).toEqual({});
+  const set = eventEdit(e, { ...d, alerts: [30, 10] });
+  expect(set.edit).toEqual({ alerts: [30, 10] });
+  // the email reminder Google had stays
+  expect(set.next.reminders).toEqual({ useDefault: false, overrides: [{ method: "email", minutes: 1440 }, { method: "popup", minutes: 30 }, { method: "popup", minutes: 10 }] });
+  expect(eventEdit(e, { ...d, alerts: null }).edit).toEqual({ alerts: null });
+  expect(eventEdit(ev("b", [9, 0], [10, 0]), draftOf(ev("b", [9, 0], [10, 0]))).edit).toEqual({});
+  expect(newEvent({ ...d, alerts: null }).alerts).toBeUndefined();
+  expect(newEvent({ ...d, alerts: [] }).alerts).toEqual([]);
+
+  expect(alertText(0, false)).toBe("At time of event");
+  expect(alertText(5, false)).toBe("5 minutes before");
+  expect(alertText(60, false)).toBe("1 hour before");
+  expect(alertText(120, false)).toBe("2 hours before");
+  expect(alertText(90, false)).toBe("1 hour 30 minutes before");
+  expect(alertText(1440, false)).toBe("1 day before");
+  expect(alertText(10080, false)).toBe("1 week before");
+  expect(alertText(900, true)).toMatch(/^1 day before at 0?9[:.]00/);
+  expect(alertText(9540, true)).toMatch(/^1 week before at 0?9[:.]00/);
+  expect(alertText(0, true)).toMatch(/^On the day at /);
+});
+
+test("Invitees takes what's typed or pasted as guests, each once, you left out, the rest left to fix", () => {
+  expect(typedGuests("ana@x.io", [])).toEqual({ add: [{ name: "", email: "ana@x.io" }], rest: "" });
+  expect(typedGuests("Ana Lee <Ana@X.io>, bo@x.io; sam@x.io  cy@x.io ana@x.io", ["bo@x.io"], ["sam@x.io"])).toEqual({
+    add: [{ name: "Ana Lee", email: "ana@x.io" }, { name: "", email: "cy@x.io" }],
+    rest: "",
+  });
+  expect(typedGuests("ana@x.io, dana@", [])).toEqual({ add: [{ name: "", email: "ana@x.io" }], rest: "dana@" });
+  expect(typedGuests("  ", [])).toEqual({ add: [], rest: "" });
 });

@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
 import { ACTIONS, applyAction, cancelSend, MAX_ATTACHMENTS, send, SendError, type Action, type SendInput } from "./actions";
 import { AiError, aiStatus, classifyPending, draftReply, summarizeThread } from "./ai";
-import { CalendarError, calendarSoon, createEvent, deleteEvent, editEvent, type EventEdit, respond, type Scope, respondToInvite, syncCalendar, threadInvites, writable } from "./calendar";
+import { CalendarError, calendarSoon, createEvent, deleteEvent, editEvent, type EventEdit, googleRefused, respond, type Scope, respondToInvite, syncCalendar, threadInvites, writable } from "./calendar";
 import { calendarAccount, eventsBetween, getCalendar, getEvent, listCalendars, type Response, setCalendarAccount, setCalendarShown } from "./calendar-db";
 import { EFFORTS, type Effort, loadConfig, saveConfig, type Config } from "./config";
 import { randomId, seal, sign, verify } from "./crypto";
@@ -455,7 +455,10 @@ export function createApp(opts: AppOptions) {
     needAccount(e.accountId);
     if (typeof e.calendarId !== "string") throw fail(400, "Pick a calendar");
     needCalendar(e.accountId!, e.calendarId);
-    return c.json({ event: await createEvent({ ...e, summary: typeof e.summary === "string" ? e.summary : "", start: Number(e.start), end: Number(e.end) } as Parameters<typeof createEvent>[0], opts.demo) });
+    const made = await createEvent({ ...e, summary: typeof e.summary === "string" ? e.summary : "", start: Number(e.start), end: Number(e.end) } as Parameters<typeof createEvent>[0], opts.demo).catch((x) => {
+      throw googleRefused(x, "add");
+    });
+    return c.json({ event: made });
   });
 
   const scope = (v: unknown): Scope => {
@@ -469,12 +472,17 @@ export function createApp(opts: AppOptions) {
     const { account, calendar, id } = c.req.param();
     const b = await body<EventEdit & { scope?: Scope }>(c);
     const { scope: s, ...edit } = b ?? {};
-    return c.json({ event: await editEvent(account, calendar, id, edit, scope(s), opts.demo) });
+    const saved = await editEvent(account, calendar, id, edit, scope(s), opts.demo).catch((x) => {
+      throw googleRefused(x, "change");
+    });
+    return c.json({ event: saved });
   });
 
   app.delete("/api/calendar/events/:account/:calendar/:id", async (c) => {
     const { account, calendar, id } = c.req.param();
-    await deleteEvent(account, calendar, id, scope(c.req.query("scope")), opts.demo);
+    await deleteEvent(account, calendar, id, scope(c.req.query("scope")), opts.demo).catch((x) => {
+      throw googleRefused(x, "delete");
+    });
     return c.json({ ok: true });
   });
 

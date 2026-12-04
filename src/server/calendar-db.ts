@@ -11,6 +11,10 @@ export type Access = "owner" | "writer" | "reader" | "freeBusyReader";
 /** What kind of calendar it is, from its id and role: a subscribed one is an iCal/URL feed (Outlook, iCloud, …) Google imports. */
 export type CalendarKind = "primary" | "own" | "shared" | "subscribed" | "holiday" | "birthdays";
 export type Response = "needsAction" | "accepted" | "tentative" | "declined";
+/** One of Google's reminders: a notification on the phone ("popup") or an email, so many minutes before the start. */
+export type Reminder = { method: string; minutes: number };
+/** An event's reminders as Google keeps them: the calendar's own (useDefault), or its own list (overrides). */
+export type Reminders = { useDefault: boolean; overrides?: Reminder[] };
 
 export type Calendar = {
   account_id: string;
@@ -25,6 +29,8 @@ export type Calendar = {
   shown: number;
   synced_at: number | null;
   error: string | null;
+  /** The reminders an event on it gets when it keeps the calendar's own (Google's defaultReminders). */
+  default_reminders: Reminder[];
 };
 
 export type Person = { name: string; email: string };
@@ -59,6 +65,8 @@ export type CalEvent = {
   /** The event's own colour, when it has one; else the calendar's. */
   color: string | null;
   updated: number;
+  /** Your reminders for it; null when Tern hasn't heard (synced before it kept them), which reads as the calendar's own. */
+  reminders: Reminders | null;
 };
 
 export function migrateCalendar(db: Database) {
@@ -127,6 +135,16 @@ export function migrateCalendar(db: Database) {
       PRIMARY KEY (account_id, message_id)
     );
   `);
+  // reminders, kept since alerts can be set from the phone: the calendar list and every calendar's events are fetched
+  // whole again once, so what was synced before them has them too
+  if (!db.query("SELECT 1 FROM pragma_table_info('calendars') WHERE name = 'default_reminders'").get()) {
+    db.exec("ALTER TABLE calendars ADD COLUMN default_reminders TEXT NOT NULL DEFAULT '[]'");
+    db.exec("UPDATE calendar_accounts SET list_token = NULL");
+  }
+  if (!db.query("SELECT 1 FROM pragma_table_info('events') WHERE name = 'reminders'").get()) {
+    db.exec("ALTER TABLE events ADD COLUMN reminders TEXT");
+    db.exec("UPDATE calendars SET sync_token = NULL");
+  }
   // Events first synced with the calendar owner as "you" on other people's calendars: you're only your own address there,
   // and your answer lives on your own calendar's copy, so a copy anywhere else has none
   const off = db
@@ -167,26 +185,30 @@ export function setCalendarAccount(accountId: string, patch: Partial<Omit<Calend
 // ---------- calendars ----------
 
 type CalendarRow = Calendar & { position: number; sync_token: string | null; window_to: number | null };
+const toCalendar = <T extends { default_reminders: unknown }>(r: T): T & { default_reminders: Reminder[] } => ({ ...r, default_reminders: typeof r.default_reminders === "string" ? JSON.parse(r.default_reminders) : (r.default_reminders ?? []) });
 
 export function listCalendars(accountId?: string): Calendar[] {
   const rows = (accountId
     ? q("SELECT * FROM calendars WHERE account_id = ? ORDER BY position").all(accountId)
     : q("SELECT c.* FROM calendars c JOIN accounts a ON a.id = c.account_id ORDER BY a.created_at, c.position").all()) as CalendarRow[];
-  return rows.map(({ position: _, sync_token: __, window_to: ___, ...c }) => c);
+  return rows.map(({ position: _, sync_token: __, window_to: ___, ...c }) => toCalendar(c));
 }
 
-export const getCalendar = (accountId: string, id: string) =>
-  q("SELECT * FROM calendars WHERE account_id = ? AND id = ?").get(accountId, id) as CalendarRow | null;
+export const getCalendar = (accountId: string, id: string) => {
+  const r = q("SELECT * FROM calendars WHERE account_id = ? AND id = ?").get(accountId, id) as CalendarRow | null;
+  return r ? toCalendar(r) : null;
+};
 
-export type CalendarInput = Omit<Calendar, "shown" | "synced_at" | "error"> & { position: number; selected: boolean };
+export type CalendarInput = Omit<Calendar, "shown" | "synced_at" | "error" | "default_reminders"> & { position: number; selected: boolean; default_reminders?: Reminder[] };
 
 /** Add or update a calendar from Google's list; Tern's on/off stays as the person set it. */
 export function upsertCalendar(c: CalendarInput) {
-  q(`INSERT INTO calendars (account_id, id, name, description, color, access, kind, time_zone, position, shown)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  q(`INSERT INTO calendars (account_id, id, name, description, color, access, kind, time_zone, position, shown, default_reminders)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(account_id, id) DO UPDATE SET name = excluded.name, description = excluded.description, color = excluded.color,
-       access = excluded.access, kind = excluded.kind, time_zone = excluded.time_zone, position = excluded.position`)
-    .run(c.account_id, c.id, c.name, c.description, c.color, c.access, c.kind, c.time_zone, c.position, c.selected ? 1 : 0);
+       access = excluded.access, kind = excluded.kind, time_zone = excluded.time_zone, position = excluded.position,
+       default_reminders = excluded.default_reminders`)
+    .run(c.account_id, c.id, c.name, c.description, c.color, c.access, c.kind, c.time_zone, c.position, c.selected ? 1 : 0, JSON.stringify(c.default_reminders ?? []));
 }
 
 export function deleteCalendar(accountId: string, id: string) {
@@ -211,8 +233,8 @@ export function setCalendarSync(accountId: string, id: string, patch: { sync_tok
 
 // ---------- events ----------
 
-type EventRow = Omit<CalEvent, "organizer" | "attendees"> & { organizer: string | null; attendees: string };
-const toEvent = (r: EventRow): CalEvent => ({ ...r, organizer: r.organizer ? JSON.parse(r.organizer) : null, attendees: JSON.parse(r.attendees) });
+type EventRow = Omit<CalEvent, "organizer" | "attendees" | "reminders"> & { organizer: string | null; attendees: string; reminders: string | null };
+const toEvent = (r: EventRow): CalEvent => ({ ...r, organizer: r.organizer ? JSON.parse(r.organizer) : null, attendees: JSON.parse(r.attendees), reminders: r.reminders ? JSON.parse(r.reminders) : null });
 
 const DAY = 86400_000;
 
@@ -250,18 +272,18 @@ export function eventsBySeries(accountId: string, calendarId: string, seriesId: 
 }
 
 const INSERT = `INSERT INTO events (account_id, calendar_id, id, ical_uid, recurring_id, summary, description, location, start, end, all_day,
-    start_date, end_date, status, busy, organizer, self_response, attendees, link, meet, color, updated)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    start_date, end_date, status, busy, organizer, self_response, attendees, link, meet, color, updated, reminders)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT(account_id, calendar_id, id) DO UPDATE SET ical_uid = excluded.ical_uid, recurring_id = excluded.recurring_id,
     summary = excluded.summary, description = excluded.description, location = excluded.location, start = excluded.start, end = excluded.end,
     all_day = excluded.all_day, start_date = excluded.start_date, end_date = excluded.end_date, status = excluded.status, busy = excluded.busy,
     organizer = excluded.organizer, self_response = excluded.self_response, attendees = excluded.attendees, link = excluded.link,
-    meet = excluded.meet, color = excluded.color, updated = excluded.updated`;
+    meet = excluded.meet, color = excluded.color, updated = excluded.updated, reminders = excluded.reminders`;
 
 function insert(e: CalEvent) {
   q(INSERT).run(e.account_id, e.calendar_id, e.id, e.ical_uid, e.recurring_id, e.summary, e.description, e.location, e.start, e.end, e.all_day,
     e.start_date, e.end_date, e.status, e.busy, e.organizer ? JSON.stringify(e.organizer) : null, e.self_response, JSON.stringify(e.attendees),
-    e.link, e.meet, e.color, e.updated);
+    e.link, e.meet, e.color, e.updated, e.reminders ? JSON.stringify(e.reminders) : null);
 }
 
 const tx = (fn: () => void) => getDb().transaction(fn)();
