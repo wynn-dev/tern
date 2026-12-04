@@ -19,6 +19,8 @@ const reopenListeners = new Set<() => void>();
 const sendListeners = new Set<(e: { id: string; status: string; accountId: string; error?: string | null }) => void>();
 // while set, the outbox answers only once it's let go: the live stream can tell meanwhile
 let gate: Promise<void> | null = null;
+// while set, a send reaches Tern only once it's let go: a slow link
+let sendGate: Promise<void> | null = null;
 let asked = 0;
 let token = "t";
 
@@ -34,17 +36,33 @@ mock.module(`${WORK}/src/lib/local.ts`, () => ({
   readLocal: (name: string) => files.get(name) ?? null,
   writeLocal: (name: string, v: unknown) => (v === null ? files.delete(name) : files.set(name, v)),
 }));
-mock.module(`${WORK}/src/lib/session.ts`, () => ({ useSession: { getState: () => ({ pairing: { server: SERVER, token } }) } }));
-mock.module(`${WORK}/src/lib/drafts.ts`, () => ({ openAgain: (d: ComposeDraft) => opened.push(d), returned: () => {}, sending: () => {}, saveDraft: async () => true }));
+const { create } = await import("zustand");
+const session = create<{ loaded: boolean; pairing: { server: string; token: string } }>(() => ({ loaded: true, pairing: { server: SERVER, token } }));
+mock.module(`${WORK}/src/lib/session.ts`, () => ({
+  useSession: { getState: () => ({ ...session.getState(), pairing: { server: SERVER, token } }), setState: session.setState, subscribe: session.subscribe },
+}));
+// Tern out of reach (sends get no answer at all), or refusing them
+let unreachable = false;
+let refusal: string | null = null;
+const sent: string[] = [];
+const saved: string[] = [];
+mock.module(`${WORK}/src/lib/drafts.ts`, () => ({ openAgain: (d: ComposeDraft) => opened.push(d), returned: () => {}, sending: () => {}, saveDraft: async (d: ComposeDraft) => (saved.push(d.id), true) }));
 mock.module(`${WORK}/src/lib/client.ts`, () => ({
   useToast: { getState: () => toast },
+  noAnswer: (e: unknown) => e instanceof ApiError && e.status === 0,
   queryClient: { invalidateQueries: async () => {} },
   sendListeners,
   reopenListeners,
   beforeSignOut: new Set(),
   apiAt: () => ({ outbox: async () => [] }),
   api: {
-    send: async () => ({ id: "s1", sendAt: Date.now() + 7000 }),
+    send: async (_m: unknown, d: { id: string }) => {
+      if (sendGate) await sendGate;
+      if (unreachable) throw new ApiError(0, "Can't reach Tern.");
+      if (refusal) throw new ApiError(400, refusal);
+      sent.push(d.id);
+      return { id: "s1", sendAt: Date.now() + 7000 };
+    },
     outbox: async () => {
       asked++;
       if (gate) await gate;
@@ -55,7 +73,9 @@ mock.module(`${WORK}/src/lib/client.ts`, () => ({
   },
 }));
 
-const { send, reconcileSends } = await import("../src/lib/outbox");
+const { ApiError } = await import("../src/lib/api");
+const { useConnection } = await import("../src/lib/connection");
+const { send, reconcileSends, takeBack, useOutbox } = await import("../src/lib/outbox");
 
 const draft = (id: string, subject = "Plans"): ComposeDraft => ({ id, mode: "new", from: "a1", to: "ada@x.dev", cc: "", bcc: "", subject, body: "Hi" });
 const row = (id: string, status: OutboxSend["status"], d?: ComposeDraft, error?: string): OutboxSend => ({ id, accountId: "a1", status, sendAt: Date.now() - 1000, error: error ?? null, draft: d ? toSaved(d) : null });
@@ -66,8 +86,73 @@ beforeEach(() => {
   dismissed.length = opened.length = alerts.length = 0;
   files.clear();
   toast.hide();
-  gate = null;
+  gate = sendGate = null;
   asked = 0;
+  unreachable = false;
+  refusal = null;
+  sent.length = saved.length = 0;
+  useOutbox.setState({ queued: [] });
+  useConnection.setState({ online: true });
+});
+
+/** Tern stops answering, then (`back`) answers again, as the probe hears it. */
+function outOfReach() {
+  unreachable = true;
+  useConnection.setState({ online: false });
+  return () => {
+    unreachable = false;
+    useConnection.setState({ online: true });
+  };
+}
+
+test("sent while Tern can't be reached: it waits in the Outbox, kept on the phone, and goes once Tern answers", async () => {
+  const back = outOfReach();
+  // resolves: the composer closes, nothing is lost and nothing is an error
+  await send(draft("o1", "Train times"));
+  expect(toast.text).toBe("In the Outbox. It sends once Tern answers.");
+  expect(useOutbox.getState().queued.map((q) => q.draft.id)).toEqual(["o1"]);
+  expect((files.get("outbox.json") as { draft: ComposeDraft }[]).map((q) => q.draft.subject)).toEqual(["Train times"]);
+  back();
+  await settle();
+  expect(sent).toEqual(["o1"]);
+  expect(useOutbox.getState().queued).toEqual([]);
+  expect(files.get("outbox.json")).toBeUndefined();
+  // held for Undo as any send
+  expect(toast.text).toBe("Sending…");
+});
+
+test("the Outbox's Undo (or its bar) takes the message back into the composer, unsent", async () => {
+  const back = outOfReach();
+  await send(draft("o2"));
+  expect(takeBack()).toBe(true);
+  expect(opened.map((d) => d.id)).toEqual(["o2"]);
+  back();
+  await settle();
+  expect(sent).toEqual([]);
+  expect(files.get("outbox.json")).toBeUndefined();
+});
+
+test("in the Outbox as the app closed: it goes once the app is open again and Tern answers", async () => {
+  files.set("outbox.json", [{ server: SERVER, draft: draft("o3"), at: 1 }]);
+  useOutbox.setState({ queued: [{ server: SERVER, draft: draft("o3"), at: 1 }] });
+  session.setState({ loaded: false });
+  session.setState({ loaded: true });
+  await new Promise((r) => setTimeout(r, 1_100));
+  expect(sent).toEqual(["o3"]);
+  expect(files.get("outbox.json")).toBeUndefined();
+});
+
+test("refused once Tern answers (an address, a file gone): it says why, keeps it in Drafts, and opens it", async () => {
+  const back = outOfReach();
+  await send(draft("o4", "Plans"));
+  refusal = "“ada@” isn't an email address";
+  back();
+  await settle();
+  expect(alerts.map((a) => [a.title, a.message])).toEqual([["“Plans” wasn't sent", "“ada@” isn't an email address"]]);
+  expect(saved).toEqual(["o4"]);
+  alerts[0].buttons.find((b) => b.text === "Open Draft")!.onPress!();
+  expect(opened.map((d) => d.id)).toEqual(["o4"]);
+  expect(useOutbox.getState().queued).toEqual([]);
 });
 
 /** The outbox, asked now, answers once `go` is called. */
@@ -175,4 +260,26 @@ test("another Tern's sends are looked for once, not each time the app's back, an
   await reconcileSends();
   await reconcileSends();
   expect(asked).toBe(1);
+});
+
+test("taken back from the Outbox while an older one is going: the one taken back isn't sent behind the person's back", async () => {
+  const back = outOfReach();
+  await send(draft("q0", "First"));
+  await send(draft("q1", "Second"));
+  expect(useOutbox.getState().queued.map((q) => q.draft.id)).toEqual(["q0", "q1"]);
+  // Tern answers again, on a slow link: the first is on its way
+  let go!: () => void;
+  sendGate = new Promise((r) => (go = r));
+  back();
+  await settle();
+  // meanwhile, a tap on the Outbox bar takes the newest back into the composer to change it
+  expect(takeBack()).toBe(true);
+  expect(opened.map((d) => d.id)).toEqual(["q1"]);
+  expect(useOutbox.getState().queued.map((q) => q.draft.id)).toEqual(["q0"]);
+  sendGate = null;
+  go();
+  await settle();
+  await settle();
+  // only the first went: the second is in the composer, being changed
+  expect(sent).toEqual(["q0"]);
 });

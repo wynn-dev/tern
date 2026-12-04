@@ -250,6 +250,13 @@ export function monthWeeks(month: number): number[][] {
   for (let w = startOfWeek(m1); w < next; w = addDays(w, 7)) weeks.push(Array.from({ length: 7 }, (_, i) => addDays(w, i)));
   return weeks;
 }
+/**
+ * Where the go-to picker's band behind the days on screen is rounded on one day of a week: where the days start and
+ * end, and at the week's own edges too, so a range across two weeks doesn't run flat into the sheet's sides.
+ */
+export function bandEnds(week: number[], i: number, shown: (day: number) => boolean) {
+  return { start: i === 0 || !shown(addDays(week[i], -1)), end: i === week.length - 1 || !shown(addDays(week[i], 1)) };
+}
 /** The 1st of the month so many months on (or back). */
 export const addMonths = (ms: number, n: number) => {
   const d = new Date(ms);
@@ -734,6 +741,8 @@ export type Draft = {
   guests?: DraftGuest[];
   /** Alerts in minutes before; null or absent: the calendar's own. */
   alerts?: number[] | null;
+  /** How it repeats (an RRULE), "" for never; absent: a time of a series whose rule Tern doesn't have, left as it is. */
+  repeat?: string;
 };
 
 /** The next half hour, an hour long, on the day you're looking at (at 9:00 on another day). */
@@ -751,7 +760,7 @@ export function newEvent(d: Draft, timeZone?: string): NewEvent {
   const base = {
     accountId: d.accountId, calendarId: d.calendarId, summary: d.summary.trim(),
     ...(d.location?.trim() && { location: d.location.trim() }), ...(d.description?.trim() && { description: d.description.trim() }),
-    ...(d.guests?.length && { guests: d.guests.map(asGuest) }), ...(d.alerts && { alerts: d.alerts }),
+    ...(d.guests?.length && { guests: d.guests.map(asGuest) }), ...(d.alerts && { alerts: d.alerts }), ...(d.repeat && { repeat: d.repeat }),
   };
   if (d.allDay) {
     const first = isoDay(d.start);
@@ -774,6 +783,7 @@ export function draftOf(e: CalEvent): Draft {
     start: e.all_day ? first : e.start, end: e.all_day ? after : e.end, lastDay: e.all_day ? addDays(after, -1) : startOfDay(e.start),
     accountId: e.account_id, calendarId: e.calendar_id,
     guests: guestsOf(e).map((a) => ({ name: a.name, email: a.email, response: a.response })), alerts: eventAlerts(e.reminders),
+    repeat: e.recurring_id ? (e.rrule ?? undefined) : "",
   };
 }
 
@@ -802,6 +812,7 @@ export function eventEdit(e: CalEvent, d: Draft, timeZone?: string): { edit: Eve
   if (!sameSet(guests, was.guests!.map((g) => g.email))) edit.guests = (d.guests ?? []).map(asGuest);
   const alerts = d.alerts ?? null;
   if (alerts === null ? was.alerts !== null : was.alerts === null || !sameSet(alerts, was.alerts!)) edit.alerts = alerts;
+  if (d.repeat !== undefined && d.repeat !== was.repeat) edit.repeat = d.repeat;
   // the guests kept stay as they were (answers and notes too), you and the organizer with them; new ones haven't answered
   const attendees = edit.guests
     ? [...e.attendees.filter((a) => a.self || a.organizer || guests.includes(a.email)), ...(d.guests ?? []).filter((g) => !e.attendees.some((a) => a.email === g.email)).map((g): Attendee => ({ name: g.name, email: g.email, response: "needsAction" }))]
@@ -809,6 +820,7 @@ export function eventEdit(e: CalEvent, d: Draft, timeZone?: string): { edit: Eve
   const reminders = edit.alerts !== undefined ? remindersFor(alerts, e.reminders) : e.reminders;
   const next: CalEvent = {
     ...e, summary: n.summary, location: n.location ?? "", description: edit.description ?? e.description, attendees, reminders,
+    ...(edit.repeat !== undefined && { rrule: edit.repeat || null }),
     ...(moved && { all_day: n.allDay ? 1 : 0, start: n.start, end: n.end, start_date: n.allDay ? n.startDate! : "", end_date: n.allDay ? isoDay(addDays(fromIsoDay(n.endDate!), 1)) : "" }),
   };
   return { edit, next };
@@ -976,7 +988,7 @@ export const inviteEvent = (inv: Pick<Invite, "event" | "ics" | "response">): Ca
     account_id: "", calendar_id: "", id: inv.ics.uid, ical_uid: inv.ics.uid, recurring_id: null, summary: inv.ics.summary, description: inv.ics.description,
     location: inv.ics.location, start: inv.ics.start, end: inv.ics.end, all_day: inv.ics.all_day ? 1 : 0, start_date: inv.ics.start_date, end_date: inv.ics.end_date,
     status: inv.ics.status.toLowerCase(), busy: 1, organizer: inv.ics.organizer, self_response: inv.response, attendees: inv.ics.attendees, link: "", meet: "",
-    color: null, updated: 0,
+    color: null, updated: 0, rrule: inv.ics.rrule || null,
   };
 
 export const inviteCancelled = (inv: Pick<Invite, "ics">) => inv.ics.method === "CANCEL" || inv.ics.status === "CANCELLED";

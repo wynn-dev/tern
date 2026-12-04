@@ -61,6 +61,21 @@ export const useConnection = create<ConnectionState>((set, get) => ({
 }));
 
 /**
+ * Resolves once Tern answers again (any request, the probe, the stream reopening): at once when it's answering now.
+ * What waits on it asks again then, so a change made while Tern was out of reach goes once it's back.
+ */
+export function whenAnswering(): Promise<void> {
+  if (useConnection.getState().online) return Promise.resolve();
+  return new Promise((done) => {
+    const off = useConnection.subscribe((s) => {
+      if (!s.online) return;
+      off();
+      done();
+    });
+  });
+}
+
+/**
  * How long to wait before asking again after the `n`th miss in a row: 2 s, then 4, then every 8 s. Only asking notices
  * the computer waking (the phone's own network doesn't change), so a longer wait is how long mail stays stale after;
  * one small request every 8 s while the app is open costs next to nothing.

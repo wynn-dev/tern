@@ -1,13 +1,14 @@
 import {
   type Access, type Attendee, type CalEvent, type Calendar, type CalendarKind, type Reminder, type Reminders, type Response,
   applyEvents, calendarAccount, eventsBetween, eventsBySeries, eventsByUid, getCalendar, getEvent, getInviteRow, keepCalendars, listCalendars,
-  replaceEvents, saveInvite, setCalendarAccount, setCalendarSync, setSelfResponse, upsertCalendar, deleteCalendar,
+  replaceEvents, ruleOf, saveInvite, seriesRules, seriesWithoutRules, setCalendarAccount, setCalendarSync, setSelfResponse, setSeries, upsertCalendar, deleteCalendar,
 } from "./calendar-db";
 import { getAccount, listAccounts, threadMessages, updateAccount, type Message } from "./db";
 import { events } from "./events";
 import { b64url, type GmailMessage, type GmailPart } from "./mime";
 import { calendarGranted, gmail, GmailError, googleApi, inBackground, type Quota, service } from "./gmail";
 import { type IcsEvent, parseIcs } from "./ics";
+import { expandRule, ruleProblem, untilMs } from "./rrule";
 
 /**
  * The Calendar API's per-user limit is a few hundred queries a minute, with each call costing one. Tern keeps to 300,
@@ -107,6 +108,7 @@ export function fromGoogle(accountId: string, calendarId: string, g: GEvent, me:
     link: g.htmlLink ?? "", meet: g.hangoutLink ?? g.conferenceData?.entryPoints?.find((p) => p.entryPointType === "video")?.uri ?? "",
     color: g.colorId ? (EVENT_COLORS[g.colorId] ?? null) : null, updated: g.updated ? Date.parse(g.updated) : 0,
     reminders: g.reminders ? remindersOf(g.reminders) : null,
+    rrule: ruleOf(g.recurrence),
   };
 }
 
@@ -224,12 +226,32 @@ const live = (accountId: string, calId: string, items: GEvent[]) => {
 
 async function fullEvents(accountId: string, cal: Calendar) {
   const now = Date.now();
+  const from = now - PAST_DAYS * DAY_MS;
   const horizon = now + FUTURE_DAYS * DAY_MS;
-  const r = await pages((pageToken) => gcal.events(accountId, cal.id, { pageToken, timeMin: iso(now - PAST_DAYS * DAY_MS), timeMax: iso(horizon) }));
-  // one-off events beyond the window (a wedding next year) come now; a repeating one's instances come as the window moves
-  const far = await pages((pageToken) => gcal.events(accountId, cal.id, { pageToken, timeMin: iso(horizon), singleEvents: "false" }));
-  replaceEvents(accountId, cal.id, [...live(accountId, cal.id, r.items), ...live(accountId, cal.id, far.items.filter((g) => !g.recurrence?.length))]);
+  const r = await pages((pageToken) => gcal.events(accountId, cal.id, { pageToken, timeMin: iso(from), timeMax: iso(horizon) }));
+  // the same again as Google keeps it: each repeating event once, with its rule (its times above have none), and the
+  // one-off events beyond the window (a wedding next year); a repeating one's times come as the window moves
+  const whole = await pages((pageToken) => gcal.events(accountId, cal.id, { pageToken, timeMin: iso(from), singleEvents: "false" }));
+  const rules = new Map(whole.items.filter((g) => g.recurrence?.length && g.status !== "cancelled").map((g) => [g.id, g.recurrence!]));
+  const seen = new Set(r.items.map((g) => g.id));
+  const far = whole.items.filter((g) => !g.recurrence?.length && !seen.has(g.id));
+  replaceEvents(accountId, cal.id, [...live(accountId, cal.id, r.items), ...live(accountId, cal.id, far)], rules);
   setCalendarSync(accountId, cal.id, { sync_token: r.syncToken ?? null, window_to: horizon, synced_at: Date.now(), error: null });
+  await fetchRules(accountId, cal.id, seriesWithoutRules(accountId, cal.id));
+}
+
+/**
+ * These series' rules, from Google, one call each: for a series whose times changed (its rule may have), or one Tern has
+ * times of and no rule for. One that's gone, or no longer repeats, keeps none.
+ */
+async function fetchRules(accountId: string, calId: string, ids: Iterable<string>) {
+  for (const id of new Set(ids)) {
+    const g = await gcal.get(accountId, calId, id).catch((e) => {
+      if (e instanceof GmailError && (e.status === 404 || e.status === 410)) return null;
+      throw e;
+    });
+    setSeries(accountId, calId, id, g && g.status !== "cancelled" ? g.recurrence : null);
+  }
 }
 
 /** Move the window on: the instances of repeating events between where it ended and FUTURE_DAYS from now. */
@@ -238,6 +260,7 @@ async function extendWindow(accountId: string, cal: Calendar, from: number) {
   const r = await pages((pageToken) => gcal.events(accountId, cal.id, { pageToken, timeMin: iso(from), timeMax: iso(horizon) }));
   applyEvents(accountId, cal.id, live(accountId, cal.id, r.items), []);
   setCalendarSync(accountId, cal.id, { window_to: horizon });
+  await fetchRules(accountId, cal.id, seriesWithoutRules(accountId, cal.id));
   return r.items.length > 0;
 }
 
@@ -263,6 +286,8 @@ async function syncEvents(accountId: string, cal: Calendar, force: boolean) {
   const gone = r.items.filter((g) => g.status === "cancelled").map((g) => g.id);
   applyEvents(accountId, cal.id, live(accountId, cal.id, r.items), gone);
   setCalendarSync(accountId, cal.id, { sync_token: r.syncToken ?? token, synced_at: Date.now(), error: null });
+  // times of a series changed: its rule may have too (a new end, another day); a busy-only calendar shows no series
+  await fetchRules(accountId, cal.id, r.items.flatMap((g) => g.recurringEventId ?? []));
   const windowTo = row.window_to ?? 0;
   const extended = windowTo < Date.now() + (FUTURE_DAYS - EXTEND_DAYS) * DAY_MS && (await extendWindow(accountId, cal, windowTo || Date.now()));
   return r.items.length > 0 || extended;
@@ -408,6 +433,8 @@ export type NewEvent = {
   guests?: (string | Guest)[];
   /** Alerts, in minutes before the start (all day: before its midnight); left out, the calendar's own. */
   alerts?: number[];
+  /** How it repeats, as an RRULE without "RRULE:" ("FREQ=WEEKLY;INTERVAL=2;UNTIL=20270305T225959Z"); "" or left out: it doesn't. */
+  repeat?: string;
 };
 
 const EMAIL = /^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[^\s@<>(),;:"]+$/;
@@ -445,6 +472,22 @@ export const remindersFor = (alerts: number[] | null, had?: Reminders | null): R
   alerts === null ? { useDefault: true } : { useDefault: false, overrides: [...(had?.overrides ?? []).filter((o) => o.method !== "popup"), ...alerts.map((minutes) => ({ method: "popup", minutes }))] };
 const sameReminders = (a: Reminders | null, b: Reminders) => JSON.stringify(a ?? { useDefault: true }) === JSON.stringify(b);
 
+/** A repeat asked for, checked: "" for none. */
+export function repeatRule(v: unknown): string {
+  if (v === "" || v === null) return "";
+  if (typeof v !== "string") throw new CalendarError("Repeat is a rule, like FREQ=WEEKLY");
+  const problem = ruleProblem(v.trim());
+  if (problem) throw new CalendarError(problem);
+  return v.trim().replace(/^RRULE:/i, "").toUpperCase();
+}
+/** Google's recurrence lines for a rule, any EXDATE or RDATE the series had kept; none for "". */
+const recurrenceFor = (rule: string, had: string[] = []) => (rule ? [`RRULE:${rule}`, ...had.filter((l) => !/^RRULE:/i.test(l))] : []);
+/** The repeat has to end after the event starts, or Google makes an event with no times at all. */
+function repeatEndsAfter(rule: string, start: number) {
+  const until = /(?:^|;)UNTIL=([^;]+)/.exec(rule)?.[1];
+  if (until && untilMs(until) < start) throw new CalendarError("The repeat has to end after the event starts");
+}
+
 const nextDay = (d: string) => new Date(dayStart(d) + 86400_000).toISOString().slice(0, 10);
 
 /** When an event is, as Google takes it: all-day ones by their days (the last one inclusive here), the others by their times. */
@@ -473,6 +516,11 @@ export async function createEvent(e: NewEvent, demo = false): Promise<CalEvent> 
   const guests = e.guests === undefined ? [] : guestList(e.guests).filter((g) => g.email !== me);
   if (guests.length) body.attendees = guests.map(attendee);
   if (e.alerts !== undefined) body.reminders = remindersFor(alertList(e.alerts));
+  const rule = repeatRule(e.repeat ?? "");
+  if (rule) {
+    repeatEndsAfter(rule, gTime(body.start));
+    body.recurrence = recurrenceFor(rule);
+  }
   // invitations go out only to an event with guests
   const g: GEvent = demo
     ? {
@@ -481,9 +529,31 @@ export async function createEvent(e: NewEvent, demo = false): Promise<CalEvent> 
       }
     : await gcal.insert(e.accountId, e.calendarId, body, guests.length ? "all" : "none");
   const ev = fromGoogle(e.accountId, e.calendarId, g)!;
-  applyEvents(e.accountId, e.calendarId, [ev], []);
+  // a repeating one: Google made the series, and its first time is the event added
+  const saved = g.recurrence?.length ? ((await seriesTimes(e.accountId, e.calendarId, g, demo))[0] ?? ev) : (applyEvents(e.accountId, e.calendarId, [ev], []), ev);
   emit(e.accountId);
-  return ev;
+  return saved;
+}
+
+/**
+ * A series' times, from Google, in place of what Tern had of it, with its rule (from `g`, the series as Google now has
+ * it). The demo has no Google: it works them out from the rule, for the window synced calendars hold.
+ */
+async function seriesTimes(accountId: string, calId: string, g: GEvent, demo: boolean, base?: CalEvent): Promise<CalEvent[]> {
+  if (!demo) return (await refreshSeries(accountId, calId, g.id, g.recurrence ?? null)).items;
+  const first = { ...(base ?? fromGoogle(accountId, calId, g)!), id: g.id };
+  const times = expandRule(ruleOf(g.recurrence) ?? "", { start: first.start, end: first.end, allDay: !!first.all_day }, {
+    to: Date.now() + FUTURE_DAYS * DAY_MS, timeZone: g.start?.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone,
+  });
+  const stamp = (ms: number) => new Date(ms).toISOString().replace(/[-:]|\.\d+/g, "").replace(first.all_day ? /T.*$/ : /$/, "");
+  const items = times.map(({ start, end }): CalEvent => ({
+    ...first, id: `${g.id}_${stamp(start)}`, recurring_id: g.id, start, end, rrule: null,
+    ...(first.all_day && { start_date: isoDate(start), end_date: isoDate(end) }),
+  }));
+  applyEvents(accountId, calId, [], [g.id]);
+  applyEvents(accountId, calId, items, []);
+  setSeries(accountId, calId, g.id, g.recurrence);
+  return items.map((e) => ({ ...e, rrule: ruleOf(g.recurrence) }));
 }
 
 // ---------- changing and deleting an event ----------
@@ -494,7 +564,7 @@ export async function createEvent(e: NewEvent, demo = false): Promise<CalEvent> 
  */
 export type Scope = "one" | "following";
 /** What an edit can change; what's left out stays as it is. */
-export type EventEdit = Partial<Pick<NewEvent, "summary" | "location" | "description" | "allDay" | "start" | "end" | "startDate" | "endDate" | "timeZone" | "guests">> & {
+export type EventEdit = Partial<Pick<NewEvent, "summary" | "location" | "description" | "allDay" | "start" | "end" | "startDate" | "endDate" | "timeZone" | "guests" | "repeat">> & {
   /** The alerts it gets now; null: back to the calendar's own. */
   alerts?: number[] | null;
 };
@@ -560,15 +630,21 @@ export function withRuleEnd(rule: string, end: { until: string } | { count: numb
 const untilBefore = (start: GDate) =>
   start.date ? isoDate(dayStart(start.date) - DAY_MS).replace(/-/g, "") : new Date(gTime(start) - 1000).toISOString().replace(/[-:]|\.\d+/g, "");
 
-/** A series' times again from Google, in place of what Tern had of it: after its rule or its whole changed. */
-async function refreshSeries(accountId: string, calId: string, seriesId: string) {
+/**
+ * A series' times again from Google, in place of what Tern had of it: after its rule or its whole changed. `rules`: its
+ * recurrence lines now (left out, the ones Tern has stay).
+ */
+async function refreshSeries(accountId: string, calId: string, seriesId: string, rules?: string[] | null) {
   const row = getCalendar(accountId, calId);
   const now = Date.now();
+  const keep = rules === undefined ? seriesRules(accountId, calId, seriesId) : rules;
   const r = await pages((pageToken) => gcal.instances(accountId, calId, seriesId, { pageToken, timeMin: iso(now - PAST_DAYS * DAY_MS), timeMax: iso(Math.max(row?.window_to ?? 0, now + FUTURE_DAYS * DAY_MS)) }));
   const items = live(accountId, calId, r.items);
   applyEvents(accountId, calId, [], [seriesId]);
   applyEvents(accountId, calId, items, []);
-  return { items, raw: r.items };
+  setSeries(accountId, calId, seriesId, keep);
+  const rrule = ruleOf(keep ?? undefined);
+  return { items: items.map((e) => ({ ...e, rrule })), raw: r.items };
 }
 
 function changeTarget(accountId: string, calendarId: string, eventId: string, what: "change" | "delete") {
@@ -629,13 +705,29 @@ export async function editEvent(accountId: string, calendarId: string, eventId: 
       if (!had.length && !kept.some((a) => a.self || a.organizer) && demo) body.attendees.unshift({ email: acc.email.toLowerCase(), self: true, organizer: true, responseStatus: "accepted" });
     }
   }
-  if (!Object.keys(body).length) return ev;
+  // a new repeat: on a time of a series it goes for that time and the ones after it, as Calendar saves it
+  let rule: string | undefined;
+  if (edit.repeat !== undefined) {
+    const want = repeatRule(edit.repeat);
+    if (want !== (ev.rrule ?? "")) {
+      if (ev.recurring_id && scope === "one") throw new CalendarError("A new repeat goes for this event and the ones after it: save it for future events.");
+      rule = want;
+    }
+  }
+  if (!Object.keys(body).length && rule === undefined) return ev;
   // your alerts are yours alone: a change to only them tells no one
-  const tell = Object.keys(body).some((k) => k !== "reminders") ? "all" : "none";
+  const tell = Object.keys(body).some((k) => k !== "reminders") || rule !== undefined ? "all" : "none";
   const series = scope === "following" ? ev.recurring_id : null;
   const edited = withBody(ev, body);
+  if (rule) repeatEndsAfter(rule, edited.start);
 
   if (demo) {
+    if (rule !== undefined) {
+      const timeZone = edit.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const saved = await demoRepeat(accountId, calendarId, ev, edited, series, rule, timeZone);
+      emit(accountId);
+      return saved;
+    }
     // the demo keeps no series, only its times: the ones from this one on move with it
     const rows = series ? eventsBySeries(accountId, calendarId, series).filter((r) => r.start >= ev.start) : [ev];
     applyEvents(accountId, calendarId, rows.map((r) => (r.id === ev.id ? edited : moved(r, edited, ev))), []);
@@ -643,22 +735,25 @@ export async function editEvent(accountId: string, calendarId: string, eventId: 
     return edited;
   }
   if (!calendarGranted(acc.scopes)) throw new CalendarError(`Allow Tern to use ${acc.email}'s calendar first.`, 409);
-  let saved: CalEvent | undefined;
+  // the series now (as Google answered the change), or the one event: its times in place of what Tern had
+  let made: GEvent;
+  let target = ev.id;
   if (!series) {
-    const g = await gcal.patch(accountId, calendarId, ev.id, body, tell);
-    saved = fromGoogle(accountId, calendarId, g) ?? edited;
-    applyEvents(accountId, calendarId, [saved], []);
+    // an event that didn't repeat, starting to (a time of a series changes alone, its rule as it was)
+    if (rule) body.recurrence = recurrenceFor(rule);
+    made = await gcal.patch(accountId, calendarId, ev.id, body, tell);
   } else {
     const { inst, master, at, first } = await seriesAt(accountId, calendarId, ev.id, series);
-    let target = series;
+    target = series;
     if (first) {
       // the series' own start is its first time's: a new start for that is the series' new start
-      await gcal.patch(accountId, calendarId, series, body, tell);
+      if (rule !== undefined) body.recurrence = recurrenceFor(rule, master.recurrence);
+      made = await gcal.patch(accountId, calendarId, series, body, tell);
     } else {
       const rules = master.recurrence ?? [];
       const count = rules.map((r) => /(?:^|;)COUNT=(\d+)/i.exec(r)?.[1]).find(Boolean);
       let left: number | undefined;
-      if (count) {
+      if (count && rule === undefined) {
         // the new series takes the times the old one had left
         const before = await pages((pageToken) => gcal.instances(accountId, calendarId, series, { pageToken, timeMax: iso(gTime(at)), showDeleted: "true" }));
         left = Math.max(1, Number(count) - before.items.length);
@@ -667,21 +762,58 @@ export async function editEvent(accountId: string, calendarId: string, eventId: 
       // its own guests' copies quietly, while a guest on another calendar app has them only by email. Not told, their
       // copy would run on, and a later change or cancel of the new series would reach them as a meeting they never had.
       const split = tell === "none" ? "externalOnly" : tell;
-      await gcal.patch(accountId, calendarId, series, { recurrence: rules.map((r) => withRuleEnd(r, { until: untilBefore(at) })) }, split);
-      const fresh = await gcal.insert(accountId, calendarId, {
+      const cut = rules.map((r) => withRuleEnd(r, { until: untilBefore(at) }));
+      await gcal.patch(accountId, calendarId, series, { recurrence: cut }, split);
+      made = await gcal.insert(accountId, calendarId, {
         summary: master.summary, description: master.description, location: master.location, attendees: master.attendees,
         transparency: master.transparency, colorId: master.colorId, reminders: master.reminders, start: inst.start, end: inst.end,
-        recurrence: rules.map((r) => (left ? withRuleEnd(r, { count: left }) : r)),
+        // a new repeat starts from here; else the rule goes on, with the times it had left
+        recurrence: rule !== undefined ? recurrenceFor(rule) : rules.map((r) => (left ? withRuleEnd(r, { count: left }) : r)),
         ...body,
       }, split);
-      target = fresh.id;
-      await refreshSeries(accountId, calendarId, series);
+      target = made.id;
+      await refreshSeries(accountId, calendarId, series, cut);
     }
-    const { items } = await refreshSeries(accountId, calendarId, target);
+  }
+  let saved: CalEvent;
+  if (made.recurrence?.length) {
+    const { items } = await refreshSeries(accountId, calendarId, target, made.recurrence);
     saved = items.filter((e) => e.start >= edited.start - DAY_MS).sort((a, b) => a.start - b.start)[0] ?? edited;
+  } else {
+    // one event: never repeated, or no longer does (the series' times other than this one went with its rule)
+    saved = fromGoogle(accountId, calendarId, made) ?? edited;
+    if (target !== ev.id || rule === "") applyEvents(accountId, calendarId, [], [target]);
+    applyEvents(accountId, calendarId, [saved], []);
+    // as Tern keeps it: Google's copy of one time of a series leaves out the rule, which is the series' own
+    saved = getEvent(accountId, calendarId, saved.id) ?? saved;
   }
   emit(accountId);
   return saved;
+}
+
+/** The event as a single time of its own: the start and end Google takes for it. */
+const gWhen = (e: CalEvent, timeZone?: string): Pick<GEvent, "start" | "end"> =>
+  e.all_day ? { start: { date: e.start_date }, end: { date: e.end_date } } : { start: { dateTime: iso(e.start), timeZone }, end: { dateTime: iso(e.end), timeZone } };
+
+/**
+ * The demo's new repeat, as Google would make it: from this time on (from a series' first, all of it) the times go,
+ * an earlier part of the series ends before it, and the event repeats by the new rule from here, or stands alone.
+ */
+async function demoRepeat(accountId: string, calId: string, ev: CalEvent, edited: CalEvent, series: string | null, rule: string, timeZone: string) {
+  const all = series ? eventsBySeries(accountId, calId, series) : [ev];
+  const earlier = all.some((r) => r.start < ev.start);
+  const had = series ? seriesRules(accountId, calId, series) : null;
+  applyEvents(accountId, calId, [], all.filter((r) => r.start >= ev.start).map((r) => r.id));
+  if (series && earlier) setSeries(accountId, calId, series, (had ?? []).map((r) => withRuleEnd(r, { until: untilBefore(gWhen(ev).start!) })));
+  else if (series) setSeries(accountId, calId, series, null);
+  if (!rule) {
+    const one: CalEvent = { ...edited, recurring_id: null, rrule: null };
+    applyEvents(accountId, calId, [one], []);
+    return one;
+  }
+  const id = series && earlier ? `${series}_R${Date.now().toString(36)}` : (series ?? ev.id);
+  const times = await seriesTimes(accountId, calId, { id, ...gWhen(edited, timeZone), recurrence: recurrenceFor(rule, earlier ? [] : (had ?? [])) }, true, { ...edited, recurring_id: null });
+  return times[0] ?? edited;
 }
 
 /**
@@ -692,8 +824,11 @@ export async function deleteEvent(accountId: string, calendarId: string, eventId
   const { acc, ev } = changeTarget(accountId, calendarId, eventId, "delete");
   const series = scope === "following" ? ev.recurring_id : null;
   if (demo) {
-    const ids = series ? eventsBySeries(accountId, calendarId, series).filter((r) => r.start >= ev.start).map((r) => r.id) : [ev.id];
-    applyEvents(accountId, calendarId, [], ids);
+    const all = series ? eventsBySeries(accountId, calendarId, series) : [ev];
+    applyEvents(accountId, calendarId, [], all.filter((r) => r.start >= ev.start).map((r) => r.id));
+    // what's left of the series ends before this time, as Google's rule would
+    const had = series && all.some((r) => r.start < ev.start) && seriesRules(accountId, calendarId, series);
+    if (series && had) setSeries(accountId, calendarId, series, had.map((r) => withRuleEnd(r, { until: untilBefore(gWhen(ev).start!) })));
     emit(accountId);
     return;
   }
@@ -712,8 +847,9 @@ export async function deleteEvent(accountId: string, calendarId: string, eventId
       });
       applyEvents(accountId, calendarId, [], [series]);
     } else {
-      await gcal.patch(accountId, calendarId, series, { recurrence: (master.recurrence ?? []).map((r) => withRuleEnd(r, { until: untilBefore(at) })) });
-      await refreshSeries(accountId, calendarId, series);
+      const cut = (master.recurrence ?? []).map((r) => withRuleEnd(r, { until: untilBefore(at) }));
+      await gcal.patch(accountId, calendarId, series, { recurrence: cut });
+      await refreshSeries(accountId, calendarId, series, cut);
     }
   }
   emit(accountId);

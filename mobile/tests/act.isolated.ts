@@ -19,11 +19,21 @@ mock.module("expo-haptics", () => ({ notificationAsync: async () => {}, selectio
 mock.module("expo-updates", () => ({ isEnabled: false }));
 mock.module("expo-secure-store", () => ({ AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 0, getItemAsync: async () => null, setItemAsync: async () => {}, deleteItemAsync: async () => {} }));
 mock.module("react-native-sse", () => ({ default: class {} }));
+// what the app keeps on the phone across launches, in memory here
+const files = new Map<string, unknown>();
+mock.module(`${import.meta.dir}/../src/lib/local.ts`, () => ({
+  readLocal: (name: string) => files.get(name) ?? null,
+  writeLocal: (name: string, v: unknown) => (v === null ? files.delete(name) : files.set(name, structuredClone(v))),
+}));
 const ok = (async () => new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } })) as unknown as typeof fetch;
 globalThis.fetch = ok;
 
 const { act, actMany, queryClient, threadsKey, useToast } = await import("../src/lib/client");
 const { useUi } = await import("../src/lib/ui");
+const { useConnection } = await import("../src/lib/connection");
+const { useSession } = await import("../src/lib/session");
+// the pairing was read at launch, before any of these: a launch of its own is played in its test
+useSession.setState({ loaded: true });
 
 const row = (id: string, last_date: number): Thread =>
   ({ account_id: "a1", thread_id: id, subject: id, last_date, unread: 0, starred: 0, in_inbox: 1, in_trash: 0, in_spam: 0, labels: [] }) as unknown as Thread;
@@ -255,22 +265,97 @@ test("Undo of several picked threads keeps them listed through a refresh while t
   off();
 });
 
-test("offline: archive then Undo, both failing, leave the thread listed", async () => {
-  window.width = 900;
-  let fail!: (e: Error) => void;
+const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+const listedNow = () => queryClient.getQueryData<InfiniteData<Page>>(threadsKey(useUi.getState()))!.pages.flatMap((p) => p.threads.map((t) => t.thread_id));
+/** Paired, with Tern out of reach until `back()`: every request fails as a phone off the network sees it. */
+function offline() {
+  useSession.setState({ loaded: true, pairing: { server: "http://tern", token: "tok", deviceId: null } });
+  useConnection.setState({ online: true, graceUntil: 0 });
+  const asked: string[] = [];
+  let reachable = false;
   globalThis.fetch = (async (url: string) => {
-    if (String(url).endsWith("/t1/archive")) return new Promise((_, j) => (fail = j));
-    throw new TypeError("Network request failed");
+    if (!reachable) throw new TypeError("Network request failed");
+    asked.push(String(url).replace(/^.*\/threads\/a1\//, ""));
+    return ok(url);
   }) as unknown as typeof fetch;
-  const listed = () => queryClient.getQueryData<InfiniteData<Page>>(threadsKey(useUi.getState()))!.pages.flatMap((p) => p.threads.map((t) => t.thread_id));
+  return {
+    asked,
+    back() {
+      reachable = true;
+      // the probe hears Tern again
+      useConnection.getState().report(true);
+    },
+  };
+}
+
+test("offline: an archive stays done, says nothing went wrong, and reaches Tern once it answers", async () => {
+  window.width = 900;
+  const tern = offline();
   const archiving = act("a1", "t1", "archive");
-  await new Promise((r) => setTimeout(r, 0));
-  useToast.getState().undo!();
-  await new Promise((r) => setTimeout(r, 0));
-  fail(new TypeError("Network request failed"));
+  await tick(20);
+  expect(listedNow()).toEqual(["t2", "t3"]);
+  expect(useToast.getState().text).toBe("Archived");
+  expect(useConnection.getState().online).toBe(false);
+  tern.back();
   await archiving;
-  await new Promise((r) => setTimeout(r, 50));
-  expect(listed()).toEqual(["t1", "t2", "t3"]);
+  expect(tern.asked).toEqual(["t1/archive"]);
+  expect(listedNow()).toEqual(["t2", "t3"]);
+  expect(useToast.getState().text).toBe("Archived");
+  expect(files.get("waiting-actions.json")).toBeUndefined();
+});
+
+test("offline: archive then Undo leave the thread listed, and reach Tern in that order once it answers", async () => {
+  window.width = 900;
+  const tern = offline();
+  const archiving = act("a1", "t1", "archive");
+  await tick(20);
+  useToast.getState().undo!();
+  await tick(20);
+  expect(listedNow()).toEqual(["t1", "t2", "t3"]);
+  tern.back();
+  await archiving;
+  await tick(1_100);
+  expect(tern.asked).toEqual(["t1/archive", "t1/inbox?undo=1"]);
+  expect(listedNow()).toEqual(["t1", "t2", "t3"]);
+});
+
+test("an archive made offline, the app then closed, is done again as it next opens and reaches Tern", async () => {
+  window.width = 900;
+  const first = offline();
+  const trashing = act("a1", "t1", "trash");
+  await tick(20);
+  expect(files.get("waiting-actions.json")).toEqual([{ server: "http://tern", account: "a1", thread: "t1", action: "trash", undo: false }]);
+  const kept = files.get("waiting-actions.json");
+  // (this run of the app ends here: let it go, so only the next one's replay asks Tern)
+  first.back();
+  await trashing;
+  // the app opens again: the list as it was cached, before Tern heard of the trash
+  queryClient.clear();
+  queryClient.setQueryData<InfiniteData<Page>>(threadsKey(useUi.getState()), { pages: [{ threads: [row("t1", 3), row("t2", 2)], next: null }], pageParams: [undefined] });
+  const tern = offline();
+  files.set("waiting-actions.json", kept);
+  useSession.setState({ loaded: false });
+  useSession.setState({ loaded: true });
+  await tick(20);
+  expect(listedNow()).toEqual(["t2"]);
+  tern.back();
+  await tick(1_100);
+  expect(tern.asked).toContain("t1/trash");
+  expect(files.get("waiting-actions.json")).toBeUndefined();
+});
+
+test("an action waiting for one Tern isn't asked of the next one paired", async () => {
+  window.width = 900;
+  const tern = offline();
+  void act("a1", "t1", "archive");
+  await tick(20);
+  const { signOut } = await import("../src/lib/client");
+  await signOut();
+  useSession.setState({ loaded: true, pairing: { server: "http://other", token: "new", deviceId: null } });
+  tern.back();
+  await tick(1_100);
+  expect(tern.asked).toEqual([]);
+  expect(files.get("waiting-actions.json")).toBeUndefined();
 });
 
 test("an Undo that fails after its archive went through leaves the list as Tern has it, without the thread", async () => {

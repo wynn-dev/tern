@@ -1,6 +1,9 @@
 import { router } from "expo-router";
 import { ApiError } from "./api";
-import { api, useToast } from "./client";
+import { api, noAnswer, useToast } from "./client";
+import { whenAnswering } from "./connection";
+import { readLocal, writeLocal } from "./local";
+import { useSession } from "./session";
 import { fromSaved, newDraftId, sendInput, toSaved, type ComposeDraft, type SavedDraft } from "./compose";
 
 /**
@@ -49,35 +52,95 @@ function after<T>(id: string, fn: () => Promise<T>): Promise<T> {
 export const isKept = (id: string) => kept.has(id) || queue.has(id);
 
 /**
- * Save it (`now`: on to Gmail at once, as it's put away). True once Tern has it; false when it was sent or deleted
- * elsewhere (so it isn't a draft any more), or is being sent from here. Throws when Tern didn't take it.
+ * Drafts written while Tern couldn't be reached: kept on the phone as last written (and across a relaunch) till Tern
+ * answers and takes them, so nothing written offline is lost with the app.
+ */
+type Waiting = { server: string; draft: ComposeDraft };
+const WAITING = "waiting-drafts.json";
+const waitingNow = () => readLocal<Waiting[]>(WAITING) ?? [];
+function keepWaiting(list: Waiting[]) {
+  writeLocal(WAITING, list.length ? list : null);
+}
+const stopWaiting = (id: string) => {
+  const all = waitingNow();
+  if (all.some((w) => w.draft.id === id)) keepWaiting(all.filter((w) => w.draft.id !== id));
+};
+/** Is this draft only on the phone so far, waiting for Tern to take it? */
+export const isWaiting = (id: string) => waitingNow().some((w) => w.draft.id === id);
+
+/**
+ * Save it (`now`: on to Gmail at once, as it's put away). True once Tern has it, or, while Tern doesn't answer, once
+ * it's kept on the phone to save when Tern does (`isWaiting`); false when it was sent or deleted elsewhere (so it
+ * isn't a draft any more), or is being sent from here. Throws when Tern refused it.
  */
 export function saveDraft(d: ComposeDraft, now = false): Promise<boolean> {
   if (away.has(d.id) || !d.from) return Promise.resolve(false);
-  return after(d.id, async () => {
-    if (away.has(d.id)) return false;
-    try {
-      await api.saveDraft(d.id, sendInput(d), toSaved(d), now);
-      kept.add(d.id);
-      return true;
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 409) {
-        kept.delete(d.id);
-        return false;
-      }
-      throw e;
-    }
-  });
+  return after(d.id, () => store(d, now));
 }
 
-/** It's being sent: a save still due isn't made. */
-export const sending = (id: string) => void away.add(id);
+/** One save, in the draft's turn (`after`). */
+async function store(d: ComposeDraft, now: boolean): Promise<boolean> {
+  if (away.has(d.id)) return false;
+  try {
+    await api.saveDraft(d.id, sendInput(d), toSaved(d), now);
+    kept.add(d.id);
+    stopWaiting(d.id);
+    return true;
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 409) {
+      kept.delete(d.id);
+      stopWaiting(d.id);
+      return false;
+    }
+    if (!noAnswer(e)) throw e;
+    const server = useSession.getState().pairing?.server;
+    if (!server) throw e;
+    keepWaiting([...waitingNow().filter((w) => w.draft.id !== d.id), { server, draft: d }]);
+    saveWaitingOnceBack();
+    return true;
+  }
+}
+
+let saving = false;
+/** Once Tern answers, the drafts kept on the phone for it are saved to it (on to Gmail too), the newest as written. */
+function saveWaitingOnceBack() {
+  if (saving) return;
+  saving = true;
+  // a moment at least, so a link that drops every other request isn't asked in a loop; one that fails again waits anew
+  void Promise.all([whenAnswering(), new Promise((r) => setTimeout(r, 1_000))]).then(() => {
+    saving = false;
+    return saveWaiting();
+  });
+}
+// a draft kept on the phone when the app last closed goes to Tern once it answers
+useSession.subscribe((s, prev) => {
+  if (s.loaded && !prev.loaded && waitingNow().length) saveWaitingOnceBack();
+});
+/** Saves the drafts kept on the phone for this Tern; one still not answered stays for the next time it is. */
+export async function saveWaiting() {
+  const server = useSession.getState().pairing?.server;
+  for (const { draft } of waitingNow().filter((w) => w.server === server)) {
+    // in its own turn, the kept copy as it is by then: one the composer saved meanwhile isn't kept any more, and its
+    // older text mustn't land over the newer; one that fails again is kept again, and waits for the next answer
+    await after(draft.id, async () => {
+      const w = waitingNow().find((x) => x.draft.id === draft.id && x.server === server);
+      return w?.draft.from ? store(w.draft, true) : false;
+    }).catch(() => {});
+  }
+}
+
+/** It's being sent: a save still due isn't made, and the send carries what the phone kept of it. */
+export const sending = (id: string) => {
+  away.add(id);
+  stopWaiting(id);
+};
 /** Back in the composer to stay (an Undo, a send refused): it saves again. */
 export const returned = (id: string) => void away.delete(id);
 export const isAway = (id: string) => away.has(id);
 
 /** Delete Draft: out of Drafts, in Gmail too, with an Undo that brings it back (as a new draft: Gmail's is gone). */
 export function discardDraft(d: ComposeDraft) {
+  stopWaiting(d.id);
   if (isKept(d.id)) void after(d.id, () => api.deleteDraft(d.id).catch(() => {}));
   kept.delete(d.id);
   useToast.getState().show("Draft deleted", () => {

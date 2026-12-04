@@ -1,6 +1,6 @@
 import { randomId } from "./crypto";
 import {
-  deleteUploads, dropSend, getAccount, getMessage, getOutbox, getThread, getUpload, holdSend, listOutbox, moveSend, pruneOutbox, setMessageLabels, threadMessages,
+  deleteUploads, dropSend, getAccount, getMessage, getOutbox, getThread, getUpload, holdSend, listOutbox, moveSend, outboxForDraft, pruneOutbox, setMessageLabels, threadMessages,
   upsertMessages, type Account, type Attachment, type Message,
 } from "./db";
 import { closeDraftFor } from "./drafts";
@@ -245,8 +245,12 @@ const schedule = (id: string, at: number, demo: boolean, ready?: Ready) =>
  * with it so a send that fails can open again as it was.
  */
 export async function send(input: SendInput, demo: boolean, draft?: unknown): Promise<{ id: string; threadId?: string; sendAt?: number }> {
-  const ready = prepare(input);
   const delay = Math.min(Math.max(0, Number(input.delayMs) || 0), MAX_DELAY_MS);
+  // asked again for a draft already sent from (its answer lost on the way back): that send, not a second one
+  const draftId = (draft as { id?: unknown } | null | undefined)?.id;
+  const again = delay && typeof draftId === "string" ? outboxForDraft(draftId) : null;
+  if (again) return again.status === "sent" ? { id: again.id, threadId: again.threadId ?? undefined } : { id: again.id, sendAt: again.sendAt };
+  const ready = prepare(input);
   if (!delay) {
     const sent = await deliver(ready, demo);
     void draftGone(draft, demo);

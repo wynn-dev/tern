@@ -6,6 +6,9 @@ import type { ExpoConfig } from "expo/config";
  */
 const buildNumber = process.env.TERN_BUILD_NUMBER || "1";
 
+/** What iOS asks before Tern first uses the camera: the pairing code, and photos taken to attach. */
+const CAMERA = "Tern uses the camera to scan its pairing code and to take photos you attach to mail.";
+
 const config: ExpoConfig = {
   name: "Tern",
   slug: "tern",
@@ -43,7 +46,9 @@ const config: ExpoConfig = {
       // only .local names and LAN addresses, so a Tailscale name or 100.x address fails before it's even tried.
       NSAppTransportSecurity: { NSAllowsArbitraryLoads: true },
       NSLocalNetworkUsageDescription: "Tern connects to your Tern server on your own network.",
-      NSCameraUsageDescription: "Tern scans the pairing code that Tern's Settings shows.",
+      NSCameraUsageDescription: CAMERA,
+      // Save to Photos on a photo or video attachment: adding only, never reading the library
+      NSPhotoLibraryAddUsageDescription: "Tern saves the photos and videos you choose to your library.",
       ITSAppUsesNonExemptEncryption: false,
     },
   },
@@ -54,10 +59,10 @@ const config: ExpoConfig = {
     "./plugins/updates-scope",
     "expo-secure-store",
     "expo-web-browser",
-    ["expo-camera", { cameraPermission: "Tern scans the pairing code that Tern's Settings shows.", recordAudioAndroid: false }],
-    // photos to attach come through the system's picker, which needs no access to the library; the camera's wording
-    // stays the pairing code's, and there's no recording
-    ["expo-image-picker", { photosPermission: "Tern attaches the photos you choose to the mail you write.", cameraPermission: "Tern scans the pairing code that Tern's Settings shows.", microphonePermission: false }],
+    ["expo-camera", { cameraPermission: CAMERA, recordAudioAndroid: false }],
+    // photos to attach come through the system's picker, which needs no access to the library; the camera scans the
+    // pairing code and takes photos to attach, and there's no recording
+    ["expo-image-picker", { photosPermission: "Tern attaches the photos you choose to the mail you write.", cameraPermission: CAMERA, microphonePermission: false }],
     // the launch screen is the app's own white or black (systemBackground), so its fade into the inbox shows no step
     [
       "expo-splash-screen",

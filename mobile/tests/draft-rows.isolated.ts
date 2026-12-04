@@ -18,6 +18,11 @@ mock.module("expo-haptics", () => ({ notificationAsync: async () => {}, selectio
 mock.module("expo-updates", () => ({ isEnabled: false }));
 mock.module("expo-secure-store", () => ({ AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 0, getItemAsync: async () => null, setItemAsync: async () => {}, deleteItemAsync: async () => {} }));
 mock.module("react-native-sse", () => ({ default: class {} }));
+// what the app keeps on the phone across launches (lib/local.ts), in memory here
+mock.module(`${import.meta.dir}/../src/lib/local.ts`, () => {
+  const kept = new Map<string, unknown>();
+  return { readLocal: (n: string) => kept.get(n) ?? null, writeLocal: (n: string, v: unknown) => (v === null ? kept.delete(n) : kept.set(n, v)) };
+});
 
 const sent: { method: string; path: string; body: unknown }[] = [];
 let refuse = false;

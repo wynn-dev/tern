@@ -31,10 +31,11 @@ mock.module(`${WORK}/src/lib/local.ts`, () => ({
   readLocal: (name: string) => files.get(name) ?? null,
   writeLocal: (name: string, v: unknown) => (v === null ? files.delete(name) : files.set(name, v)),
 }));
-mock.module(`${WORK}/src/lib/session.ts`, () => ({ useSession: { getState: () => ({ pairing: { server, token } }) } }));
+mock.module(`${WORK}/src/lib/session.ts`, () => ({ useSession: { getState: () => ({ pairing: { server, token } }), subscribe: () => () => {} } }));
 mock.module(`${WORK}/src/lib/drafts.ts`, () => ({ openAgain: (d: ComposeDraft) => opened.push(d), returned: () => {}, sending: () => {}, saveDraft: async () => true }));
 mock.module(`${WORK}/src/lib/client.ts`, () => ({
   useToast: { getState: () => toast },
+  noAnswer: () => false,
   queryClient: { invalidateQueries: async () => {} },
   sendListeners: new Set(),
   reopenListeners: new Set(),

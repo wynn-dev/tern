@@ -648,6 +648,9 @@ test("one time of a repeating event: only that time changes, or is deleted", asy
   expect(r.status).toBe(200);
   expect(g.calls.map((c) => [c.method, c.path])).toEqual([["PATCH", `calendars/${g.email}/events/${third.id}`]]);
   expect(times(id, g.email, "weekly")).toEqual([10, 178, 347, 514, 682, 850]);
+  // the sheet it goes back to still says how it repeats: Google's copy of one time leaves the rule out
+  expect(r.json.event).toMatchObject({ id: third.id, recurring_id: "weekly", rrule: third.rrule });
+  expect(third.rrule).toBeTruthy();
 
   g.calls = [];
   expect((await call("DELETE", path(id, g.email, third.id) + "?scope=one")).status).toBe(200);
@@ -865,4 +868,137 @@ test("Google refusing an event change reads as what it means, not its own terse 
   const own = new CalendarError("Give the event a title");
   expect(googleRefused(own, "add")).toBe(own);
   expect(said(g(400, "Bad recurrence rule"))).toBe("Bad recurrence rule");
+});
+
+// ---------- repeating events' rules ----------
+
+const rruleOf = (id: string, cal: string, series: string) => cdb.eventsBySeries(id, cal, series)[0]?.rrule;
+const stampOf = (ms: number) => new Date(ms).toISOString().replace(/[-:]|\.\d+/g, "");
+
+test("a series' rule comes with its times: from the first sync, after a change on Google, and goes with the series", async () => {
+  const { id, g } = withSeries((g) => g.put(g.email, { id: "lunch", summary: "Lunch", start: at(base + 12 * H), end: at(base + 13 * H) }));
+  await syncCalendar(id);
+  expect(rruleOf(id, g.email, "weekly")).toBe("FREQ=WEEKLY;COUNT=6");
+  expect(cdb.eventsBetween(base, base + 2 * 24 * H, { account: id }).map((e) => [e.id, e.rrule])).toEqual([["weekly_" + stampOf(base + 10 * H), "FREQ=WEEKLY;COUNT=6"], ["lunch", null]]);
+  // one list call brings every series' rule: no call per series
+  expect(g.calls.filter((c) => c.path === `calendars/${g.email}/events/weekly`)).toEqual([]);
+
+  // the rule changed in Google Calendar: its times come in the next page, and the rule is asked for again
+  const master = g.event(g.email, "weekly")!;
+  const until = stampOf(base + 10 * H + 14 * 24 * H);
+  g.put(g.email, { ...master, recurrence: [`RRULE:FREQ=WEEKLY;UNTIL=${until}`] });
+  for (const e of cdb.eventsBySeries(id, g.email, "weekly").slice(3)) g.cancel(g.email, e.id);
+  g.calls = [];
+  await syncCalendar(id, { force: true });
+  expect(g.calls.filter((c) => c.path === `calendars/${g.email}/events/weekly`).map((c) => c.method)).toEqual(["GET"]);
+  expect(rruleOf(id, g.email, "weekly")).toBe(`FREQ=WEEKLY;UNTIL=${until}`);
+
+  // deleted on Google: the rule goes with its times
+  g.cancel(g.email, "weekly");
+  for (const e of cdb.eventsBySeries(id, g.email, "weekly")) g.cancel(g.email, e.id);
+  await syncCalendar(id, { force: true });
+  expect(cdb.seriesRules(id, g.email, "weekly")).toBeNull();
+});
+
+test("a series Google lists without its rule (its times only) gets it with a call of its own", async () => {
+  const { id, g } = connect();
+  // as an older Tern had it: the times, no rule; a full fetch brings it
+  g.putSeries(g.email, { id: "daily", summary: "Water plants", start: at(base + 8 * H), end: at(base + 8.25 * H), recurrence: ["RRULE:FREQ=DAILY;INTERVAL=2;COUNT=4"] });
+  await syncCalendar(id);
+  cdb.setSeries(id, g.email, "daily", null);
+  expect(cdb.seriesWithoutRules(id, g.email)).toEqual(["daily"]);
+  g.expireTokens();
+  await syncCalendar(id, { force: true });
+  expect(rruleOf(id, g.email, "daily")).toBe("FREQ=DAILY;INTERVAL=2;COUNT=4");
+  expect(cdb.seriesWithoutRules(id, g.email)).toEqual([]);
+});
+
+test("a new repeating event: Google gets the rule, and Tern lists its times with it at once", async () => {
+  const { id, g } = connect();
+  await syncCalendar(id);
+  g.calls = [];
+  const r = await call("POST", "/api/calendar/events", { accountId: id, calendarId: g.email, summary: "Piano", start: base + 17 * H, end: base + 18 * H, timeZone: "Europe/Amsterdam", repeat: "FREQ=WEEKLY;COUNT=3" });
+  expect(r.status).toBe(200);
+  expect(g.calls.find((c) => c.method === "POST")!.body.recurrence).toEqual(["RRULE:FREQ=WEEKLY;COUNT=3"]);
+  const series = r.json.event.recurring_id;
+  expect(series).toBeTruthy();
+  expect(r.json.event).toMatchObject({ start: base + 17 * H, rrule: "FREQ=WEEKLY;COUNT=3" });
+  expect(times(id, g.email, series)).toEqual([17, 185, 353]);
+
+  for (const [repeat, why] of [
+    ["FREQ=HOURLY", "every day, week, month or year"],
+    ["FREQ=WEEKLY;BYHOUR=9", "isn't a repeat rule"],
+    ["FREQ=WEEKLY;UNTIL=tomorrow", "end isn't a date"],
+    [`FREQ=DAILY;UNTIL=${stampOf(base)}`, "end after the event starts"],
+    ["FREQ=DAILY;COUNT=2;UNTIL=20991231", "not both"],
+  ]) {
+    const bad = await call("POST", "/api/calendar/events", { accountId: id, calendarId: g.email, summary: "Piano", start: base + 17 * H, end: base + 18 * H, repeat });
+    expect([bad.status, bad.json.error]).toEqual([400, expect.stringContaining(why)]);
+  }
+});
+
+test("Repeat on an event: one starts repeating, a series changes from this time on (never this time alone), and stops", async () => {
+  const { id, g } = withSeries((g) => g.put(g.email, { id: "lunch", summary: "Lunch", start: at(base + 12 * H), end: at(base + 13 * H) }));
+  await syncCalendar(id);
+
+  // a one-off event starts repeating: it's the series' first time
+  const r = await call("PATCH", path(id, g.email, "lunch"), { repeat: "FREQ=DAILY;COUNT=3" });
+  expect(r.status).toBe(200);
+  expect(g.calls.at(-2)).toMatchObject({ method: "PATCH", body: { recurrence: ["RRULE:FREQ=DAILY;COUNT=3"] }, query: { sendUpdates: "all" } });
+  expect(r.json.event).toMatchObject({ recurring_id: "lunch", rrule: "FREQ=DAILY;COUNT=3", start: base + 12 * H });
+  expect(times(id, g.email, "lunch")).toEqual([12, 36, 60]);
+  expect(cdb.getEvent(id, g.email, "lunch")).toBeNull();
+
+  // the same rule again is no change: Google isn't asked
+  g.calls = [];
+  expect((await call("PATCH", path(id, g.email, r.json.event.id), { repeat: "FREQ=DAILY;COUNT=3", scope: "following" })).status).toBe(200);
+  expect(g.calls).toEqual([]);
+
+  const third = cdb.eventsBySeries(id, g.email, "weekly")[2];
+  const once = await call("PATCH", path(id, g.email, third.id), { repeat: "FREQ=DAILY;COUNT=2", scope: "one" });
+  expect([once.status, once.json.error]).toEqual([400, expect.stringContaining("future events")]);
+
+  // from a later time: the series ends before it, and a new one repeats by the new rule from here
+  const split = await call("PATCH", path(id, g.email, third.id), { repeat: "FREQ=DAILY;COUNT=2", scope: "following" });
+  expect(split.status).toBe(200);
+  expect(g.calls.find((c) => c.method === "POST")!.body.recurrence).toEqual(["RRULE:FREQ=DAILY;COUNT=2"]);
+  expect(times(id, g.email, "weekly")).toEqual([10, 178]);
+  expect(rruleOf(id, g.email, "weekly")).toBe(`FREQ=WEEKLY;UNTIL=${stampOf(third.start - 1000)}`);
+  expect(split.json.event).toMatchObject({ start: third.start, rrule: "FREQ=DAILY;COUNT=2" });
+  expect(times(id, g.email, split.json.event.recurring_id)).toEqual([346, 370]);
+
+  // Never, from the first time: one event is left, repeating no more
+  const first = cdb.eventsBySeries(id, g.email, "weekly")[0];
+  const stop = await call("PATCH", path(id, g.email, first.id), { repeat: "", scope: "following" });
+  expect(stop.status).toBe(200);
+  expect(g.calls.at(-1)).toMatchObject({ method: "PATCH", path: `calendars/${g.email}/events/weekly`, body: { recurrence: [] } });
+  expect(stop.json.event).toMatchObject({ id: "weekly", recurring_id: null, rrule: null, start: base + 10 * H });
+  expect(times(id, g.email, "weekly")).toEqual([]);
+  expect(cdb.seriesRules(id, g.email, "weekly")).toBeNull();
+});
+
+test("deleting this and later times leaves the earlier ones with the series' new end", async () => {
+  const { id, g } = withSeries();
+  await syncCalendar(id);
+  const fourth = cdb.eventsBySeries(id, g.email, "weekly")[3];
+  expect((await call("DELETE", path(id, g.email, fourth.id) + "?scope=following")).status).toBe(200);
+  expect(rruleOf(id, g.email, "weekly")).toBe(`FREQ=WEEKLY;UNTIL=${stampOf(fourth.start - 1000)}`);
+});
+
+test("in the demo, a repeating event's times come from its rule; a new repeat from a later time ends the series before it", async () => {
+  const { id, g } = connect();
+  await syncCalendar(id);
+  g.calls = [];
+  const { createEvent } = await import("../src/server/calendar");
+  const made = await createEvent({ accountId: id, calendarId: g.email, summary: "Book club", start: base + 19 * H, end: base + 21 * H, timeZone: "Europe/Amsterdam", repeat: "FREQ=WEEKLY;INTERVAL=2;COUNT=3" }, true);
+  expect(made).toMatchObject({ start: base + 19 * H, rrule: "FREQ=WEEKLY;INTERVAL=2;COUNT=3" });
+  const series = made.recurring_id!;
+  expect(times(id, g.email, series)).toEqual([19, 355, 691]);
+
+  const second = cdb.eventsBySeries(id, g.email, series)[1];
+  const saved = await editEvent(id, g.email, second.id, { repeat: "" }, "following", true);
+  expect(saved).toMatchObject({ id: second.id, recurring_id: null, rrule: null, start: second.start });
+  expect(times(id, g.email, series)).toEqual([19]);
+  expect(rruleOf(id, g.email, series)).toBe(`FREQ=WEEKLY;INTERVAL=2;COUNT=3;UNTIL=${stampOf(second.start - 1000)}`.replace(";COUNT=3", ""));
+  expect(g.calls).toEqual([]);
 });

@@ -30,6 +30,11 @@ const hooks = { useEffect: (f: () => void | (() => void)) => void cleanups.push(
 mock.module("react", () => ({ ...React, ...hooks, default: { ...React, ...hooks } }));
 mock.module("react-native", () => ({ Alert: { alert: () => {} }, AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) }, Dimensions: { get: () => ({ width: 390, height: 800 }) }, Platform: { OS: "ios" } }));
 mock.module("react-native-sse", () => ({ default: FakeStream }));
+// what the app keeps on the phone across launches (lib/local.ts), in memory here
+mock.module(`${import.meta.dir}/../src/lib/local.ts`, () => {
+  const kept = new Map<string, unknown>();
+  return { readLocal: (n: string) => kept.get(n) ?? null, writeLocal: (n: string, v: unknown) => (v === null ? kept.delete(n) : kept.set(n, v)) };
+});
 mock.module("expo-haptics", () => ({}));
 mock.module("expo-updates", () => ({ isEnabled: false }));
 mock.module("expo-secure-store", () => ({ AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 0, getItemAsync: async () => null, setItemAsync: async () => {}, deleteItemAsync: async () => {} }));

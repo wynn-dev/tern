@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ApiError, briefly, createApi, isTailscale, pair, readWait, RECONNECT_WAIT, UNREACHABLE, unreachableMessage } from "./api";
+import { ApiError, briefly, createApi, isTailscale, pair, readWait, RECONNECT_WAIT, UNREACHABLE, unreachableMessage, writeWait } from "./api";
 
 type Call = { url: string; init?: RequestInit };
 const fake = (handler: (url: string, init?: RequestInit) => Response | Promise<Response>) => {
@@ -129,7 +129,7 @@ test("a late answer is reported with the token it was asked with, not the one he
   expect(seen).toEqual([[false, "old"]]);
 });
 
-test("once Tern is known not to answer, a read gives up sooner, and a send and the reconnect check wait as long as ever", async () => {
+test("once Tern is known not to answer, a read and a change give up sooner (a change waits on the phone), and the reconnect check waits as long as ever", async () => {
   expect(readWait(true)).toBeLessThan(readWait(false));
   const waits: number[] = [];
   const realTimeout = globalThis.setTimeout;
@@ -146,10 +146,14 @@ test("once Tern is known not to answer, a read gives up sooner, and a send and t
     offline = true;
     const e = await api.threads({ view: "all" }).catch((e) => e);
     await api.act("a", "t", "archive").catch(() => {});
+    offline = false;
+    await api.act("a", "t", "archive").catch(() => {});
+    offline = true;
     // the check for Tern coming back waits as long as ever: on a slow link it's what brings the phone back online
     await api.reconnect().catch(() => {});
     expect(e.message).toBe(UNREACHABLE);
-    expect(waits).toEqual([readWait(false), readWait(true), 30_000, RECONNECT_WAIT]);
+    expect(waits).toEqual([readWait(false), readWait(true), 5_000, 30_000, RECONNECT_WAIT]);
+    expect(writeWait(true)).toBe(5_000);
     expect(RECONNECT_WAIT).toBeGreaterThan(readWait(true));
   } finally {
     globalThis.setTimeout = realTimeout;

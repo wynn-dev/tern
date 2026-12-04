@@ -7,10 +7,11 @@ import { useShallow } from "zustand/react/shallow";
 import { applyToThread, DONE, UNDO } from "./actions";
 import { ApiError, briefly, createApi, pair, type Connection } from "./api";
 import { useCal } from "./calendar";
-import { quietWatch, retryDelay, STREAM_QUIET_MS, useConnection } from "./connection";
+import { quietWatch, retryDelay, STREAM_QUIET_MS, useConnection, whenAnswering } from "./connection";
 import { haptic } from "./haptics";
 import { sizeClass } from "./layout";
 import { nextAfter, patchList, rowIn, type Page } from "./lists";
+import { readLocal, writeLocal } from "./local";
 import { searchScope } from "./mailboxes";
 import type { PairingOffer } from "./pairing";
 import { doneMany, inBatches } from "./select";
@@ -44,6 +45,8 @@ function forgetPlace() {
   useToast.getState().hide();
   // a draft swiped down is in that Tern's Drafts: it isn't this one's to open
   useMinimised.getState().clear();
+  // actions still waiting for the last Tern are that Tern's: they aren't asked of this one
+  keepActions([]);
   useConnection.setState({ online: true, offlineShown: false, lastSeen: null });
   useConnection.getState().resumed();
 }
@@ -106,6 +109,33 @@ export const api = createApi(
  * how the send went. Its answers say nothing about the pairing now, so they don't mark it offline or unpaired.
  */
 export const apiAt = (conn: Connection) => createApi(() => conn);
+
+/** Tern didn't answer at all (out of reach, or its answer lost as the connection dropped), as against answering no. */
+export const noAnswer = (e: unknown) => e instanceof ApiError && e.status === 0;
+
+/** The pairing a change was waiting to reach Tern with has ended: the change was that Tern's, and is let go quietly. */
+export class PairingEnded extends Error {}
+
+/**
+ * Asks Tern until it answers. A request with no answer is asked again once Tern is back (lib/connection's probe, any
+ * other request, the stream reopening), so what was done offline, or as the Wi-Fi dropped, reaches Tern rather than
+ * coming undone. Only for requests that are the same done twice: an action sets a flag, a send or a save is known by
+ * its draft's id, so a first try that did reach Tern (its answer lost) does no harm. Any answer ends it, a refusal
+ * included (thrown as it is).
+ */
+export async function untilAnswered<T>(ask: () => Promise<T>): Promise<T> {
+  const token = useSession.getState().pairing?.token;
+  for (;;) {
+    try {
+      return await ask();
+    } catch (e) {
+      if (!noAnswer(e)) throw e;
+      // a moment at least between tries, so a link that answers some requests and drops others isn't hammered
+      await Promise.all([whenAnswering(), new Promise((r) => setTimeout(r, 1_000))]);
+      if (useSession.getState().pairing?.token !== token) throw new PairingEnded();
+    }
+  }
+}
 
 export const threadsKey = (p: { view: string; account: string | null; unreadOnly: boolean; query: string }) =>
   ["threads", p.query ? searchScope(p.view) : p.view, p.account ?? "", p.query ? "search" : p.unreadOnly && p.view === "inbox" ? "unread" : "all", p.query] as const;
@@ -202,6 +232,56 @@ queryClient.getQueryCache().subscribe((e) => {
 });
 
 /**
+ * The actions Tern hasn't answered yet, kept on the phone too: one made offline, then the app closed (or ended by
+ * iOS) before Tern was back, is asked of Tern the next time the app opens, rather than lost.
+ */
+type KeptAction = { server: string; account: string; thread: string; action: Action; undo: boolean };
+const ACTIONS = "waiting-actions.json";
+let keptActions: KeptAction[] = [];
+function keepActions(list: KeptAction[]) {
+  keptActions = list;
+  writeLocal(ACTIONS, list.length ? list : null);
+}
+/** Kept on the phone from the moment it's made, till Tern answers it (`ask`). */
+function keep(account: string, thread: string, action: Action, undo: boolean): KeptAction {
+  const k: KeptAction = { server: useSession.getState().pairing?.server ?? "", account, thread, action, undo };
+  keepActions([...keptActions, k]);
+  return k;
+}
+/** Asks Tern to do it, in its thread's turn, until it answers; then the phone stops keeping it. */
+async function ask(k: KeptAction): Promise<void> {
+  try {
+    await inTurn(k.account, k.thread, () => untilAnswered(() => api.act(k.account, k.thread, k.action, k.undo)));
+  } finally {
+    if (keptActions.includes(k)) keepActions(keptActions.filter((x) => x !== k));
+  }
+}
+/** As the app opens: what was left waiting for this Tern last time is done on screen again, and asked of Tern. */
+function resumeActions() {
+  // the file's already this session's (an action made before the pairing was read can't be, but kept safe)
+  if (keptActions.length) return;
+  const server = useSession.getState().pairing?.server;
+  const left = (readLocal<KeptAction[]>(ACTIONS) ?? []).filter((k) => k.server === server);
+  keptActions = [];
+  keepActions(left);
+  for (const k of left) {
+    patchCaches(k.account, k.thread, k.action);
+    const op: Pending = { account: k.account, thread: k.thread, action: k.action };
+    unanswered.add(op);
+    void ask(k)
+      .catch(() => void queryClient.invalidateQueries({ queryKey: ["threads"] }))
+      .finally(() => {
+        unanswered.delete(op);
+        void queryClient.invalidateQueries({ queryKey: ["accounts"] });
+      });
+  }
+}
+useSession.subscribe((s, prev) => {
+  // after the cached lists are back on screen (lib/launch.ts, which hears this too), so they show it done
+  if (s.loaded && !prev.loaded) setTimeout(resumeActions, 0);
+});
+
+/**
  * Each thread's actions reach Tern one after another, in the order they were made: an Undo tapped while the archive
  * is still on its way goes once the archive has answered. Sent together, the two could arrive the other way round,
  * and the thread would stay archived on Tern while the list shows it back.
@@ -251,8 +331,10 @@ export async function act(account: string, thread: string, action: Action, opts:
   const op = { account, thread, action, was: opts.undo };
   unanswered.add(op);
   try {
-    await inTurn(account, thread, () => api.act(account, thread, action, !!opts.undo));
+    await ask(keep(account, thread, action, !!opts.undo));
   } catch (e) {
+    // paired with another Tern meanwhile: these lists aren't that Tern's any more
+    if (e instanceof PairingEnded) return;
     // an Undo's lists were taken with the thread already gone, and whether the action it takes back reached Tern
     // isn't known here (it goes first, and may have failed too): the lists come back as Tern has them instead
     if (opts.undo) {
@@ -291,7 +373,17 @@ export async function actMany(rows: Pick<Thread, "account_id" | "thread_id">[], 
   // every row is laid over refreshed lists from now, not only once its batch is sent
   const ops = rows.map((r): Pending => ({ account: r.account_id, thread: r.thread_id, action, was: opts.undo?.get(threadKey(r)) }));
   for (const op of ops) unanswered.add(op);
-  const failed = await inBatches(ops.map((op) => () => inTurn(op.account, op.thread, () => api.act(op.account, op.thread, action, !!opts.undo)).finally(() => unanswered.delete(op))));
+  // and kept on the phone, every one, before the first is sent: a few go at a time
+  const kept = ops.map((op) => keep(op.account, op.thread, action, !!opts.undo));
+  const failed = await inBatches(
+    ops.map((op, i) => () =>
+      ask(kept[i])
+        .catch((e) => {
+          if (!(e instanceof PairingEnded)) throw e;
+        })
+        .finally(() => unanswered.delete(op)),
+    ),
+  );
   if (failed) {
     // some went through and some didn't: the lists come back as Tern has them, rather than guessing which
     void queryClient.invalidateQueries({ queryKey: ["threads"] });

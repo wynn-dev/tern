@@ -68,16 +68,29 @@ export function fitIn(width: number, height: number, box: number): { width: numb
   return { width: Math.round(width * k), height: Math.round(height * k) };
 }
 
-export type AttachmentItem = { id: "look" | "share" | "save" | "copy"; title: string; icon: SFSymbol };
+export type AttachmentItem = { id: "look" | "share" | "photos" | "save" | "copy"; title: string; icon: SFSymbol };
+
+/**
+ * What the photo library takes of an attachment, as Mail's Save Image and Save Video offer: a picture (not a drawing,
+ * an SVG), or a video Photos plays (QuickTime or MPEG-4); null for the rest.
+ */
+export function toPhotos(a: { filename: string; mimeType: string }): "photo" | "video" | null {
+  const kind = attachmentKind(a);
+  if (kind === "image") return isSvg(a) ? null : "photo";
+  if (kind === "video") return /^video\/(quicktime|mp4|x-m4v)$/i.test(a.mimeType) || /\.(mov|mp4|m4v)$/i.test(a.filename) ? "video" : null;
+  return null;
+}
 
 /**
  * An attachment row's long-press menu, as Mail's: Quick Look, then what to do with the file. Save to Files and Copy
- * need the app's own Quick Look module (`native`); without it, Share's sheet has both. Copy is for a picture only.
+ * need the app's own Quick Look module (`native`); without it, Share's sheet has both. Save to Photos, for a photo or
+ * a video, needs the module's `photos` too (builds from before it lack it). Copy is for a picture only.
  */
-export function attachmentMenu(a: Named, native: boolean): AttachmentItem[] {
+export function attachmentMenu(a: Named, native: boolean, photos = native): AttachmentItem[] {
   return [
     { id: "look", title: "Quick Look", icon: "eye" },
     { id: "share", title: "Share", icon: "square.and.arrow.up" },
+    ...(native && photos && toPhotos(a) ? [{ id: "photos", title: "Save to Photos", icon: "square.and.arrow.down" } as const] : []),
     ...(native ? [{ id: "save", title: "Save to Files", icon: "folder" } as const] : []),
     ...(native && attachmentKind(a) === "image" && !isSvg(a) ? [{ id: "copy", title: "Copy", icon: "doc.on.doc" } as const] : []),
   ];

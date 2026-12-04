@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { continueList, fitting, listAt, MAX_ATTACHMENTS, photoName, toggleList } from "./compose";
+import { continueList, fitting, listAt, MAX_ATTACHMENTS, nextPhoto, photoName, toggleList } from "./compose";
 
 const at = (text: string, i: number) => ({ start: i, end: i });
 
@@ -46,6 +46,15 @@ test("a photo keeps its name, with the extension of what it was saved as", () =>
   expect(photoName(null, "image/jpeg", 2)).toBe("Photo 2.jpg");
   expect(photoName(undefined, "video/quicktime", 1)).toBe("Video 1.mov");
   expect(photoName("scan.png", undefined, 1)).toBe("scan.png");
+});
+
+test("a photo taken with the camera gets the next number after the ones already attached", () => {
+  expect(nextPhoto([])).toBe(1);
+  expect(nextPhoto(["IMG_0042.jpg", "notes.pdf"])).toBe(1);
+  expect(nextPhoto(["Photo 1.jpg", "IMG_0042.jpg"])).toBe(2);
+  // one removed in between leaves its number unused, rather than giving a later one the same name as one still there
+  expect(nextPhoto(["Photo 3.jpg", "Photo 1.jpg"])).toBe(4);
+  expect(nextPhoto(["Photo album.jpg", "My Photo 2.jpg"])).toBe(1);
 });
 
 test("a body opening with a blank line: the list goes on that line, and a blank line above a list isn't in it", () => {

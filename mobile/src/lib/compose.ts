@@ -550,6 +550,14 @@ export function fitting<T extends { size: number }>(have: number, picked: T[]): 
   return { fit, over };
 }
 
+/**
+ * The number of the next photo taken with the camera for a message ("Photo 3.jpg"): one past the highest "Photo N"
+ * already attached, so a second one taken doesn't arrive as a second "Photo 1.jpg".
+ */
+export function nextPhoto(names: readonly string[]): number {
+  return names.reduce((n, name) => Math.max(n, Number(/^Photo (\d+)\.[a-z0-9]+$/i.exec(name)?.[1] ?? 0)), 0) + 1;
+}
+
 /** A photo's name as it's attached: Photos' own (IMG_0042), with the extension of what it was turned into. */
 export function photoName(name: string | null | undefined, mimeType: string | undefined, n: number): string {
   const ext = mimeType === "image/jpeg" ? "jpg" : mimeType === "image/png" ? "png" : mimeType === "video/quicktime" ? "mov" : mimeType === "video/mp4" ? "mp4" : null;

@@ -72,7 +72,7 @@ export default function Settings() {
         <Stack.Toolbar.Button icon="xmark" onPress={() => router.back()} accessibilityLabel="Close" />
       </Stack.Toolbar>
       <ScrollView style={{ backgroundColor: C.groupedBg }} contentContainerStyle={[styles.page, { paddingLeft: 16 + left, paddingRight: 16 + right }]} contentInsetAdjustmentBehavior="automatic" onAccessibilityEscape={() => router.back()}>
-        <Section title="Tern" footer={pairing?.token ? "Paired with its own key, kept in this iPhone's Keychain." : "Tern runs on this device, so it needs no pairing."}>
+        <Section title="Tern" footer={pairing?.token ? "Your mail and calendars come from Tern on this computer. This iPhone has a key of its own, which Tern's Settings › Phone on the computer can turn off." : "Tern runs on this device, so it needs no pairing."}>
           <Row last onPress={online ? undefined : explainOffline} hint="Shows why, and tries again">
             <SymbolView name={online ? "desktopcomputer" : "wifi.exclamationmark"} size={22} tintColor={online ? C.secondary : C.orange} accessibilityElementsHidden />
             <View style={{ flex: 1 }}>
@@ -128,7 +128,8 @@ export default function Settings() {
 const styles = StyleSheet.create({
   page: { paddingVertical: 12, paddingHorizontal: 16, gap: 6, maxWidth: 680, width: "100%", alignSelf: "center" },
   section: { marginBottom: 22 },
-  sectionTitle: { fontSize: 13, color: C.secondary, textTransform: "uppercase", marginLeft: 16, marginBottom: 7 },
+  // sentence case at 13 pt semibold, as the Calendars and event sheets head their groups (and iOS 26's own lists)
+  sectionTitle: { fontSize: 13, fontWeight: "600", color: C.secondary, marginLeft: 16, marginBottom: 7 },
   group: { backgroundColor: C.cell, borderRadius: GROUP_RADIUS, overflow: "hidden", borderCurve: "continuous" },
   footer: { fontSize: 13, color: C.secondary, marginHorizontal: 16, marginTop: 7, lineHeight: 18 },
   row: { paddingLeft: 16 },

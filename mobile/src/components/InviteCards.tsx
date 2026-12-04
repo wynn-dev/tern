@@ -4,11 +4,14 @@ import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-na
 import { dayLabel, fromIsoDay, inviteCancelled, inviteEvent, myNote, overlapsText, useCal, whenText } from "@/lib/calendar";
 import { useAccounts } from "@/lib/client";
 import { displayName } from "@/lib/format";
+import { eventRepeatText } from "@/lib/repeat";
 import { accessibilitySize, inviteTitleLines, linesAt } from "@/lib/reader";
 import type { Invite } from "@/lib/types";
 import { useAnswer, useInvites } from "@/lib/useCalendar";
 import { Rsvp, RsvpNote } from "./Calendar/Rsvp";
 import { C } from "./theme";
+
+const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
 /**
  * An invite in the open thread: the event, what else you have then, and Yes / Maybe / No, answered on Google Calendar
@@ -67,7 +70,8 @@ function InviteCard({ account, thread, invite: inv }: { account: string; thread:
           </View>
           <Text style={styles.line}>
             {whenText(e, true)}
-            {inv.ics.rrule ? " · repeats" : ""}
+            {/* "· every weekday": the calendar's rule, else the invite's */}
+            {inv.ics.rrule || e.rrule ? ` · ${lowerFirst(eventRepeatText({ ...e, rrule: e.rrule || inv.ics.rrule || null }))}` : ""}
           </Text>
           {e.location ? (
             <Text style={styles.line} numberOfLines={linesAt(1, fontScale)}>

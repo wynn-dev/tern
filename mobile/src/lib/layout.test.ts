@@ -28,6 +28,9 @@ test("the pills sit over a bottom toolbar, and low beside the Duo's rail", () =>
   expect(pillBottom({ left: 62, right: 62 })).toBe(64);
   // the iPhone Duo, folded or unfolded: the rail's inset on the right
   expect(pillBottom({ left: 0, right: 64 })).toBe(20);
+  // with a search open its field runs along the foot, out of the rail: the pills sit over it, not half under it
+  expect(pillBottom({ left: 0, right: 64 }, true)).toBe(64);
+  expect(pillBottom({ left: 0, right: 0 }, true)).toBe(64);
 });
 
 test("the reader pane is what the list column and the rail leave", () => {
