@@ -128,7 +128,8 @@ export default function Settings() {
 const styles = StyleSheet.create({
   page: { paddingVertical: 12, paddingHorizontal: 16, gap: 6, maxWidth: 680, width: "100%", alignSelf: "center" },
   section: { marginBottom: 22 },
-  sectionTitle: { fontSize: 13, color: C.secondary, textTransform: "uppercase", marginLeft: 16, marginBottom: 7 },
+  // sentence case at 13 pt semibold, as the Calendars and event sheets head their groups (and iOS 26's own lists)
+  sectionTitle: { fontSize: 13, fontWeight: "600", color: C.secondary, marginLeft: 16, marginBottom: 7 },
   group: { backgroundColor: C.cell, borderRadius: GROUP_RADIUS, overflow: "hidden", borderCurve: "continuous" },
   footer: { fontSize: 13, color: C.secondary, marginHorizontal: 16, marginTop: 7, lineHeight: 18 },
   row: { paddingLeft: 16 },
