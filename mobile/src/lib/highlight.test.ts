@@ -18,8 +18,19 @@ test("accents don't matter either way, and the text keeps its own", () => {
 });
 
 test("punctuation splits words, in the search and the text", () => {
-  expect(searchTerms("  o'brien, Q4!  q4 ")).toEqual(["o", "brien", "q4"]);
+  expect(searchTerms("  o'brien, Q4!  q4 ")).toEqual(["o brien", "q4"]);
   expect(hits("dana@northwind.io", "northwind")).toEqual(["northwind"]);
+});
+
+test("a word with punctuation in it is found as Tern finds it: its pieces in a row, not each anywhere", () => {
+  // Tern searches "don't" as the phrase "don" then a word starting "t"
+  expect(hits("I don't think the team can make it", "don't")).toEqual(["don't"]);
+  expect(hits("Don Taylor sent the deck", "don't")).toEqual(["Don T"]);
+  expect(hits("Ask Don about the trip", "don't")).toEqual([]);
+  // a piece before the last is a whole word: "done" isn't "don"
+  expect(hits("done today", "don't")).toEqual([]);
+  expect(hits("Mail dana@northwind.io today", "dana@north")).toEqual(["dana@north"]);
+  expect(hits("O'Brien and Obama", "o'b")).toEqual(["O'B"]);
 });
 
 test("no search, nothing marked; one run for the whole text", () => {
