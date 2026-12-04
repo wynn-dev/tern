@@ -80,3 +80,17 @@ test("Tern's refresh landing before the focus moves doesn't call the move off", 
   await Bun.sleep(450);
   expect(focused).toEqual(["a:t2"]);
 });
+
+test("an Archive that fails fast and puts the row back leaves VoiceOver on that row, not the next", async () => {
+  focused.length = 0;
+  data = { pages: [{ threads: page(60) }] };
+  render();
+  rotorActing("a:t5");
+  data = { pages: [{ threads: page(60).filter((t) => t.thread_id !== "t5") }] }; // archived at once
+  render();
+  await Bun.sleep(100); // Tern refused it: the row is back
+  data = { pages: [{ threads: page(60) }] };
+  render();
+  await Bun.sleep(650);
+  expect(focused).toEqual(["a:t5"]);
+});

@@ -11,7 +11,7 @@ import { useSession } from "@/lib/session";
 import { searchTerms } from "@/lib/highlight";
 import { animatesRowChange, footOf, heldOpen, refreshFailure, refreshWait, startsAtTop, TRYING_MS, withOpen, type Shown } from "@/lib/lists";
 import { swiped } from "@/lib/row";
-import { focusAfterRemoval } from "@/lib/rowFocus";
+import { focusDue, removalFocus } from "@/lib/rowFocus";
 import { shapeAt } from "@/lib/accountMark";
 import { emptyCopy, mailboxTitle, noMailYet, placeOf, searchScope, stillListed } from "@/lib/mailboxes";
 import { threadKey, type Thread } from "@/lib/types";
@@ -82,12 +82,13 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
   const focusing = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => {
     const now = rows.map(threadKey);
-    const to = focusAfterRemoval(keys.current, now);
+    const move = removalFocus(keys.current, now);
     keys.current = now;
-    if (!to) return;
-    // not called off by the rows changing again: the refresh Tern's live event brings lands well inside the wait
+    if (!move) return;
+    // not called off by the rows changing again: the refresh Tern's live event brings lands well inside the wait.
+    // Where it goes is settled then: an action that failed and put the row back leaves VoiceOver on that row.
     clearTimeout(focusing.current);
-    focusing.current = setTimeout(() => focusRow(to), FOCUS_AFTER_MS);
+    focusing.current = setTimeout(() => focusRow(focusDue(move, keys.current)), FOCUS_AFTER_MS);
   }, [rows]);
   useEffect(() => () => clearTimeout(focusing.current), []);
 
