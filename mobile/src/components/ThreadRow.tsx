@@ -1,5 +1,5 @@
 import { SymbolView, type SFSymbol } from "expo-symbols";
-import { memo, useRef } from "react";
+import { memo, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View, type ColorValue } from "react-native";
 import Swipeable, { type SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 import Animated, { Extrapolation, interpolate, useAnimatedReaction, useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
@@ -8,7 +8,7 @@ import { act } from "@/lib/client";
 import { haptic } from "@/lib/haptics";
 import { listDate, participantsLine, subjectOf } from "@/lib/format";
 import type { PreviewLines } from "@/lib/density";
-import { draftTo, fullSwipeAt, rowActions, rowLabel, stacksDate } from "@/lib/row";
+import { draftTo, fullSwipeAt, rowActions, rowLabel, stacksDate, swiped } from "@/lib/row";
 import { threadKey, type Action, type Thread } from "@/lib/types";
 import { useUi } from "@/lib/ui";
 import { RowMenu, runRowItem } from "./RowMenu";
@@ -57,9 +57,6 @@ const ACTION_TEXT = { maxFontSizeMultiplier: 1.4, numberOfLines: 1, adjustsFontS
 const LEFT_THRESHOLD = 70;
 const RIGHT = ACTION_W * 3;
 
-/** The row whose actions are showing: opening another closes it, as in Mail. */
-let openRow: SwipeableMethods | null = null;
-
 function SwipeAction({ icon, label, color, progress, index, count, onPress }: { icon: SFSymbol; label: string; color: ColorValue; progress: SharedValue<number>; index: number; count: number; onPress: () => void }) {
   // the buttons slide out from under the row, the outermost travelling furthest, as in Mail. Shut, the row hides
   // them, and they're hidden too, so a row fading in or out of the list never shows them through it.
@@ -82,13 +79,27 @@ function SwipeAction({ icon, label, color, progress, index, count, onPress }: { 
  * the screen, the last button (Archive, or Inbox) takes the whole width, with a tick, and letting go does it, as in
  * Mail. Short of that, the room the row leaves past the buttons is the first button's colour, so nothing shows through.
  */
-function RightActions({ t, progress, translation, rowWidth, onArm, run }: {
+function RightActions({ t, progress, translation, rowWidth, onArm, run, leave }: {
   t: Thread; progress: SharedValue<number>; translation: SharedValue<number>; rowWidth: SharedValue<number>;
-  onArm: (armed: boolean) => void; run: (a: Action) => void;
+  onArm: (armed: boolean) => void; run: (a: Action) => void; leave: (a: Action) => void;
 }) {
   const armed = useSharedValue(0);
+  // the button that takes the row's whole width as it goes: the last one for a full swipe, or the one tapped
+  const [cover, setCover] = useState<"trash" | "primary">("primary");
+  // a tapped button sending the row off: its way past the full swipe's line doesn't arm (or tick) a full swipe too
+  const leaving = useSharedValue(false);
+  // shut again (a row that stays listed slides back): the next swipe starts afresh
   useAnimatedReaction(
-    () => rowWidth.value > 0 && -translation.value > fullSwipeAt(rowWidth.value, RIGHT),
+    () => translation.value === 0,
+    (shut) => {
+      if (!shut || !leaving.value) return;
+      leaving.value = false;
+      armed.value = 0;
+      scheduleOnRN(setCover, "primary");
+    },
+  );
+  useAnimatedReaction(
+    () => !leaving.value && rowWidth.value > 0 && -translation.value > fullSwipeAt(rowWidth.value, RIGHT),
     (now, was) => {
       if (was === null || now === was) return;
       armed.value = withTiming(now ? 1 : 0, { duration: 160 });
@@ -97,23 +108,35 @@ function RightActions({ t, progress, translation, rowWidth, onArm, run }: {
   );
   // both layers sit at the row's right edge and reach as far left as the row has gone
   const gap = useAnimatedStyle(() => ({ opacity: translation.value < 0 ? 1 : 0, width: Math.max(RIGHT, -translation.value) }));
+  // it grows from the button's own place at the right to wherever the row has got to
+  const from = cover === "trash" ? 2 * ACTION_W : ACTION_W;
   const full = useAnimatedStyle(() => ({
     opacity: armed.value > 0 ? 1 : 0,
-    width: interpolate(armed.value, [0, 1], [ACTION_W, Math.max(RIGHT, -translation.value)]),
+    width: interpolate(armed.value, [0, 1], [from, Math.max(RIGHT, -translation.value)]),
   }));
   const primary = t.in_inbox
-    ? { icon: "archivebox.fill" as const, label: "Archive", action: "archive" as const }
-    : { icon: "tray.and.arrow.down.fill" as const, label: "Inbox", action: "inbox" as const };
+    ? { icon: "archivebox.fill" as const, label: "Archive", action: "archive" as const, color: C.purple }
+    : { icon: "tray.and.arrow.down.fill" as const, label: "Inbox", action: "inbox" as const, color: C.purple };
+  const trash = { icon: "trash.fill" as const, label: "Trash", action: "trash" as const, color: C.red };
+  const covering = cover === "trash" ? trash : primary;
+  // a tap on a button that takes the thread out of the list sends the row off the edge under that button, as a full
+  // swipe does, rather than closing the row back over it as it fades out
+  const go = (b: typeof trash | typeof primary) => {
+    setCover(b === trash ? "trash" : "primary");
+    leaving.value = true;
+    armed.value = withTiming(1, { duration: 160 });
+    leave(b.action);
+  };
   return (
     <View style={{ width: RIGHT, flexDirection: "row" }}>
       <Animated.View style={[styles.layer, { backgroundColor: C.orange }, gap]} pointerEvents="none" />
       <SwipeAction icon={t.starred ? "star.slash.fill" : "star.fill"} label={t.starred ? "Unstar" : "Star"} color={C.orange} progress={progress} index={0} count={3} onPress={() => run(t.starred ? "unstar" : "star")} />
-      <SwipeAction icon="trash.fill" label="Trash" color={C.red} progress={progress} index={1} count={3} onPress={() => run("trash")} />
-      <SwipeAction icon={primary.icon} label={primary.label} color={C.purple} progress={progress} index={2} count={3} onPress={() => run(primary.action)} />
-      <Animated.View style={[styles.layer, { backgroundColor: C.purple }, full]} pointerEvents="none">
+      <SwipeAction icon={trash.icon} label={trash.label} color={trash.color} progress={progress} index={1} count={3} onPress={() => go(trash)} />
+      <SwipeAction icon={primary.icon} label={primary.label} color={primary.color} progress={progress} index={2} count={3} onPress={() => go(primary)} />
+      <Animated.View style={[styles.layer, { backgroundColor: covering.color }, full]} pointerEvents="none">
         <View style={styles.actionHit}>
-          <SymbolView name={primary.icon} tintColor="white" size={22} weight="medium" />
-          <Text style={styles.actionText} {...ACTION_TEXT}>{primary.label}</Text>
+          <SymbolView name={covering.icon} tintColor="white" size={22} weight="medium" />
+          <Text style={styles.actionText} {...ACTION_TEXT}>{covering.label}</Text>
         </View>
       </Animated.View>
     </View>
@@ -127,8 +150,12 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, pl
   // a draft's row is about the draft, not whether the conversation's been read
   const marked = unread && !draft;
   const stacked = stacksDate(fontScale);
-  const run = (action: Action) => {
+  const shut = () => {
+    if (ref.current) swiped.closed(ref.current);
     ref.current?.close();
+  };
+  const run = (action: Action) => {
+    shut();
     void act(t.account_id, t.thread_id, action);
   };
 
@@ -142,12 +169,14 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, pl
     if (on) haptic.threshold();
     else haptic.released();
   };
-  const fullSwipe = () => {
+  // a full swipe, or a tap on Trash or Archive: the row carries on off the edge, then goes; one that stays listed
+  // (All Mail keeps what's archived) slides back
+  const leave = (action: Action) => {
     armed.current = false;
-    // the row carries on off the edge, then goes; one that stays listed (All Mail keeps what's archived) slides back
+    if (ref.current) swiped.closed(ref.current);
     if (translation.current) translation.current.value = withTiming(-width.current, { duration: 160 });
     setTimeout(() => {
-      void act(t.account_id, t.thread_id, t.in_inbox ? "archive" : "inbox");
+      void act(t.account_id, t.thread_id, action);
       setTimeout(() => ref.current?.close(), 250);
     }, 160);
   };
@@ -156,6 +185,8 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, pl
   const actions = rowActions(t);
 
   const press = () => {
+    // a row's swipe buttons showing (this one's or another's): the tap puts them away, and opens nothing, as in Mail
+    if (swiped.closeOpen()) return;
     if (!picking) return onPress(t);
     haptic.select();
     useUi.getState().togglePicked(threadKey(t));
@@ -243,13 +274,10 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, pl
       leftThreshold={LEFT_THRESHOLD}
       rightThreshold={50}
       overshootLeft={false}
-      onSwipeableClose={() => {
-        if (openRow === ref.current) openRow = null;
-      }}
+      onSwipeableClose={() => ref.current && swiped.closed(ref.current)}
       onSwipeableWillOpen={(dir) => {
-        if (openRow && openRow !== ref.current) openRow.close();
-        openRow = ref.current;
-        if (dir === "left" && armed.current) return fullSwipe();
+        if (ref.current) swiped.opened(ref.current);
+        if (dir === "left" && armed.current) return leave(t.in_inbox ? "archive" : "inbox");
         // a swipe to the right (the row moving right, opening the left action) toggles read at once, as in Mail;
         // the library names the direction the row moves, not the side that opens
         if (dir === "right") run(unread ? "read" : "unread");
@@ -262,7 +290,7 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, pl
       )}
       renderRightActions={(progress, tr) => {
         translation.current = tr;
-        return <RightActions t={t} progress={progress} translation={tr} rowWidth={rowWidth} onArm={onArm} run={run} />;
+        return <RightActions t={t} progress={progress} translation={tr} rowWidth={rowWidth} onArm={onArm} run={run} leave={leave} />;
       }}
     >
       {/* a draft opens in the composer: it has no thread to preview or answer */}

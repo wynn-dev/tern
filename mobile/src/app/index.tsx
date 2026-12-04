@@ -24,13 +24,12 @@ import { dotImage } from "@/lib/dot";
 import { useSession } from "@/lib/session";
 import { covered, withRouteAbove } from "@/lib/stack";
 import { bulkOffer, pickTitle } from "@/lib/select";
+import { searchInput } from "@/lib/searchInput";
 import { threadKey, type Action, type Thread } from "@/lib/types";
 import { useSizeClass } from "@/lib/useSizeClass";
 import { useThreadActions } from "@/lib/useThreadActions";
 import { useShallow } from "zustand/react/shallow";
 import { useUi } from "@/lib/ui";
-
-const SEARCH_PAUSE_MS = 250;
 
 /**
  * The mail screen. Folded (compact width) it's the list, and a thread is pushed on top. Unfolded (regular width)
@@ -129,15 +128,9 @@ export default function Mail() {
     }
   }, [sizeClass, navigation]);
 
-  // a search runs once you pause typing, not on every letter; clearing the field goes back to the list at once
-  const typing = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const search = useCallback((text: string) => {
-    if (typing.current) clearTimeout(typing.current);
-    const q = text.trim();
-    if (!q) useUi.getState().setQuery("");
-    else typing.current = setTimeout(() => useUi.getState().setQuery(q), SEARCH_PAUSE_MS);
-  }, []);
-  useEffect(() => () => void (typing.current && clearTimeout(typing.current)), []);
+  // a search runs once you pause typing, or at once on the keyboard's Search key (lib/searchInput)
+  const search = useMemo(() => searchInput((q) => useUi.getState().setQuery(q)), []);
+  useEffect(() => search.stop, [search]);
   // switching Tern starts the list afresh (its Inbox, no query): the field's text goes too, with a search still waiting
   // on its pause, rather than standing over a list it no longer filters
   const token = useSession((s) => s.pairing?.token);
@@ -145,9 +138,9 @@ export default function Mail() {
   useEffect(() => {
     if (paired.current === token) return;
     paired.current = token;
-    if (typing.current) clearTimeout(typing.current);
+    search.stop();
     searchBar.current?.cancelSearch();
-  }, [token]);
+  }, [token, search]);
 
   const unreadFilter = ui.view === "inbox" && !ui.query;
   const title = mailboxTitle(ui.view);
@@ -171,8 +164,10 @@ export default function Mail() {
         placeholder="Search"
         placement="integrated"
         autoCapitalize="none"
-        onChangeText={(e) => search(e.nativeEvent.text)}
-        onCancelButtonPress={() => search("")}
+        onChangeText={(e) => search.typed(e.nativeEvent.text)}
+        onCancelButtonPress={() => search.typed("")}
+        // Search on the keyboard: the results now, not after the typing pause (the keyboard goes by itself)
+        onSearchButtonPress={(e) => search.submitted(e.nativeEvent.text)}
       />
       <Stack.Toolbar placement="left">
         <Stack.Toolbar.Button hidden={!picking} onPress={() => (allPicked ? useUi.getState().setPicked(new Set()) : useUi.getState().setPicked(new Set(allKeys())))}>

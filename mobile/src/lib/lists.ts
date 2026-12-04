@@ -90,6 +90,13 @@ export type Shown = { list: string; loaded: boolean; count: number };
 export const animatesRowChange = (was: Shown, now: Shown) => was.list === now.list && was.loaded && now.loaded && was.count !== now.count;
 
 /**
+ * Does going from `was` to `now` put the list back at its top? Another list (a mailbox, an account, Unread or All, a
+ * new search) starts at its own first row, as each mailbox does in Mail, rather than at the place you'd scrolled to in
+ * the last one: the Inbox's twin is loaded ahead, so its rows would land under that place at once.
+ */
+export const startsAtTop = (was: Shown, now: Shown) => was.list !== now.list;
+
+/**
  * How long a pull to refresh waits for Tern to answer its first ask. Tern answers it at once, so an ask that hasn't
  * answered in a few seconds won't: with Tern already known to be out of reach, sooner still, rather than spinning
  * through the 30 s a send gets.

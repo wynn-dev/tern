@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { DEFAULT_LINES, densityName, pinchPassed, pinchStep } from "./density";
-import { bulkOffer, clampScroll, doneMany, dragPick, edgeScroll, holding, inBatches, pickTitle, pinchHolds, rowAt, type Hold } from "./select";
+import { bulkOffer, clampScroll, doneMany, dragPick, edgeScroll, holding, inBatches, pickTitle, pinchHolds, revealScroll, rowAt, type Hold } from "./select";
 
 const frames = [
   { y: 40, height: 90 },
@@ -175,4 +175,16 @@ test("a pinch steps the preview one line at a time, and stops at either end", ()
   expect(pinchPassed(1.3)).toBe(true);
   expect(densityName(0)).toBe("No preview");
   expect(densityName(1)).toBe("1 line of preview");
+});
+
+test("the open row comes into view as little as it takes, and a row already in view leaves the list where it is", () => {
+  // the bars cover the list's top 100 and its foot under 700; scrolled to 500
+  const v = { top: 100, bottom: 700 };
+  expect(revealScroll({ y: 700, height: 90 }, 500, v)).toBeNull();
+  // under the bars at the top: it moves down to just under them
+  expect(revealScroll({ y: 560, height: 90 }, 500, v)).toBe(460);
+  // past the foot (the next thread after an archive, just off the bottom): just enough to show it whole
+  expect(revealScroll({ y: 1150, height: 90 }, 500, v)).toBe(540);
+  // a row taller than the room between the bars shows from its top
+  expect(revealScroll({ y: 1150, height: 900 }, 500, v)).toBe(1050);
 });

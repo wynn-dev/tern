@@ -8,7 +8,8 @@ import { api, queryClient, threadsKey, useAccounts, useThreads, useToast } from 
 import { sizeClass } from "@/lib/layout";
 import { listWaiting, useConnection, WAIT_SAID_MS } from "@/lib/connection";
 import { useSession } from "@/lib/session";
-import { animatesRowChange, footOf, heldOpen, refreshFailure, refreshWait, TRYING_MS, withOpen, type Shown } from "@/lib/lists";
+import { animatesRowChange, footOf, heldOpen, refreshFailure, refreshWait, startsAtTop, TRYING_MS, withOpen, type Shown } from "@/lib/lists";
+import { swiped } from "@/lib/row";
 import { emptyCopy, mailboxTitle, noMailYet, placeOf, searchScope, stillListed } from "@/lib/mailboxes";
 import { threadKey, type Thread } from "@/lib/types";
 import { useShallow } from "zustand/react/shallow";
@@ -67,10 +68,15 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
     return withOpen(list, held.current);
   }, [q.data, selected, unreadList, view]);
 
+  const gestures = useListGestures(rows);
+
   const shown: Shown = { list: threadsKey({ view, account, unreadOnly, query }).join("\u0000"), loaded: !!q.data, count: rows.length };
   const was = useRef(shown);
+  // configured in the render that changes the rows, so it's set before React commits them: from an effect (after the
+  // commit) it raced the native mount, and an archive's rows below jumped up in a frame instead of closing the gap
+  if (animatesRowChange(was.current, shown)) collapse();
   useEffect(() => {
-    if (animatesRowChange(was.current, shown)) collapse();
+    if (startsAtTop(was.current, shown)) gestures.toTop();
     was.current = shown;
   }, [shown.list, shown.loaded, shown.count]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -157,7 +163,11 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
     [selKey, colors, me, places, pushes, fontScale, onOpen, lines, mine, picking, picked, today],
   );
 
-  const gestures = useListGestures(rows);
+  // the open thread stays in view as it changes from outside the list: an archive opening the next, the reader's
+  // arrows, an Undo opening it again. Beside the reader you see the row you're on; folded, Back lands on it
+  useEffect(() => {
+    if (selKey) gestures.reveal(selKey);
+  }, [selKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The list scrolls under the see-through header and bars. An empty list's message sits over it, in the part left
   // between them, rather than in it: centred in what you see, and still while you drag. The list under it still
@@ -209,6 +219,8 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
         scrollEnabled={gestures.scrollEnabled}
         requireToFail={gestures.pick}
         onScroll={gestures.onScroll}
+        // a row's swipe buttons go once the list moves, as in Mail
+        onScrollBeginDrag={swiped.closeOpen}
         onContentSizeChange={gestures.onContentSizeChange}
         // the gestures' jumps are bounded by the list's real ends, under the bars (see useListGestures)
         scrollToOverflowEnabled
