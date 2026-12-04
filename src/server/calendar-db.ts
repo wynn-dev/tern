@@ -28,7 +28,8 @@ export type Calendar = {
 };
 
 export type Person = { name: string; email: string };
-export type Attendee = Person & { response: Response; self?: boolean; organizer?: boolean; optional?: boolean };
+/** `comment`: the note a guest sent with their answer. */
+export type Attendee = Person & { response: Response; self?: boolean; organizer?: boolean; optional?: boolean; comment?: string };
 
 export type CalEvent = {
   account_id: string;

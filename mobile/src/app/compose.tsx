@@ -13,7 +13,7 @@ import { C } from "@/components/theme";
 import { pickFiles, pickPhotos, upload, type Picked } from "@/lib/attach";
 import { api, beforeSignOut, useAccounts, useThread, useToast } from "@/lib/client";
 import {
-  adding, answered, breakable, chipLine, dropLine, isAddress, moveEntry, otherLines, resting, continueList, firstField, fitting, fromMailto, invalid, isDraft, leftNote, listAt, listOf, moved, newDraftId, noRecipients, oneLine, opening, parseAddress, pick, recipientsOf, resolve, savedForm, scrollToShow, settle, shownAs, suggest, toggleList, typed, without,
+  adding, answered, breakable, signatureBlock, swapSignature, chipLine, dropLine, isAddress, moveEntry, otherLines, resting, continueList, firstField, fitting, fromMailto, invalid, isDraft, leftNote, listAt, listOf, moved, newDraftId, noRecipients, oneLine, opening, parseAddress, pick, recipientsOf, resolve, withoutDropped, savedForm, scrollToShow, settle, shownAs, suggest, toggleList, typed, without,
   type ComposeDraft, type Contact, type Fields, type DraftFile, type ListKind, type Mode, type Recipients, type Selection,
 } from "@/lib/compose";
 import { discardDraft, isKept, openDraft, SAVE_MS, saveDraft, takeDraft } from "@/lib/drafts";
@@ -300,15 +300,6 @@ function Original({ m, mode }: { m: Message; mode: Mode }) {
           {text}
         </Text>
       </View>
-      {mode === "forward" && m.attachments.length ? (
-        <View style={styles.files}>
-          {m.attachments.map((a) => (
-            <Text key={a.id} style={styles.file} numberOfLines={1}>
-              {`${a.filename}  ·  ${fileSize(a.size)}`}
-            </Text>
-          ))}
-        </View>
-      ) : null}
     </Pressable>
   );
 }
@@ -557,7 +548,8 @@ function Composer() {
     if (filled.current || mode === "new" || !source.data || !list.length) return;
     filled.current = true;
     const o = opening(mode, source.data.thread.subject, source.data.messages, list.map((a) => a.email), at);
-    if (!restored) start.current = { to: o.to, cc: o.cc, bcc: "", subject: o.subject, body: "" };
+    // the signature may already be in the body, as it was put there: still not written by you
+    if (!restored) start.current = { to: o.to, cc: o.cc, bcc: "", subject: o.subject, body: start.current.body };
     setTo((r) => ({ ...r, entries: adding(recipientsOf(o.to).entries, r.entries) }));
     setCc((r) => ({ ...r, entries: adding(recipientsOf(o.cc).entries, r.entries) }));
     if (o.cc) setShowCc(true);
@@ -565,10 +557,42 @@ function Composer() {
   }, [mode, source.data, list, at]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const account = list.find((a) => a.id === from);
+  // the signature of the account it goes from, at the end of the body under a blank line to write on, as in Mail: put
+  // there as it opens (and the cursor above it), and swapped for another's when it goes from another account. A draft
+  // reopened keeps its body: it's only swapped if it still ends with the one it was written with. null: leave it.
+  const signedAs = useRef<string | null | undefined>(restored && !p.mailto ? undefined : "");
+  useEffect(() => {
+    if (!account) return;
+    const next = account.signature ?? "";
+    if (signedAs.current === undefined) {
+      signedAs.current = body.endsWith(signatureBlock(next)) ? next : null;
+      return;
+    }
+    if (signedAs.current === null || signedAs.current === next) return;
+    const out = swapSignature(body, signedAs.current, next);
+    signedAs.current = next;
+    if (out === body) return;
+    // nothing written yet: still nothing written, and the cursor goes where writing starts
+    if (body === start.current.body) {
+      start.current = { ...start.current, body: out };
+      if (!body.trim()) place.current = { start: 0, end: 0 };
+    }
+    setBody(out);
+  }, [account?.id, account?.signature]); // eslint-disable-line react-hooks/exhaustive-deps
+  // into the body from Subject (Next) with only the signature in it: the cursor goes above the signature, not after it
+  const intoBody = () => {
+    bodyRef.current?.focus();
+    if (body === start.current.body && signedAs.current && body.startsWith("\n")) {
+      cursor.current = { start: 0, end: 0 };
+      bodyRef.current?.setSelection(0, 0);
+    }
+  };
   // a reply or forward goes from the thread's account: the message it quotes or carries, and its thread, are only there
   const fromLocked = mode !== "new";
+  // a forward's own files taken off it: until what it forwards is pinned (saved), they'd come back with it
+  const dropped = useRef(new Set<string>());
   const draft = (): ComposeDraft =>
-    resolve({ id: id.current, mode, from, account: srcAccount, thread: srcThread, to: listOf(to), cc: listOf(cc), bcc: listOf(bcc), subject, body, files, ...pinned, pending: restored?.pending }, original, !!restored, at);
+    withoutDropped(resolve({ id: id.current, mode, from, account: srcAccount, thread: srcThread, to: listOf(to), cc: listOf(cc), bcc: listOf(bcc), subject, body, files, ...pinned, pending: restored?.pending }, original, !!restored, at), dropped.current);
   // a file attached counts as much as a word written: the draft is kept, and closing it asks first
   const dirty = draftEdited({ to: listOf(to), cc: listOf(cc), bcc: listOf(bcc), subject, body }, start.current) || uploads.length > 0 || (files !== restored?.files && !!files?.some((f) => f.kind === "upload"));
   const anyone = !!(listOf(to) || listOf(cc) || listOf(bcc));
@@ -744,6 +768,7 @@ function Composer() {
   };
   const removeFile = (key: string) => {
     haptic.select();
+    dropped.current.add(key);
     setFiles((fs) => (fs ?? latest.current.files ?? []).filter((f) => f.key !== key));
   };
   const cancelUpload = (key: string) => {
@@ -995,7 +1020,9 @@ function Composer() {
   };
 
   const fromLabel = account?.email ?? "";
-  const shownFiles = (draft().files ?? []).filter((f) => mode !== "forward" || f.kind === "upload");
+  // a forward's own files are in the list with any attached here, each with its ✕, as Mail's are: one not wanted
+  // (a big one, or one not for this person) can stay behind
+  const shownFiles = draft().files ?? [];
   return (
     <>
       <Stack.Screen options={{ title, headerLargeTitle: false }} />
@@ -1084,7 +1111,7 @@ function Composer() {
               // Next, but for a frame as it starts or stops wrapping (see rekey)
               returnKeyType={rekey ? "default" : "next"}
               submitBehavior="submit"
-              onSubmitEditing={() => bodyRef.current?.focus()}
+              onSubmitEditing={intoBody}
               style={[styles.input, big && styles.inputBig]}
               maxFontSizeMultiplier={HEAD_SCALE}
               // a long subject wraps at the large sizes, rather than scrolling out of sight; return still moves on
@@ -1135,7 +1162,7 @@ function Composer() {
               </Pressable>
             </View>
           ) : null}
-          {/* its files: attached here, or a draft's from Gmail or the web; a forward's own show with what it forwards */}
+          {/* its files: attached here, a forward's, or a draft's from Gmail or the web */}
           {shownFiles.length || uploads.length ? (
             <View
               style={styles.attached}
@@ -1256,6 +1283,4 @@ const styles = StyleSheet.create({
   originalMeta: { fontSize: 14, lineHeight: 19, color: C.secondary, marginBottom: 8 },
   quote: { borderLeftWidth: 2, borderLeftColor: C.separator, paddingLeft: 10 },
   originalText: { fontSize: 15, lineHeight: 21, color: C.secondary },
-  files: { marginTop: 10, gap: 4 },
-  file: { fontSize: 14, lineHeight: 19, color: C.secondary },
 });

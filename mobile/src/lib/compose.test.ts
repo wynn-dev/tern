@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { adding, resting, scrollToShow, firstField, noRecipients, parseAddress, breakable, moved, moveEntry, otherLines, dropLine, chipLine, oneLine, answered, asNew, fromMailto, fromSaved, invalid, leftNote, listOf, opening, pick, recipientsOf, resolve, sendInput, settle, shownAs, suggest, toSaved, typed, without, type ComposeDraft, type DraftFile } from "./compose";
+import { adding, withoutDropped, signatureBlock, swapSignature, resting, scrollToShow, firstField, noRecipients, parseAddress, breakable, moved, moveEntry, otherLines, dropLine, chipLine, oneLine, answered, asNew, fromMailto, fromSaved, invalid, leftNote, listOf, opening, pick, recipientsOf, resolve, sendInput, settle, shownAs, suggest, toSaved, typed, without, type ComposeDraft, type DraftFile } from "./compose";
 import type { Message } from "./types";
 
 const msg = (id: string, from: string, labels: string[], extra: Partial<Message> = {}): Message => ({
@@ -307,4 +307,42 @@ test("the subject being typed at the largest sizes is scrolled up above the keyb
   // not laid out yet: nothing to do
   expect(scrollToShow({ y: 40, height: 0 }, view)).toBeNull();
   expect(scrollToShow({ y: 40, height: 60 }, { offset: 0, height: 0 })).toBeNull();
+});
+
+test("a new message or a reply starts with the account's signature under a blank line, the cursor's place above it", () => {
+  expect(signatureBlock("Sam Rivera\nNorthwind  ")).toBe("\n\nSam Rivera\nNorthwind");
+  expect(signatureBlock("  ")).toBe("");
+  expect(signatureBlock(undefined)).toBe("");
+  // an empty body gets it as it opens; an account without one leaves the body empty
+  expect(swapSignature("", "", "Sam")).toBe("\n\nSam");
+  expect(swapSignature("", "", "")).toBe("");
+});
+
+test("sending from another account swaps the signature, unless it was edited", () => {
+  // untouched, or written above: the old one's place is taken
+  expect(swapSignature("\n\nSam", "Sam", "Studio K")).toBe("\n\nStudio K");
+  expect(swapSignature("Hi Marco,\n\nSee you then.\n\nSam", "Sam", "Studio K\nstudiok.dev")).toBe("Hi Marco,\n\nSee you then.\n\nStudio K\nstudiok.dev");
+  // to an account with none, it goes
+  expect(swapSignature("Hi\n\nSam", "Sam", "")).toBe("Hi");
+  // from one with none, it's added under what's written
+  expect(swapSignature("Hi Marco  \n", "", "Studio K")).toBe("Hi Marco\n\nStudio K");
+  // edited or removed: the writer's, left alone
+  expect(swapSignature("Hi\n\nSam R.", "Sam", "Studio K")).toBe("Hi\n\nSam R.");
+  expect(swapSignature("Hi", "Sam", "Studio K")).toBe("Hi");
+});
+
+test("a forward's file taken off stays off, and the rest still go", () => {
+  const original = msg("m1", "ada@x.dev", ["INBOX"], {
+    attachments: [{ id: "f1", filename: "deck.key", mimeType: "application/octet-stream", size: 22_000_000 }, { id: "f2", filename: "notes.pdf", mimeType: "application/pdf", size: 3 }],
+  });
+  const d: ComposeDraft = { id: "d1", mode: "forward", from: "a1", account: "a1", thread: "t1", to: "bo@x.dev", cc: "", bcc: "", subject: "Fwd: Plans", body: "" };
+  // resolve adds what it forwards every time: the one taken off has to be left out after it
+  const fwd = withoutDropped(resolve(d, original), new Set(["f1"]));
+  expect(fwd.files?.map((f) => f.key)).toEqual(["f2"]);
+  expect(sendInput(fwd).attachments).toEqual([{ message: "m1", id: "f2" }]);
+  // saved and opened again, it's pinned as it was: nothing comes back
+  expect(resolve(fwd, original, true).files?.map((f) => f.key)).toEqual(["f2"]);
+  // nothing taken off: the same draft
+  const all = resolve(d, original);
+  expect(withoutDropped(all, new Set())).toBe(all);
 });

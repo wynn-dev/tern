@@ -2,7 +2,7 @@ import { keepPreviousData, useQueries, useQuery, type UseQueryResult } from "@ta
 import { haptic } from "./haptics";
 import { useEffect, useMemo, useState } from "react";
 import { Alert, AppState } from "react-native";
-import { addDays, answeredText, calendarKey, DEFAULT_COLUMNS, DEFAULT_HOUR, eventKey, HOUR_MAX, HOUR_MIN, nearestColumns, time, undoEdit, weeksOf, changedText, useCal, type Posture } from "./calendar";
+import { addDays, answeredText, notedText, calendarKey, DEFAULT_COLUMNS, DEFAULT_HOUR, eventKey, HOUR_MAX, HOUR_MIN, nearestColumns, time, undoEdit, weeksOf, changedText, useCal, type Posture } from "./calendar";
 import { calendarKeys, deleteEvent, holdForUndo, respondToEvent, respondToInvite, updateEvent } from "./calendar-data";
 import { api, queryClient, useAccounts, useToast } from "./client";
 import { readLocal, writeLocal } from "./local";
@@ -94,12 +94,16 @@ const failed = (what: string, e: unknown) => {
  */
 export function useAnswer({ inSheet = false } = {}) {
   const [pending, setPending] = useState(false);
-  const run = async (send: () => Promise<void>, r: Response, who?: string) => {
+  const run = async (send: () => Promise<void>, r: Response, who?: string, note?: string) => {
     setPending(true);
-    haptic.select();
+    if (note === undefined) haptic.select();
     try {
       await send();
-      if (!inSheet) useToast.getState().show(who ? `${answeredText(r)}. ${who} will see it.` : answeredText(r));
+      // a note sent: a tap of success as it reaches Tern (in the sheet, the note shows under the answer instead)
+      if (note !== undefined) {
+        haptic.success();
+        if (!inSheet) useToast.getState().show(notedText(note, who));
+      } else if (!inSheet) useToast.getState().show(who ? `${answeredText(r)}. ${who} will see it.` : answeredText(r));
     } catch (e) {
       failed("Couldn't Answer", e);
     } finally {
@@ -108,9 +112,10 @@ export function useAnswer({ inSheet = false } = {}) {
   };
   return {
     pending,
-    event: (e: CalEvent, r: Response) => run(() => respondToEvent(queryClient, api, e, r), r, e.organizer && !e.organizer.email.endsWith("calendar.google.com") ? e.organizer.name || e.organizer.email : undefined),
-    invite: (account: string, thread: string, inv: Invite, r: Response) =>
-      run(() => respondToInvite(queryClient, api, account, thread, inv, r), r, inv.ics.organizer ? inv.ics.organizer.name || inv.ics.organizer.email : undefined),
+    event: (e: CalEvent, r: Response, note?: string) =>
+      run(() => respondToEvent(queryClient, api, e, r, note), r, e.organizer && !e.organizer.email.endsWith("calendar.google.com") ? e.organizer.name || e.organizer.email : undefined, note),
+    invite: (account: string, thread: string, inv: Invite, r: Response, note?: string) =>
+      run(() => respondToInvite(queryClient, api, account, thread, inv, r, note), r, inv.ics.organizer ? inv.ics.organizer.name || inv.ics.organizer.email : undefined, note),
   };
 }
 

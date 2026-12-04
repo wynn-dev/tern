@@ -1,6 +1,7 @@
-import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { SymbolView } from "expo-symbols";
+import { Alert, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { RESPONSES } from "@/lib/calendar";
-import { accessibilitySize } from "@/lib/reader";
+import { accessibilitySize, linesAt } from "@/lib/reader";
 import type { Response } from "@/lib/types";
 import { C } from "../theme";
 
@@ -31,7 +32,54 @@ export function Rsvp({ value, onChange, pending }: { value: Response | null; onC
   );
 }
 
+/**
+ * Under your answer, once you've given one: the note that went with it, or Add a Note, as Google Calendar's "RSVP
+ * with note". Either opens a prompt to write it, sent with the answer you gave; the organizer (`to`) sees it by your
+ * name on the guest list.
+ */
+export function RsvpNote({ note, to, pending, onSend }: { note: string; to?: string; pending?: boolean; onSend: (note: string) => void }) {
+  const { fontScale } = useWindowDimensions();
+  const write = () =>
+    Alert.prompt(
+      note ? "Edit Your Note" : "Add a Note",
+      to ? `${to} sees it with your answer.` : "It goes with your answer.",
+      [
+        { text: "Cancel", style: "cancel" },
+        ...(note ? [{ text: "Remove", style: "destructive" as const, onPress: () => onSend("") }] : []),
+        { text: "Send", isPreferred: true, onPress: (t?: string) => void ((t ?? "").trim() !== note && onSend((t ?? "").trim())) },
+      ],
+      "plain-text",
+      note,
+    );
+  return (
+    <Pressable
+      onPress={write}
+      disabled={pending}
+      hitSlop={6}
+      style={({ pressed }) => [styles.note, (pressed || pending) && { opacity: 0.5 }]}
+      accessibilityRole="button"
+      accessibilityLabel={note ? `Your note: ${note}` : "Add a Note"}
+      accessibilityHint={note ? "Double tap to change it" : to ? `Sends ${to} a note with your answer` : "Sends a note with your answer"}
+    >
+      <SymbolView name={note ? "text.bubble.fill" : "text.bubble"} size={15} tintColor={note ? C.secondary : C.tint} style={styles.noteIcon} />
+      {note ? (
+        <>
+          <Text style={styles.noteText} numberOfLines={linesAt(3, fontScale)}>{`“${note}”`}</Text>
+          <Text style={styles.noteEdit}>Edit</Text>
+        </>
+      ) : (
+        <Text style={styles.noteAdd}>Add a Note</Text>
+      )}
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
+  note: { flexDirection: "row", alignItems: "flex-start", gap: 8, minHeight: 32, paddingTop: 6 },
+  noteIcon: { marginTop: 2 },
+  noteText: { flex: 1, fontSize: 15, lineHeight: 20, color: C.secondary },
+  noteEdit: { fontSize: 15, lineHeight: 20, color: C.tint },
+  noteAdd: { fontSize: 15, lineHeight: 20, color: C.tint },
   row: { flexDirection: "row", gap: 8 },
   column: { flexDirection: "column" },
   share: { flex: 1 },

@@ -419,6 +419,13 @@ export function createApp(opts: AppOptions) {
     if (!RESPONSES.includes(v as Response)) throw fail(400, `Answer with one of ${RESPONSES.join(", ")}`);
     return v as Response;
   };
+  // a note sent with an answer: a few lines for the organizer, as Google Calendar takes them
+  const note = (v: unknown) => {
+    if (v === undefined || v === null) return undefined;
+    if (typeof v !== "string") throw fail(400, "A note is text");
+    if (v.length > 2_000) throw fail(400, "That note is too long");
+    return v;
+  };
 
   app.get("/api/calendars", (c) => c.json({ calendars: listCalendars().map((cal) => ({ ...cal, writable: writable(cal) })) }));
 
@@ -474,8 +481,8 @@ export function createApp(opts: AppOptions) {
   app.post("/api/calendar/events/:account/:calendar/:id/respond", async (c) => {
     const { account, calendar, id } = c.req.param();
     if (!getEvent(account, calendar, id)) throw fail(404, "No such event");
-    const r = response((await body<{ response: string }>(c)).response);
-    await respond(account, calendar, id, r, opts.demo);
+    const b = await body<{ response: string; note?: unknown }>(c);
+    await respond(account, calendar, id, response(b.response), opts.demo, note(b.note));
     return c.json({ ok: true });
   });
 
@@ -487,8 +494,8 @@ export function createApp(opts: AppOptions) {
   app.post("/api/invites/:account/:thread/:message/respond", async (c) => {
     const { account, thread, message } = c.req.param();
     needThread(account, thread);
-    const r = response((await body<{ response: string }>(c)).response);
-    await respondToInvite(account, message, thread, r, opts.demo);
+    const b = await body<{ response: string; note?: unknown }>(c);
+    await respondToInvite(account, message, thread, response(b.response), opts.demo, note(b.note));
     return c.json({ ok: true });
   });
 

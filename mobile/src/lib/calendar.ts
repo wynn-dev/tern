@@ -727,14 +727,27 @@ export function defaultCalendar(cals: Calendar[], lastKey: string | null): Calen
 // ---------- answering ----------
 
 /** The events with your answer on every time of the event's series, as the server will have it. */
-export function withResponse(events: CalEvent[], event: Pick<CalEvent, "account_id" | "calendar_id" | "id" | "recurring_id">, response: Response): CalEvent[] {
+export function withResponse(events: CalEvent[], event: Pick<CalEvent, "account_id" | "calendar_id" | "id" | "recurring_id">, response: Response, note?: string): CalEvent[] {
   const series = event.recurring_id ?? event.id;
   return events.map((e) =>
     e.account_id === event.account_id && e.calendar_id === event.calendar_id && (e.id === series || e.recurring_id === series)
-      ? { ...e, self_response: response, attendees: e.attendees.map((a) => (a.self ? { ...a, response } : a)) }
+      ? { ...e, self_response: response, attendees: e.attendees.map((a) => (a.self ? noted({ ...a, response }, note) : a)) }
       : e,
   );
 }
+
+/** A guest with the note sent with their answer: a new one, none (""), or (undefined) the one they had. */
+export function noted<T extends { comment?: string }>(a: T, note: string | undefined): T {
+  if (note === undefined) return a;
+  const { comment: _, ...rest } = a;
+  return (note.trim() ? { ...rest, comment: note.trim() } : rest) as T;
+}
+
+/** Your note on an event, as you sent it with your answer: "" when there's none. */
+export const myNote = (e: Pick<CalEvent, "attendees"> | null | undefined) => e?.attendees.find((a) => a.self)?.comment ?? "";
+
+/** What the toast says once a note's gone with an answer. */
+export const notedText = (note: string, who?: string) => (note.trim() ? (who ? `Note sent to ${who}` : "Note sent") : "Note removed");
 
 // ---------- what's on screen, kept across folding and unfolding ----------
 
@@ -771,16 +784,42 @@ type CalState = {
   setEditing: (e: CalEvent | null) => void;
   /** Back to today, with nothing open: signing out leaves nothing of the last pairing on screen. */
   reset: () => void;
+  /** When the calendar was last looked at, or sent to a day (See in Calendar): how long it's been away. */
+  seen: number;
+  setSeen: (ms: number) => void;
+  /** Coming back to the calendar (opened, or the app brought back) at `now`: on today if it's been away a while. */
+  cameBack: (now: number) => void;
 };
-const calStart = () => ({ anchor: startOfDay(Date.now()), mode: "days" as CalMode, sheet: null, draft: null, editing: null, reveal: null });
-export const useCal = create<CalState>((set) => ({
+
+/**
+ * The calendar before there's any account to show (a Tern just set up): it says so, as the inbox does, rather than an
+ * empty grid of days you can't add to. Null while the accounts are still loading, or once there's one.
+ */
+export function noCalendarYet(accounts: readonly unknown[] | undefined): { icon: "calendar.badge.plus"; title: string; line: string } | null {
+  if (!accounts || accounts.length) return null;
+  return { icon: "calendar.badge.plus", title: "No Accounts Yet", line: "Add a Google account in Tern on your computer, and its calendar shows up here." };
+}
+
+/** Away for longer than this, the calendar opens on today again, as Calendar does: a place kept that long is stale. */
+export const AWAY_MS = 60 * 60_000;
+/** Whether the calendar, last looked at `seen`, should come back on today at `now`: away an hour, or into a new day. */
+export const backToToday = (seen: number, now: number) => now - seen > AWAY_MS || startOfDay(now) !== startOfDay(seen);
+const calStart = () => ({ anchor: startOfDay(Date.now()), mode: "days" as CalMode, sheet: null, draft: null, editing: null, reveal: null, seen: Date.now() });
+export const useCal = create<CalState>((set, get) => ({
   ...calStart(),
   columns: { ...DEFAULT_COLUMNS },
   hour: { compact: DEFAULT_HOUR, regular: DEFAULT_HOUR },
   shown: 1,
-  setAnchor: (ms) => set({ anchor: startOfDay(ms) }),
-  revealAt: (ms) => set((s) => ({ anchor: s.mode === "days" ? firstShown(ms, s.anchor, s.shown) : startOfDay(ms), reveal: { at: ms, n: (s.reveal?.n ?? 0) + 1 } })),
-  showDay: (ms) => set((s) => ({ anchor: s.mode === "days" ? firstShown(ms, s.anchor, s.shown) : startOfDay(ms) })),
+  // a day asked for is fresh: the calendar opening onto it doesn't take it back to today
+  setAnchor: (ms) => set({ anchor: startOfDay(ms), seen: Date.now() }),
+  revealAt: (ms) => set((s) => ({ anchor: s.mode === "days" ? firstShown(ms, s.anchor, s.shown) : startOfDay(ms), reveal: { at: ms, n: (s.reveal?.n ?? 0) + 1 }, seen: Date.now() })),
+  showDay: (ms) => set((s) => ({ anchor: s.mode === "days" ? firstShown(ms, s.anchor, s.shown) : startOfDay(ms), seen: Date.now() })),
+  setSeen: (seen) => set({ seen }),
+  // today's day on screen (where it is, if it already is) and the hours scrolled to now, the red line in view
+  cameBack: (now) => {
+    if (backToToday(get().seen, now)) get().revealAt(now);
+    else set({ seen: now });
+  },
   setMode: (mode) => set({ mode }),
   setColumns: (p, n, anchor) => set((s) => ({ columns: { ...s.columns, [p]: nearestColumns(n) }, ...(anchor !== undefined && { anchor: startOfDay(anchor) }) })),
   setHour: (p, h) => set((s) => ({ hour: { ...s.hour, [p]: Math.min(HOUR_MAX, Math.max(HOUR_MIN, h)) } })),
