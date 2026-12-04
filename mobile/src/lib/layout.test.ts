@@ -106,3 +106,14 @@ test("nothing uses Reanimated's deprecated keyboard hook: a Reanimated upgrade r
   }
   expect(users).toEqual([]);
 });
+
+test("the list and the reader pane keep above the keyboard by its height, not by KeyboardAvoidingView", async () => {
+  // unfolding as the keyboard goes down, iOS reports a keyboard 0 pt tall from part-way up the screen, or above it, and
+  // nothing after: KeyboardAvoidingView, which goes by where that frame starts, pushed "No Message Selected" off the
+  // top and grew without end. Both run to the screen's foot, so useKeyboardPadding is the whole of it.
+  for (const f of ["app/index.tsx", "components/ThreadList.tsx"]) {
+    const src = await Bun.file(`${import.meta.dir}/../${f}`).text();
+    expect([f, src.includes("<KeyboardAvoidingView")]).toEqual([f, false]);
+    expect([f, src.includes("useKeyboardPadding()")]).toEqual([f, true]);
+  }
+});
