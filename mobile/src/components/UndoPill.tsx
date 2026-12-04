@@ -23,6 +23,10 @@ import { C } from "./theme";
  * rises with it, as far as the keyboard reaches over the safe area: over a search field that sits on the keyboard as it
  * sat on the screen's foot, else over the keyboard; on the screen in front only, not one a sheet's keyboard is over.
  */
+/** The pills' text grows with Dynamic Type up to twice its size, as compose's header does: past that a word as short as
+ * "Archived" no longer fits beside Undo and breaks in the middle. VoiceOver reads the whole of it either way. */
+const PILL_SCALE = 2;
+
 export function UndoPill({ bottom: at, column }: { bottom?: number; column?: { left: number; width: number } }) {
   const { text, undo, id, hide } = useToast();
   const insets = useSafeAreaInsets();
@@ -80,7 +84,7 @@ export function UndoPill({ bottom: at, column }: { bottom?: number; column?: { l
             {({ pressed }) => (
               <Body style={[styles.pill, styles.draft, !glass && styles.fallback, pressed && { opacity: 0.6 }]} {...glassy}>
                 <SymbolView name="square.and.pencil" size={17} tintColor={C.tint} />
-                <Text style={styles.text} numberOfLines={1}>
+                <Text style={styles.text} maxFontSizeMultiplier={PILL_SCALE} numberOfLines={1}>
                   {minimisedTitle(draft)}
                 </Text>
                 <SymbolView name="chevron.up" size={13} weight="semibold" tintColor={C.tertiary} />
@@ -101,10 +105,10 @@ export function UndoPill({ bottom: at, column }: { bottom?: number; column?: { l
             {({ pressed }) => (
               <Body style={[styles.pill, styles.draft, !glass && styles.fallback, pressed && { opacity: 0.6 }]} {...glassy}>
                 <SymbolView name="paperplane" size={16} tintColor={C.secondary} />
-                <Text style={styles.text} numberOfLines={1}>
+                <Text style={styles.text} maxFontSizeMultiplier={PILL_SCALE} numberOfLines={1}>
                   {outboxTitle}
                 </Text>
-                <Text style={styles.waiting}>Outbox</Text>
+                <Text style={styles.waiting} maxFontSizeMultiplier={PILL_SCALE}>Outbox</Text>
               </Body>
             )}
           </Pressable>
@@ -113,12 +117,12 @@ export function UndoPill({ bottom: at, column }: { bottom?: number; column?: { l
       {text ? (
         <Animated.View key={id} entering={FadeInDown.duration(200)} exiting={FadeOutDown.duration(160)} style={styles.item}>
           <Body style={[styles.pill, !glass && styles.fallback]} {...glassy}>
-            <Text style={styles.text} numberOfLines={2}>
+            <Text style={styles.text} maxFontSizeMultiplier={PILL_SCALE} numberOfLines={2}>
               {text}
             </Text>
             {undo ? (
               <Pressable onPress={undo} hitSlop={12} accessibilityRole="button" accessibilityLabel={`Undo: ${text}`}>
-                <Text style={styles.undo}>Undo</Text>
+                <Text style={styles.undo} maxFontSizeMultiplier={PILL_SCALE}>Undo</Text>
               </Pressable>
             ) : null}
           </Body>
