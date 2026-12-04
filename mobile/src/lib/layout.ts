@@ -60,5 +60,7 @@ export function onSizeClassChange(to: SizeClass, state: { selected: boolean; thr
  * How far above the screen's foot (over its safe area) the floating pills sit (the Undo, a draft put away): over the
  * toolbar where it runs along the bottom, as on any iPhone; the iPhone Duo, folded or not, keeps its bars in a rail
  * down the right edge (its inset there, with none on the left), so there they sit low, with nothing under them.
+ * Except while a search is open: its field then runs along the foot of the screen, out of the rail, and a pill sat
+ * low was half under it ("Saved to Photos" over the query), so they sit over it as over a toolbar.
  */
-export const pillBottom = (insets: { left: number; right: number }) => (insets.right > insets.left ? 20 : 64);
+export const pillBottom = (insets: { left: number; right: number }, searchOpen = false) => (!searchOpen && insets.right > insets.left ? 20 : 64);

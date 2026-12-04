@@ -20,7 +20,7 @@ import { useConnection } from "@/lib/connection";
 import { deleteDraftRows } from "@/lib/draftRows";
 import { useRecentSearches } from "@/lib/recentSearches";
 import { openDraft } from "@/lib/drafts";
-import { listColumnWidth, onSizeClassChange, readerPaneWidth, sizeClass as sizeClassOf } from "@/lib/layout";
+import { listColumnWidth, onSizeClassChange, pillBottom, readerPaneWidth, sizeClass as sizeClassOf } from "@/lib/layout";
 import { unreadLabel } from "@/lib/format";
 import { accountChoiceSubtitle, MAILBOXES, mailboxCount, mailboxTitle } from "@/lib/mailboxes";
 import { dotImage } from "@/lib/dot";
@@ -93,6 +93,9 @@ export default function Mail() {
   // the search field up with nothing in it: Recent Searches shows over the list, as in Mail
   const [searching, setSearching] = useState(false);
   const [searchEmpty, setSearchEmpty] = useState(true);
+  // the field is out along the foot of the screen while it's up, and after the keyboard goes while a query's results
+  // show; Cancel puts it back in the rail
+  const searchOpen = searching || !searchEmpty;
   const openThread = useCallback((t: Thread) => {
     // a search you found something with comes back under Recent Searches
     const query = useUi.getState().query;
@@ -371,8 +374,12 @@ export default function Mail() {
           New Message
         </Stack.Toolbar.Button>
       </Stack.Toolbar>
-      {/* unfolded, the bars are in the rail: the pill sits low in the list's column, not across the divider */}
-      <UndoPill {...(regular ? { bottom: 20, column: { left, width: listColumnWidth(width) } } : {})} />
+      {/* unfolded, the bars are in the rail: the pill sits low in the list's column, not across the divider. A search
+          open (focused, or its results still up) has its field along the foot instead: the pill sits over it */}
+      <UndoPill
+        {...(searchOpen ? { bottom: pillBottom({ left, right }, true) } : regular ? { bottom: 20 } : {})}
+        {...(regular ? { column: { left, width: listColumnWidth(width) } } : {})}
+      />
     </>
   );
 }
