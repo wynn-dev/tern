@@ -44,6 +44,11 @@ test("the calendar's load error grows with its words", () => {
   const src = readFileSync(join(import.meta.dir, "..", "app", "calendar.tsx"), "utf8");
   expect(src).toContain("<View style={{ minHeight: 220 }}>");
   expect(src).not.toContain("<View style={{ height: 220 }}>");
+  // and the empty state in it takes its height from its words: with flex: 1 (a basis of 0) the minHeight held it at
+  // 220 pt whatever they needed
+  const empty = component("EmptyState.tsx");
+  expect(empty).toMatch(/center: \{ flexGrow: 1,/);
+  expect(empty).not.toMatch(/center: \{ flex: 1,/);
 });
 
 // Unfolded, a sheet is a card the status strip doesn't reach: the full-size mail padded itself by the window's insets
@@ -54,4 +59,11 @@ test("the full-size mail and the photo viewer keep clear of the strip only when 
     expect(component(f), f).toContain("const { left, right } = useSheetInsets();");
     expect(component(f), f).not.toContain("useSafeAreaInsets()");
   }
+});
+
+// Unfolded with nothing open, at the accessibility sizes "No Message Selected" ran out of the reader pane's left side.
+test("the empty reader pane wraps its words within the pane", () => {
+  const src = readFileSync(join(import.meta.dir, "..", "app", "index.tsx"), "utf8");
+  expect(src).toMatch(/none: \{[^}]*paddingHorizontal: 24/);
+  expect(src).toMatch(/noneText: \{[^}]*textAlign: "center"/);
 });

@@ -327,6 +327,7 @@ const styles = StyleSheet.create({
   split: { flexDirection: "row" },
   fill: { flex: 1 },
   reader: { flex: 1, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: C.separator },
-  none: { flex: 1, alignItems: "center", justifyContent: "center", gap: 10, backgroundColor: C.bg },
-  noneText: { fontSize: 17, color: C.secondary, fontWeight: "500" },
+  // at the accessibility sizes the words wrap, centred within the pane, rather than run out of its left-hand side
+  none: { flex: 1, alignItems: "center", justifyContent: "center", gap: 10, paddingHorizontal: 24, backgroundColor: C.bg },
+  noneText: { fontSize: 17, color: C.secondary, fontWeight: "500", textAlign: "center" },
 });
