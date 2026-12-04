@@ -1,7 +1,8 @@
 import { type GEvent, fromGoogle } from "./calendar";
-import { applyEvents, type CalendarInput, type Response, saveInvite, setCalendarAccount, setCalendarShown, upsertCalendar } from "./calendar-db";
+import { applyEvents, type CalendarInput, type Response, saveInvite, setCalendarAccount, setCalendarShown, setSeries, upsertCalendar } from "./calendar-db";
 import { type Account, updateAccount } from "./db";
 import { CALENDAR_SCOPES } from "./gmail";
+import { expandRule } from "./rrule";
 
 /**
  * The demo's calendars, around this week: each account's own, a subscribed iCloud feed (…@import.calendar.google.com),
@@ -81,11 +82,24 @@ export function seedDemoCalendar(accounts: Account[], inviteMessageId: string | 
   const dana = { email: "dana@northwind.io", displayName: "Dana Kim", responseStatus: "accepted" as Response };
   const team = [priya, dana, { email: "marco@northwind.io", displayName: "Marco Bianchi", responseStatus: "tentative" as Response, comment: "In Milan that week, will dial in if I can" }, { email: "li@northwind.io", displayName: "Li Wei", responseStatus: "needsAction" as Response }];
 
+  // each series' rule, by its id, as Google lists it with the series
+  const rules = new Map<string, string>([["standup", "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"], ["yoga", "FREQ=WEEKLY;BYDAY=MO,WE"]]);
   const cal = (a: Account, c: Omit<CalendarInput, "account_id" | "description" | "time_zone" | "selected"> & { selected?: boolean; description?: string }, events: GEvent[]) => {
     upsertCalendar({ account_id: a.id, description: "", time_zone: "Europe/Amsterdam", selected: true, ...c });
     if (c.selected === false) setCalendarShown(a.id, c.id, false);
     applyEvents(a.id, c.id, events.flatMap((g) => fromGoogle(a.id, c.id, { status: "confirmed", iCalUID: `${g.id}@google.com`, ...g }) ?? []), []);
+    for (const id of new Set(events.flatMap((g) => g.recurringEventId ?? []))) if (rules.has(id)) setSeries(a.id, c.id, id, [`RRULE:${rules.get(id)}`]);
   };
+  /** A series' times from its rule, its first at `first`, as far ahead as a synced calendar holds them. */
+  const series = (id: string, rule: string, first: { start: number; end: number; allDay?: boolean }, g: Omit<GEvent, "id" | "start" | "end">): GEvent[] => {
+    rules.set(id, rule);
+    const when = (ms: number) => (first.allDay ? { date: new Date(ms).toISOString().slice(0, 10) } : { dateTime: new Date(ms).toISOString(), timeZone: DEMO_TZ });
+    return expandRule(rule, { ...first, allDay: !!first.allDay }, { to: now + 365 * 24 * H, timeZone: DEMO_TZ }).map((t) => ({
+      ...g, id: `${id}_${new Date(t.start).toISOString().replace(/[-:]|\.\d+/g, "")}`, recurringEventId: id, iCalUID: `${id}@google.com`, start: when(t.start), end: when(t.end),
+    }));
+  };
+  /** The UNTIL that ends a series on this day (any moment of it), in the demo zone, as Google Calendar writes one. */
+  const until = (day: number) => new Date(local(day, 23, 59) + 59_000).toISOString().replace(/[-:]|\.\d+/g, "");
 
   // ---------- work ----------
   const standups: GEvent[] = [];
@@ -97,8 +111,13 @@ export function seedDemoCalendar(accounts: Account[], inviteMessageId: string | 
         attendees: [{ ...dana, organizer: true }, me(work), team[2]], hangoutLink: "https://meet.google.com/dmo-stnd-upx",
       });
   const plan = demoInviteTime(now);
+  // every other week on Tuesday and Thursday, until early in the third month
+  const review = series("review", `FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,TH;UNTIL=${until(addDays(W, 9 * 7 + 3))}`, { start: local(addDays(W, -6), 11, 30), end: local(addDays(W, -6), 12, 15) }, {
+    summary: "Design review", location: "Room 4.2", organizer: { email: work.email, self: true }, attendees: [{ ...me(work), organizer: true }, { email: priya.email, displayName: priya.displayName, responseStatus: "accepted" as Response }, { email: "eva@northwind.io", displayName: "Eva Lindqvist", responseStatus: "accepted" as Response }],
+  });
   cal(work, { id: work.email, name: work.email, color: "#4986e7", access: "owner", kind: "primary", position: 0, default_reminders: [{ method: "popup", minutes: 10 }] }, [
     ...standups,
+    ...review,
     {
       id: "plan", iCalUID: PLAN_UID, summary: "Search infra planning", start: { dateTime: new Date(plan.start).toISOString() }, end: { dateTime: new Date(plan.end).toISOString() },
       organizer: { email: priya.email, displayName: priya.displayName }, attendees: [...team, me(work, "needsAction")], location: "Room 4.2",
@@ -134,8 +153,14 @@ export function seedDemoCalendar(accounts: Account[], inviteMessageId: string | 
         id: `yoga_${iso(addDays(W, w * 7 + i)).replace(/-/g, "")}`, recurringEventId: "yoga", iCalUID: "yoga@google.com", summary: "Yoga",
         location: "De Nieuwe Yogaschool", start: at(w * 7 + i, 7, 30), end: at(w * 7 + i, 8, 30),
       });
+  // the month's third Thursday, from this month's
+  let thursday = addDays(W, 1 - Number(iso(W).slice(8)));
+  while (weekday(thursday) !== 4) thursday = addDays(thursday, 1);
+  const third = addDays(thursday, 14);
+  const club = series("bookclub", "FREQ=MONTHLY;BYDAY=3TH", { start: local(third, 19, 30), end: local(third, 21, 30) }, { summary: "Book club", location: "Boekhandel Pantheon" });
   cal(personal, { id: personal.email, name: personal.email, color: "#9a9cff", access: "owner", kind: "primary", position: 0, default_reminders: [{ method: "popup", minutes: 30 }] }, [
     ...yoga,
+    ...club,
     { id: "dentist", summary: "Dentist", location: "Tandartspraktijk Jordaan", start: { dateTime: new Date(dentist.start).toISOString() }, end: { dateTime: new Date(dentist.end).toISOString() } },
     { id: "dinner", summary: "Dinner at Ana's", location: "Ana's place", start: at(4, 19, 30), end: at(4, 22) },
     { id: "run", summary: "Run club", location: "Vondelpark", start: at(5, 8, 30), end: at(5, 9, 30) },
@@ -145,7 +170,7 @@ export function seedDemoCalendar(accounts: Account[], inviteMessageId: string | 
     { id: "lisbon", summary: "Flight to Lisbon", location: "AMS → LIS, TP 671", start: at(10, 7, 15), end: at(10, 10, 5) },
   ]);
   cal(personal, { id: "fam8s0d7f6g5h4@group.calendar.google.com", name: "Family", color: "#f691b2", access: "writer", kind: "shared", position: 1 }, [
-    { id: "mom", summary: "Mom's birthday", start: day(6), end: day(7) },
+    ...series("mom", "FREQ=YEARLY", { start: Date.parse(`${iso(addDays(W, 6))}T00:00:00Z`), end: Date.parse(`${iso(addDays(W, 7))}T00:00:00Z`), allDay: true }, { summary: "Mom's birthday", transparency: "transparent" }),
     { id: "noor", summary: "Pick up Noor", start: at(4, 16, 30), end: at(4, 17) },
   ]);
   const y = Number(iso(now).slice(0, 4));

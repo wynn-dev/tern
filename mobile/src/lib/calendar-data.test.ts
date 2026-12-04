@@ -181,6 +181,17 @@ test("a change to this and later times of a series moves every later one shown, 
   ]);
 });
 
+test("a new repeat from a time of a series shows that time with its rule at once; the later times wait for the new rule's", async () => {
+  const qc = new QueryClient();
+  const series = [0, 1, 2].map((i) => ev(`yoga_${i}`, { recurring_id: "yoga", rrule: "FREQ=DAILY", start: atClock(day + i * 86400_000, 600), end: atClock(day + i * 86400_000, 660) }));
+  qc.setQueryData(calendarKeys.events(day, day + WEEK), { events: series });
+  const { calls, api } = server(() => json({ event: series[1] }));
+  const next = { ...series[1], rrule: "FREQ=WEEKLY" };
+  await updateEvent(qc, api, series[1], next, { repeat: "FREQ=WEEKLY" }, "following", Promise.resolve(true));
+  expect(calls[0].body).toMatchObject({ scope: "following", repeat: "FREQ=WEEKLY" });
+  expect(cached(qc, day, day + WEEK).map((x) => [x.id, x.rrule])).toEqual([["yoga_0", "FREQ=DAILY"], ["yoga_1", "FREQ=WEEKLY"]]);
+});
+
 test("a deleted event goes at once, is deleted on Tern only once the Undo has passed, and Undo puts it back unsent", async () => {
   const qc = new QueryClient();
   qc.setQueryData(calendarKeys.events(day, day + WEEK), { events: [ev("e1"), ev("e2")] });

@@ -12,6 +12,7 @@ import { C, GROUP_RADIUS } from "@/components/theme";
 import { ALL_DAY_ALERTS, alertsShown, alertText, calendarKey, calName, dayOf, defaultCalendar, draftOf, eventEdit, MAX_ALERTS, nextSlot, RESPONSE_WORD, startOfDay, TIMED_ALERTS, typedGuests, useCal, whenText, type Draft, type DraftGuest } from "@/lib/calendar";
 import { suggest } from "@/lib/compose";
 import { createEvent } from "@/lib/calendar-data";
+import { defaultEnd, endNotBefore, REPEATS, repeatChoice, repeatEnd, repeatText, withChoice, withEnd } from "@/lib/repeat";
 import { api, queryClient, useAccounts, useToast } from "@/lib/client";
 import { changeEvent, useCalendars } from "@/lib/useCalendar";
 
@@ -21,9 +22,9 @@ let lastKey: string | null = null;
 const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 /**
- * Quick add: a title, when, which calendar, guests, alerts and notes, in Calendar's order. Repeating and the rest are
- * for Google Calendar. The same sheet edits an event (from its sheet's Edit): filled in, on its own calendar, saving
- * only what changed.
+ * Quick add: a title, when and how often, which calendar, guests, alerts and notes, in Calendar's order; the rest is for
+ * Google Calendar. The same sheet edits an event (from its sheet's Edit): filled in, on its own calendar, saving only
+ * what changed.
  */
 export default function NewEvent() {
   // folded, the Duo's rail runs down the right edge, over the sheet: the groups stop short of it, as Settings' do
@@ -40,7 +41,7 @@ export default function NewEvent() {
     const slot = from ?? nextSlot(anchor);
     // an all-day draft pressed out over several days ends on the last of them (its end is the day after)
     const lastDay = startOfDay(from?.allDay ? Math.max(slot.start, slot.end - 1) : slot.start);
-    return { summary: "", allDay: !!from?.allDay, start: slot.start, end: slot.end, lastDay, accountId: "", calendarId: "", guests: [], alerts: null };
+    return { summary: "", allDay: !!from?.allDay, start: slot.start, end: slot.end, lastDay, accountId: "", calendarId: "", guests: [], alerts: null, repeat: "" };
   });
   // an address half typed in Invitees goes with the event, as Mail sends one left in To
   const [typing, setTyping] = useState("");
@@ -60,7 +61,7 @@ export default function NewEvent() {
   // something typed isn't thrown away by a stray tap or swipe: Cancel asks, and the sheet won't swipe away
   const dirty = changes
     ? Object.keys(changes.edit).length > 0 || !!typing.trim()
-    : !!draft.summary.trim() || !!draft.location?.trim() || !!draft.description?.trim() || !!final.guests?.length || draft.alerts != null || !!typing.trim();
+    : !!draft.summary.trim() || !!draft.location?.trim() || !!draft.description?.trim() || !!final.guests?.length || draft.alerts != null || !!draft.repeat || !!typing.trim();
   const cancel = () => {
     if (!dirty) return router.back();
     ActionSheetIOS.showActionSheetWithOptions({ options: [editing ? "Discard Changes" : "Discard Event", "Keep Editing"], destructiveButtonIndex: 0, cancelButtonIndex: 1 }, (i) => i === 0 && router.back());
@@ -72,12 +73,19 @@ export default function NewEvent() {
       // moving the start moves the end with it, keeping how long it is
       const length = d.end - d.start;
       const lastDay = Math.max(startOfDay(start), d.lastDay + (startOfDay(start) - startOfDay(d.start)));
-      return { ...d, start, end: start + length, lastDay };
+      // a repeat can't end before it starts: its end comes along
+      return { ...d, start, end: start + length, lastDay, repeat: d.repeat && endNotBefore(d.repeat, start, d.allDay) };
     });
 
   // alerts for times don't fit a day (and the other way round): switching starts again from the calendar's own, or
   // (editing) the event's own for the kind it was
-  const setAllDay = (allDay: boolean) => set({ allDay, alerts: editing && allDay === !!editing.all_day ? draftOf(editing).alerts : null });
+  const setAllDay = (allDay: boolean) =>
+    setDraft((d) => {
+      // a repeat's end day stays; Google writes it as a date for an all-day event, else as the day's last second
+      const end = d.repeat ? repeatEnd(d.repeat, d.start, d.allDay) : null;
+      const repeat = d.repeat && end && "day" in end ? withEnd(d.repeat, end.day, allDay) : d.repeat;
+      return { ...d, allDay, repeat, alerts: editing && allDay === !!editing.all_day ? draftOf(editing).alerts : null };
+    });
   const alerts = alertsShown(draft.alerts, picked, draft.allDay);
   const alertRows = Math.max(alerts.length, Math.min(MAX_ALERTS, alerts.length + 1));
   const pickAlert = (i: number) => {
@@ -93,6 +101,33 @@ export default function NewEvent() {
     });
   };
 
+  // Repeat: Calendar's choices, and (editing) the event's own when it's more than those ("Every weekday"), to go back to
+  const rule = draft.repeat;
+  const choice = rule === undefined ? null : repeatChoice(rule, draft.start);
+  const own = editing ? draftOf(editing).repeat : undefined;
+  const ownText = (r: string) => repeatText(withEnd(r, null, draft.allDay), draft.start, draft.allDay) ?? "Custom";
+  const custom = own && !repeatChoice(own, draft.start) ? own : null;
+  const repeatLabel = rule === undefined ? "" : choice ? choice.label : ownText(rule);
+  const ends = rule ? repeatEnd(rule, draft.start, draft.allDay) : null;
+  const endLabel = !ends || "never" in ends ? "Never" : "count" in ends ? (ends.count === 1 ? "After 1 time" : `After ${ends.count} times`) : "";
+  const pickRepeat = () => {
+    const options = [...(custom ? [ownText(custom)] : []), ...REPEATS.map((r) => r.label)];
+    ActionSheetIOS.showActionSheetWithOptions({ title: "Repeat", options: [...options, "Cancel"], cancelButtonIndex: options.length }, (k) => {
+      if (k >= options.length) return;
+      haptic.select();
+      // the event's own rule as it was, end and all; else the choice, keeping the end set
+      if (custom && k === 0) return set({ repeat: custom });
+      const r = REPEATS[k - (custom ? 1 : 0)];
+      if (r !== choice) setDraft((d) => ({ ...d, repeat: endNotBefore(withChoice(d.repeat ?? "", r.rule), d.start, d.allDay) }));
+    });
+  };
+  const pickEnd = () =>
+    ActionSheetIOS.showActionSheetWithOptions({ title: "End Repeat", options: ["Never", "On Date", "Cancel"], cancelButtonIndex: 2 }, (k) => {
+      if (k > 1 || !rule) return;
+      haptic.select();
+      set({ repeat: withEnd(rule, k === 1 ? defaultEnd(rule, draft.start) : null, draft.allDay) });
+    });
+
   const pickCalendar = () => {
     const options = writable.map((c) => `${calName(c, account(c.account_id))}${accounts.length > 1 ? ` · ${account(c.account_id)?.email ?? ""}` : ""}`);
     ActionSheetIOS.showActionSheetWithOptions({ title: "Add to", options: [...options, "Cancel"], cancelButtonIndex: options.length }, (i) => {
@@ -103,15 +138,20 @@ export default function NewEvent() {
 
   const save = () => {
     if (!editing || !changes || !canAdd) return;
-    askScope(editing, "Save", async (scope) => {
-      setSaving(true);
-      const saved = await changeEvent(editing, changes.next, changes.edit, scope, { inSheet: true });
-      if (!saved) return setSaving(false);
-      haptic.success();
-      // the event's sheet under this one shows it as saved (a series split from here on has a new id)
-      useCal.getState().setSheet([saved]);
-      router.back();
-    });
+    askScope(
+      editing,
+      "Save",
+      async (scope) => {
+        setSaving(true);
+        const saved = await changeEvent(editing, changes.next, changes.edit, scope, { inSheet: true });
+        if (!saved) return setSaving(false);
+        haptic.success();
+        // the event's sheet under this one shows it as saved (a series split from here on has a new id)
+        useCal.getState().setSheet([saved]);
+        router.back();
+      },
+      { futureOnly: changes.edit.repeat !== undefined },
+    );
   };
 
   // what's left in Invitees that isn't an address (half typed, mistyped, a name not picked) isn't dropped unsaid
@@ -207,7 +247,7 @@ export default function NewEvent() {
               accessibilityLabel="Starts"
             />
           </View>
-          <View style={styles.row}>
+          <View style={[styles.row, rule !== undefined && styles.sep]}>
             <Text style={styles.rowLabel}>Ends</Text>
             {draft.allDay ? (
               <DateTimePicker value={new Date(Math.max(draft.lastDay, startOfDay(draft.start)))} minimumDate={new Date(startOfDay(draft.start))} mode="date" display="compact" onValueChange={(_, d) => set({ lastDay: startOfDay(d.getTime()) })} accessibilityLabel="Ends" />
@@ -215,6 +255,39 @@ export default function NewEvent() {
               <DateTimePicker value={new Date(draft.end)} minimumDate={new Date(draft.start)} mode="datetime" display="compact" minuteInterval={5} onValueChange={(_, d) => set({ end: d.getTime() })} accessibilityLabel="Ends" />
             )}
           </View>
+          {/* a time of a series whose rule Tern hasn't had from Google: how it repeats stays as it is */}
+          {rule !== undefined ? (
+            <Pressable onPress={pickRepeat} style={({ pressed }) => [styles.row, !!rule && styles.sep, pressed && { backgroundColor: C.selected }]} accessibilityRole="button" accessibilityLabel={`Repeat, ${repeatLabel}`}>
+              <Text style={styles.rowLabel}>Repeat</Text>
+              <View style={styles.value}>
+                <Text style={styles.valueText} numberOfLines={2}>
+                  {repeatLabel}
+                </Text>
+                <SymbolView name="chevron.up.chevron.down" size={13} tintColor={C.secondary} />
+              </View>
+            </Pressable>
+          ) : null}
+          {rule && ends && "day" in ends ? (
+            <View style={styles.row}>
+              <Text style={styles.rowLabel}>End Repeat</Text>
+              <View style={styles.value}>
+                <DateTimePicker value={new Date(ends.day)} minimumDate={new Date(startOfDay(draft.start))} mode="date" display="compact" onValueChange={(_, d) => set({ repeat: withEnd(rule, startOfDay(d.getTime()), draft.allDay) })} accessibilityLabel="End Repeat" />
+                <Pressable onPress={() => { haptic.select(); set({ repeat: withEnd(rule, null, draft.allDay) }); }} hitSlop={10} style={({ pressed }) => [styles.clearEnd, pressed && { opacity: 0.4 }]} accessibilityRole="button" accessibilityLabel="Repeat Forever" accessibilityHint="Takes off the end date">
+                  <SymbolView name="xmark.circle.fill" size={20} tintColor={C.tertiary} />
+                </Pressable>
+              </View>
+            </View>
+          ) : rule ? (
+            <Pressable onPress={pickEnd} style={({ pressed }) => [styles.row, pressed && { backgroundColor: C.selected }]} accessibilityRole="button" accessibilityLabel={`End Repeat, ${endLabel}`}>
+              <Text style={styles.rowLabel}>End Repeat</Text>
+              <View style={styles.value}>
+                <Text style={styles.valueText} numberOfLines={1}>
+                  {endLabel}
+                </Text>
+                <SymbolView name="chevron.up.chevron.down" size={13} tintColor={C.secondary} />
+              </View>
+            </Pressable>
+          ) : null}
         </View>
 
         {editing ? (
@@ -413,6 +486,7 @@ const styles = StyleSheet.create({
   guest: { flexDirection: "row", alignItems: "center", minHeight: 52, paddingLeft: 16, paddingRight: 12, paddingVertical: 8, gap: 10 },
   guestName: { fontSize: 17, color: C.label },
   guestSub: { fontSize: 13, color: C.secondary, marginTop: 1 },
+  clearEnd: { width: 28, height: 32, alignItems: "center", justifyContent: "center", marginRight: -4 },
   removeGuest: { width: 32, height: 32, alignItems: "center", justifyContent: "center" },
   guestInput: { flex: 1, fontSize: 17, color: C.label, paddingVertical: 14 },
   suggestion: { paddingHorizontal: 16, paddingVertical: 8, minHeight: 52, justifyContent: "center" },

@@ -77,6 +77,8 @@ export type CalEvent = {
   color: string | null; updated: number;
   /** Your alerts: the calendar's own (useDefault), or its own list. Null or absent: not known, read as the calendar's. */
   reminders?: { useDefault: boolean; overrides?: Reminder[] } | null;
+  /** A time of a repeating event (`recurring_id`): its series' rule, an RRULE without "RRULE:". Null or absent: not known. */
+  rrule?: string | null;
 };
 export type IcsEvent = {
   method: string; uid: string; sequence: number; summary: string; description: string; location: string; start: number;
@@ -95,6 +97,8 @@ export type NewEvent = {
   guests?: { email: string; name?: string }[];
   /** Alerts, in minutes before; left out, the calendar's own. */
   alerts?: number[];
+  /** How it repeats, an RRULE without "RRULE:"; "" or left out: it doesn't. On an edit, a time of a series takes it for the ones after it too. */
+  repeat?: string;
 };
 
 /** Which times of a repeating event a change or a delete takes: this one, or this one and every one after. */
