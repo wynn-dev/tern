@@ -129,8 +129,10 @@ export function takeBack(id = useOutbox.getState().queued.filter((q) => q.server
 /** Sends what's in the Outbox for this Tern, oldest first; any still not answered waits for the next answer. */
 export async function sendQueued() {
   const server = connNow().server;
-  for (const q of useOutbox.getState().queued) {
-    if (q.server !== server || going.has(q.draft.id)) continue;
+  for (const { draft } of useOutbox.getState().queued) {
+    // the queue as it is by now: one taken back into the composer, or sent by another round, has left it
+    const q = useOutbox.getState().queued.find((x) => x.draft.id === draft.id);
+    if (!q || q.server !== server || going.has(q.draft.id)) continue;
     going.add(q.draft.id);
     sending(q.draft.id);
     try {

@@ -19,6 +19,8 @@ const reopenListeners = new Set<() => void>();
 const sendListeners = new Set<(e: { id: string; status: string; accountId: string; error?: string | null }) => void>();
 // while set, the outbox answers only once it's let go: the live stream can tell meanwhile
 let gate: Promise<void> | null = null;
+// while set, a send reaches Tern only once it's let go: a slow link
+let sendGate: Promise<void> | null = null;
 let asked = 0;
 let token = "t";
 
@@ -55,6 +57,7 @@ mock.module(`${WORK}/src/lib/client.ts`, () => ({
   apiAt: () => ({ outbox: async () => [] }),
   api: {
     send: async (_m: unknown, d: { id: string }) => {
+      if (sendGate) await sendGate;
       if (unreachable) throw new ApiError(0, "Can't reach Tern.");
       if (refusal) throw new ApiError(400, refusal);
       sent.push(d.id);
@@ -83,7 +86,7 @@ beforeEach(() => {
   dismissed.length = opened.length = alerts.length = 0;
   files.clear();
   toast.hide();
-  gate = null;
+  gate = sendGate = null;
   asked = 0;
   unreachable = false;
   refusal = null;
@@ -257,4 +260,26 @@ test("another Tern's sends are looked for once, not each time the app's back, an
   await reconcileSends();
   await reconcileSends();
   expect(asked).toBe(1);
+});
+
+test("taken back from the Outbox while an older one is going: the one taken back isn't sent behind the person's back", async () => {
+  const back = outOfReach();
+  await send(draft("q0", "First"));
+  await send(draft("q1", "Second"));
+  expect(useOutbox.getState().queued.map((q) => q.draft.id)).toEqual(["q0", "q1"]);
+  // Tern answers again, on a slow link: the first is on its way
+  let go!: () => void;
+  sendGate = new Promise((r) => (go = r));
+  back();
+  await settle();
+  // meanwhile, a tap on the Outbox bar takes the newest back into the composer to change it
+  expect(takeBack()).toBe(true);
+  expect(opened.map((d) => d.id)).toEqual(["q1"]);
+  expect(useOutbox.getState().queued.map((q) => q.draft.id)).toEqual(["q0"]);
+  sendGate = null;
+  go();
+  await settle();
+  await settle();
+  // only the first went: the second is in the composer, being changed
+  expect(sent).toEqual(["q0"]);
 });
