@@ -601,10 +601,10 @@ test("guests in the edit sheet: only a changed list is sent; kept guests keep th
   expect(d.guests!.map((g) => g.email)).toEqual(["ana@x.io", "bo@x.io"]);
   expect(eventEdit(e, { ...d, guests: [...d.guests!].reverse() }).edit).toEqual({});
   const { edit, next } = eventEdit(e, { ...d, guests: [d.guests![0], { name: "Cy", email: "cy@x.io" }] });
-  expect(edit).toEqual({ guests: ["ana@x.io", "cy@x.io"] });
+  expect(edit).toEqual({ guests: [{ email: "ana@x.io", name: d.guests![0].name }, { email: "cy@x.io", name: "Cy" }] });
   expect(next.attendees).toEqual([me, ana, { name: "Cy", email: "cy@x.io", response: "needsAction" }]);
   // a new event's guests go as addresses
-  expect(newEvent({ ...d, guests: [{ name: "Cy", email: "cy@x.io" }] }).guests).toEqual(["cy@x.io"]);
+  expect(newEvent({ ...d, guests: [{ name: "Cy", email: "cy@x.io" }] }).guests).toEqual([{ email: "cy@x.io", name: "Cy" }]);
   expect("guests" in newEvent({ ...d, guests: [] })).toBe(false);
 });
 

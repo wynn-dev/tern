@@ -402,25 +402,34 @@ export type NewEvent = {
   accountId: string; calendarId: string; summary: string; start: number; end: number; allDay?: boolean;
   /** For all-day events, the first and last day (YYYY-MM-DD), end inclusive. */
   startDate?: string; endDate?: string; location?: string; description?: string; timeZone?: string;
-  /** Who's invited, by address (you aside): Google sends each an invitation. */
-  guests?: string[];
+  /** Who's invited, by address or as { email, name } (you aside): Google sends each an invitation. */
+  guests?: (string | Guest)[];
   /** Alerts, in minutes before the start (all day: before its midnight); left out, the calendar's own. */
   alerts?: number[];
 };
 
 const EMAIL = /^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[^\s@<>(),;:"]+$/;
-/** The guests asked for, as addresses: each once, lower case, and every one an address. */
-export function guestList(v: unknown): string[] {
+export type Guest = { email: string; name?: string };
+/**
+ * The guests asked for: each once, by a lower-case address, with the name they were picked by (Google shows it until
+ * the guest's own account names them).
+ */
+export function guestList(v: unknown): Guest[] {
   if (!Array.isArray(v)) throw new CalendarError("Guests are a list of email addresses");
-  const out: string[] = [];
+  const out: Guest[] = [];
   for (const x of v) {
-    const email = String(x).trim().toLowerCase();
-    if (!EMAIL.test(email)) throw new CalendarError(`“${String(x).trim()}” isn't an email address`);
-    if (!out.includes(email)) out.push(email);
+    const o: { email?: unknown; name?: unknown } = x && typeof x === "object" ? x : { email: x };
+    const typed = String(o.email ?? "").trim();
+    const email = typed.toLowerCase();
+    if (!EMAIL.test(email)) throw new CalendarError(`“${typed}” isn't an email address`);
+    const name = typeof o.name === "string" ? o.name.trim().slice(0, 200) : "";
+    if (!out.some((g) => g.email === email)) out.push(name ? { email, name } : { email });
   }
   if (out.length > 100) throw new CalendarError("Invite at most 100 guests from Tern");
   return out;
 }
+const attendee = (g: Guest): GAttendee => ({ email: g.email, ...(g.name && { displayName: g.name }) });
+
 /** Alerts asked for, as minutes before (up to 4 weeks, as Google allows), soonest last, each once; at most 5. */
 export function alertList(v: unknown): number[] {
   if (!Array.isArray(v)) throw new CalendarError("Alerts are a list of minutes");
@@ -459,8 +468,8 @@ export async function createEvent(e: NewEvent, demo = false): Promise<CalEvent> 
   if (e.location?.trim()) body.location = e.location.trim();
   if (e.description?.trim()) body.description = e.description.trim();
   const me = getAccount(e.accountId)?.email.toLowerCase() ?? "";
-  const guests = e.guests === undefined ? [] : guestList(e.guests).filter((g) => g !== me);
-  if (guests.length) body.attendees = guests.map((email) => ({ email }));
+  const guests = e.guests === undefined ? [] : guestList(e.guests).filter((g) => g.email !== me);
+  if (guests.length) body.attendees = guests.map(attendee);
   if (e.alerts !== undefined) body.reminders = remindersFor(alertList(e.alerts));
   // invitations go out only to an event with guests
   const g: GEvent = demo
@@ -605,13 +614,14 @@ export async function editEvent(accountId: string, calendarId: string, eventId: 
     if (!sameReminders(ev.reminders, want)) body.reminders = want;
   }
   if (edit.guests !== undefined) {
-    const want = guestList(edit.guests).filter((g) => g !== acc.email.toLowerCase());
+    const asked = guestList(edit.guests).filter((g) => g.email !== acc.email.toLowerCase());
+    const want = asked.map((g) => g.email);
     const had = ev.attendees.filter((a) => !a.self && !a.organizer).map((a) => a.email);
     if (want.length !== had.length || want.some((g) => !had.includes(g))) {
       // Google's own list, rooms and all (Tern lists only people): the ones kept stay as they are, answers and notes too
       const list = demo ? ev.attendees.map((a): GAttendee => ({ email: a.email, displayName: a.name, responseStatus: a.response, ...(a.self && { self: true }), ...(a.organizer && { organizer: true }), ...(a.comment && { comment: a.comment }) })) : ((await gcal.get(accountId, calendarId, ev.id)).attendees ?? []);
       const kept = list.filter((a) => a.resource || a.self || a.organizer || want.includes(a.email?.toLowerCase() ?? ""));
-      const added = want.filter((g) => !kept.some((a) => a.email?.toLowerCase() === g)).map((email): GAttendee => ({ email, responseStatus: "needsAction" }));
+      const added = asked.filter((g) => !kept.some((a) => a.email?.toLowerCase() === g.email)).map((g): GAttendee => ({ ...attendee(g), responseStatus: "needsAction" }));
       body.attendees = [...kept, ...added];
       // the first guest makes you the organizer of a meeting, as Google Calendar shows it
       if (!had.length && !kept.some((a) => a.self || a.organizer) && demo) body.attendees.unshift({ email: acc.email.toLowerCase(), self: true, organizer: true, responseStatus: "accepted" });

@@ -91,8 +91,8 @@ export type NewEvent = {
   accountId: string; calendarId: string; summary: string; start: number; end: number; allDay?: boolean;
   /** All-day: the first and last day (YYYY-MM-DD), end inclusive. */
   startDate?: string; endDate?: string; location?: string; description?: string; timeZone?: string;
-  /** Who's invited, by address; Google sends each an invitation. */
-  guests?: string[];
+  /** Who's invited, with the name they were picked by; Google sends each an invitation. */
+  guests?: { email: string; name?: string }[];
   /** Alerts, in minutes before; left out, the calendar's own. */
   alerts?: number[];
 };
