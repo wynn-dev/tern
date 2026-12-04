@@ -50,7 +50,8 @@ const goneFrom = (id: string) =>
  * Tern says a reply went before Gmail has let go of its draft, so the conversation can come back with it once more:
  * it stays left out till the conversation comes back without it. After `ms`, a conversation fetched since that still
  * has it means Gmail kept it (it's in Drafts there too), so it shows again. A copy cached from before says nothing (one
- * you've left isn't refetched): the conversation is fetched then, open or not, and the draft stays out till that lands.
+ * you've left isn't refetched), even patched since by an action on it: the conversation is fetched then, open or not,
+ * and the draft stays out till that lands.
  */
 export const afterSent = { ms: 30_000 };
 function goneOnceLeft(id: string) {
@@ -60,8 +61,9 @@ function goneOnceLeft(id: string) {
   const hash = hashKey(key);
   const still = () => !!queryClient.getQueryData<{ messages?: { draft_id?: string }[] }>(key)?.messages?.some((m) => m.draft_id === g.draft);
   if (!still()) return void goneFrom(id);
-  const since = Date.now();
-  const fresh = () => (queryClient.getQueryCache().get(hash)?.state.dataUpdatedAt ?? 0) > since;
+  // a fetch of it asked for since the reply went, and answered: not an action's patch of the copy (archive, star, Undo)
+  let asked = false;
+  let fresh = false;
   let late = false;
   const done = () => {
     clearTimeout(cap);
@@ -70,11 +72,14 @@ function goneOnceLeft(id: string) {
   };
   const cap = setTimeout(() => {
     late = true;
-    if (fresh()) return done();
+    if (fresh) return done();
     void queryClient.refetchQueries({ queryKey: key, exact: true, type: "all" });
   }, afterSent.ms);
   const off = queryClient.getQueryCache().subscribe((e) => {
-    if (e.query.queryHash === hash && (!still() || (late && fresh()))) done();
+    if (e.query.queryHash !== hash) return;
+    if (e.type === "updated" && e.action.type === "fetch") asked = true;
+    if (e.type === "updated" && e.action.type === "success" && !e.action.manual && asked) fresh = true;
+    if (!still() || (late && fresh)) done();
   });
 }
 

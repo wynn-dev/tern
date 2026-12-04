@@ -436,6 +436,36 @@ test("a sent reply's draft left in a conversation you've left isn't shown again 
   }
 });
 
+test("an action on a conversation you've left, after its reply went, doesn't count as a fetch: the stale draft stays out", async () => {
+  const was = afterSent.ms;
+  afterSent.ms = 20;
+  try {
+    const key = ["thread", "a1", "t50"];
+    const msg = (id: string, draftId?: string) => ({ id, labels: draftId ? ["DRAFT"] : ["INBOX"], draft_id: draftId });
+    type One = { thread: { labels: string[] }; messages: ReturnType<typeof msg>[] };
+    let tern: One = { thread: { labels: ["INBOX"] }, messages: [msg("m1"), msg("m2", "d50")] };
+    await queryClient.fetchQuery({ queryKey: key, queryFn: async () => tern });
+    sendIds.push("s50");
+    await send({ ...draft("d50", "Re: Plans"), mode: "reply", thread: "t50" });
+    for (const l of sendListeners) l({ id: "s50", status: "sent", accountId: "a1", threadId: "t50" } as Parameters<typeof l>[0]);
+    await settle();
+    tern = { thread: { labels: [] }, messages: [msg("m1"), msg("m3")] };
+    await queryClient.invalidateQueries({ queryKey: key });
+    await new Promise((r) => setTimeout(r, 2));
+    // back on the list, swipe the conversation to archive it: patchCaches (client.ts) patches the cached copy
+    const one = queryClient.getQueryData<One>(key)!;
+    queryClient.setQueryData(key, { ...one, thread: { ...one.thread, labels: [] } });
+    await queryClient.invalidateQueries({ queryKey: key });
+    await new Promise((r) => setTimeout(r, 40));
+    const cached = queryClient.getQueryData<One>(key)!.messages;
+    const hidden = new Set(heldDraftsIn(useGoingInto.getState(), "a1", "t50"));
+    const { withoutHeldReply } = await import("../src/lib/reader");
+    expect(withoutHeldReply(cached, hidden).map((m) => m.id)).not.toContain("m2");
+  } finally {
+    afterSent.ms = was;
+  }
+});
+
 test("a sent reply's draft stays left out past the cap while the conversation can't be fetched", async () => {
   const was = afterSent.ms;
   afterSent.ms = 20;
