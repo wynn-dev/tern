@@ -10,7 +10,7 @@ import { haptic } from "@/lib/haptics";
 import { marked } from "@/lib/highlight";
 import { listDate, participantsLine, subjectOf } from "@/lib/format";
 import type { PreviewLines } from "@/lib/density";
-import { draftTo, fullSwipeAt, preview, rowActions, rowLabel, stacksDate, swiped } from "@/lib/row";
+import { draftTo, fullSwipeAt, preview, rowActions, rowExit, rowLabel, stacksDate, swiped } from "@/lib/row";
 import { rotorActing } from "@/lib/rowFocus";
 import { threadKey, type Action, type Thread } from "@/lib/types";
 import { useUi } from "@/lib/ui";
@@ -90,7 +90,7 @@ function SwipeAction({ icon, label, color, progress, index, count, onPress }: { 
  */
 function RightActions({ t, progress, translation, rowWidth, onArm, run, leave }: {
   t: Thread; progress: SharedValue<number>; translation: SharedValue<number>; rowWidth: SharedValue<number>;
-  onArm: (armed: boolean) => void; run: (a: Action) => void; leave: (a: Action) => void;
+  onArm: (armed: boolean) => void; run: (a: Action) => void; leave: (a: Action) => boolean;
 }) {
   const armed = useSharedValue(0);
   // the button that takes the row's whole width as it goes: the last one for a full swipe, or the one tapped
@@ -131,10 +131,11 @@ function RightActions({ t, progress, translation, rowWidth, onArm, run, leave }:
   // a tap on a button that takes the thread out of the list sends the row off the edge under that button, as a full
   // swipe does, rather than closing the row back over it as it fades out
   const go = (b: typeof trash | typeof primary) => {
+    // already going (a second tap, on this button or the other): it goes as the first tap said
+    if (!leave(b.action)) return;
     setCover(b === trash ? "trash" : "primary");
     leaving.value = true;
     armed.value = withTiming(1, { duration: 160 });
-    leave(b.action);
   };
   return (
     <View style={{ width: RIGHT, flexDirection: "row" }}>
@@ -167,7 +168,7 @@ export function focusRow(key: string) {
  */
 function DraftActions({ progress, translation, rowWidth, onArm, leave }: {
   progress: SharedValue<number>; translation: SharedValue<number>; rowWidth: SharedValue<number>;
-  onArm: (armed: boolean) => void; leave: () => void;
+  onArm: (armed: boolean) => void; leave: () => boolean;
 }) {
   const armed = useSharedValue(0);
   const leaving = useSharedValue(false);
@@ -191,9 +192,9 @@ function DraftActions({ progress, translation, rowWidth, onArm, leave }: {
   const gap = useAnimatedStyle(() => ({ opacity: translation.value < 0 ? 1 : 0, width: Math.max(ACTION_W, -translation.value) }));
   const full = useAnimatedStyle(() => ({ opacity: armed.value > 0 ? 1 : 0, width: interpolate(armed.value, [0, 1], [ACTION_W, Math.max(ACTION_W, -translation.value)]) }));
   const go = () => {
+    if (!leave()) return;
     leaving.value = true;
     armed.value = withTiming(1, { duration: 160 });
-    leave();
   };
   return (
     <View style={{ width: ACTION_W, flexDirection: "row" }}>
@@ -248,15 +249,21 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, accoun
   };
   // a full swipe, or a tap on Trash or Archive (a draft's Delete): the row carries on off the edge, then goes; one
   // that stays listed (All Mail keeps what's archived) slides back
+  const [exit] = useState(rowExit);
   const leave = (action: Action | "deleteDraft") => {
+    if (!exit.start()) return false;
     armed.current = false;
     swiped.closed(self);
     if (translation.current) translation.current.value = withTiming(-width.current, { duration: 160 });
     setTimeout(() => {
       if (action === "deleteDraft") deleteDraftRows([t]);
       else void act(t.account_id, t.thread_id, action);
-      setTimeout(() => ref.current?.close(), 250);
+      setTimeout(() => {
+        ref.current?.close();
+        exit.back();
+      }, 250);
     }, 160);
+    return true;
   };
 
   // the swipes and the long-press menu, for VoiceOver's actions rotor
@@ -276,6 +283,8 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, accoun
   const [touched, setTouched] = useState(false);
 
   const press = () => {
+    // the row sliding off the edge: a tap on it doesn't open the thread that's going
+    if (exit.going) return;
     // a row's swipe buttons showing (this one's or another's): the tap puts them away, and opens nothing, as in Mail
     if (swiped.closeOpen()) return;
     if (!picking) return onPress(t);
@@ -375,7 +384,7 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, accoun
       onSwipeableClose={() => swiped.closed(self)}
       onSwipeableWillOpen={(dir) => {
         swiped.opened(self);
-        if (dir === "left" && armed.current) return leave(draft ? "deleteDraft" : t.in_inbox ? "archive" : "inbox");
+        if (dir === "left" && armed.current) return void leave(draft ? "deleteDraft" : t.in_inbox ? "archive" : "inbox");
         // a swipe to the right (the row moving right, opening the left action) toggles read at once, as in Mail;
         // the library names the direction the row moves, not the side that opens
         if (dir === "right" && !draft) run(unread ? "read" : "unread");

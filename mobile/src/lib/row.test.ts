@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { listDate } from "./format";
-import { draftTo, fullSwipeAt, preview, rowActions, rowLabel, stacksDate, swiped } from "./row";
+import { draftTo, fullSwipeAt, preview, rowActions, rowLabel, stacksDate, swiped, rowExit } from "./row";
 import type { Thread } from "./types";
 
 const now = new Date(2026, 11, 3, 15, 0);
@@ -105,4 +105,14 @@ test("a search result previews the mail's own words when they, not the summary, 
   // a hit well into the mail: the preview starts a few words before it, so it's on the row's lines
   const long = { summary: "Priya needs your roadmap section by Thursday", snippet: "Hi Sam, We're pulling the Q4 roadmap deck together for the board on Monday. Could you send your latency numbers?" };
   expect(preview(long, ["latency"])).toBe("…Could you send your latency numbers?");
+});
+
+test("a row going off the edge goes once: a second tap on its buttons, or on the row, in the slide does nothing", () => {
+  const exit = rowExit();
+  expect(exit.going).toBe(false);
+  expect(exit.start()).toBe(true); // Trash tapped
+  expect(exit.start()).toBe(false); // Trash (or Archive) tapped again while it slides
+  expect(exit.going).toBe(true); // a tap on the row then doesn't open it
+  exit.back(); // the list kept it (All Mail), and it slid back
+  expect(exit.start()).toBe(true);
 });
