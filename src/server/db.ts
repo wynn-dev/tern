@@ -40,6 +40,11 @@ export type Message = {
   message_id: string;
   references: string;
   attachments: Attachment[];
+  /**
+   * A draft Tern wrote (GET of a thread only): the composer's id for it, sent or discarded too while Tern still knows
+   * it. A phone holding a reply for Undo leaves out that reply's own draft by it, not a draft begun beside it.
+   */
+  draft_id?: string;
 };
 
 export type Thread = {
@@ -499,7 +504,17 @@ export function getThread(accountId: string, threadId: string): { thread: Thread
   const rows = db
     .query("SELECT * FROM messages WHERE account_id = ? AND thread_id = ? ORDER BY internal_date")
     .all(accountId, threadId) as MessageRow[];
-  return { thread: toThread(t), messages: rows.map(toMessage) };
+  const messages = rows.map(toMessage);
+  const drafts = messages.filter((m) => m.labels.includes("DRAFT"));
+  if (drafts.length) {
+    // an open draft wins over a closed one on the same message (reopened after Gmail kept a copy it should have dropped)
+    const ours = db
+      .query(`SELECT id, message_id FROM drafts WHERE gmail_account = ? AND message_id IN (${drafts.map(() => "?").join(",")}) ORDER BY closed DESC, updated_at`)
+      .all(accountId, ...drafts.map((m) => m.id)) as { id: string; message_id: string }[];
+    const by = new Map(ours.map((d) => [d.message_id, d.id]));
+    for (const m of drafts) if (by.has(m.id)) m.draft_id = by.get(m.id);
+  }
+  return { thread: toThread(t), messages };
 }
 
 export function getMessage(accountId: string, id: string): Message | null {

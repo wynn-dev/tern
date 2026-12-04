@@ -6,7 +6,7 @@ import { ActionSheetIOS, ActivityIndicator, LayoutAnimation, Pressable, ScrollVi
 import { ApiError } from "@/lib/api";
 import { act, listedRow, useAccounts, useThread } from "@/lib/client";
 import { listWaiting, useConnection } from "@/lib/connection";
-import { useGoingInto } from "@/lib/outbox";
+import { heldDraftsIn, useGoingInto } from "@/lib/outbox";
 import { useSession } from "@/lib/session";
 import { answerTitle, avatarColor, displayName, fullDate, initials, linkify, messageDate, offersReplyAll, recipientsLine, subjectOf, textBlocks, textDirection, withoutQuote } from "@/lib/format";
 import { subjectClear } from "@/lib/layout";
@@ -288,8 +288,9 @@ type Room = { right: number; below: number; pane: number };
 function ThreadReader({ account, thread, room }: { account: string; thread: string; room?: Room }) {
   const clear = room ? subjectClear(room.right, room.below - PAGE_TOP, room.pane, PAGE_SIDE) : null;
   const q = useThread(account, thread);
-  // a reply of yours on its way here, held for Undo: Tern keeps it in Drafts till it goes, but it's no draft to show
-  const replying = useGoingInto((s) => [...s.threads.values()].includes(`${account}:${thread}`));
+  // replies of yours on their way here, held for Undo: Tern keeps them in Drafts till they go, but they're no drafts to show
+  const heldKey = useGoingInto((s) => heldDraftsIn(s, account, thread).join("\n"));
+  const held = useMemo(() => new Set(heldKey ? heldKey.split("\n") : []), [heldKey]);
   // Tern out of reach: said calmly, as the list says it (it opens by itself once Tern answers), not as a failure
   const offlineShown = useConnection((s) => s.offlineShown);
   const server = useSession((s) => s.pairing?.server ?? "");
@@ -355,7 +356,7 @@ function ThreadReader({ account, thread, room }: { account: string; thread: stri
     );
   }
   const { thread: t } = q.data;
-  const messages = replying ? withoutHeldReply(q.data.messages) : q.data.messages;
+  const messages = withoutHeldReply(q.data.messages, held);
   place.see(messages);
   // a thread carries Gmail's label ids; only the user's own labels have names to show
   const top = newest(messages);

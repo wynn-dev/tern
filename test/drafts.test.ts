@@ -275,3 +275,17 @@ test("Drafts counts its conversations; one opens by its thread, and deleting one
   expect(db.counts().accounts.a.drafts).toBe(before);
   expect((await call("POST", "/api/drafts/open", { accountId: "a", threadId: "tz" })).status).toBe(400);
 });
+
+test("a conversation's drafts carry the composer's id for them, so a phone can tell its held reply from a draft beside it", async () => {
+  db.upsertMessages([{
+    id: "quiz1", account_id: "a", thread_id: "quiz", internal_date: Date.now() - 60_000, from_name: "Bo", from_email: "bo@x.io", to: [{ name: "Me", email: "me@x.io" }], cc: [],
+    subject: "Quiz", snippet: "", text: "?", html: "", labels: ["INBOX"], message_id: "<quiz1@x.io>", references: "", attachments: [],
+  }]);
+  await save("older", { to: "bo@x.io", subject: "Re: Quiz", text: "begun yesterday", threadId: "quiz", mode: "reply" });
+  await save("reply", { to: "bo@x.io", subject: "Re: Quiz", text: "sure", threadId: "quiz", mode: "reply" });
+  const thread = async () => ((await call("GET", "/api/threads/a/quiz")) as unknown as { messages: { id: string; labels: string[]; draft_id?: string }[] }).messages;
+  expect((await thread()).map((m) => m.draft_id ?? null)).toEqual([null, "older", "reply"]);
+  // sent: closed, its message still there till Gmail lets go of it, and still known by its id meanwhile
+  db.closeDraft("reply");
+  expect((await thread()).map((m) => m.draft_id ?? null)).toEqual([null, "older", "reply"]);
+});
