@@ -1,3 +1,4 @@
+import { excerpt, hasHit } from "./highlight";
 import { displayName, firstName, listDate, participantsLine, subjectOf } from "./format";
 import { menuFor, type RowMenuItem } from "./rowMenu";
 import type { Thread } from "./types";
@@ -9,11 +10,21 @@ export function draftTo(d: NonNullable<Thread["draft"]>): string {
 }
 
 /**
+ * A row's preview: Tern's summary when it has one, else how the mail starts. A search result shows the mail's own
+ * words when they have what was searched for and the summary doesn't, from just before the first word found, so you
+ * can see why it matched.
+ */
+export function preview(t: Pick<Thread, "summary" | "snippet">, terms?: readonly string[]): string {
+  if (!terms?.length || (t.summary && hasHit(t.summary, terms)) || !hasHit(t.snippet, terms)) return t.summary || t.snippet;
+  return excerpt(t.snippet, terms);
+}
+
+/**
  * What VoiceOver reads for a list row, in the order Mail reads its own: what's special about it first (unread,
  * starred), then who, what and when, then what the row's small marks say (messages, an attachment, the account,
  * where a search result lives), then the preview. A draft in Drafts reads as the row shows it: who it's to.
  */
-export function rowLabel(t: Thread, o: { me?: string; account?: string; place?: string; now?: Date } = {}): string {
+export function rowLabel(t: Thread, o: { me?: string; account?: string; place?: string; now?: Date; terms?: readonly string[] } = {}): string {
   const d = t.draft;
   return [
     t.unread && !d ? "Unread" : null,
@@ -25,7 +36,7 @@ export function rowLabel(t: Thread, o: { me?: string; account?: string; place?: 
     t.has_attachments ? "Attachment" : null,
     o.account ? `In ${o.account}` : null,
     o.place ? `In ${o.place}` : null,
-    (d ? d.snippet || "Nothing written yet" : t.summary || t.snippet)?.trim() || null,
+    (d ? d.snippet || "Nothing written yet" : preview(t, o.terms))?.trim() || null,
   ]
     .filter(Boolean)
     .join(", ");
@@ -76,18 +87,22 @@ export const swiped = {
 /** A row's action for VoiceOver's actions rotor: a long-press menu item, under the name VoiceOver hands back. */
 export type RowA11yAction = { name: string; label: string; item: RowMenuItem };
 
+/** A draft's one action in Drafts (lib/draftRows): the draft goes, the conversation stays. */
+export const DELETE_DRAFT: RowMenuItem = { id: "deleteDraft", title: "Delete Draft", icon: "trash", destructive: true };
+
 /**
  * A row's actions, for VoiceOver's actions rotor (a swipe can't be done with VoiceOver on, and a long press is
  * a double tap held): what a swipe does first, in the swipe's order, then the rest of the long-press menu, as Mail's
  * rotor offers Archive, Trash, Flag and Mark first. Worded as the long-press menu says them. A draft in Drafts
- * opens in the composer, so it has nothing to reply to.
+ * has its swipe's one action, Delete Draft: it opens in the composer, so there's nothing to reply to, and what's done
+ * to the conversation (Archive, Trash) would take the mail it answers with it.
  */
 export function rowActions(t: Pick<Thread, "unread" | "starred" | "in_inbox" | "in_trash" | "in_spam" | "draft">): RowA11yAction[] {
+  if (t.draft) return [{ name: DELETE_DRAFT.id, label: DELETE_DRAFT.title, item: DELETE_DRAFT }];
   const items = menuFor(t).flat();
   const swiped = ["archive", "inbox", "trash", "untrash", "star", "unstar", "read", "unread"];
   const order = (i: RowMenuItem) => (swiped.includes(i.id) ? swiped.indexOf(i.id) : swiped.length);
   return items
-    .filter((i) => !(t.draft && i.compose))
     .sort((a, b) => order(a) - order(b))
     .map((item) => ({ name: item.id, label: item.title, item }));
 }

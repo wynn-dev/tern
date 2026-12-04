@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { adding, withoutDropped, signatureBlock, swapSignature, resting, scrollToShow, firstField, noRecipients, parseAddress, breakable, moved, moveEntry, otherLines, dropLine, chipLine, oneLine, answered, asNew, fromMailto, fromSaved, invalid, leftNote, listOf, opening, pick, recipientsOf, resolve, sendInput, settle, shownAs, suggest, toSaved, typed, without, type ComposeDraft, type DraftFile } from "./compose";
+import { adding, withoutDropped, signatureBlock, signedWith, swapSignature, resting, scrollToShow, firstField, noRecipients, parseAddress, breakable, moved, moveEntry, otherLines, dropLine, chipLine, oneLine, answered, asNew, fromMailto, fromSaved, invalid, leftNote, listOf, opening, pick, recipientsOf, resolve, sendInput, settle, shownAs, suggest, toSaved, typed, without, type ComposeDraft, type DraftFile } from "./compose";
 import type { Message } from "./types";
 
 const msg = (id: string, from: string, labels: string[], extra: Partial<Message> = {}): Message => ({
@@ -329,6 +329,18 @@ test("sending from another account swaps the signature, unless it was edited", (
   // edited or removed: the writer's, left alone
   expect(swapSignature("Hi\n\nSam R.", "Sam", "Studio K")).toBe("Hi\n\nSam R.");
   expect(swapSignature("Hi", "Sam", "Studio K")).toBe("Hi");
+});
+
+test("a Return typed under the signature still lets another account's take its place", () => {
+  // the line typed under it stays under the new one
+  expect(swapSignature("Hi Marco,\n\nSam\n", "Sam", "Studio K")).toBe("Hi Marco,\n\nStudio K\n");
+  expect(swapSignature("\n\nSam\n\n", "Sam", "Studio K\nstudiok.dev")).toBe("\n\nStudio K\nstudiok.dev\n\n");
+  // to an account with none, it goes, and the blank lines under it with it
+  expect(swapSignature("Hi\n\nSam \n", "Sam", "")).toBe("Hi");
+  // a draft reopened with a Return after it still has it as its signature
+  expect(signedWith("Hi\n\nSam\n", "Sam")).toBe(true);
+  expect(signedWith("Hi\n\nSam R.\n", "Sam")).toBe(false);
+  expect(signedWith("Hi", "")).toBe(true);
 });
 
 test("a forward's file taken off stays off, and the rest still go", () => {
