@@ -44,6 +44,8 @@ test("the calendar's load error grows with its words", () => {
   const src = readFileSync(join(import.meta.dir, "..", "app", "calendar.tsx"), "utf8");
   expect(src).toContain("<View style={{ minHeight: 220 }}>");
   expect(src).not.toContain("<View style={{ height: 220 }}>");
+  // and it scrolls clear of the pills over the calendar's foot, which hid Try Again once it outgrew the room above them
+  expect(src).toContain("<ScrollView style={styles.failed} contentContainerStyle={[styles.center, { paddingBottom: bottom + 64 }]}>");
   // and the empty state in it takes its height from its words: with flex: 1 (a basis of 0) the minHeight held it at
   // 220 pt whatever they needed
   const empty = component("EmptyState.tsx");

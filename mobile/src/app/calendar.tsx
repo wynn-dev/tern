@@ -3,7 +3,7 @@ import { haptic } from "@/lib/haptics";
 import { router, Stack } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Directions, GestureDetector, useFlingGesture } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Agenda } from "@/components/Calendar/Agenda";
@@ -215,7 +215,9 @@ export default function CalendarScreen() {
           </GestureDetector>
         ) : null}
         {q.error && !q.events?.length ? (
-          <View style={styles.center}>
+          // it scrolls, clear of the Agenda and Days pills over its foot: at the accessibility sizes it's taller than
+          // the room above them, and Try Again sat under them
+          <ScrollView style={styles.failed} contentContainerStyle={[styles.center, { paddingBottom: bottom + 64 }]}>
             {/* at least the empty state's usual box, taller as its words grow, so they never run under Try Again */}
             <View style={{ minHeight: 220 }}>
               <Empty icon="calendar.badge.exclamationmark" title="Couldn't Load the Calendar" line={q.error.message} />
@@ -223,7 +225,7 @@ export default function CalendarScreen() {
             <Pressable onPress={() => void q.refetch()} accessibilityRole="button" hitSlop={10} disabled={q.fetching}>
               <Text style={[styles.retry, q.fetching && { color: C.secondary }]}>{q.fetching ? "Trying…" : "Try Again"}</Text>
             </Pressable>
-          </View>
+          </ScrollView>
         ) : mode === "agenda" ? (
           <Agenda
             // a new first day starts the list at its top
@@ -297,7 +299,8 @@ export default function CalendarScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: C.bg },
-  center: { flex: 1, alignItems: "center", justifyContent: "center", gap: 4, padding: 32 },
+  failed: { flex: 1 },
+  center: { flexGrow: 1, alignItems: "center", justifyContent: "center", gap: 4, padding: 32 },
   retry: { fontSize: 17, color: C.tint },
   month: { flexDirection: "row", alignItems: "center", gap: 5, minHeight: 44 },
   monthText: { fontSize: 17, fontWeight: "600", color: C.label },
