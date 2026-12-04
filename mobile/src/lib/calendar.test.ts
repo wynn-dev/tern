@@ -677,11 +677,26 @@ test("alerts: an event keeps its calendar's until it has its own, emails stay, a
 });
 
 test("Invitees takes what's typed or pasted as guests, each once, you left out, the rest left to fix", () => {
-  expect(typedGuests("ana@x.io", [])).toEqual({ add: [{ name: "", email: "ana@x.io" }], rest: "" });
+  expect(typedGuests("ana@x.io", [])).toEqual({ add: [{ name: "", email: "ana@x.io" }], rest: "", wrong: [] });
   expect(typedGuests("Ana Lee <Ana@X.io>, bo@x.io; sam@x.io  cy@x.io ana@x.io", ["bo@x.io"], ["sam@x.io"])).toEqual({
     add: [{ name: "Ana Lee", email: "ana@x.io" }, { name: "", email: "cy@x.io" }],
     rest: "",
+    wrong: [],
   });
-  expect(typedGuests("ana@x.io, dana@", [])).toEqual({ add: [{ name: "", email: "ana@x.io" }], rest: "dana@" });
-  expect(typedGuests("  ", [])).toEqual({ add: [], rest: "" });
+  expect(typedGuests("ana@x.io, dana@", [])).toEqual({ add: [{ name: "", email: "ana@x.io" }], rest: "dana@", wrong: ["dana@"] });
+  expect(typedGuests("  ", [])).toEqual({ add: [], rest: "", wrong: [] });
+});
+
+test("a name typed in Invitees is one thing to fix, and a quoted comma doesn't split a pasted address", () => {
+  // the alert names "Dana Smith", not "Dana" and "Smith"
+  expect(typedGuests("Dana Smith", [])).toEqual({ add: [], rest: "Dana Smith", wrong: ["Dana Smith"] });
+  expect(typedGuests("Dana Smith, bo@x.io Sam", []).wrong).toEqual(["Dana Smith", "Sam"]);
+  // as Mail pastes one: the comma is inside the name's quotes
+  expect(typedGuests(`"Smith, Dana" <Dana@x.io>, "Lee; Ana" <ana@x.io>`, [])).toEqual({
+    add: [{ name: "Smith, Dana", email: "dana@x.io" }, { name: "Lee; Ana", email: "ana@x.io" }],
+    rest: "",
+    wrong: [],
+  });
+  // two named addresses with only a space between
+  expect(typedGuests("Ana <ana@x.io> Bo <bo@x.io>", []).add.map((g) => g.email)).toEqual(["ana@x.io", "bo@x.io"]);
 });

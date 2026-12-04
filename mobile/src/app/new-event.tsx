@@ -156,12 +156,12 @@ export default function NewEvent() {
 
   // what's left in Invitees that isn't an address (half typed, mistyped, a name not picked) isn't dropped unsaid
   const invitesWrong = () => {
-    if (!typed.rest) return false;
-    const many = typed.rest.split(", ").length > 1;
+    if (!typed.wrong.length) return false;
+    const many = typed.wrong.length > 1;
     haptic.warning();
     Alert.alert(
       many ? "Some Invitees Aren't Right" : "An Invitee Isn't Right",
-      `${typed.rest.split(", ").map((b) => `“${b}”`).join(", ")} ${many ? "aren't email addresses" : "isn't an email address"}. Fix it, or clear it to ${editing ? "save" : "add"} the event without it.`,
+      `${typed.wrong.map((b) => `“${b}”`).join(", ")} ${many ? "aren't email addresses" : "isn't an email address"}. Fix it, or clear it to ${editing ? "save" : "add"} the event without it.`,
     );
     return true;
   };
