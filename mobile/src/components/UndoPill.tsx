@@ -2,7 +2,7 @@ import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect";
 import { useIsFocused } from "expo-router";
 import { useEffect, useRef } from "react";
 import { AccessibilityInfo, Pressable, StyleSheet, Text, View, type ViewInstance } from "react-native";
-import Animated, { FadeInDown, FadeOutDown } from "react-native-reanimated";
+import Animated, { FadeInDown, FadeOutDown, useAnimatedKeyboard, useAnimatedStyle } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView } from "expo-symbols";
 import { useToast } from "@/lib/client";
@@ -19,12 +19,16 @@ import { C } from "./theme";
  * to one pane of a split view (the list's, where Undo puts the thread back), off the divider between the panes. Else it
  * keeps to the list's width too: the iPhone Duo's bars are a rail along the right edge, inside the safe area's inset.
  * A draft swiped down waits here too, over the Undo, till it's tapped to open again (lib/minimised.ts). It sits over a
- * bottom toolbar, or low beside the Duo's rail (`pillBottom`), unless the screen says where.
+ * bottom toolbar, or low beside the Duo's rail (`pillBottom`), unless the screen says where. With the keyboard up it
+ * rises with it, as far as the keyboard reaches over the safe area: over a search field that sits on the keyboard as it
+ * sat on the screen's foot, else over the keyboard.
  */
 export function UndoPill({ bottom: at, column }: { bottom?: number; column?: { left: number; width: number } }) {
   const { text, undo, id, hide } = useToast();
   const insets = useSafeAreaInsets();
   const bottom = at ?? pillBottom(insets);
+  const keyboard = useAnimatedKeyboard();
+  const overKeyboard = useAnimatedStyle(() => ({ transform: [{ translateY: -Math.max(0, keyboard.height.value - insets.bottom) }] }));
   useEffect(() => {
     if (!text) return;
     // VoiceOver says what happened, and gives you time to reach Undo before the pill goes
@@ -57,7 +61,7 @@ export function UndoPill({ bottom: at, column }: { bottom?: number; column?: { l
   const Body = glass ? GlassView : View;
   const glassy = glass ? { glassEffectStyle: "regular" as const, isInteractive: true } : {};
   return (
-    <View style={[styles.wrap, column ? { left: column.left, width: column.width } : { left: insets.left, right: insets.right }, { bottom: insets.bottom + bottom }]} pointerEvents="box-none">
+    <Animated.View style={[styles.wrap, column ? { left: column.left, width: column.width } : { left: insets.left, right: insets.right }, { bottom: insets.bottom + bottom }, overKeyboard]} pointerEvents="box-none">
       {/* a draft swiped down, as Mail keeps it: over the toolbar, a tap away, under any Undo */}
       {draft ? (
         <Animated.View key={draft.id} entering={FadeInDown.duration(200)} exiting={FadeOutDown.duration(160)} style={styles.item}>
@@ -120,7 +124,7 @@ export function UndoPill({ bottom: at, column }: { bottom?: number; column?: { l
           </Body>
         </Animated.View>
       ) : null}
-    </View>
+    </Animated.View>
   );
 }
 
