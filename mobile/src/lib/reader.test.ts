@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { accessibilitySize, detailLabelWidth, foldRange, inviteTitleLines, linesAt, newest, readerPlace } from "./reader";
+import { accessibilitySize, detailLabelWidth, foldRange, inviteTitleLines, linesAt, newest, readerPlace, withoutHeldReply } from "./reader";
 
 const msg = (id: string, unread = false) => ({ id, labels: unread ? ["INBOX", "UNREAD"] : ["INBOX"] });
 
@@ -85,4 +85,12 @@ test("Details' labels widen with the text, and go over their values at the acces
   expect(detailLabelWidth(1.353)).toBeGreaterThanOrEqual(46);
   expect(detailLabelWidth(1.647)).toBeNull();
   expect(detailLabelWidth(3.12)).toBeNull();
+});
+
+test("withoutHeldReply: the newest draft is left out, the messages and an older draft stay", () => {
+  const m = (id: string, at: number, draft = false) => ({ id, internal_date: at, labels: draft ? ["DRAFT"] : ["INBOX"] });
+  const thread = [m("a", 1), m("old-draft", 2, true), m("b", 3), m("held", 4, true)];
+  expect(withoutHeldReply(thread).map((x) => x.id)).toEqual(["a", "old-draft", "b"]);
+  const none = [m("a", 1), m("b", 2)];
+  expect(withoutHeldReply(none)).toBe(none);
 });

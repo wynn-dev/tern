@@ -14,7 +14,7 @@ const dismissed: string[] = [];
 const opened: ComposeDraft[] = [];
 const alerts: { title: string; message: string; buttons: { text: string; onPress?: () => void }[] }[] = [];
 const files = new Map<string, unknown>();
-const toast = { id: 0, text: null as string | null, show(text: string) { toast.text = text; toast.id++; }, hide() { toast.text = null; } };
+const toast = { id: 0, text: null as string | null, undo: null as (() => void) | null, show(text: string, undo?: () => void) { toast.text = text; toast.undo = undo ?? null; toast.id++; }, hide() { toast.text = null; } };
 const reopenListeners = new Set<() => void>();
 const sendListeners = new Set<(e: { id: string; status: string; accountId: string; error?: string | null }) => void>();
 // while set, the outbox answers only once it's let go: the live stream can tell meanwhile
@@ -75,7 +75,7 @@ mock.module(`${WORK}/src/lib/client.ts`, () => ({
 
 const { ApiError } = await import("../src/lib/api");
 const { useConnection } = await import("../src/lib/connection");
-const { send, reconcileSends, takeBack, useOutbox } = await import("../src/lib/outbox");
+const { send, reconcileSends, takeBack, useGoingInto, useOutbox } = await import("../src/lib/outbox");
 
 const draft = (id: string, subject = "Plans"): ComposeDraft => ({ id, mode: "new", from: "a1", to: "ada@x.dev", cc: "", bcc: "", subject, body: "Hi" });
 const row = (id: string, status: OutboxSend["status"], d?: ComposeDraft, error?: string): OutboxSend => ({ id, accountId: "a1", status, sendAt: Date.now() - 1000, error: error ?? null, draft: d ? toSaved(d) : null });
@@ -282,4 +282,25 @@ test("taken back from the Outbox while an older one is going: the one taken back
   await settle();
   // only the first went: the second is in the composer, being changed
   expect(sent).toEqual(["q0"]);
+});
+
+test("a reply held for Undo: its conversation leaves its draft out till it's back with the message sent", async () => {
+  const reply: ComposeDraft = { ...draft("d9", "Re: Plans"), mode: "reply", thread: "t9" };
+  await send(reply);
+  expect([...useGoingInto.getState().threads.values()]).toEqual(["a1:t9"]);
+  for (const l of sendListeners) l({ id: "s1", status: "sent", accountId: "a1", threadId: "t9" } as Parameters<typeof l>[0]);
+  // gone, but the conversation hasn't come back yet with the sent message: still left out, so it doesn't flash back
+  expect(useGoingInto.getState().threads.size).toBe(1);
+  await settle();
+  expect(useGoingInto.getState().threads.size).toBe(0);
+});
+
+test("a held reply taken back with Undo shows as the draft again, and a new message never hid one", async () => {
+  await send({ ...draft("d10", "Re: Plans"), mode: "reply", thread: "t10" });
+  expect(useGoingInto.getState().threads.size).toBe(1);
+  toast.undo?.();
+  await settle();
+  expect(useGoingInto.getState().threads.size).toBe(0);
+  await send(draft("d11"));
+  expect(useGoingInto.getState().threads.size).toBe(0);
 });
