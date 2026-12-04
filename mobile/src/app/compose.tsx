@@ -13,7 +13,7 @@ import { C } from "@/components/theme";
 import { NoCamera, pickFiles, pickPhotos, takePhoto, upload, type Picked } from "@/lib/attach";
 import { api, beforeSignOut, useAccounts, useThread, useToast } from "@/lib/client";
 import {
-  adding, answered, breakable, signedWith, swapSignature, chipLine, dropLine, isAddress, moveEntry, otherLines, resting, continueList, nextPhoto, firstField, fitting, fromMailto, invalid, isDraft, leftNote, listAt, listOf, moved, newDraftId, noRecipients, oneLine, opening, parseAddress, pick, recipientsOf, resolve, withoutDropped, savedForm, scrollToShow, settle, shownAs, suggest, toggleList, typed, without,
+  adding, answered, breakable, signedWith, signFrom, chipLine, dropLine, isAddress, moveEntry, otherLines, resting, continueList, nextPhoto, firstField, fitting, fromMailto, invalid, isDraft, leftNote, listAt, listOf, moved, newDraftId, noRecipients, oneLine, opening, parseAddress, pick, recipientsOf, resolve, withoutDropped, savedForm, scrollToShow, settle, shownAs, suggest, toggleList, typed, without,
   type ComposeDraft, type Contact, type Fields, type DraftFile, type ListKind, type Mode, type Recipients, type Selection,
 } from "@/lib/compose";
 import { discardDraft, isKept, isWaiting, openDraft, SAVE_MS, saveDraft, takeDraft } from "@/lib/drafts";
@@ -574,8 +574,8 @@ function Composer() {
       return;
     }
     if (signedAs.current === null || signedAs.current === next) return;
-    const out = swapSignature(body, signedAs.current, next);
-    signedAs.current = next;
+    const { body: out, signedAs: now } = signFrom(body, signedAs.current, next);
+    signedAs.current = now;
     if (out === body) return;
     // nothing written yet: still nothing written, and the cursor goes where writing starts
     if (body === start.current.body) {
