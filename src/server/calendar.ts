@@ -661,13 +661,14 @@ export async function editEvent(accountId: string, calendarId: string, eventId: 
         const before = await pages((pageToken) => gcal.instances(accountId, calendarId, series, { pageToken, timeMax: iso(gTime(at)), showDeleted: "true" }));
         left = Math.max(1, Number(count) - before.items.length);
       }
-      await gcal.patch(accountId, calendarId, series, { recurrence: rules.map((r) => withRuleEnd(r, { until: untilBefore(at) })) });
+      // split for your own alerts alone, the guests' meeting goes on as it was: neither half emails them
+      await gcal.patch(accountId, calendarId, series, { recurrence: rules.map((r) => withRuleEnd(r, { until: untilBefore(at) })) }, tell);
       const fresh = await gcal.insert(accountId, calendarId, {
         summary: master.summary, description: master.description, location: master.location, attendees: master.attendees,
         transparency: master.transparency, colorId: master.colorId, reminders: master.reminders, start: inst.start, end: inst.end,
         recurrence: rules.map((r) => (left ? withRuleEnd(r, { count: left }) : r)),
         ...body,
-      }, "all");
+      }, tell);
       target = fresh.id;
       await refreshSeries(accountId, calendarId, series);
     }

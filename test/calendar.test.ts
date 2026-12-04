@@ -657,6 +657,17 @@ test("one time of a repeating event: only that time changes, or is deleted", asy
   expect((await call("DELETE", path(id, g.email, cdb.eventsBySeries(id, g.email, "weekly")[0].id))).status).toBe(200);
 });
 
+test("only your alerts, from a later time on: the series splits and still no guest is emailed", async () => {
+  const { id, g } = withSeries();
+  await syncCalendar(id);
+  const third = cdb.eventsBySeries(id, g.email, "weekly")[2];
+  g.calls = [];
+  expect((await call("PATCH", path(id, g.email, third.id), { alerts: [30], scope: "following" })).status).toBe(200);
+  const sent = g.calls.filter((c) => c.method !== "GET");
+  expect(sent.map((c) => [c.method, c.query.sendUpdates])).toEqual([["PATCH", "none"], ["POST", "none"]]);
+  expect(sent[1].body.reminders).toEqual({ useDefault: false, overrides: [{ method: "popup", minutes: 30 }] });
+});
+
 test("this and following times: the series ends before this one and a new one takes the rest, with the change and the times left", async () => {
   const { id, g } = withSeries();
   await syncCalendar(id);

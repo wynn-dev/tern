@@ -114,9 +114,22 @@ export default function NewEvent() {
     });
   };
 
+  // what's left in Invitees that isn't an address (half typed, mistyped, a name not picked) isn't dropped unsaid
+  const invitesWrong = () => {
+    if (!typed.rest) return false;
+    const many = typed.rest.split(", ").length > 1;
+    haptic.warning();
+    Alert.alert(
+      many ? "Some Invitees Aren't Right" : "An Invitee Isn't Right",
+      `${typed.rest.split(", ").map((b) => `“${b}”`).join(", ")} ${many ? "aren't email addresses" : "isn't an email address"}. Fix it, or clear it to ${editing ? "save" : "add"} the event without it.`,
+    );
+    return true;
+  };
+
   const add = async () => {
+    if (!canAdd || invitesWrong()) return;
     if (editing) return save();
-    if (!picked || !canAdd) return;
+    if (!picked) return;
     setSaving(true);
     try {
       const event = await createEvent(queryClient, api, { ...final, accountId: picked.account_id, calendarId: picked.id }, zone());

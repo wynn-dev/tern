@@ -87,6 +87,15 @@ test("another pill taking its place, or the app going to the background, sends i
   expect(sent.map((s) => s.body)).toEqual([{ accountId: "a1", threadId: "t3" }]);
 });
 
+test("put away and back while the pill still shows: no Undo is left that can't bring the draft back", async () => {
+  deleteDraftRows([row("demo-3")]);
+  deleteLeavingNow(); // the app went to the background (_layout's AppState listener)
+  await settle();
+  expect(sent.map((s) => s.path)).toEqual(["/api/drafts/discard"]);
+  expect(useToast.getState().text).toBeNull();
+  expect(useToast.getState().undo).toBeNull();
+});
+
 test("a Drafts list refreshed before Tern is told keeps the deleted draft out", () => {
   deleteDraftRows([row("demo-3")]);
   queryClient.getQueryCache().find({ queryKey: DRAFTS })!.setData({ pages: [{ threads: [row("t1"), row("demo-3"), row("t3")], next: null }], pageParams: [undefined] }, { manual: false });

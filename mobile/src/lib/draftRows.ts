@@ -57,11 +57,14 @@ export function deleteDraftRows(rows: Pick<Thread, "account_id" | "thread_id">[]
 
   let stop = () => {};
   let told = false;
+  let mine = -1;
   const commit = () => {
     if (told) return;
     told = true;
     stop();
     for (const k of keys) leaving.delete(k);
+    // told while the pill still shows (the app went to the background): its Undo couldn't bring the draft back now
+    if (useToast.getState().id === mine) useToast.getState().hide();
     void Promise.allSettled(going.map((t) => api.discardDraft(t.account_id, { threadId: t.thread_id }))).then((all) => {
       // one that failed is still a draft: the lists show it again, as Tern has them
       void queryClient.invalidateQueries({ queryKey: ["threads", "drafts"] });
@@ -87,7 +90,7 @@ export function deleteDraftRows(rows: Pick<Thread, "account_id" | "thread_id">[]
     counts(1);
   });
   // the pill went (its time ran out, another took its place): its Undo can't be tapped any more
-  const mine = useToast.getState().id;
+  mine = useToast.getState().id;
   stop = useToast.subscribe((s) => {
     if (s.id !== mine || !s.text) commit();
   });

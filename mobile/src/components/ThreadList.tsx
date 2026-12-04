@@ -79,14 +79,17 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
   // a row the actions rotor archived or deleted: VoiceOver goes on to the row in its place once the gap has closed
   // (lib/rowFocus), rather than back to the top of the screen
   const keys = useRef<string[]>([]);
+  const focusing = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => {
     const now = rows.map(threadKey);
     const to = focusAfterRemoval(keys.current, now);
     keys.current = now;
     if (!to) return;
-    const t = setTimeout(() => focusRow(to), FOCUS_AFTER_MS);
-    return () => clearTimeout(t);
+    // not called off by the rows changing again: the refresh Tern's live event brings lands well inside the wait
+    clearTimeout(focusing.current);
+    focusing.current = setTimeout(() => focusRow(to), FOCUS_AFTER_MS);
   }, [rows]);
+  useEffect(() => () => clearTimeout(focusing.current), []);
 
   const shown: Shown = { list: threadsKey({ view, account, unreadOnly, query }).join("\u0000"), loaded: !!q.data, pages: q.data?.pages.length ?? 0, count: rows.length };
   const was = useRef(shown);
