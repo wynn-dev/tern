@@ -1,17 +1,16 @@
-import type { InfiniteData } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import Animated, { Easing, FadeIn, ReduceMotion, SlideInDown, SlideInUp, useReducedMotion } from "react-native-reanimated";
 import { ActionSheetIOS, ActivityIndicator, LayoutAnimation, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ScrollViewInstance } from "react-native";
 import { ApiError } from "@/lib/api";
-import { act, queryClient, useAccounts, useThread } from "@/lib/client";
+import { act, listedRow, useAccounts, useThread } from "@/lib/client";
 import { listWaiting, useConnection } from "@/lib/connection";
+import { useGoingInto } from "@/lib/outbox";
 import { useSession } from "@/lib/session";
 import { answerTitle, avatarColor, displayName, fullDate, initials, linkify, messageDate, offersReplyAll, recipientsLine, subjectOf, textBlocks, textDirection, withoutQuote } from "@/lib/format";
 import { subjectClear } from "@/lib/layout";
-import { rowIn, type Page } from "@/lib/lists";
-import { detailLabelWidth, foldRange, isDraft, newest, readerPlace } from "@/lib/reader";
+import { detailLabelWidth, foldRange, isDraft, newest, readerPlace, withoutHeldReply } from "@/lib/reader";
 import { arrivedBy } from "@/lib/useNeighbours";
 import { useToday } from "@/lib/useToday";
 import type { Address, Message, Thread } from "@/lib/types";
@@ -260,15 +259,6 @@ function DraftRow({ m, sep, onEdit }: { m: Message; sep: boolean; onEdit: () => 
   );
 }
 
-/** The thread's row in a list already loaded, to show its subject while the messages come. */
-function listedRow(account: string, thread: string): Thread | undefined {
-  for (const [, data] of queryClient.getQueriesData<InfiniteData<Page>>({ queryKey: ["threads"] })) {
-    const row = data && rowIn(data, account, thread);
-    if (row) return row;
-  }
-  return undefined;
-}
-
 /** A conversation, as the reader pane beside the list or as its own screen when folded. Opening it marks it read. */
 export function Reader({ account, thread, room }: { account: string; thread: string; room?: Room }) {
   // each thread is its own reader: nothing (expanded messages, a WebView's height) carries over to the next.
@@ -298,6 +288,8 @@ type Room = { right: number; below: number; pane: number };
 function ThreadReader({ account, thread, room }: { account: string; thread: string; room?: Room }) {
   const clear = room ? subjectClear(room.right, room.below - PAGE_TOP, room.pane, PAGE_SIDE) : null;
   const q = useThread(account, thread);
+  // a reply of yours on its way here, held for Undo: Tern keeps it in Drafts till it goes, but it's no draft to show
+  const replying = useGoingInto((s) => [...s.threads.values()].includes(`${account}:${thread}`));
   // Tern out of reach: said calmly, as the list says it (it opens by itself once Tern answers), not as a failure
   const offlineShown = useConnection((s) => s.offlineShown);
   const server = useSession((s) => s.pairing?.server ?? "");
@@ -339,7 +331,7 @@ function ThreadReader({ account, thread, room }: { account: string; thread: stri
     return (
       <ScrollView style={{ backgroundColor: C.bg }} contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.page}>
         {row ? (
-          <Text style={[styles.subject, clear]} maxFontSizeMultiplier={TITLE_MAX}>
+          <Text style={[styles.subject, clear, textDirection(row.subject) === "rtl" && styles.rtl]} maxFontSizeMultiplier={TITLE_MAX}>
             {subjectOf(row.subject)}
           </Text>
         ) : null}
@@ -362,7 +354,8 @@ function ThreadReader({ account, thread, room }: { account: string; thread: stri
       </ScrollView>
     );
   }
-  const { thread: t, messages } = q.data;
+  const { thread: t } = q.data;
+  const messages = replying ? withoutHeldReply(q.data.messages) : q.data.messages;
   place.see(messages);
   // a thread carries Gmail's label ids; only the user's own labels have names to show
   const top = newest(messages);
@@ -393,7 +386,8 @@ function ThreadReader({ account, thread, room }: { account: string; thread: stri
       }}
       onScrollBeginDrag={() => (restoring.current = null)}
     >
-      <Text style={[styles.subject, clear]} maxFontSizeMultiplier={TITLE_MAX} selectable accessibilityRole="header">
+      {/* an Arabic or Hebrew subject reads from the right, as its body does */}
+      <Text style={[styles.subject, clear, textDirection(t.subject) === "rtl" && styles.rtl]} maxFontSizeMultiplier={TITLE_MAX} selectable accessibilityRole="header">
         {subjectOf(t.subject)}
       </Text>
       <View style={styles.chips}>

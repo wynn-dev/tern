@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { addDays, addMonths, bandEnds, busyDays, allDaySpan, chipSlop, fitsLine, focusHour, monthWeeks, onScreen, sameMonth, stickyShift, tapSlops, textWidth, titleFit, dayLabel, time, allDayAt, agendaWhen, changedText, edgeSpeed, movedAllDay, pinchedFirst, shiftedDays, timesOf, undoEdit, weeksOf, titleShift, atClock, canChange, chipAt, dayAt, defaultCalendar, draftOf, dragged, eventEdit, firstShown, hoursScrollMax, letGoAt, linkParts, nearestColumns, pinchedColumns, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, stripMoves, stripWindow, slotAt, startOfWeek, guestTally, hourLabel, inviteEvent, isoDay, layoutAllDay, layoutDay, newEvent, nextSlot, overlapsText, plain, withResponse, stripStatus, longDay, alertsShown, alertText, eventAlerts, typedGuests } from "./calendar";
+import { addDays, addMonths, bandEnds, busyDays, allDaySpan, chipSlop, fitsLine, focusHour, monthWeeks, onScreen, sameMonth, stickyShift, tapSlops, textWidth, titleFit, dayLabel, time, allDayAt, agendaWhen, changedText, edgeSpeed, movedAllDay, pinchedFirst, shiftedDays, timesOf, undoEdit, weeksOf, titleShift, atClock, canChange, chipAt, dayAt, defaultCalendar, draftOf, dragged, eventEdit, firstShown, hoursScrollMax, letGoAt, linkParts, nearestColumns, pinchedColumns, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, stripMoves, stripWindow, slotAt, startOfWeek, guestTally, hourLabel, inviteEvent, isoDay, layoutAllDay, layoutDay, newEvent, nextSlot, overlapsText, plain, withResponse, stripStatus, longDay, alertsShown, alertText, eventAlerts, typedGuests, alertLabel } from "./calendar";
 import type { CalEvent, Calendar } from "./types";
 
 const DAY0 = new Date(2026, 11, 2).getTime(); // a Wednesday
@@ -222,6 +222,10 @@ test("the strip rests on a day only on its edge, and a finger let go settles it 
   // a target a hair off a day edge (the double's rounding) is that day, not the next one the way it went
   expect(letGoAt(480, { x: 480.0000001 }, 0.8, 160)).toBe(3);
   expect(letGoAt(480, { x: 479.9999999 }, -0.8, 160)).toBe(3);
+  // one day a swipe, let go a hair past a day edge going on: React Native glides to the next day (it ceils where the
+  // finger let go, with no tolerance), so the glide's end settles it, not the day being left now
+  expect(letGoAt(160 * 52.0004, { x: 160 * 60 }, 2.64, 160, true)).toBe(null);
+  expect(letGoAt(160 * 51.9996, { x: 0 }, -2.64, 160, true)).toBe(null);
   // no target: speed alone says
   expect(letGoAt(480, undefined, 0, 160)).toBe(3);
   expect(letGoAt(470, undefined, 0.005, 160)).toBe(3);
@@ -677,11 +681,30 @@ test("alerts: an event keeps its calendar's until it has its own, emails stay, a
 });
 
 test("Invitees takes what's typed or pasted as guests, each once, you left out, the rest left to fix", () => {
-  expect(typedGuests("ana@x.io", [])).toEqual({ add: [{ name: "", email: "ana@x.io" }], rest: "" });
+  expect(typedGuests("ana@x.io", [])).toEqual({ add: [{ name: "", email: "ana@x.io" }], rest: "", wrong: [] });
   expect(typedGuests("Ana Lee <Ana@X.io>, bo@x.io; sam@x.io  cy@x.io ana@x.io", ["bo@x.io"], ["sam@x.io"])).toEqual({
     add: [{ name: "Ana Lee", email: "ana@x.io" }, { name: "", email: "cy@x.io" }],
     rest: "",
+    wrong: [],
   });
-  expect(typedGuests("ana@x.io, dana@", [])).toEqual({ add: [{ name: "", email: "ana@x.io" }], rest: "dana@" });
-  expect(typedGuests("  ", [])).toEqual({ add: [], rest: "" });
+  expect(typedGuests("ana@x.io, dana@", [])).toEqual({ add: [{ name: "", email: "ana@x.io" }], rest: "dana@", wrong: ["dana@"] });
+  expect(typedGuests("  ", [])).toEqual({ add: [], rest: "", wrong: [] });
+});
+
+test("a name typed in Invitees is one thing to fix, and a quoted comma doesn't split a pasted address", () => {
+  // the alert names "Dana Smith", not "Dana" and "Smith"
+  expect(typedGuests("Dana Smith", [])).toEqual({ add: [], rest: "Dana Smith", wrong: ["Dana Smith"] });
+  expect(typedGuests("Dana Smith, bo@x.io Sam", []).wrong).toEqual(["Dana Smith", "Sam"]);
+  // as Mail pastes one: the comma is inside the name's quotes
+  expect(typedGuests(`"Smith, Dana" <Dana@x.io>, "Lee; Ana" <ana@x.io>`, [])).toEqual({
+    add: [{ name: "Smith, Dana", email: "dana@x.io" }, { name: "Lee; Ana", email: "ana@x.io" }],
+    rest: "",
+    wrong: [],
+  });
+  // two named addresses with only a space between
+  expect(typedGuests("Ana <ana@x.io> Bo <bo@x.io>", []).add.map((g) => g.email)).toEqual(["ana@x.io", "bo@x.io"]);
+});
+
+test("each alert row has its own name, a synced event's third to fifth too", () => {
+  expect([0, 1, 2, 3, 4].map(alertLabel)).toEqual(["Alert", "Second Alert", "Third Alert", "Fourth Alert", "Fifth Alert"]);
 });

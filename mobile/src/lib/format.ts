@@ -241,6 +241,23 @@ export function downloaded(written: number, total: number, size: number): { text
   return { text: `${fileSize(written)} of ${fileSize(of)}`, share: written / of };
 }
 
+/**
+ * A quoted message's date as a reply or forward carries it ("Wed, 2 Dec 2026 at 04:10"): whole, as it's read on
+ * another day by someone else, never "Today at".
+ */
+export function quoteDate(ms: number): string {
+  const d = new Date(ms);
+  const date = d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+  return `${date} at ${d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
+}
+
+/** What the composer shows over the original under a reply or forward: the lines the message puts above it. */
+export function originalHeading(m: Pick<Message, "from_name" | "from_email" | "internal_date" | "subject">, mode: "new" | "reply" | "replyAll" | "forward") {
+  if (mode !== "forward") return { heading: `On ${quoteDate(m.internal_date)}, ${displayName({ name: m.from_name, email: m.from_email })} wrote:`, meta: null };
+  const who = m.from_name ? `${m.from_name} <${m.from_email}>` : m.from_email;
+  return { heading: "Forwarded message", meta: `From: ${who}\nDate: ${quoteDate(m.internal_date)}\nSubject: ${m.subject}` };
+}
+
 /** The original below a reply or forward, as plain text, the way Mail quotes it. */
 export function quoted(m: Message, mode: "reply" | "replyAll" | "forward"): string {
   const from = m.from_name ? `${m.from_name} <${m.from_email}>` : m.from_email;

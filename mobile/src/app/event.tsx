@@ -245,7 +245,8 @@ function Detail({ e, back }: { e: CalEvent; back?: () => void }) {
 
 function Item({ icon, children, onPress, last, tint, label }: { icon: SymbolViewProps["name"]; children: React.ReactNode; onPress?: () => void; last?: boolean; tint?: boolean; label?: string }) {
   return (
-    <Pressable onPress={onPress} disabled={!onPress} style={({ pressed }) => [styles.item, pressed && { backgroundColor: C.selected }]} accessibilityRole={onPress ? "button" : "text"} accessibilityLabel={label}>
+    // a row with nothing to do doesn't flash when pressed; not `disabled`, which VoiceOver reads as "dimmed"
+    <Pressable onPress={onPress} style={({ pressed }) => [styles.item, pressed && onPress && { backgroundColor: C.selected }]} accessibilityRole={onPress ? "button" : "text"} accessibilityLabel={label}>
       <SymbolView name={icon} size={17} tintColor={tint ? C.tint : C.secondary} style={{ width: 22 }} />
       <View style={[styles.itemInner, !last && styles.sep]}>
         <Text style={[styles.itemText, tint && { color: C.tint }]} numberOfLines={3}>
@@ -260,13 +261,15 @@ function Item({ icon, children, onPress, last, tint, label }: { icon: SymbolView
 function Guest({ g, last }: { g: Attendee; last: boolean }) {
   const icon = ANSWER_ICON[g.response];
   const { fontScale } = useWindowDimensions();
+  // you, or a guest with no address, have nothing to offer: no pressed flash either, as Item
+  const inert = g.self || !g.email;
   return (
     <Pressable
-      onPress={g.self || !g.email ? undefined : () => addressMenu(g)}
-      style={({ pressed }) => [styles.item, pressed && { backgroundColor: C.selected }]}
-      accessibilityRole={g.self || !g.email ? undefined : "button"}
+      onPress={inert ? undefined : () => addressMenu(g)}
+      style={({ pressed }) => [styles.item, pressed && !inert && { backgroundColor: C.selected }]}
+      accessibilityRole={inert ? undefined : "button"}
       accessibilityLabel={`${g.self ? "You" : displayName(g)}, ${RESPONSE_WORD[g.response]}${g.organizer ? ", organizer" : ""}${g.comment ? `, note: ${g.comment}` : ""}`}
-      accessibilityHint={g.self || !g.email ? undefined : "New message or copy the address"}
+      accessibilityHint={inert ? undefined : "New message or copy the address"}
     >
       <SymbolView name={icon.name} size={17} tintColor={icon.color} style={{ width: 22 }} />
       <View style={[styles.itemInner, !last && styles.sep]}>

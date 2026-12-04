@@ -1,7 +1,7 @@
 import { SymbolView } from "expo-symbols";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
-import { useRecentSearches } from "@/lib/recentSearches";
+import { useRecentList, useRecentSearches } from "@/lib/recentSearches";
 import { C } from "./theme";
 
 /**
@@ -9,10 +9,13 @@ import { C } from "./theme";
  * and Clear forgets them. Nothing shows until there's one to offer.
  */
 export function RecentSearches({ onPick }: { onPick: (q: string) => void }) {
-  const { list, clear } = useRecentSearches();
+  const list = useRecentList();
+  const clear = useRecentSearches((s) => s.clear);
   if (!list.length) return null;
   return (
-    <Animated.View entering={FadeIn.duration(150)} exiting={FadeOut.duration(150)} style={styles.over}>
+    // over the list, and VoiceOver's too: its rows under the overlay aren't reached by a swipe (the search field is
+    // in the bar, not a sibling, so it still is)
+    <Animated.View entering={FadeIn.duration(150)} exiting={FadeOut.duration(150)} style={styles.over} accessibilityViewIsModal>
       <ScrollView contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
         <View style={styles.head}>
           <Text style={styles.title} accessibilityRole="header">

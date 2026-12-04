@@ -184,6 +184,16 @@ export function swapSignature(body: string, was: string | undefined, now: string
   return text ? text + next : next;
 }
 
+/**
+ * Switching From: the body with the new account's signature, and what it's signed with now. A signature edited or
+ * removed is the writer's from then on (null): no later switch adds one under it, or takes it away.
+ */
+export function signFrom(body: string, was: string | null, now: string): { body: string; signedAs: string | null } {
+  if (was === null) return { body, signedAs: null };
+  if (signatureBlock(was) && !signedWith(body, was)) return { body, signedAs: null };
+  return { body: swapSignature(body, was, now), signedAs: now };
+}
+
 /** A subject is one line: a line break pasted into it (or typed, where it wraps at large text) becomes a space. */
 export const oneLine = (s: string) => s.replace(/[ \t]*[\r\n\u2028\u2029]+[ \t]*/g, " ");
 

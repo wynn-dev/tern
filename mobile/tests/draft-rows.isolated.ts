@@ -107,6 +107,24 @@ test("a Drafts list refreshed before Tern is told keeps the deleted draft out", 
   expect(ids()).toEqual(["t1", "t3"]);
 });
 
+test("the counts refreshed while the pill shows keep the draft off, and Undo puts back one, not two", () => {
+  deleteDraftRows([row("demo-3")]);
+  // Tern hasn't been told: it still counts three
+  const accounts = queryClient.getQueryData<AccountsResponse>(["accounts"])!;
+  queryClient.getQueryCache().find({ queryKey: ["accounts"] })!.setData({ ...accounts, counts: { ...accounts.counts, accounts: { a1: { ...accounts.counts.accounts.a1, drafts: 3 } } } }, { manual: false });
+  expect(count()).toBe(2);
+  useToast.getState().undo!();
+  expect(count()).toBe(3);
+});
+
+test("Undo after a refresh puts the draft back into the refreshed list, keeping what the refresh brought", () => {
+  deleteDraftRows([row("demo-3")]);
+  queryClient.getQueryCache().find({ queryKey: DRAFTS })!.setData({ pages: [{ threads: [row("t0"), row("t1"), row("demo-3"), row("t3")], next: null }], pageParams: [undefined] }, { manual: false });
+  expect(ids()).toEqual(["t0", "t1", "t3"]);
+  useToast.getState().undo!();
+  expect(ids()).toEqual(["t0", "t1", "demo-3", "t3"]);
+});
+
 test("several picked: one pill for them all, and each is discarded", async () => {
   deleteDraftRows([row("t1"), row("t3"), row("t1")]);
   expect(ids()).toEqual(["demo-3"]);

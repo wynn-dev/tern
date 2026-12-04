@@ -57,6 +57,14 @@ export const useConnection = create<ConnectionState>((set, get) => ({
   },
   resumed(now = Date.now()) {
     set({ graceUntil: now + GRACE_MS });
+    // a miss still waiting to be said (it came just before the app went away; its timer runs out the moment the app
+    // is back) waits out the new grace instead: the network is waking again
+    if (!saying) return;
+    stopSaying();
+    saying = setTimeout(() => {
+      saying = null;
+      if (!get().online) set({ offlineShown: true });
+    }, GRACE_MS);
   },
 }));
 

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { accountSubtitle, unreadLabel, wrapsAt, answerTitle, attachmentKind, downloaded, draftEdited, foldAttachments, initials, isSvg, linkify, listDate, offersReplyAll, participantsLine, recipientsLine, subjectOf, textDirection, textBlocks, replyRecipients, replySubject, withoutQuote } from "./format";
+import { accountSubtitle, unreadLabel, wrapsAt, answerTitle, attachmentKind, downloaded, draftEdited, foldAttachments, initials, isSvg, linkify, listDate, offersReplyAll, originalHeading, participantsLine, recipientsLine, subjectOf, textDirection, textBlocks, replyRecipients, replySubject, withoutQuote } from "./format";
 import type { Message } from "./types";
 
 const now = new Date(2026, 11, 2, 15, 0);
@@ -216,4 +216,19 @@ test("textBlocks: a long text in blocks at line breaks, nothing lost", () => {
   expect(textBlocks(words, 300).join(" ")).toBe(words);
   const blob = "x".repeat(700);
   expect(textBlocks(blob, 300)).toEqual(["x".repeat(300), "x".repeat(300), "x".repeat(100)]);
+});
+
+test("originalHeading: the quoted message's whole date, as the reply carries it, never \"On Today at\"", () => {
+  const m = { from_name: "Mom", from_email: "linda@example.com", internal_date: Date.now() - 60_000, subject: "Sunday dinner?" };
+  const year = String(new Date().getFullYear());
+  const reply = originalHeading(m, "reply");
+  expect(reply.heading).toStartWith("On ");
+  expect(reply.heading).toEndWith(", Mom wrote:");
+  expect(reply.heading).not.toMatch(/Today|Yesterday/);
+  expect(reply.heading).toContain(year);
+  expect(reply.meta).toBeNull();
+  // a forward's lines are labelled as in the message: the date under "Date:", not a bare "Today at"
+  const fwd = originalHeading({ ...m, from_name: "" }, "forward");
+  expect(fwd.heading).toBe("Forwarded message");
+  expect(fwd.meta!.split("\n")).toEqual(["From: linda@example.com", expect.stringMatching(new RegExp(`^Date: .*${year}.* at `)), "Subject: Sunday dinner?"]);
 });

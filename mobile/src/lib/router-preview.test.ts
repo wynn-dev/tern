@@ -58,3 +58,12 @@ test("the router's preview view still waits for actions that mount as its menu o
   const menu = readFileSync(join(root, "src/components/RowMenu.tsx"), "utf8");
   expect(menu).toContain("(open ? groups : [])");
 });
+
+// a row's actions always come: a busy moment (a page of rows rendering) can hold them up past a second, and the menu
+// mustn't give up on them and open empty; nor wait for ones that mounted before UIKit asked
+test("the menu waits out a busy moment for a row's actions, and takes ones already mounted at once", () => {
+  const swift = read("ios/LinkPreview/LinkPreviewNativeView.swift");
+  const wait = Number(swift.match(/asyncAfter\(deadline: \.now\(\) \+ (\d+(?:\.\d+)?)\) \{ fill\(\[\]\) \}/)?.[1]);
+  expect(wait).toBeGreaterThanOrEqual(5);
+  expect(swift).toMatch(/uncached \{ \[weak self\] done in\s*(\/\/[^\n]*\n\s*)*if let self, !self\.actions\.isEmpty/);
+});

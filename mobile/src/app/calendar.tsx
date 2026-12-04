@@ -221,7 +221,10 @@ export default function CalendarScreen() {
       <View style={[styles.root, { paddingLeft: left, paddingRight: right }]} collapsable={false}>
         <Notices />
         {none ? (
-          <Empty icon={none.icon} title={none.title} line={none.line} />
+          // it scrolls, as the load error does: at the accessibility sizes in a short window its words outgrow it
+          <ScrollView style={styles.failed} contentContainerStyle={{ flexGrow: 1, paddingBottom: bottom }}>
+            <Empty icon={none.icon} title={none.title} line={none.line} />
+          </ScrollView>
         ) : strip ? (
           <GestureDetector gesture={nextWeek}>
             <GestureDetector gesture={prevWeek}>

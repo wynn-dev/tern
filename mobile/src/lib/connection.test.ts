@@ -71,6 +71,20 @@ test("a miss just after launch or a return is said only if nothing answers in th
   expect(useConnection.getState()).toMatchObject({ online: true, offlineShown: false });
 });
 
+test("a miss still waiting to be said when the app goes away waits out the grace of the return", async () => {
+  const c = useConnection.getState();
+  c.report(true);
+  c.resumed(Date.now() - (GRACE_MS - 40));
+  c.report(false); // said in 40 ms, unless Tern answers
+  // away and back (iOS holds the timer while it's away, and it runs out as the app returns): a new grace
+  c.resumed();
+  await Bun.sleep(80);
+  expect(useConnection.getState()).toMatchObject({ online: false, offlineShown: false });
+  c.report(true);
+  await Bun.sleep(10);
+  expect(useConnection.getState().offlineShown).toBe(false);
+});
+
 test("a miss well after the return is said at once", () => {
   const c = useConnection.getState();
   c.report(true);

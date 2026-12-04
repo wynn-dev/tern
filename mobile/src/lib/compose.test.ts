@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { adding, withoutDropped, signatureBlock, signedWith, swapSignature, resting, scrollToShow, firstField, noRecipients, parseAddress, breakable, moved, moveEntry, otherLines, dropLine, chipLine, oneLine, answered, asNew, fromMailto, fromSaved, invalid, leftNote, listOf, opening, pick, recipientsOf, resolve, sendInput, settle, shownAs, suggest, toSaved, typed, without, type ComposeDraft, type DraftFile } from "./compose";
+import { adding, withoutDropped, signatureBlock, signedWith, signFrom, swapSignature, resting, scrollToShow, firstField, noRecipients, parseAddress, breakable, moved, moveEntry, otherLines, dropLine, chipLine, oneLine, answered, asNew, fromMailto, fromSaved, invalid, leftNote, listOf, opening, pick, recipientsOf, resolve, sendInput, settle, shownAs, suggest, toSaved, typed, without, type ComposeDraft, type DraftFile } from "./compose";
 import type { Message } from "./types";
 
 const msg = (id: string, from: string, labels: string[], extra: Partial<Message> = {}): Message => ({
@@ -357,4 +357,16 @@ test("a forward's file taken off stays off, and the rest still go", () => {
   // nothing taken off: the same draft
   const all = resolve(d, original);
   expect(withoutDropped(all, new Set())).toBe(all);
+});
+
+test("a signature edited, then From switched through an account with none to one with its own: no second signature", () => {
+  // Sam's signature edited, then From: Bo (no signature), then From: Studio K
+  let at = signFrom("Hi\n\nSam R., CTO", "Sam", "");
+  expect(at).toEqual({ body: "Hi\n\nSam R., CTO", signedAs: null });
+  at = signFrom(at.body, at.signedAs, "Studio K");
+  expect(at.body).toBe("Hi\n\nSam R., CTO");
+  // one left as it was put there still swaps, and on again
+  at = signFrom("Hi\n\nSam", "Sam", "");
+  expect(at).toEqual({ body: "Hi", signedAs: "" });
+  expect(signFrom(at.body, at.signedAs, "Studio K")).toEqual({ body: "Hi\n\nStudio K", signedAs: "Studio K" });
 });

@@ -70,6 +70,18 @@ export function readerPlace(account: string, thread: string, now: () => number =
 export const isDraft = (m: { labels: string[] }) => m.labels.includes("DRAFT");
 
 /**
+ * A conversation while a reply to it is held for Undo: Tern keeps that reply in Drafts till it goes, as the newest
+ * draft, so it's left out rather than shown as a draft being written for the seconds before it shows as sent.
+ */
+export function withoutHeldReply<M extends { labels: string[]; internal_date: number }>(messages: M[]): M[] {
+  let at = -1;
+  messages.forEach((m, i) => {
+    if (isDraft(m) && (at < 0 || m.internal_date >= messages[at].internal_date)) at = i;
+  });
+  return at < 0 ? messages : messages.filter((_, i) => i !== at);
+}
+
+/**
  * The thread's newest message, always open: the newest one sent, since a draft you've begun below it isn't something
  * to read (it shows as a row you tap to go on writing, as in Mail). -1: none.
  */

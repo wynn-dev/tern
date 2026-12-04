@@ -609,7 +609,8 @@ export function letGoAt(x: number, target: { x: number } | undefined, vx: number
   if (!target) return Math.abs(vx) < 0.01 ? Math.round(x / colW) : null;
   const f = (noMomentum ? x : target.x) / colW;
   const r = Math.round(f);
-  const i = Math.abs(f - r) < 1e-3 ? r : vx > 0 ? Math.ceil(f) : vx < 0 ? Math.floor(f) : r;
+  // the hair's tolerance is for a target iOS already snapped; where the finger let go, React Native takes as it is
+  const i = !noMomentum && Math.abs(f - r) < 1e-3 ? r : vx > 0 ? Math.ceil(f) : vx < 0 ? Math.floor(f) : r;
   return Math.abs(vx) < 0.01 || Math.abs(i * colW - x) < 0.5 ? i : null;
 }
 
@@ -666,25 +667,64 @@ export function agendaDays(from: number, to: number, events: CalEvent[], today: 
 // ---------- guests ----------
 
 /**
- * What's typed in Invitees, as guests: each address in it (one typed, a pasted list, "Ana Lee <ana@x.io>") added once,
- * leaving out you and anyone already there, and what isn't an address left in the field to fix.
+ * Invitees' text cut into entries, as a pasted list is: at a comma, semicolon or new line, and after a closing ">",
+ * but not inside quotes or <…>, so `"Smith, Dana" <dana@x.io>` stays one.
  */
-export function typedGuests(text: string, have: string[], me: string[] = []): { add: DraftGuest[]; rest: string } {
-  const taken = new Set([...have, ...me].map((x) => x.toLowerCase()));
-  const add: DraftGuest[] = [];
-  const rest: string[] = [];
-  const pieces = text.split(/[,;\n]+/).flatMap((p) => (p.includes("<") ? [p] : p.split(/\s+/))).map((p) => p.trim()).filter(Boolean);
-  for (const p of pieces) {
-    if (!isAddress(p)) {
-      rest.push(p);
+function guestPieces(text: string): string[] {
+  const out: string[] = [];
+  let cur = "";
+  let quoted = false;
+  let angle = false;
+  for (const ch of text) {
+    if (ch === '"' && !angle) quoted = !quoted;
+    else if (ch === "<" && !quoted) angle = true;
+    else if (ch === ">" && !quoted && angle) {
+      angle = false;
+      out.push(cur + ch);
+      cur = "";
+      continue;
+    } else if (/[,;\n]/.test(ch) && !quoted && !angle) {
+      out.push(cur);
+      cur = "";
       continue;
     }
-    const a = parseAddress(p);
-    if (taken.has(a.email)) continue;
-    taken.add(a.email);
-    add.push({ name: a.name, email: a.email });
+    cur += ch;
   }
-  return { add, rest: rest.join(", ") };
+  out.push(cur);
+  return out.map((p) => p.trim()).filter(Boolean);
+}
+
+/**
+ * What's typed in Invitees, as guests: each address in it (one typed, a pasted list, "Ana Lee <ana@x.io>") added once,
+ * leaving out you and anyone already there. What isn't an address is left in the field to fix, in `wrong` as it was
+ * typed: words side by side are one ("Dana Smith" is a name, not two bad addresses).
+ */
+export function typedGuests(text: string, have: string[], me: string[] = []): { add: DraftGuest[]; rest: string; wrong: string[] } {
+  const taken = new Set([...have, ...me].map((x) => x.toLowerCase()));
+  const add: DraftGuest[] = [];
+  const wrong: string[] = [];
+  for (const piece of guestPieces(text)) {
+    // a named address is one entry; otherwise addresses can sit side by side with only spaces between
+    const words = piece.includes("<") ? [piece] : piece.split(/\s+/);
+    let loose: string[] = [];
+    const flush = () => {
+      if (loose.length) wrong.push(loose.join(" "));
+      loose = [];
+    };
+    for (const w of words) {
+      if (!isAddress(w)) {
+        loose.push(w);
+        continue;
+      }
+      flush();
+      const a = parseAddress(w);
+      if (taken.has(a.email)) continue;
+      taken.add(a.email);
+      add.push({ name: a.name, email: a.email });
+    }
+    flush();
+  }
+  return { add, rest: wrong.join(", "), wrong };
 }
 
 // ---------- alerts ----------
@@ -708,6 +748,11 @@ export function alertsShown(alerts: number[] | null | undefined, cal: Pick<Calen
   if (allDay) return [];
   return (cal?.default_reminders ?? []).filter((o) => o.method === "popup").map((o) => o.minutes).sort((a, b) => b - a);
 }
+
+/** Google keeps five at most; the phone sets two, but an event made elsewhere can come with all five. */
+const NTH = ["", "Second", "Third", "Fourth", "Fifth"];
+/** An alert row's name, as Calendar's: "Alert", "Second Alert", and on for a synced event's others. */
+export const alertLabel = (i: number) => (i ? `${NTH[i] ?? "Another"} Alert` : "Alert");
 
 /** The reminders Google will have for these alerts: any email reminder it had stays; null: the calendar's own. */
 export const remindersFor = (alerts: number[] | null, had?: CalEvent["reminders"]): NonNullable<CalEvent["reminders"]> =>

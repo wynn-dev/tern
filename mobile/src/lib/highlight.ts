@@ -1,34 +1,56 @@
 /**
  * A search's words in its results, as Mail marks them: Tern finds each word as the start of a word, in any case and
  * with or without accents (db.ts ftsQuery, SQLite's unicode61), so that's what's marked: "rev" in "Review", "cafe"
- * in "Café". Punctuation splits words there, as it does here.
+ * in "Café". Punctuation splits a word there into a phrase, as it does here.
  */
 
 const WORD = /[\p{L}\p{N}]/u;
 /** A letter as the search compares it: lower case, its accents gone. */
 const fold = (ch: string) => ch.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
-/** The words a search looks for, each once. */
-export const searchTerms = (query: string): string[] =>
-  [...new Set(query.split(/[^\p{L}\p{N}]+/u).map((w) => [...w].map(fold).join("")).filter(Boolean))];
+/**
+ * What a search looks for, each once. Tern takes each word of the query (split at spaces) as a phrase of its tokens,
+ * the last one a prefix: "don't" is "don" followed at once by a word starting with "t", not either alone. A term holds
+ * its tokens joined by a space.
+ */
+export const searchTerms = (query: string): string[] => [
+  ...new Set(
+    query
+      .split(/\s+/)
+      .map((w) => w.split(/[^\p{L}\p{N}]+/u).map((t) => [...t].map(fold).join("")).filter(Boolean).join(" "))
+      .filter(Boolean),
+  ),
+];
 
 export type Run = { text: string; hit: boolean };
 
-/** `text` in runs, `hit` where a word starts with one of `terms`, as far as the term goes. */
+/**
+ * `text` in runs, `hit` where a word starts a term: each of its tokens but the last a whole word, the next word on
+ * straight after (whatever lies between them), the last the start of a word, marked as far as the term goes.
+ */
 export function marked(text: string, terms: readonly string[]): Run[] {
   if (!terms.length || !text) return [{ text, hit: false }];
   const chars = [...text];
   const folded = chars.map(fold);
+  const isWord = chars.map((ch) => WORD.test(ch));
   const hit = new Array<boolean>(chars.length).fill(false);
+  const phrases = terms.map((t) => t.split(" "));
   for (let i = 0; i < chars.length; i++) {
-    if (!WORD.test(chars[i]) || (i > 0 && WORD.test(chars[i - 1]))) continue;
-    for (const term of terms) {
-      // walk the term through the word's letters (one letter can fold to none or two)
-      let at = 0;
+    if (!isWord[i] || (i > 0 && isWord[i - 1])) continue;
+    for (const tokens of phrases) {
       let j = i;
-      while (j < chars.length && at < term.length && term.startsWith(folded[j], at)) at += folded[j++].length;
-      if (at < term.length) continue;
-      for (let k = i; k < j; k++) hit[k] = true;
+      let ok = true;
+      for (let n = 0; ok && n < tokens.length; n++) {
+        const token = tokens[n];
+        if (n > 0) while (j < chars.length && !isWord[j]) j++; // on to the next word
+        if (j >= chars.length) ok = false;
+        // walk the token through the word's letters (one letter can fold to none or two)
+        let at = 0;
+        while (ok && j < chars.length && isWord[j] && at < token.length && token.startsWith(folded[j], at)) at += folded[j++].length;
+        // a token before the last is the whole word
+        if (at < token.length || (n < tokens.length - 1 && j < chars.length && isWord[j])) ok = false;
+      }
+      if (ok) for (let k = i; k < j; k++) hit[k] = true;
     }
   }
   const runs: Run[] = [];
