@@ -76,18 +76,22 @@ export const swiped = {
 /** A row's action for VoiceOver's actions rotor: a long-press menu item, under the name VoiceOver hands back. */
 export type RowA11yAction = { name: string; label: string; item: RowMenuItem };
 
+/** A draft's one action in Drafts (lib/draftRows): the draft goes, the conversation stays. */
+export const DELETE_DRAFT: RowMenuItem = { id: "deleteDraft", title: "Delete Draft", icon: "trash", destructive: true };
+
 /**
  * A row's actions, for VoiceOver's actions rotor (a swipe can't be done with VoiceOver on, and a long press is
  * a double tap held): what a swipe does first, in the swipe's order, then the rest of the long-press menu, as Mail's
  * rotor offers Archive, Trash, Flag and Mark first. Worded as the long-press menu says them. A draft in Drafts
- * opens in the composer, so it has nothing to reply to.
+ * has its swipe's one action, Delete Draft: it opens in the composer, so there's nothing to reply to, and what's done
+ * to the conversation (Archive, Trash) would take the mail it answers with it.
  */
 export function rowActions(t: Pick<Thread, "unread" | "starred" | "in_inbox" | "in_trash" | "in_spam" | "draft">): RowA11yAction[] {
+  if (t.draft) return [{ name: DELETE_DRAFT.id, label: DELETE_DRAFT.title, item: DELETE_DRAFT }];
   const items = menuFor(t).flat();
   const swiped = ["archive", "inbox", "trash", "untrash", "star", "unstar", "read", "unread"];
   const order = (i: RowMenuItem) => (swiped.includes(i.id) ? swiped.indexOf(i.id) : swiped.length);
   return items
-    .filter((i) => !(t.draft && i.compose))
     .sort((a, b) => order(a) - order(b))
     .map((item) => ({ name: item.id, label: item.title, item }));
 }

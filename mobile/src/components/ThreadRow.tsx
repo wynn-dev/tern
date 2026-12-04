@@ -5,6 +5,7 @@ import Swipeable, { type SwipeableMethods } from "react-native-gesture-handler/R
 import Animated, { Extrapolation, interpolate, useAnimatedReaction, useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { act } from "@/lib/client";
+import { deleteDraftRows } from "@/lib/draftRows";
 import { haptic } from "@/lib/haptics";
 import { listDate, participantsLine, subjectOf } from "@/lib/format";
 import type { PreviewLines } from "@/lib/density";
@@ -143,6 +144,54 @@ function RightActions({ t, progress, translation, rowWidth, onArm, run, leave }:
   );
 }
 
+/**
+ * A draft's swipe, as in Mail's Drafts: one Delete, which takes the draft and leaves the conversation it answers
+ * (lib/draftRows). Swiped well past it, the button takes the row's whole width, with a tick, and letting go deletes it.
+ */
+function DraftActions({ progress, translation, rowWidth, onArm, leave }: {
+  progress: SharedValue<number>; translation: SharedValue<number>; rowWidth: SharedValue<number>;
+  onArm: (armed: boolean) => void; leave: () => void;
+}) {
+  const armed = useSharedValue(0);
+  const leaving = useSharedValue(false);
+  useAnimatedReaction(
+    () => translation.value === 0,
+    (shut) => {
+      if (!shut || !leaving.value) return;
+      leaving.value = false;
+      armed.value = 0;
+    },
+  );
+  useAnimatedReaction(
+    () => !leaving.value && rowWidth.value > 0 && -translation.value > fullSwipeAt(rowWidth.value, ACTION_W),
+    (now, was) => {
+      if (was === null || now === was) return;
+      armed.value = withTiming(now ? 1 : 0, { duration: 160 });
+      scheduleOnRN(onArm, now);
+    },
+  );
+  // the red reaches as far left as the row has gone, so nothing shows through past the button
+  const gap = useAnimatedStyle(() => ({ opacity: translation.value < 0 ? 1 : 0, width: Math.max(ACTION_W, -translation.value) }));
+  const full = useAnimatedStyle(() => ({ opacity: armed.value > 0 ? 1 : 0, width: interpolate(armed.value, [0, 1], [ACTION_W, Math.max(ACTION_W, -translation.value)]) }));
+  const go = () => {
+    leaving.value = true;
+    armed.value = withTiming(1, { duration: 160 });
+    leave();
+  };
+  return (
+    <View style={{ width: ACTION_W, flexDirection: "row" }}>
+      <Animated.View style={[styles.layer, { backgroundColor: C.red }, gap]} pointerEvents="none" />
+      <SwipeAction icon="trash.fill" label="Delete" color={C.red} progress={progress} index={0} count={1} onPress={go} />
+      <Animated.View style={[styles.layer, { backgroundColor: C.red }, full]} pointerEvents="none">
+        <View style={styles.actionHit}>
+          <SymbolView name="trash.fill" tintColor="white" size={22} weight="medium" />
+          <Text style={styles.actionText} {...ACTION_TEXT}>Delete</Text>
+        </View>
+      </Animated.View>
+    </View>
+  );
+}
+
 function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, place, placeIcon, pushes, fontScale, onPress, lines, mine, picking, picked, today }: Props) {
   const ref = useRef<SwipeableMethods>(null);
   // the row as the list's one-open-row knows it: the same one for the row's life, so it can forget it as it goes
@@ -174,14 +223,15 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, pl
     if (on) haptic.threshold();
     else haptic.released();
   };
-  // a full swipe, or a tap on Trash or Archive: the row carries on off the edge, then goes; one that stays listed
-  // (All Mail keeps what's archived) slides back
-  const leave = (action: Action) => {
+  // a full swipe, or a tap on Trash or Archive (a draft's Delete): the row carries on off the edge, then goes; one
+  // that stays listed (All Mail keeps what's archived) slides back
+  const leave = (action: Action | "deleteDraft") => {
     armed.current = false;
     swiped.closed(self);
     if (translation.current) translation.current.value = withTiming(-width.current, { duration: 160 });
     setTimeout(() => {
-      void act(t.account_id, t.thread_id, action);
+      if (action === "deleteDraft") deleteDraftRows([t]);
+      else void act(t.account_id, t.thread_id, action);
       setTimeout(() => ref.current?.close(), 250);
     }, 160);
   };
@@ -282,12 +332,13 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, pl
       onSwipeableClose={() => swiped.closed(self)}
       onSwipeableWillOpen={(dir) => {
         swiped.opened(self);
-        if (dir === "left" && armed.current) return leave(t.in_inbox ? "archive" : "inbox");
+        if (dir === "left" && armed.current) return leave(draft ? "deleteDraft" : t.in_inbox ? "archive" : "inbox");
         // a swipe to the right (the row moving right, opening the left action) toggles read at once, as in Mail;
         // the library names the direction the row moves, not the side that opens
-        if (dir === "right") run(unread ? "read" : "unread");
+        if (dir === "right" && !draft) run(unread ? "read" : "unread");
       }}
-      renderLeftActions={(progress) => (
+      // a draft is yours: there's nothing to mark read
+      renderLeftActions={draft ? undefined : (progress) => (
         <View style={{ width: ACTION_W, flexDirection: "row" }}>
           <SwipeHaptic progress={progress} at={LEFT_THRESHOLD / ACTION_W} />
           <SwipeAction icon={unread ? "envelope.open.fill" : "envelope.badge.fill"} label={unread ? "Read" : "Unread"} color={C.blue} progress={progress} index={0} count={1} onPress={() => run(unread ? "read" : "unread")} />
@@ -295,6 +346,7 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, pl
       )}
       renderRightActions={(progress, tr) => {
         translation.current = tr;
+        if (draft) return <DraftActions progress={progress} translation={tr} rowWidth={rowWidth} onArm={onArm} leave={() => leave("deleteDraft")} />;
         return <RightActions t={t} progress={progress} translation={tr} rowWidth={rowWidth} onArm={onArm} run={run} leave={leave} />;
       }}
     >

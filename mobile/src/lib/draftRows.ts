@@ -1,0 +1,97 @@
+import type { InfiniteData } from "@tanstack/react-query";
+import { briefly } from "./api";
+import { api, queryClient, useToast } from "./client";
+import { haptic } from "./haptics";
+import type { Page } from "./lists";
+import { threadKey, type AccountsResponse, type Thread } from "./types";
+
+/**
+ * Delete from a row in Drafts (its swipe, VoiceOver's action): the draft goes, not the conversation it's in, as in
+ * Mail's Drafts and Gmail's Discard Drafts. The thread's own Trash would take the mail the draft answers with it.
+ *
+ * The row (and one off the Drafts count) goes at once, with an Undo. Tern is told once the Undo pill has gone, so an
+ * Undo has nothing to rebuild: a Gmail draft's files would otherwise have to be fetched first just to put it back.
+ * Until then a list that refreshes keeps it out. Should the app end first, the draft is still there: nothing is lost.
+ */
+
+/** Drafts on their way out, by thread: what's left is to tell Tern. */
+const leaving = new Map<string, () => void>();
+
+const inDrafts = (key: readonly unknown[]) => key[0] === "threads" && key[1] === "drafts";
+
+/** A Drafts list without the drafts on their way out. */
+export function withoutLeaving(data: InfiniteData<Page>, gone: (t: Thread) => boolean): InfiniteData<Page> {
+  if (!data.pages.some((p) => p.threads.some(gone))) return data;
+  return { ...data, pages: data.pages.map((p) => ({ ...p, threads: p.threads.filter((t) => !gone(t)) })) };
+}
+
+/** The accounts' counts with one draft fewer (or more, put back) in `account`. */
+export function draftsCounted(data: AccountsResponse, account: string, by: number): AccountsResponse {
+  const c = data.counts.accounts[account];
+  if (c?.drafts === undefined) return data;
+  return { ...data, counts: { ...data.counts, accounts: { ...data.counts.accounts, [account]: { ...c, drafts: Math.max(0, c.drafts + by) } } } };
+}
+
+// a Drafts list that lands (a refresh, a live change) still has the ones Tern hasn't been told about yet
+queryClient.getQueryCache().subscribe((e) => {
+  if (!leaving.size || e.type !== "updated" || e.action.type !== "success" || e.action.manual || !inDrafts(e.query.queryKey)) return;
+  const data = e.query.state.data as InfiniteData<Page> | undefined;
+  if (!data) return;
+  const next = withoutLeaving(data, (t) => leaving.has(threadKey(t)));
+  if (next !== data) queryClient.setQueryData(e.query.queryKey, next);
+});
+
+/** What the pill says: "Draft deleted", or how many. */
+export const deletedLine = (n: number) => (n === 1 ? "Draft deleted" : `${n} drafts deleted`);
+
+export function deleteDraftRows(rows: Pick<Thread, "account_id" | "thread_id">[]) {
+  const going = rows.filter((t, i) => !leaving.has(threadKey(t)) && rows.findIndex((r) => threadKey(r) === threadKey(t)) === i);
+  if (!going.length) return;
+  const keys = new Set(going.map(threadKey));
+  const lists = queryClient.getQueriesData<InfiniteData<Page>>({ queryKey: ["threads", "drafts"] });
+  for (const [k, data] of lists) if (data) queryClient.setQueryData(k, withoutLeaving(data, (r) => keys.has(threadKey(r))));
+  const counts = (by: number) =>
+    queryClient.setQueryData<AccountsResponse>(["accounts"], (a) => a && going.reduce((n, t) => draftsCounted(n, t.account_id, by), a));
+  counts(-1);
+  haptic.removed();
+
+  let stop = () => {};
+  let told = false;
+  const commit = () => {
+    if (told) return;
+    told = true;
+    stop();
+    for (const k of keys) leaving.delete(k);
+    void Promise.allSettled(going.map((t) => api.discardDraft(t.account_id, { threadId: t.thread_id }))).then((all) => {
+      // one that failed is still a draft: the lists show it again, as Tern has them
+      void queryClient.invalidateQueries({ queryKey: ["threads", "drafts"] });
+      void queryClient.invalidateQueries({ queryKey: ["accounts"] });
+      const failed = all.filter((r) => r.status === "rejected");
+      if (!failed.length) return;
+      useToast.getState().show(going.length === 1 ? briefly(failed[0].reason, "Couldn't delete the draft") : `${failed.length} of ${going.length} drafts weren't deleted`);
+      haptic.error();
+    });
+  };
+  for (const k of keys) leaving.set(k, commit);
+  useToast.getState().show(deletedLine(going.length), () => {
+    // done with before the pill goes, which would tell Tern
+    const undone = !told;
+    told = true;
+    stop();
+    for (const k of keys) leaving.delete(k);
+    useToast.getState().hide();
+    if (!undone) return;
+    haptic.select();
+    // back where they were, as the lists had them (each a moment old at most)
+    for (const [k, data] of lists) if (data) queryClient.setQueryData(k, data);
+    counts(1);
+  });
+  // the pill went (its time ran out, another took its place): its Undo can't be tapped any more
+  const mine = useToast.getState().id;
+  stop = useToast.subscribe((s) => {
+    if (s.id !== mine || !s.text) commit();
+  });
+}
+
+/** Tell Tern now about every draft still waiting on its Undo (the app going to the background). */
+export const deleteLeavingNow = () => new Set(leaving.values()).forEach((commit) => commit());

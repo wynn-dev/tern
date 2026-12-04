@@ -16,6 +16,7 @@ import { C } from "@/components/theme";
 import { actMany, queryClient, threadsKey, useAccounts, useThreads } from "@/lib/client";
 import { orderFor, type Page } from "@/lib/lists";
 import { useConnection } from "@/lib/connection";
+import { deleteDraftRows } from "@/lib/draftRows";
 import { openDraft } from "@/lib/drafts";
 import { listColumnWidth, onSizeClassChange, readerPaneWidth, sizeClass as sizeClassOf } from "@/lib/layout";
 import { unreadLabel } from "@/lib/format";
@@ -73,10 +74,13 @@ export default function Mail() {
     animatePicking();
     useUi.getState().endPicking();
   };
+  // picking in Drafts, the drafts are what's picked: Delete takes them and leaves their conversations (draftRows)
+  const pickingDrafts = picking && ui.view === "drafts";
   // done to all of them, Select ends, as in Mail
   const bulk = (action: Action) => {
     if (!pickedRows.length) return;
-    void actMany(pickedRows, action);
+    if (pickingDrafts) deleteDraftRows(pickedRows);
+    else void actMany(pickedRows, action);
     endPicking();
   };
 
@@ -286,7 +290,7 @@ export default function Mail() {
           first subview to collapse the large title as it scrolls */}
       <Stack.Toolbar>
         {/* picking: what to do to them all, Mark first (as Mail's), then the two that take them out of the list */}
-        <Stack.Toolbar.Menu hidden={!picking} disabled={!pickedRows.length} title="Mark" icon="envelope.badge" accessibilityLabel="Mark">
+        <Stack.Toolbar.Menu hidden={!picking || pickingDrafts} disabled={!pickedRows.length} title="Mark" icon="envelope.badge" accessibilityLabel="Mark">
           <Stack.Toolbar.MenuAction icon={offer.read === "read" ? "envelope.open" : "envelope.badge"} onPress={() => bulk(offer.read)}>
             {offer.read === "read" ? "Mark as Read" : "Mark as Unread"}
           </Stack.Toolbar.MenuAction>
@@ -298,8 +302,8 @@ export default function Mail() {
           </Stack.Toolbar.MenuAction>
         </Stack.Toolbar.Menu>
         <Stack.Toolbar.Spacer hidden={!picking} />
-        <Stack.Toolbar.Button hidden={!picking} disabled={!pickedRows.length} icon={offer.archive === "archive" ? "archivebox" : "tray.and.arrow.down"} accessibilityLabel={offer.archive === "archive" ? "Archive" : "Move to Inbox"} onPress={() => bulk(offer.archive)} />
-        <Stack.Toolbar.Button hidden={!picking} disabled={!pickedRows.length} icon={offer.trash === "trash" ? "trash" : "trash.slash"} accessibilityLabel={offer.trash === "trash" ? "Trash" : "Restore from Trash"} onPress={() => bulk(offer.trash)} />
+        <Stack.Toolbar.Button hidden={!picking || pickingDrafts} disabled={!pickedRows.length} icon={offer.archive === "archive" ? "archivebox" : "tray.and.arrow.down"} accessibilityLabel={offer.archive === "archive" ? "Archive" : "Move to Inbox"} onPress={() => bulk(offer.archive)} />
+        <Stack.Toolbar.Button hidden={!picking} disabled={!pickedRows.length} icon={pickingDrafts || offer.trash === "trash" ? "trash" : "trash.slash"} accessibilityLabel={pickingDrafts ? "Delete Drafts" : offer.trash === "trash" ? "Trash" : "Restore from Trash"} onPress={() => bulk(offer.trash)} />
         <Stack.Toolbar.Button
           hidden={picking}
           // on, the lines alone sit white on the button's own fill, not a circle in a circle

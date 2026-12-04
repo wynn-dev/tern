@@ -31,9 +31,10 @@ test("VoiceOver's actions rotor has the swipes first, then the rest of the long-
   expect(rowActions(t).find((a) => a.name === "forward")?.item).toMatchObject({ compose: "forward" });
 });
 
-test("a draft in Drafts has nothing to reply to: its rotor deals with it, without Reply or Forward", () => {
+test("a draft in Drafts has its swipe's one action: Delete Draft, not Trash, which would take the conversation", () => {
   const draft = { ...t, draft: { to: [], snippet: "", date: 0 } };
-  expect(rowActions(draft).map((a) => a.name)).toEqual(["archive", "trash", "star", "unread", "select", "spam"]);
+  expect(rowActions(draft).map((a) => [a.name, a.label])).toEqual([["deleteDraft", "Delete Draft"]]);
+  expect(rowActions(draft)[0].item.action).toBeUndefined();
 });
 
 test("a search result says where it is; a draft in Drafts reads as who it's to, never as unread", () => {
