@@ -6,6 +6,8 @@ import Animated, { Easing, FadeIn, ReduceMotion, SlideInDown, SlideInUp, useRedu
 import { ActionSheetIOS, ActivityIndicator, LayoutAnimation, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ScrollViewInstance } from "react-native";
 import { ApiError } from "@/lib/api";
 import { act, queryClient, useAccounts, useThread } from "@/lib/client";
+import { listWaiting, useConnection } from "@/lib/connection";
+import { useSession } from "@/lib/session";
 import { answerTitle, avatarColor, displayName, fullDate, initials, linkify, messageDate, offersReplyAll, recipientsLine, subjectOf, textBlocks, textDirection, withoutQuote } from "@/lib/format";
 import { subjectClear } from "@/lib/layout";
 import { rowIn, type Page } from "@/lib/lists";
@@ -296,6 +298,9 @@ type Room = { right: number; below: number; pane: number };
 function ThreadReader({ account, thread, room }: { account: string; thread: string; room?: Room }) {
   const clear = room ? subjectClear(room.right, room.below - PAGE_TOP, room.pane, PAGE_SIDE) : null;
   const q = useThread(account, thread);
+  // Tern out of reach: said calmly, as the list says it (it opens by itself once Tern answers), not as a failure
+  const offlineShown = useConnection((s) => s.offlineShown);
+  const server = useSession((s) => s.pairing?.server ?? "");
   const accounts = useAccounts();
   const acc = accounts.data?.accounts.find((a) => a.id === account);
   const multi = (accounts.data?.accounts.length ?? 0) > 1;
@@ -330,6 +335,7 @@ function ThreadReader({ account, thread, room }: { account: string; thread: stri
   if (!q.data) {
     const row = listedRow(account, thread);
     const gone = q.error instanceof ApiError && q.error.status === 404;
+    const why = q.isError && !gone ? listWaiting({ pending: false, error: q.error, offlineShown, waitedLong: false, server }) : null;
     return (
       <ScrollView style={{ backgroundColor: C.bg }} contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.page}>
         {row ? (
@@ -338,11 +344,11 @@ function ThreadReader({ account, thread, room }: { account: string; thread: stri
           </Text>
         ) : null}
         <View style={styles.state}>
-          {q.isError ? (
+          {q.isError && why?.kind !== "waiting" ? (
             <>
-              <SymbolView name={gone ? "tray" : "exclamationmark.triangle"} size={30} tintColor={C.tertiary} />
-              <Text style={styles.stateTitle}>{gone ? "This conversation is gone" : "Couldn't Load This Conversation"}</Text>
-              <Text style={styles.stateText}>{gone ? "It was deleted or moved, here or on another device." : q.error.message}</Text>
+              <SymbolView name={gone ? "tray" : why?.kind === "unreachable" ? "wifi.exclamationmark" : "exclamationmark.triangle"} size={30} tintColor={C.tertiary} />
+              <Text style={styles.stateTitle}>{gone ? "This conversation is gone" : why?.kind === "unreachable" ? why.title : "Couldn't Load This Conversation"}</Text>
+              <Text style={styles.stateText}>{gone ? "It was deleted or moved, here or on another device." : why?.kind === "unreachable" ? why.line : q.error.message}</Text>
               {gone ? null : (
                 <Pressable onPress={() => void q.refetch()} style={({ pressed }) => [styles.retry, pressed && { opacity: 0.6 }]} accessibilityRole="button">
                   <Text style={styles.retryText}>Try Again</Text>
