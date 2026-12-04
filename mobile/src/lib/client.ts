@@ -1,5 +1,5 @@
 import { hashKey, QueryClient, useInfiniteQuery, useQuery, type InfiniteData } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { AppState, Dimensions } from "react-native";
 import EventSource from "react-native-sse";
 import { create } from "zustand";
@@ -176,6 +176,31 @@ export function useThread(account: string | undefined, thread: string | undefine
     queryFn: () => api.thread(account!, thread!),
     enabled: !!account && !!thread,
   });
+}
+
+/** The thread's row in a list already loaded: what's known of it while its messages come, or can't come offline. */
+export function listedRow(account: string, thread: string): Thread | undefined {
+  for (const [, data] of queryClient.getQueriesData<InfiniteData<Page>>({ queryKey: ["threads"] })) {
+    const row = data && rowIn(data, account, thread);
+    if (row) return row;
+  }
+  return undefined;
+}
+
+/** A list changing: told after the render that changed it (a reader's query is made while it draws), never during it. */
+const watchLists = (changed: () => void) =>
+  queryClient.getQueryCache().subscribe((e) => {
+    if (e.type === "updated" && e.query.queryKey[0] === "threads") queueMicrotask(changed);
+  });
+
+/**
+ * The thread as its actions see it: Tern's copy once it has loaded, else its row in a list, kept up as the lists change
+ * (an action done offline patches them). Without it, a thread still loading, or opened offline, offered Move to Inbox
+ * in Archive's place and an empty star on a starred one.
+ */
+export function useKnownThread(account: string | undefined, thread: string | undefined, loaded: Thread | undefined): Thread | undefined {
+  const listed = useSyncExternalStore(watchLists, () => (loaded || !account || !thread ? undefined : listedRow(account, thread)));
+  return loaded ?? listed;
 }
 
 /** The pill at the bottom after archiving or deleting: what happened, and Undo. */
