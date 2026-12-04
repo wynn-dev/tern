@@ -24,6 +24,23 @@ type Held = { draft: ComposeDraft; toast: number; conn: Connection; sendAt: numb
 const held = new Map<string, Held>();
 
 /**
+ * The conversations a held reply is going into ("account:thread"), by send id. Tern keeps the reply in Drafts while it
+ * holds it, so the reader would show it as a draft being written, in red, for the seconds before it shows as sent: it
+ * leaves it out meanwhile (Reader), as Mail shows nothing until the message has gone.
+ */
+export const useGoingInto = create<{ threads: ReadonlyMap<string, string> }>(() => ({ threads: new Map() }));
+const goingInto = (id: string, draft: ComposeDraft) => {
+  const { accountId, threadId } = sendInput(draft);
+  if (threadId) useGoingInto.setState((s) => ({ threads: new Map(s.threads).set(id, `${accountId}:${threadId}`) }));
+};
+const goneFrom = (id: string) =>
+  useGoingInto.getState().threads.has(id) && useGoingInto.setState((s) => {
+    const threads = new Map(s.threads);
+    threads.delete(id);
+    return { threads };
+  });
+
+/**
  * The same sends, kept on the phone: Tern sends a held one whether or not the app is still open, so if it's closed
  * (or put away, which stops the event stream) during the hold, `reconcileSends` asks Tern how each went once it's back.
  */
@@ -49,13 +66,14 @@ const toastShowing = (id: number) => {
 
 const refresh = (accountId: string, threadId?: string) => {
   void queryClient.invalidateQueries({ queryKey: ["threads"] });
-  if (threadId) void queryClient.invalidateQueries({ queryKey: ["thread", accountId, threadId] });
+  return threadId ? queryClient.invalidateQueries({ queryKey: ["thread", accountId, threadId] }) : Promise.resolve();
 };
 
 /** The pill while Tern holds it: Undo takes it back into the composer. */
 function hold(id: string, draft: ComposeDraft, sendAt: number) {
   useToast.getState().show("Sending…", () => void undo(id));
   held.set(id, { draft, toast: useToast.getState().id, conn: connNow(), sendAt });
+  goingInto(id, draft);
 }
 
 /**
@@ -80,7 +98,7 @@ function accepted(draft: ComposeDraft, r: Awaited<ReturnType<typeof api.send>>) 
   haptic.success();
   if (!r.sendAt) {
     useToast.getState().show("Sent");
-    refresh(sendInput(draft).accountId, r.threadId);
+    void refresh(sendInput(draft).accountId, r.threadId);
     return;
   }
   remember({ id: r.id, server: connNow().server, subject: draft.subject, at: Date.now() });
@@ -196,6 +214,7 @@ async function undo(id: string) {
   try {
     await api.cancelSend(id);
     held.delete(id);
+    goneFrom(id);
     forget(id);
     // back in Drafts as it was sent, not as it was last saved
     returned(h.draft.id);
@@ -234,9 +253,11 @@ function settled(e: Pick<SendEvent, "id" | "status" | "accountId" | "threadId" |
   if (e.status === "sent") {
     // only over the pill it replaces: never over another action's Undo
     if (toastShowing(h.toast)) useToast.getState().show("Sent");
-    refresh(e.accountId, e.threadId);
+    // its draft stays out of the reader till the conversation comes back with the message sent in its place
+    void refresh(e.accountId, e.threadId).finally(() => goneFrom(e.id));
     return;
   }
+  goneFrom(e.id);
   refused(e.id, h.draft, e.error);
 }
 
@@ -282,6 +303,7 @@ async function followUp(id: string, h: Held) {
 beforeSignOut.add(() => {
   for (const [id, h] of held) {
     held.delete(id);
+    goneFrom(id);
     void followUp(id, h);
   }
 });
@@ -314,13 +336,14 @@ export async function reconcileSends() {
       if (held.has(s.id)) settled({ id: s.id, accountId: s.accountId, threadId: s.threadId ?? undefined, status: "sent" });
       else {
         away.push(p.subject);
-        refresh(s.accountId, s.threadId ?? undefined);
+        void refresh(s.accountId, s.threadId ?? undefined);
       }
     }
     if (away.length) useToast.getState().show(sentWhileAway(away));
     for (const [, s] of r.failed) {
       const d = held.get(s.id)?.draft ?? draftOf(s.draft);
       held.delete(s.id);
+      goneFrom(s.id);
       if (d) refused(s.id, d, s.error);
     }
     // still held after the app was closed: its Undo comes back while Tern has it
