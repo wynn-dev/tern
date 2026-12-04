@@ -287,7 +287,8 @@ function FullSize({ title, html, opts, onClose }: { title?: string; html: string
   };
   return (
     <Modal visible={shown} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose} onDismiss={dismissed}>
-      <View style={[styles.sheet, { paddingLeft: left, paddingRight: right }]}>
+      {/* VoiceOver's scrub (two fingers in a Z) closes it, as it does a system sheet */}
+      <View style={[styles.sheet, { paddingLeft: left, paddingRight: right }]} onAccessibilityEscape={onClose}>
         <View style={styles.bar}>
           <Pressable onPress={onClose} hitSlop={10} style={styles.barButton} accessibilityRole="button" accessibilityLabel="Done">
             <Text style={styles.done} numberOfLines={1} maxFontSizeMultiplier={BAR_TEXT_MAX}>Done</Text>

@@ -1039,7 +1039,8 @@ function Composer() {
         )}
       </Stack.Toolbar>
       {/* the content ends above the keyboard (and the bar), so the caret is scrolled into view as you write */}
-      <View ref={box} style={{ flex: 1, backgroundColor: C.bg }}>
+      {/* VoiceOver's scrub does what Cancel does: closes it, asking first if there's something to keep */}
+      <View ref={box} style={{ flex: 1, backgroundColor: C.bg }} onAccessibilityEscape={cancel}>
         <ScrollView
           ref={scroller}
           style={{ flex: 1 }}

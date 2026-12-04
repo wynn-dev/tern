@@ -71,7 +71,7 @@ export default function Settings() {
       <Stack.Toolbar placement="left">
         <Stack.Toolbar.Button icon="xmark" onPress={() => router.back()} accessibilityLabel="Close" />
       </Stack.Toolbar>
-      <ScrollView style={{ backgroundColor: C.groupedBg }} contentContainerStyle={[styles.page, { paddingLeft: 16 + left, paddingRight: 16 + right }]} contentInsetAdjustmentBehavior="automatic">
+      <ScrollView style={{ backgroundColor: C.groupedBg }} contentContainerStyle={[styles.page, { paddingLeft: 16 + left, paddingRight: 16 + right }]} contentInsetAdjustmentBehavior="automatic" onAccessibilityEscape={() => router.back()}>
         <Section title="Tern" footer={pairing?.token ? "Paired with its own key, kept in this iPhone's Keychain." : "Tern runs on this device, so it needs no pairing."}>
           <Row last onPress={online ? undefined : explainOffline} hint="Shows why, and tries again">
             <SymbolView name={online ? "desktopcomputer" : "wifi.exclamationmark"} size={22} tintColor={online ? C.secondary : C.orange} accessibilityElementsHidden />

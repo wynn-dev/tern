@@ -4,6 +4,8 @@
  * the dot is drawn here as a small PNG, in a data URI the image loader reads as it would a file.
  */
 
+import type { Shape } from "./accountMark";
+
 /** The canvas, in points: a menu item's image well, with the dot in its middle the size of Settings' account dots. */
 const BOX = 18;
 const DOT = 12;
@@ -19,25 +21,56 @@ export function rgbOf(color: string): [number, number, number] | null {
 
 const made = new Map<string, { uri: string; width: number; height: number; scale: number }>();
 
-/** The dot's image source for `color`; null for a colour it can't read (the menu then shows its plain symbol). */
-export function dotImage(color: string) {
+/**
+ * The dot's image source for `color`; null for a colour it can't read (the menu then shows its plain symbol). With
+ * Differentiate Without Color on, the account's `shape` (lib/accountMark) instead of a dot.
+ */
+export function dotImage(color: string, shape: Shape = "circle") {
   const rgb = rgbOf(color);
   if (!rgb) return null;
-  const key = rgb.join(",");
+  const key = `${rgb.join(",")}:${shape}`;
   let src = made.get(key);
   if (!src) {
-    src = { uri: `data:image/png;base64,${base64(png(BOX * SCALE, BOX * SCALE, (x, y) => dotPixel(x, y, rgb)))}`, width: BOX, height: BOX, scale: SCALE };
+    src = { uri: `data:image/png;base64,${base64(png(BOX * SCALE, BOX * SCALE, (x, y) => dotPixel(x, y, rgb, shape)))}`, width: BOX, height: BOX, scale: SCALE };
     made.set(key, src);
   }
   return src;
 }
 
-/** One pixel of the dot: its colour, with the edge smoothed over a pixel's width. */
-function dotPixel(x: number, y: number, [r, g, b]: [number, number, number]): [number, number, number, number] {
+/**
+ * How far a point (in points, from the box's middle) is outside the shape: negative inside. Each is sized to look as
+ * big as the 12 pt dot beside the others, as SF Symbols' own shapes are.
+ */
+export function shapeDistance(shape: Shape, x: number, y: number): number {
+  const r = DOT / 2;
+  switch (shape) {
+    case "square": {
+      // a square with softened corners, a little smaller than the dot as it fills more of its box
+      const half = r * 0.88, corner = 1.5;
+      const qx = Math.abs(x) - (half - corner), qy = Math.abs(y) - (half - corner);
+      return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - corner;
+    }
+    case "diamond":
+      return (Math.abs(x) + Math.abs(y) - r * 1.25) / Math.SQRT2;
+    case "triangle": {
+      // pointing up, raised a little so its weight, not its box, sits in the middle
+      const h = r * 2.1, w = h / Math.sqrt(3);
+      const ty = y + h * 0.08;
+      const slant = Math.hypot(h, w);
+      return Math.max(ty - h / 2, (h * Math.abs(x) - w * ty - (w * h) / 2) / slant);
+    }
+    case "ring":
+      return Math.abs(Math.hypot(x, y) - (r - 1)) - 1;
+    default:
+      return Math.hypot(x, y) - r;
+  }
+}
+
+/** One pixel of the mark: its colour, with the edge smoothed over a pixel's width. */
+function dotPixel(x: number, y: number, [r, g, b]: [number, number, number], shape: Shape): [number, number, number, number] {
   const c = (BOX * SCALE) / 2;
-  const radius = (DOT * SCALE) / 2;
-  const d = Math.hypot(x + 0.5 - c, y + 0.5 - c);
-  const a = Math.max(0, Math.min(1, radius - d + 0.5));
+  const d = shapeDistance(shape, (x + 0.5 - c) / SCALE, (y + 0.5 - c) / SCALE) * SCALE;
+  const a = Math.max(0, Math.min(1, 0.5 - d));
   return [r, g, b, Math.round(a * 255)];
 }
 

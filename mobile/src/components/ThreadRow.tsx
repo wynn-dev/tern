@@ -1,6 +1,6 @@
 import { SymbolView, type SFSymbol } from "expo-symbols";
-import { memo, useEffect, useRef, useState } from "react";
-import { Pressable, StyleSheet, Text, View, type ColorValue } from "react-native";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { AccessibilityInfo, Pressable, StyleSheet, Text, View, type ColorValue, type ViewInstance } from "react-native";
 import Swipeable, { type SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 import Animated, { Extrapolation, interpolate, useAnimatedReaction, useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
@@ -9,8 +9,11 @@ import { haptic } from "@/lib/haptics";
 import { listDate, participantsLine, subjectOf } from "@/lib/format";
 import type { PreviewLines } from "@/lib/density";
 import { draftTo, fullSwipeAt, rowActions, rowLabel, stacksDate, swiped } from "@/lib/row";
+import { rotorActing } from "@/lib/rowFocus";
 import { threadKey, type Action, type Thread } from "@/lib/types";
 import { useUi } from "@/lib/ui";
+import type { Shape } from "@/lib/accountMark";
+import { AccountDot } from "./AccountDot";
 import { RowMenu, runRowItem } from "./RowMenu";
 import { SwipeHaptic } from "./SwipeHaptic";
 import { C } from "./theme";
@@ -21,6 +24,8 @@ type Props = {
   /** The account's colour and address, shown (and read) when the list mixes accounts. */
   accountColor: string | null;
   accountEmail?: string;
+  /** The account's shape, drawn with Differentiate Without Color on (lib/accountMark). */
+  accountShape?: Shape;
   me?: string;
   /** Where a search result lives (Inbox, Archived, a label) and its icon: only a search through all mail shows it. */
   place?: string;
@@ -143,7 +148,16 @@ function RightActions({ t, progress, translation, rowWidth, onArm, run, leave }:
   );
 }
 
-function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, place, placeIcon, pushes, fontScale, onPress, lines, mine, picking, picked, today }: Props) {
+/** Each listed row's own view, for VoiceOver's focus to land on (lib/rowFocus). */
+const rowViews = new Map<string, ViewInstance>();
+
+/** Moves VoiceOver to a listed row, as after the rotor took the row it was on away. */
+export function focusRow(key: string) {
+  const v = rowViews.get(key);
+  if (v) AccessibilityInfo.sendAccessibilityEvent(v, "focus");
+}
+
+function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, accountShape, me, place, placeIcon, pushes, fontScale, onPress, lines, mine, picking, picked, today }: Props) {
   const ref = useRef<SwipeableMethods>(null);
   // the row as the list's one-open-row knows it: the same one for the row's life, so it can forget it as it goes
   const [self] = useState(() => ({ close: () => ref.current?.close() }));
@@ -188,6 +202,14 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, pl
 
   // the swipes and the long-press menu, for VoiceOver's actions rotor
   const actions = rowActions(t);
+  const key = threadKey(t);
+  const view = useCallback(
+    (v: ViewInstance | null) => {
+      if (v) rowViews.set(key, v);
+      else if (rowViews.get(key)) rowViews.delete(key);
+    },
+    [key],
+  );
 
   // The swipe buttons are most of a row's native views, and a list scrolls past hundreds of rows it never swipes: they
   // mount at the row's first touch, not with it. Their room is there from the start, so a swipe that begins before
@@ -199,11 +221,12 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, pl
     if (swiped.closeOpen()) return;
     if (!picking) return onPress(t);
     haptic.select();
-    useUi.getState().togglePicked(threadKey(t));
+    useUi.getState().togglePicked(key);
   };
 
   const row = (
     <Pressable
+      ref={view}
       onPress={press}
       onTouchStart={touched || picking ? undefined : () => setTouched(true)}
       onLayout={(e) => {
@@ -219,7 +242,10 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, pl
       accessibilityActions={picking ? undefined : actions}
       onAccessibilityAction={(e) => {
         const a = actions.find((x) => x.name === e.nativeEvent.actionName);
-        if (a) runRowItem(t, a.item);
+        if (!a) return;
+        // one that takes the row away (Archive, Trash) moves VoiceOver to the row taking its place
+        rotorActing(key);
+        runRowItem(t, a.item);
       }}
     >
       {picking ? (
@@ -246,13 +272,13 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, pl
             )}
             {t.count > 1 ? <Text style={styles.count}>{`  ${t.count}`}</Text> : null}
           </Text>
-          {stacked ? null : <Meta t={t} accountColor={accountColor} today={today} />}
+          {stacked ? null : <Meta t={t} accountColor={accountColor} accountShape={accountShape} today={today} />}
           {pushes && !picking ? <SymbolView name="chevron.right" size={11} weight="semibold" tintColor={C.tertiary} style={{ marginLeft: 5 }} /> : null}
         </View>
         {/* at the largest text sizes the date has a line of its own, so the sender's name isn't cut to a few letters */}
         {stacked ? (
           <View style={styles.top}>
-            <Meta t={t} accountColor={accountColor} today={today} />
+            <Meta t={t} accountColor={accountColor} accountShape={accountShape} today={today} />
           </View>
         ) : null}
         <Text style={[styles.subject, marked && styles.subjectUnread]} numberOfLines={1}>
@@ -319,10 +345,10 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, pl
 }
 
 /** The marks by the date: the account's colour in a mixed list, an attachment, and the date (a draft's own). */
-function Meta({ t, accountColor, today }: { t: Thread; accountColor: string | null; today: number }) {
+function Meta({ t, accountColor, accountShape, today }: { t: Thread; accountColor: string | null; accountShape?: Shape; today: number }) {
   return (
     <>
-      {accountColor ? <View style={[styles.account, { backgroundColor: accountColor }]} /> : null}
+      {accountColor ? <AccountDot color={accountColor} shape={accountShape ?? "circle"} size={8} style={styles.account} /> : null}
       {t.has_attachments ? <SymbolView name="paperclip" size={12} tintColor={C.secondary} style={{ marginRight: 4 }} /> : null}
       <Text style={styles.date}>{listDate(t.draft?.date ?? t.last_date, new Date(today))}</Text>
     </>
@@ -343,7 +369,7 @@ const styles = StyleSheet.create({
   fromUnread: { fontWeight: "600" },
   to: { fontWeight: "400", color: C.secondary },
   count: { fontSize: 15, fontWeight: "400", color: C.secondary },
-  account: { width: 8, height: 8, borderRadius: 4, marginRight: 6 },
+  account: { marginRight: 6 },
   date: { fontSize: 15, color: C.secondary, fontVariant: ["tabular-nums"] },
   subject: { fontSize: 15, color: C.label, letterSpacing: -0.2 },
   subjectUnread: { fontWeight: "500" },
