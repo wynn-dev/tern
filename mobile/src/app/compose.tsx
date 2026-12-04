@@ -7,7 +7,7 @@ import { haptic } from "@/lib/haptics";
 import { createContext, forwardRef, use, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ActionSheetIOS, ActivityIndicator, Alert, Image, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type LayoutChangeEvent, type ScrollViewInstance, type TextInputInstance, type ViewInstance } from "react-native";
 import Animated, { useAnimatedKeyboard, useAnimatedStyle, useSharedValue } from "react-native-reanimated";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useSheetInsets } from "@/lib/useSheetInsets";
 import { copyAddress } from "@/components/address";
 import { C } from "@/components/theme";
 import { pickFiles, pickPhotos, upload, type Picked } from "@/lib/attach";
@@ -465,7 +465,7 @@ function OpenDraft({ account, which }: { account: string; which: { messageId: st
 }
 
 function Composer() {
-  const { left, right } = useSafeAreaInsets();
+  const { left, right } = useSheetInsets();
   const { fontScale } = useWindowDimensions();
   const big = stacksFields(fontScale);
   const p = useLocalSearchParams<{ mode?: Mode; account?: string; thread?: string; message?: string; restore?: string; mailto?: string }>();

@@ -4,12 +4,11 @@ import { SymbolView, type SFSymbol } from "expo-symbols";
 import { NativeLinkPreview, NativeLinkPreviewAction, NativeLinkPreviewContent } from "expo-router/build/link/preview/native";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Dimensions, FlatList, Image, LayoutAnimation, Modal, PixelRatio, Pressable, ScrollView, Share, StyleSheet, Text, useWindowDimensions, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 import { attachmentMenu, fetches, fitIn, keepsBeside, kindName, pageAt, placeIn, previewOf, sharing, thumbOf, fetchesUnasked, type AttachmentItem } from "@/lib/attachments";
 import { attachmentKind, downloaded, fileSize, foldAttachments } from "@/lib/format";
 import { haptic } from "@/lib/haptics";
-import { sizeClass } from "@/lib/layout";
+import { useSheetInsets } from "@/lib/useSheetInsets";
 import { drawingDocument } from "@/lib/html";
 import { useSession } from "@/lib/session";
 import { pagerOffset, useViewer } from "@/lib/viewer";
@@ -361,9 +360,7 @@ function Viewer({ account, message, items, at }: { account: string; message: str
   const pager = useRef<FlatList<Attachment>>(null);
   // folded, the sheet spans the screen, and its bar would run under the status strip down the side; unfolded, it's a
   // card in the middle that the strip doesn't reach, and the insets would only leave a blank band down its edge
-  const insets = useSafeAreaInsets();
-  const spans = sizeClass(useWindowDimensions().width) === "compact";
-  const { left, right } = spans ? insets : { left: 0, right: 0 };
+  const { left, right } = useSheetInsets();
   const a = items[at];
   const file = files[a.id];
   const place = placeIn(at, items.length);

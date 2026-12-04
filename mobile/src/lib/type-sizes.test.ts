@@ -47,9 +47,11 @@ test("the calendar's load error grows with its words", () => {
 });
 
 // Unfolded, a sheet is a card the status strip doesn't reach: the full-size mail padded itself by the window's insets
-// anyway, and its page stopped 84 pt short of the sheet's edge. It takes them only folded, as the photo viewer does.
+// anyway, and its page stopped 84 pt short of the sheet's edge. It takes them only where the sheet fills the screen,
+// as the photo viewer does (the rule is sheetSides', tested in layout.test.ts).
 test("the full-size mail and the photo viewer keep clear of the strip only when they span the screen", () => {
   for (const f of ["Attachments.tsx", "MailBody.tsx"]) {
-    expect(component(f), f).toMatch(/const \{ left, right \} = (spans|sizeClass\(across\) === "compact") \? insets : \{ left: 0, right: 0 \};/);
+    expect(component(f), f).toContain("const { left, right } = useSheetInsets();");
+    expect(component(f), f).not.toContain("useSafeAreaInsets()");
   }
 });

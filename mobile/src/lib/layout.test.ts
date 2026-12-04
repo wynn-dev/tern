@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { listColumnWidth, onSizeClassChange, pillBottom, readerPaneWidth, sizeClass, subjectClear } from "./layout";
+import { listColumnWidth, onSizeClassChange, pillBottom, readerPaneWidth, sheetSides, sizeClass, subjectClear } from "./layout";
 
 test("size class follows the window's width, not the device", () => {
   expect(sizeClass(375)).toBe("compact");
@@ -45,4 +45,14 @@ test("a long subject wraps beside the pane's arrows only when its lines stay a f
   expect(subjectClear(108, 42, 316, 18)).toEqual({ paddingTop: 42 });
   // exactly at the narrowest line still wraps beside them
   expect(subjectClear(108, 42, 36 + 98 + 220, 18)).toEqual({ paddingRight: 98 });
+});
+
+test("a sheet pads by the safe area's sides only where it fills the screen", () => {
+  const rail = { left: 0, right: 84 };
+  // the Duo folded: the sheet spans the screen under the rail
+  expect(sheetSides({ width: 420, height: 880 }, rail)).toEqual({ left: 0, right: 84 });
+  // the Duo unfolded: a card in the middle, which the rail doesn't reach
+  expect(sheetSides({ width: 951, height: 669 }, rail)).toEqual({ left: 0, right: 0 });
+  // a wide iPhone turned sideways: the sheet fills the screen, clear of the camera on either side
+  expect(sheetSides({ width: 932, height: 430 }, { left: 59, right: 59 })).toEqual({ left: 59, right: 59 });
 });

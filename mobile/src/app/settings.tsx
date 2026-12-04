@@ -2,7 +2,7 @@ import Constants from "expo-constants";
 import { router, Stack } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { ActionSheetIOS, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useSheetInsets } from "@/lib/useSheetInsets";
 import { explainOffline } from "@/components/offline";
 import { C, GROUP_RADIUS } from "@/components/theme";
 import { signOut, useAccounts } from "@/lib/client";
@@ -38,7 +38,8 @@ const hostOf = (server: string) => server.replace(/^https?:\/\//, "");
 /** This phone's connection and Tern's accounts; unpairing forgets the token on this iPhone (a
  * phone's token can't revoke devices; Tern's Settings on the computer can). */
 export default function Settings() {
-  const { left, right } = useSafeAreaInsets();
+  // folded, the Duo's rail runs down the right edge, over the sheet: the groups stop short of it
+  const { left, right } = useSheetInsets();
   // at the accessibility text sizes an address takes up to 3 lines, breaking at its @ and dots, rather than "forge.tail…"
   const lines = addressLines(useWindowDimensions().fontScale);
   const pairing = useSession((s) => s.pairing);

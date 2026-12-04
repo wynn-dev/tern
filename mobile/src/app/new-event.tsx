@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ActionSheetIOS, Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputInstance } from "react-native";
 import { askScope } from "@/components/Calendar/askScope";
 import { Toggle } from "@/components/Toggle";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useSheetInsets } from "@/lib/useSheetInsets";
 import { C, GROUP_RADIUS } from "@/components/theme";
 import { calendarKey, calName, dayOf, defaultCalendar, draftOf, eventEdit, nextSlot, startOfDay, useCal, whenText, type Draft } from "@/lib/calendar";
 import { createEvent } from "@/lib/calendar-data";
@@ -24,7 +24,7 @@ const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
  */
 export default function NewEvent() {
   // folded, the Duo's rail runs down the right edge, over the sheet: the groups stop short of it, as Settings' do
-  const { left, right } = useSafeAreaInsets();
+  const { left, right } = useSheetInsets();
   const accounts = useAccounts().data?.accounts ?? [];
   const cals = useCalendars().data?.calendars ?? [];
   const writable = useMemo(() => cals.filter((c) => c.writable), [cals]);
