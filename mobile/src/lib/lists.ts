@@ -78,16 +78,19 @@ export function heldOpen(unreadList: boolean, open: string | null, held: Thread 
   return held && open === `${held.account_id}:${held.thread_id}` ? held : fallback();
 }
 
-/** What the thread list showed at one render: which list (its query key), whether it had loaded, how many rows. */
-export type Shown = { list: string; loaded: boolean; count: number };
+/** What the thread list showed at one render: which list (its query key), whether it had loaded, how many pages and rows. */
+export type Shown = { list: string; loaded: boolean; pages: number; count: number };
 
 /**
  * Does going from `was` to `now` animate? Only rows coming or going in the list you're looking at (the thread you
  * read collapsing out of Unread, an archive, an undo). Switching to another list (Unread or All, a mailbox, an
  * account, a search) or its first load swaps the rows at once: fading a list's worth of rows in or out shows the
- * swipe actions behind them as coloured stripes, and slides the rows that stay over the ones that go.
+ * swipe actions behind them as coloured stripes, and slides the rows that stay over the ones that go. Nor does the
+ * next page arriving as you scroll: its rows land below the screen, and animating them makes every row on the way
+ * there a layout animation at the moment the list is scrolling.
  */
-export const animatesRowChange = (was: Shown, now: Shown) => was.list === now.list && was.loaded && now.loaded && was.count !== now.count;
+export const animatesRowChange = (was: Shown, now: Shown) =>
+  was.list === now.list && was.loaded && now.loaded && was.pages === now.pages && was.count !== now.count;
 
 /**
  * Does going from `was` to `now` put the list back at its top? Another list (a mailbox, an account, Unread or All, a

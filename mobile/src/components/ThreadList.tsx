@@ -70,7 +70,7 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
 
   const gestures = useListGestures(rows);
 
-  const shown: Shown = { list: threadsKey({ view, account, unreadOnly, query }).join("\u0000"), loaded: !!q.data, count: rows.length };
+  const shown: Shown = { list: threadsKey({ view, account, unreadOnly, query }).join("\u0000"), loaded: !!q.data, pages: q.data?.pages.length ?? 0, count: rows.length };
   const was = useRef(shown);
   // configured in the render that changes the rows, so it's set before React commits them: from an effect (after the
   // commit) it raced the native mount, and an archive's rows below jumped up in a frame instead of closing the gap
@@ -78,7 +78,7 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
   useEffect(() => {
     if (startsAtTop(was.current, shown)) gestures.toTop();
     was.current = shown;
-  }, [shown.list, shown.loaded, shown.count]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [shown.list, shown.loaded, shown.pages, shown.count]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // the foot of the list: a page that didn't load keeps its row's place until the next one lands (lib/lists footOf)
   const stuck = useRef<{ list: string; pages: number } | null>(null);

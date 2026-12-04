@@ -189,6 +189,11 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, pl
   // the swipes and the long-press menu, for VoiceOver's actions rotor
   const actions = rowActions(t);
 
+  // The swipe buttons are most of a row's native views, and a list scrolls past hundreds of rows it never swipes: they
+  // mount at the row's first touch, not with it. Their room is there from the start, so a swipe that begins before
+  // they've mounted still opens as far (the swipe measures it as it starts), and they fill it a frame later.
+  const [touched, setTouched] = useState(false);
+
   const press = () => {
     // a row's swipe buttons showing (this one's or another's): the tap puts them away, and opens nothing, as in Mail
     if (swiped.closeOpen()) return;
@@ -200,6 +205,7 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, pl
   const row = (
     <Pressable
       onPress={press}
+      onTouchStart={touched || picking ? undefined : () => setTouched(true)}
       onLayout={(e) => {
         width.current = e.nativeEvent.layout.width;
         rowWidth.value = width.current;
@@ -289,13 +295,17 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, pl
       }}
       renderLeftActions={(progress) => (
         <View style={{ width: ACTION_W, flexDirection: "row" }}>
-          <SwipeHaptic progress={progress} at={LEFT_THRESHOLD / ACTION_W} />
-          <SwipeAction icon={unread ? "envelope.open.fill" : "envelope.badge.fill"} label={unread ? "Read" : "Unread"} color={C.blue} progress={progress} index={0} count={1} onPress={() => run(unread ? "read" : "unread")} />
+          {touched ? (
+            <>
+              <SwipeHaptic progress={progress} at={LEFT_THRESHOLD / ACTION_W} />
+              <SwipeAction icon={unread ? "envelope.open.fill" : "envelope.badge.fill"} label={unread ? "Read" : "Unread"} color={C.blue} progress={progress} index={0} count={1} onPress={() => run(unread ? "read" : "unread")} />
+            </>
+          ) : null}
         </View>
       )}
       renderRightActions={(progress, tr) => {
         translation.current = tr;
-        return <RightActions t={t} progress={progress} translation={tr} rowWidth={rowWidth} onArm={onArm} run={run} leave={leave} />;
+        return touched ? <RightActions t={t} progress={progress} translation={tr} rowWidth={rowWidth} onArm={onArm} run={run} leave={leave} /> : <View style={{ width: RIGHT }} />;
       }}
     >
       {/* a draft opens in the composer: it has no thread to preview or answer */}

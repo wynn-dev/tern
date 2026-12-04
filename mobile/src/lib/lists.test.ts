@@ -43,8 +43,8 @@ test("an undo doesn't put a thread in a list it no longer belongs to", () => {
 });
 
 test("only rows coming or going in the same loaded list animate, never a switch to another list", () => {
-  const unread = (count: number, loaded = true) => ({ list: "threads|inbox||unread|", loaded, count });
-  const all = (count: number, loaded = true) => ({ list: "threads|inbox||all|", loaded, count });
+  const unread = (count: number, loaded = true, pages = 1) => ({ list: "threads|inbox||unread|", loaded, pages, count });
+  const all = (count: number, loaded = true, pages = 1) => ({ list: "threads|inbox||all|", loaded, pages, count });
   // the thread you read collapses out of Unread
   expect(animatesRowChange(unread(5), unread(4))).toBe(true);
   // Unread to All and back swaps the rows at once
@@ -53,6 +53,9 @@ test("only rows coming or going in the same loaded list animate, never a switch 
   // a list's first load, after its spinner, doesn't fade its rows in
   expect(animatesRowChange(all(0, false), all(7))).toBe(false);
   expect(animatesRowChange(unread(5), unread(5))).toBe(false);
+  // the next page arriving as you scroll lands at once; an archive further down the list still collapses
+  expect(animatesRowChange(all(60), all(120, true, 2))).toBe(false);
+  expect(animatesRowChange(all(120, true, 2), all(119, true, 2))).toBe(true);
 });
 
 test("a pull to refresh says why it didn't work, without waiting on a second request when Tern is out of reach", async () => {
@@ -245,13 +248,13 @@ test("down tapped again before the next thread has loaded goes on one more, and 
 
 
 test("another list starts at its top; the same list's rows coming and going keep your place", () => {
-  const inbox = { list: "inbox\u0000unread", loaded: true, count: 40 };
+  const inbox = { list: "inbox\u0000unread", loaded: true, pages: 1, count: 40 };
   // Unread to All (loaded ahead, so its rows land at once), another mailbox, a search
-  expect(startsAtTop(inbox, { list: "inbox\u0000all", loaded: true, count: 300 })).toBe(true);
-  expect(startsAtTop(inbox, { list: "archive", loaded: false, count: 0 })).toBe(true);
-  expect(startsAtTop(inbox, { list: "search\u0000invoice", loaded: true, count: 3 })).toBe(true);
+  expect(startsAtTop(inbox, { list: "inbox\u0000all", loaded: true, pages: 5, count: 300 })).toBe(true);
+  expect(startsAtTop(inbox, { list: "archive", loaded: false, pages: 0, count: 0 })).toBe(true);
+  expect(startsAtTop(inbox, { list: "search\u0000invoice", loaded: true, pages: 1, count: 3 })).toBe(true);
   // an archive, an Undo, the next page, the first load
   expect(startsAtTop(inbox, { ...inbox, count: 39 })).toBe(false);
-  expect(startsAtTop(inbox, { ...inbox, count: 90 })).toBe(false);
-  expect(startsAtTop({ ...inbox, loaded: false, count: 0 }, inbox)).toBe(false);
+  expect(startsAtTop(inbox, { ...inbox, pages: 2, count: 90 })).toBe(false);
+  expect(startsAtTop({ ...inbox, loaded: false, pages: 0, count: 0 }, inbox)).toBe(false);
 });
