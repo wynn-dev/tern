@@ -172,3 +172,45 @@ test("a draft deleted just before another stays gone while Tern discards it: a r
   await settle();
   expect(ids()).toEqual(["demo-3", "t3"]);
 });
+
+test("the counts refreshed after Tern dropped a deleted draft but before it answered the discard aren't one too low", async () => {
+  let done!: () => void;
+  discardGate = new Promise((r) => (done = r));
+  deleteDraftRows([row("t1")]);
+  useToast.getState().hide();
+  await settle();
+  expect(sent.map((r) => r.path)).toEqual(["/api/drafts/discard"]);
+  expect(count()).toBe(2);
+  // Tern has let go of t1 and says so on the stream; the counts it sends already leave it out, before its answer lands
+  const accounts = queryClient.getQueryData<AccountsResponse>(["accounts"])!;
+  const tern = (drafts: number) => ({ ...accounts, counts: { ...accounts.counts, accounts: { a1: { ...accounts.counts.accounts.a1, drafts } } } });
+  queryClient.getQueryCache().find({ queryKey: ["accounts"] })!.setData(tern(2), { manual: false });
+  expect(count()).toBe(2);
+  // or still in it (asked for just before Tern let go): the same
+  queryClient.getQueryCache().find({ queryKey: ["accounts"] })!.setData(tern(3), { manual: false });
+  expect(count()).toBe(2);
+  done();
+  await settle();
+  await settle();
+  // answered: the counts are Tern's again
+  queryClient.getQueryCache().find({ queryKey: ["accounts"] })!.setData(tern(2), { manual: false });
+  expect(count()).toBe(2);
+});
+
+test("a second deletion's Undo tapped once the first's discard is answered doesn't bring the first back, even for a moment", async () => {
+  let done!: () => void;
+  discardGate = new Promise((r) => (done = r));
+  deleteDraftRows([row("t1")]);
+  deleteDraftRows([row("demo-3")]);
+  await settle();
+  // a refresh from before Tern let go of t1 lands while it discards: the second's Undo would put back that list
+  const tern = { pages: [{ threads: [row("t1"), row("demo-3"), row("t3")], next: null }], pageParams: [undefined] };
+  queryClient.getQueryCache().find({ queryKey: DRAFTS })!.setData(tern, { manual: false });
+  expect(ids()).toEqual(["t3"]);
+  // Tern answers t1's discard; the refetch that follows hasn't landed when Undo is tapped
+  done();
+  await settle();
+  await settle();
+  useToast.getState().undo!();
+  expect(ids()).toEqual(["demo-3", "t3"]);
+});

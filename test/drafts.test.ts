@@ -289,3 +289,18 @@ test("a conversation's drafts carry the composer's id for them, so a phone can t
   db.closeDraft("reply");
   expect((await thread()).map((m) => m.draft_id ?? null)).toEqual([null, "older", "reply"]);
 });
+
+test("a draft Tern didn't write says so (draft_id null), so a phone can tell this Tern from one that sends no ids at all", async () => {
+  db.upsertMessages([
+    {
+      id: "gm1", account_id: "a", thread_id: "gmq", internal_date: Date.now() - 60_000, from_name: "Bo", from_email: "bo@x.io", to: [{ name: "Me", email: "me@x.io" }], cc: [],
+      subject: "Gmail's", snippet: "", text: "?", html: "", labels: ["INBOX"], message_id: "<gm1@x.io>", references: "", attachments: [],
+    },
+    {
+      id: "gm2", account_id: "a", thread_id: "gmq", internal_date: Date.now() - 30_000, from_name: "Me", from_email: "me@x.io", to: [{ name: "Bo", email: "bo@x.io" }], cc: [],
+      subject: "Re: Gmail's", snippet: "", text: "begun in Gmail", html: "", labels: ["DRAFT"], message_id: "<gm2@x.io>", references: "", attachments: [],
+    },
+  ]);
+  const { messages } = (await call("GET", "/api/threads/a/gmq")) as unknown as { messages: Record<string, unknown>[] };
+  expect(messages.map((m) => ("draft_id" in m ? m.draft_id : "absent"))).toEqual(["absent", null]);
+});

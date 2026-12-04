@@ -223,7 +223,7 @@ function release(id: string, demo: boolean, ready?: Ready) {
       const sent = await deliver(ready ?? prepare(JSON.parse(row.input) as SendInput), demo);
       moveSend(id, "sending", "sent", { threadId: sent.threadId });
       const draftId = idOf(row.draft);
-      if (draftId) draftSent(draftId, id);
+      if (draftId) draftSent(draftId, id, sent.threadId);
       void draftGone(row.draft, demo);
       events.emit({ type: "send", id, status: "sent", accountId: row.accountId, threadId: sent.threadId });
     } catch (e) {
@@ -254,7 +254,7 @@ export async function send(input: SendInput, demo: boolean, draft?: unknown): Pr
   if (again) return again.status === "sent" ? { id: again.id, threadId: again.threadId ?? undefined } : { id: again.id, sendAt: again.sendAt };
   // gone more than a day ago: only that it went is left
   const went = delay && typeof draftId === "string" ? sentFromDraft(draftId) : null;
-  if (went) return { id: went };
+  if (went) return went;
   const ready = prepare(input);
   if (!delay) {
     const sent = await deliver(ready, demo);

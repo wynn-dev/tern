@@ -42,9 +42,10 @@ export type Message = {
   attachments: Attachment[];
   /**
    * A draft Tern wrote (GET of a thread only): the composer's id for it, sent or discarded too while Tern still knows
-   * it. A phone holding a reply for Undo leaves out that reply's own draft by it, not a draft begun beside it.
+   * it, or null for a draft Tern didn't write. A phone holding a reply for Undo leaves out that reply's own draft by
+   * it, not a draft begun beside it.
    */
-  draft_id?: string;
+  draft_id?: string | null;
 };
 
 export type Thread = {
@@ -255,9 +256,13 @@ function migrateCompose() {
     CREATE TABLE IF NOT EXISTS sent_drafts (
       draft_id TEXT PRIMARY KEY,
       send_id TEXT NOT NULL,
-      sent_at INTEGER NOT NULL
+      sent_at INTEGER NOT NULL,
+      thread_id TEXT
     );
   `);
+  // made before it kept the conversation each went into
+  const sentCols = (db.query("PRAGMA table_info(sent_drafts)").all() as { name: string }[]).map((c) => c.name);
+  if (!sentCols.includes("thread_id")) db.exec("ALTER TABLE sent_drafts ADD COLUMN thread_id TEXT");
 }
 
 // ---------- accounts ----------
@@ -512,7 +517,9 @@ export function getThread(accountId: string, threadId: string): { thread: Thread
       .query(`SELECT id, message_id FROM drafts WHERE gmail_account = ? AND message_id IN (${drafts.map(() => "?").join(",")}) ORDER BY closed DESC, updated_at`)
       .all(accountId, ...drafts.map((m) => m.id)) as { id: string; message_id: string }[];
     const by = new Map(ours.map((d) => [d.message_id, d.id]));
-    for (const m of drafts) if (by.has(m.id)) m.draft_id = by.get(m.id);
+    // null for one Tern didn't write (begun in Gmail): a Tern from before these ids sends none at all, and a phone
+    // tells the two apart by that
+    for (const m of drafts) m.draft_id = by.get(m.id) ?? null;
   }
   return { thread: toThread(t), messages };
 }
@@ -669,10 +676,13 @@ export const outboxForDraft = (draftId: string) =>
  * A phone can ask again for a send whose answer it lost long after Tern let go of the send's outbox row (out of reach
  * for days): which draft each went from is kept, alone, for 30 days, so it's still that send and not a second message.
  */
-export const draftSent = (draftId: string, sendId: string) =>
-  db.query("INSERT OR REPLACE INTO sent_drafts (draft_id, send_id, sent_at) VALUES (?, ?, ?)").run(draftId, sendId, Date.now());
-export const sentFromDraft = (draftId: string) =>
-  (db.query("SELECT send_id FROM sent_drafts WHERE draft_id = ?").get(draftId) as { send_id: string } | null)?.send_id ?? null;
+export const draftSent = (draftId: string, sendId: string, threadId?: string) =>
+  db.query("INSERT OR REPLACE INTO sent_drafts (draft_id, send_id, sent_at, thread_id) VALUES (?, ?, ?, ?)").run(draftId, sendId, Date.now(), threadId ?? null);
+/** The send made from this draft, and the conversation it went into (none for one kept before Tern noted it). */
+export function sentFromDraft(draftId: string): { id: string; threadId?: string } | null {
+  const r = db.query("SELECT send_id, thread_id FROM sent_drafts WHERE draft_id = ?").get(draftId) as { send_id: string; thread_id: string | null } | null;
+  return r && { id: r.send_id, threadId: r.thread_id ?? undefined };
+}
 
 /** Move a send from one state to the next; false when it wasn't in `from` (taken back, or already moved on). */
 export function moveSend(id: string, from: OutboxRow["status"], to: OutboxRow["status"], p: { error?: string; threadId?: string } = {}) {

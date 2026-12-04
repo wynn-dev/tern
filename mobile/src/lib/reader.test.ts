@@ -98,10 +98,26 @@ test("withoutHeldReply: a held reply's own draft is left out by its id, never a 
   expect(ids(withoutHeldReply(second, new Set(["r1"])))).toEqual(["a", "second"]);
   // two replies held at once: both go
   expect(ids(withoutHeldReply(second, new Set(["r1", "r2"])))).toEqual(["a"]);
-  // a draft written in Gmail (no id of ours) is never taken for one
-  const gmail = [m("a", 1), { ...m("theirs", 2), labels: ["DRAFT"] }];
+  // a draft written in Gmail (no id of ours: Tern says null) is never taken for one
+  const gmail = [m("a", 1), { ...m("theirs", 2), labels: ["DRAFT"], draft_id: null }];
   expect(ids(withoutHeldReply(gmail, new Set(["r1"])))).toEqual(["a", "theirs"]);
   const none = [m("a", 1), m("b", 2)];
   expect(withoutHeldReply(none, new Set(["r1"]))).toBe(none);
   expect(withoutHeldReply(second, new Set())).toBe(second);
+});
+
+test("withoutHeldReply: a Tern from before drafts carried ids (none has a draft_id at all) has the newest draft left out, as before", () => {
+  // what such a Tern sends: no draft_id on any message, not even null
+  const m = (id: string, at: number, draft = false) => ({ id, internal_date: at, labels: draft ? ["DRAFT"] : ["INBOX"] });
+  const ids = (ms: { id: string }[]) => ms.map((x) => x.id);
+  const thread = [m("a", 1), m("old-draft", 2, true), m("b", 3), m("held", 4, true)];
+  expect(ids(withoutHeldReply(thread, new Set(["r1"])))).toEqual(["a", "old-draft", "b"]);
+  // nothing held: all of it shows
+  expect(withoutHeldReply(thread, new Set())).toBe(thread);
+  // no draft in it yet (Tern hasn't saved it): nothing to leave out
+  const none = [m("a", 1), m("b", 2)];
+  expect(withoutHeldReply(none, new Set(["r1"]))).toBe(none);
+  // this Tern's ids: a Gmail draft (null) beside a quick reply that never reached Drafts stays
+  const gmail = [m("a", 1), { ...m("theirs", 2, true), draft_id: null }];
+  expect(ids(withoutHeldReply(gmail, new Set(["quick"])))).toEqual(["a", "theirs"]);
 });
