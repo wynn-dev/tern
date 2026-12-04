@@ -1,5 +1,6 @@
 import { haptic } from "./haptics";
 import { Alert } from "react-native";
+import { hashKey } from "@tanstack/react-query";
 import { create } from "zustand";
 import type { Connection } from "./api";
 import { api, apiAt, beforeSignOut, noAnswer, queryClient, reopenListeners, sendListeners, useToast } from "./client";
@@ -24,21 +25,50 @@ type Held = { draft: ComposeDraft; toast: number; conn: Connection; sendAt: numb
 const held = new Map<string, Held>();
 
 /**
- * The conversations a held reply is going into ("account:thread"), by send id. Tern keeps the reply in Drafts while it
- * holds it, so the reader would show it as a draft being written, in red, for the seconds before it shows as sent: it
- * leaves it out meanwhile (Reader), as Mail shows nothing until the message has gone.
+ * Held replies' drafts, by send id: the conversation each is going into and the draft it went from. Tern keeps the
+ * reply in Drafts while it holds it, so the reader would show it as a draft being written, in red, for the seconds
+ * before it shows as sent: it leaves out that draft, by its id (Reader), as Mail shows nothing until the message has
+ * gone. A draft begun beside it, or one a quick reply never saved, stays.
  */
-export const useGoingInto = create<{ threads: ReadonlyMap<string, string> }>(() => ({ threads: new Map() }));
+type GoingInto = { account: string; thread: string; draft: string };
+export const useGoingInto = create<{ held: ReadonlyMap<string, GoingInto> }>(() => ({ held: new Map() }));
+/** The drafts of replies held for this conversation, in the order they were sent. */
+export const heldDraftsIn = (s: { held: ReadonlyMap<string, GoingInto> }, account: string, thread: string) =>
+  [...s.held.values()].filter((g) => g.account === account && g.thread === thread).map((g) => g.draft);
 const goingInto = (id: string, draft: ComposeDraft) => {
   const { accountId, threadId } = sendInput(draft);
-  if (threadId) useGoingInto.setState((s) => ({ threads: new Map(s.threads).set(id, `${accountId}:${threadId}`) }));
+  if (threadId) useGoingInto.setState((s) => ({ held: new Map(s.held).set(id, { account: accountId, thread: threadId, draft: draft.id }) }));
 };
 const goneFrom = (id: string) =>
-  useGoingInto.getState().threads.has(id) && useGoingInto.setState((s) => {
-    const threads = new Map(s.threads);
-    threads.delete(id);
-    return { threads };
+  useGoingInto.getState().held.has(id) && useGoingInto.setState((s) => {
+    const held = new Map(s.held);
+    held.delete(id);
+    return { held };
   });
+
+/**
+ * Tern says a reply went before Gmail has let go of its draft, so the conversation can come back with it once more:
+ * it stays left out till the conversation comes back without it, or for `ms` at most (Gmail that never lets go keeps
+ * it in Drafts there too, so it shows again).
+ */
+export const afterSent = { ms: 30_000 };
+function goneOnceLeft(id: string) {
+  const g = useGoingInto.getState().held.get(id);
+  if (!g) return;
+  const key = ["thread", g.account, g.thread];
+  const hash = hashKey(key);
+  const still = () => !!queryClient.getQueryData<{ messages?: { draft_id?: string }[] }>(key)?.messages?.some((m) => m.draft_id === g.draft);
+  if (!still()) return void goneFrom(id);
+  const done = () => {
+    clearTimeout(cap);
+    off();
+    goneFrom(id);
+  };
+  const cap = setTimeout(done, afterSent.ms);
+  const off = queryClient.getQueryCache().subscribe((e) => {
+    if (e.query.queryHash === hash && !still()) done();
+  });
+}
 
 /**
  * The same sends, kept on the phone: Tern sends a held one whether or not the app is still open, so if it's closed
@@ -254,7 +284,7 @@ function settled(e: Pick<SendEvent, "id" | "status" | "accountId" | "threadId" |
     // only over the pill it replaces: never over another action's Undo
     if (toastShowing(h.toast)) useToast.getState().show("Sent");
     // its draft stays out of the reader till the conversation comes back with the message sent in its place
-    void refresh(e.accountId, e.threadId).finally(() => goneFrom(e.id));
+    void refresh(e.accountId, e.threadId).finally(() => goneOnceLeft(e.id));
     return;
   }
   goneFrom(e.id);
