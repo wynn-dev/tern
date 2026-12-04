@@ -20,7 +20,7 @@ import { useConnection } from "@/lib/connection";
 import { deleteDraftRows } from "@/lib/draftRows";
 import { useRecentSearches } from "@/lib/recentSearches";
 import { openDraft } from "@/lib/drafts";
-import { listColumnWidth, onSizeClassChange, pillBottom, readerPaneWidth, sizeClass as sizeClassOf } from "@/lib/layout";
+import { listColumnWidth, onSizeClassChange, pillBottom, searchAtFoot, readerPaneWidth, sizeClass as sizeClassOf } from "@/lib/layout";
 import { unreadLabel } from "@/lib/format";
 import { accountChoiceSubtitle, MAILBOXES, mailboxCount, mailboxTitle } from "@/lib/mailboxes";
 import { dotImage } from "@/lib/dot";
@@ -92,10 +92,11 @@ export default function Mail() {
   const searchBar = useRef<SearchBarCommands>(null);
   // the search field up with nothing in it: Recent Searches shows over the list, as in Mail
   const [searching, setSearching] = useState(false);
-  const [searchEmpty, setSearchEmpty] = useState(true);
-  // the field is out along the foot of the screen while it's up, and after the keyboard goes while a query's results
-  // show; Cancel puts it back in the rail
-  const searchOpen = searching || !searchEmpty;
+  const [searchText, setSearchText] = useState("");
+  const searchEmpty = !searchText.trim();
+  // the field is out along the foot of the screen while it's up, and after the keyboard goes while anything is typed
+  // in it, a stray space too; Cancel puts it back in the rail
+  const searchOpen = searchAtFoot(searching, searchText);
   const openThread = useCallback((t: Thread) => {
     // a search you found something with comes back under Recent Searches
     const query = useUi.getState().query;
@@ -153,7 +154,7 @@ export default function Mail() {
   const runRecent = useCallback(
     (q: string) => {
       searchBar.current?.setText(q);
-      setSearchEmpty(false);
+      setSearchText(q);
       search.submitted(q);
       useRecentSearches.getState().add(q);
       searchBar.current?.blur();
@@ -169,7 +170,7 @@ export default function Mail() {
     paired.current = token;
     search.stop();
     searchBar.current?.cancelSearch();
-    setSearchEmpty(true);
+    setSearchText("");
     // another Tern's mail: the searches made in the last one aren't offered over it
     useRecentSearches.getState().clear();
   }, [token, search]);
@@ -198,13 +199,13 @@ export default function Mail() {
         autoCapitalize="none"
         onChangeText={(e) => {
           search.typed(e.nativeEvent.text);
-          setSearchEmpty(!e.nativeEvent.text.trim());
+          setSearchText(e.nativeEvent.text);
         }}
         onFocus={() => setSearching(true)}
         onBlur={() => setSearching(false)}
         onCancelButtonPress={() => {
           search.typed("");
-          setSearchEmpty(true);
+          setSearchText("");
         }}
         // Search on the keyboard: the results now, not after the typing pause (the keyboard goes by itself)
         onSearchButtonPress={(e) => {

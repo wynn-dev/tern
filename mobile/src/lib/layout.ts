@@ -68,6 +68,12 @@ export const pillBottom = (insets: { left: number; right: number }, searchOpen =
   searchOpen ? 8 + searchFieldHeight(fontScale) + 8 : insets.right > insets.left ? 20 : 64;
 
 /**
+ * Is the search field out along the screen's foot (where `pillBottom` keeps clear of it)? While it's up, and after the
+ * keyboard goes while anything at all is typed in it: iOS keeps a field holding only a stray space out too.
+ */
+export const searchAtFoot = (focused: boolean, text: string) => focused || text.length > 0;
+
+/**
  * The search field iOS puts along the screen's foot (and on the keyboard), as measured on the simulator: 48 pt until
  * its text outgrows it at the larger accessibility sizes, then 51 pt at AX Large up to 79 at the largest.
  */

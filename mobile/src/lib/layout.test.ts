@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { keyboardLift, listColumnWidth, onSizeClassChange, pillBottom, readerPaneWidth, sheetSides, sizeClass, subjectClear } from "./layout";
+import { keyboardLift, listColumnWidth, onSizeClassChange, pillBottom, searchAtFoot, readerPaneWidth, sheetSides, sizeClass, subjectClear } from "./layout";
 
 test("size class follows the window's width, not the device", () => {
   expect(sizeClass(375)).toBe("compact");
@@ -44,6 +44,15 @@ test("over a search field that grows with larger text, the pills keep the same g
   // with no search, larger text leaves them where they were: the toolbar's buttons don't grow
   expect(pillBottom({ left: 0, right: 0 }, false, 3.571)).toBe(64);
   expect(pillBottom({ left: 0, right: 64 }, false, 3.571)).toBe(20);
+});
+
+test("the search field stays along the foot while anything is typed in it, so the pills stay over it", () => {
+  expect(searchAtFoot(true, "")).toBe(true);
+  expect(searchAtFoot(false, "roadmap")).toBe(true);
+  // a stray space and the keyboard put away: iOS keeps the field out with its space, so the pills mustn't drop
+  // back low beside the Duo's rail, half under it
+  expect(searchAtFoot(false, " ")).toBe(true);
+  expect(searchAtFoot(false, "")).toBe(false);
 });
 
 test("a keyboard lifts the pills only on the screen in front, not on one a sheet with its own keyboard covers", () => {
