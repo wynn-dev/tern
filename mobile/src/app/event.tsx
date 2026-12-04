@@ -10,6 +10,7 @@ import { addressMenu } from "@/components/address";
 import { C, GROUP_RADIUS } from "@/components/theme";
 import { alertsShown, alertText, eventAlerts, answerable, busyOnly, calendarOf, canChange, calName, colorOf, eventKey, guestTally, KIND_LABEL, linkParts, myNote, plain, RESPONSE_WORD, time, title, useCal, viewOnlyReason, whenText } from "@/lib/calendar";
 import { useAccounts } from "@/lib/client";
+import { eventRepeatText } from "@/lib/repeat";
 import { displayName } from "@/lib/format";
 import { linesAt } from "@/lib/reader";
 import type { Attendee, CalEvent, Response } from "@/lib/types";
@@ -127,10 +128,10 @@ function Detail({ e, back }: { e: CalEvent; back?: () => void }) {
             {title(e)}
           </Text>
           <Text style={styles.when}>{whenText(e, true)}</Text>
-          {e.recurring_id ? (
-            <View style={styles.inline}>
+          {e.recurring_id || e.rrule ? (
+            <View style={styles.inline} accessible accessibilityLabel={eventRepeatText(e)}>
               <SymbolView name="repeat" size={12} tintColor={C.secondary} />
-              <Text style={styles.small}>Repeats</Text>
+              <Text style={[styles.small, { flexShrink: 1 }]}>{eventRepeatText(e)}</Text>
             </View>
           ) : null}
           {e.status === "cancelled" ? <Text style={[styles.small, { color: C.red }]}>The organizer cancelled this event</Text> : null}

@@ -194,7 +194,14 @@ export class FakeCalendar {
         const min = q.get("timeMin") ? Date.parse(q.get("timeMin")!) : -Infinity;
         const max = q.get("timeMax") ? Date.parse(q.get("timeMax")!) : Infinity;
         const at = (d?: { date?: string; dateTime?: string }) => Date.parse(d?.dateTime ?? `${d?.date}T00:00:00Z`);
-        list = list.filter((e) => at(e.start) < max && at(e.end) > min);
+        // a series lists when any time of it falls in the window: it runs to its last time, or on without an end
+        const ends = (e: Stored) => {
+          if (!e.series) return at(e.end);
+          const rule = e.recurrence?.find((r) => r.startsWith("RRULE:")) ?? "";
+          const times = [...cal.events.values()].filter((i) => i.recurringEventId === e.id && i.status !== "cancelled");
+          return /UNTIL=|COUNT=/.test(rule) ? Math.max(at(e.end), ...times.map((i) => at(i.end))) : Infinity;
+        };
+        list = list.filter((e) => at(e.start) < max && ends(e) > min);
       }
       list.sort((a, b) => a.seq - b.seq);
       return json(this.page(list.map(view), q, `events:${calId}`));
@@ -202,7 +209,7 @@ export class FakeCalendar {
     if (!id && method === "POST") {
       if (!writer) return json({ error: { code: 403, message: "Forbidden" } }, 403);
       const fresh = { ...body, id: `new${this.seq}` };
-      const e = body.recurrence ? this.putSeries(calId, fresh) : this.put(calId, fresh);
+      const e = body.recurrence?.length ? this.putSeries(calId, fresh) : this.put(calId, fresh);
       return json(this.strip(e));
     }
     const e = id ? cal.events.get(id) : undefined;
@@ -220,6 +227,12 @@ export class FakeCalendar {
     if (method !== "GET" && !writer) return json({ error: { code: 403, message: "Forbidden" } }, 403);
     if (method === "GET") return json(view(e));
     if (method === "PATCH") {
+      // a rule on an event that didn't repeat makes it a series; none on a series leaves its first time alone
+      if (!e.series && body.recurrence?.length) return json(this.strip(this.putSeries(calId, { ...e, ...body, id: e.id })));
+      if (e.series && body.recurrence && !body.recurrence.length) {
+        for (const i of times()) this.cancel(calId, i.id);
+        return json(this.strip(this.put(calId, { ...e, ...body, id: e.id, series: false })));
+      }
       const next = this.put(calId, { ...e, ...body, id: e.id });
       // a guest's answer reaches every instance of the series
       if (body.attendees) for (const i of times()) this.put(calId, { ...i, attendees: body.attendees });

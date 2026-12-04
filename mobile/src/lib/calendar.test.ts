@@ -402,6 +402,27 @@ test("the edit sheet sends only what changed, and shows the event as it will be"
   expect(allDayEdit.next).toMatchObject({ all_day: 1, start_date: "2026-12-02", end_date: "2026-12-04" });
 });
 
+test("Repeat: a new event sends its rule; the edit sheet sends a rule changed, and leaves a series it has no rule for alone", () => {
+  const one = ev("e1", [9, 0], [10, 0]);
+  const d = draftOf(one);
+  expect(d.repeat).toBe("");
+  expect(newEvent(d).repeat).toBeUndefined();
+  expect(newEvent({ ...d, repeat: "FREQ=WEEKLY" }).repeat).toBe("FREQ=WEEKLY");
+  const starts = eventEdit(one, { ...d, repeat: "FREQ=WEEKLY" });
+  expect(starts.edit).toEqual({ repeat: "FREQ=WEEKLY" });
+  expect(starts.next.rrule).toBe("FREQ=WEEKLY");
+  const time = ev("standup_1", [9, 0], [9, 15], { recurring_id: "standup", rrule: "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR" });
+  expect(draftOf(time).repeat).toBe("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR");
+  expect(eventEdit(time, draftOf(time)).edit).toEqual({});
+  const never = eventEdit(time, { ...draftOf(time), repeat: "" });
+  expect(never.edit).toEqual({ repeat: "" });
+  expect(never.next.rrule).toBeNull();
+  // a time of a series whose rule hasn't come: no Repeat to change, and nothing sent for it
+  const unknown = ev("x_1", [9, 0], [10, 0], { recurring_id: "x" });
+  expect(draftOf(unknown).repeat).toBeUndefined();
+  expect(eventEdit(unknown, { ...draftOf(unknown), summary: "y" }).edit).toEqual({ summary: "y" });
+});
+
 test("an all-day event's sheet keeps its days, and notes kept as HTML aren't offered to edit", () => {
   const a = { ...allDay("trip", "2026-12-02", "2026-12-05"), description: "<b>Pack</b> light" };
   const d = draftOf(a);

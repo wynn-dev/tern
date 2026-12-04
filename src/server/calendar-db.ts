@@ -67,6 +67,11 @@ export type CalEvent = {
   updated: number;
   /** Your reminders for it; null when Tern hasn't heard (synced before it kept them), which reads as the calendar's own. */
   reminders: Reminders | null;
+  /**
+   * How its series repeats: the series' RRULE, without "RRULE:" ("FREQ=WEEKLY;BYDAY=MO,WE"). Null for an event that
+   * doesn't repeat, and for a time of one whose series Tern hasn't fetched yet.
+   */
+  rrule: string | null;
 };
 
 export function migrateCalendar(db: Database) {
@@ -140,6 +145,20 @@ export function migrateCalendar(db: Database) {
   if (!db.query("SELECT 1 FROM pragma_table_info('calendars') WHERE name = 'default_reminders'").get()) {
     db.exec("ALTER TABLE calendars ADD COLUMN default_reminders TEXT NOT NULL DEFAULT '[]'");
     db.exec("UPDATE calendar_accounts SET list_token = NULL");
+  }
+  // a repeating event's rule, kept per series (Google lists each time on its own, without it): every calendar is
+  // fetched whole again once, which brings the rules of the series already synced
+  if (!db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'event_series'").get()) {
+    db.exec(`CREATE TABLE event_series (
+      account_id TEXT NOT NULL,
+      calendar_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      -- Google's recurrence lines, as JSON: RRULE and any EXDATE or RDATE
+      recurrence TEXT NOT NULL,
+      PRIMARY KEY (account_id, calendar_id, id),
+      FOREIGN KEY (account_id, calendar_id) REFERENCES calendars(account_id, id) ON DELETE CASCADE
+    )`);
+    db.exec("UPDATE calendars SET sync_token = NULL");
   }
   if (!db.query("SELECT 1 FROM pragma_table_info('events') WHERE name = 'reminders'").get()) {
     db.exec("ALTER TABLE events ADD COLUMN reminders TEXT");
@@ -233,8 +252,15 @@ export function setCalendarSync(accountId: string, id: string, patch: { sync_tok
 
 // ---------- events ----------
 
-type EventRow = Omit<CalEvent, "organizer" | "attendees" | "reminders"> & { organizer: string | null; attendees: string; reminders: string | null };
-const toEvent = (r: EventRow): CalEvent => ({ ...r, organizer: r.organizer ? JSON.parse(r.organizer) : null, attendees: JSON.parse(r.attendees), reminders: r.reminders ? JSON.parse(r.reminders) : null });
+type EventRow = Omit<CalEvent, "organizer" | "attendees" | "reminders" | "rrule"> & { organizer: string | null; attendees: string; reminders: string | null; series?: string | null };
+const toEvent = ({ series, ...r }: EventRow): CalEvent => ({
+  ...r, organizer: r.organizer ? JSON.parse(r.organizer) : null, attendees: JSON.parse(r.attendees), reminders: r.reminders ? JSON.parse(r.reminders) : null,
+  rrule: series ? ruleOf(JSON.parse(series)) : null,
+});
+/** The RRULE in a series' recurrence lines, without its "RRULE:". */
+export const ruleOf = (recurrence: string[] | undefined) => recurrence?.find((l) => /^RRULE:/i.test(l))?.slice(6) || null;
+/** An event (`e`) with its series' recurrence lines alongside, as `series`. */
+const EVENT = `e.*, (SELECT s.recurrence FROM event_series s WHERE s.account_id = e.account_id AND s.calendar_id = e.calendar_id AND s.id = e.recurring_id) AS series`;
 
 const DAY = 86400_000;
 
@@ -250,25 +276,25 @@ export function eventsBetween(from: number, to: number, opts: { account?: string
     where.push("e.account_id = ?");
     args.push(opts.account);
   }
-  const rows = q(`SELECT e.* FROM events e JOIN calendars c ON c.account_id = e.account_id AND c.id = e.calendar_id
+  const rows = q(`SELECT ${EVENT} FROM events e JOIN calendars c ON c.account_id = e.account_id AND c.id = e.calendar_id
     WHERE ${where.join(" AND ")} ORDER BY e.start, e.end`).all(...args) as EventRow[];
   return rows.map(toEvent).filter((e) => (e.all_day ? e.start < to + DAY && e.end > from - DAY : e.start < to && e.end > from));
 }
 
 export const getEvent = (accountId: string, calendarId: string, id: string) => {
-  const r = q("SELECT * FROM events WHERE account_id = ? AND calendar_id = ? AND id = ?").get(accountId, calendarId, id) as EventRow | null;
+  const r = q(`SELECT ${EVENT} FROM events e WHERE e.account_id = ? AND e.calendar_id = ? AND e.id = ?`).get(accountId, calendarId, id) as EventRow | null;
   return r ? toEvent(r) : null;
 };
 
 /** The account's copies of an event by its iCalendar UID, its own calendar's first. */
 export function eventsByUid(accountId: string, uid: string): CalEvent[] {
-  return (q(`SELECT e.* FROM events e JOIN calendars c ON c.account_id = e.account_id AND c.id = e.calendar_id
+  return (q(`SELECT ${EVENT} FROM events e JOIN calendars c ON c.account_id = e.account_id AND c.id = e.calendar_id
     WHERE e.account_id = ? AND e.ical_uid = ? ORDER BY c.kind = 'primary' DESC, e.start`).all(accountId, uid) as EventRow[]).map(toEvent);
 }
 
 /** The times of a repeating event Tern has, by its series' id, in order. */
 export function eventsBySeries(accountId: string, calendarId: string, seriesId: string): CalEvent[] {
-  return (q("SELECT * FROM events WHERE account_id = ? AND calendar_id = ? AND recurring_id = ? ORDER BY start").all(accountId, calendarId, seriesId) as EventRow[]).map(toEvent);
+  return (q(`SELECT ${EVENT} FROM events e WHERE e.account_id = ? AND e.calendar_id = ? AND e.recurring_id = ? ORDER BY e.start`).all(accountId, calendarId, seriesId) as EventRow[]).map(toEvent);
 }
 
 const INSERT = `INSERT INTO events (account_id, calendar_id, id, ical_uid, recurring_id, summary, description, location, start, end, all_day,
@@ -288,22 +314,48 @@ function insert(e: CalEvent) {
 
 const tx = (fn: () => void) => getDb().transaction(fn)();
 
-/** Changes from Google: these events added or updated, those ids gone (an id that's a series takes its instances). */
+/** Changes from Google: these events added or updated, those ids gone (an id that's a series takes its instances and its rule). */
 export function applyEvents(accountId: string, calendarId: string, upserts: CalEvent[], deletes: string[]) {
   tx(() => {
     for (const e of upserts) insert(e);
     const del = q("DELETE FROM events WHERE account_id = ? AND calendar_id = ? AND (id = ? OR recurring_id = ?)");
-    for (const id of deletes) del.run(accountId, calendarId, id, id);
+    const rule = q("DELETE FROM event_series WHERE account_id = ? AND calendar_id = ? AND id = ?");
+    for (const id of deletes) {
+      del.run(accountId, calendarId, id, id);
+      rule.run(accountId, calendarId, id);
+    }
   });
 }
 
-/** A calendar's events, all of them, from a full fetch. */
-export function replaceEvents(accountId: string, calendarId: string, events: CalEvent[]) {
+/** A calendar's events, all of them, from a full fetch, with the rules of its series (by series id). */
+export function replaceEvents(accountId: string, calendarId: string, events: CalEvent[], series: Map<string, string[]> = new Map()) {
   tx(() => {
     q("DELETE FROM events WHERE account_id = ? AND calendar_id = ?").run(accountId, calendarId);
+    q("DELETE FROM event_series WHERE account_id = ? AND calendar_id = ?").run(accountId, calendarId);
     for (const e of events) insert(e);
+    for (const [id, lines] of series) setSeries(accountId, calendarId, id, lines);
   });
 }
+
+/** How a series repeats, as Google has it (its recurrence lines); none: it no longer repeats, or is gone. */
+export function setSeries(accountId: string, calendarId: string, id: string, recurrence: string[] | null | undefined) {
+  if (recurrence?.length)
+    q(`INSERT INTO event_series (account_id, calendar_id, id, recurrence) VALUES (?, ?, ?, ?)
+       ON CONFLICT(account_id, calendar_id, id) DO UPDATE SET recurrence = excluded.recurrence`).run(accountId, calendarId, id, JSON.stringify(recurrence));
+  else q("DELETE FROM event_series WHERE account_id = ? AND calendar_id = ? AND id = ?").run(accountId, calendarId, id);
+}
+
+/** A series' recurrence lines, as Tern has them. */
+export const seriesRules = (accountId: string, calendarId: string, id: string): string[] | null => {
+  const r = q("SELECT recurrence FROM event_series WHERE account_id = ? AND calendar_id = ? AND id = ?").get(accountId, calendarId, id) as { recurrence: string } | null;
+  return r ? JSON.parse(r.recurrence) : null;
+};
+
+/** The series with times on this calendar whose rule Tern doesn't have. */
+export const seriesWithoutRules = (accountId: string, calendarId: string): string[] =>
+  (q(`SELECT DISTINCT e.recurring_id AS id FROM events e WHERE e.account_id = ? AND e.calendar_id = ? AND e.recurring_id IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM event_series s WHERE s.account_id = e.account_id AND s.calendar_id = e.calendar_id AND s.id = e.recurring_id)`)
+    .all(accountId, calendarId) as { id: string }[]).map((r) => r.id);
 
 /** Your answer on an event and its instances, as Google now has it. */
 export function setSelfResponse(accountId: string, calendarId: string, seriesId: string, response: Response, attendees?: Attendee[]) {

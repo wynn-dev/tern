@@ -36,7 +36,7 @@ const asEvent = (inv: Invite): CalEvent =>
     account_id: "", calendar_id: "", id: inv.ics.uid, ical_uid: inv.ics.uid, recurring_id: null, summary: inv.ics.summary, description: inv.ics.description,
     location: inv.ics.location, start: inv.ics.start, end: inv.ics.end, all_day: inv.ics.all_day ? 1 : 0, start_date: inv.ics.start_date, end_date: inv.ics.end_date,
     status: inv.ics.status.toLowerCase(), busy: 1, organizer: inv.ics.organizer, self_response: inv.response, attendees: inv.ics.attendees, link: "", meet: "",
-    color: null, updated: 0, reminders: null,
+    color: null, updated: 0, reminders: null, rrule: inv.ics.rrule || null,
   };
 
 function InviteCard({ thread, invite: inv, keys }: { thread: Thread; invite: Invite; keys: boolean }) {
