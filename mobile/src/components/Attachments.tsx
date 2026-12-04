@@ -3,10 +3,11 @@ import { SymbolView, type SFSymbol } from "expo-symbols";
 // Expo Router's own context menu, as the list's rows use: UIKit's, with a preview we draw and actions we run
 import { NativeLinkPreview, NativeLinkPreviewAction, NativeLinkPreviewContent } from "expo-router/build/link/preview/native";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Dimensions, FlatList, Image, LayoutAnimation, Modal, PixelRatio, Pressable, ScrollView, Share, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, Alert, Dimensions, FlatList, Image, LayoutAnimation, Linking, Modal, PixelRatio, Pressable, ScrollView, Share, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { WebView } from "react-native-webview";
-import { attachmentMenu, fetches, fitIn, keepsBeside, kindName, pageAt, placeIn, previewOf, sharing, thumbOf, fetchesUnasked, type AttachmentItem } from "@/lib/attachments";
+import { attachmentMenu, toPhotos, fetches, fitIn, keepsBeside, kindName, pageAt, placeIn, previewOf, sharing, thumbOf, fetchesUnasked, type AttachmentItem } from "@/lib/attachments";
 import { attachmentKind, downloaded, fileSize, foldAttachments } from "@/lib/format";
+import { useToast } from "@/lib/client";
 import { haptic } from "@/lib/haptics";
 import { useSheetInsets } from "@/lib/useSheetInsets";
 import { drawingDocument } from "@/lib/html";
@@ -129,23 +130,33 @@ async function photoAt(target: Target, size: number, unasked = false): Promise<s
 }
 
 /** What an action on an attachment is called when it fails, in title case as an alert title: "Couldn't Share “Lobby.jpg”". */
-const VERB: Record<AttachmentItem["id"], string> = { look: "Open", share: "Share", save: "Save", copy: "Copy" };
+const VERB: Record<AttachmentItem["id"], string> = { look: "Open", share: "Share", photos: "Save", save: "Save", copy: "Copy" };
 
 /**
  * Does what an attachment's menu item says, once the file is on the phone (fetched now if it isn't): Share's sheet,
- * Files' picker, or the picture on the clipboard. Quick Look is the viewer, which the row opens itself.
+ * Files' picker, the photo library, or the picture on the clipboard. Quick Look is the viewer, which the row opens itself.
  */
 async function runItem(target: Target, id: Exclude<AttachmentItem["id"], "look">) {
   try {
     const f = await download(target);
     if (id === "share") await Share.share({ url: f.uri });
     else if (id === "save") await QuickLook?.saveToFiles(f.uri);
-    else {
+    else if (id === "photos") {
+      // it goes nowhere you can see from here: the pill says it's there
+      await QuickLook?.saveToPhotos?.(f.uri, toPhotos(target.a) === "video");
+      haptic.success();
+      useToast.getState().show("Saved to Photos");
+    } else {
       await QuickLook?.copyImage(f.uri);
       haptic.success();
     }
   } catch (e) {
     haptic.error();
+    if ((e as { code?: string })?.code === "ERR_PHOTOS_DENIED")
+      return Alert.alert("Tern Can't Save to Photos", "Allow it in Settings › Apps › Tern › Photos.", [
+        { text: "Cancel", style: "cancel" },
+        { text: "Open Settings", isPreferred: true, onPress: () => void Linking.openSettings() },
+      ]);
     Alert.alert(`Couldn't ${VERB[id]} “${target.a.filename}”`, e instanceof Error ? e.message : undefined);
   }
 }
@@ -186,11 +197,12 @@ export function Attachments({ account, message, items }: { account: string; mess
 
 /**
  * One attachment: its picture, name and size; a tap opens it, and a long press, as in Mail, lifts it with its picture
- * larger and offers Quick Look, Share, Save to Files and, for a photo, Copy. VoiceOver has the same in its actions.
+ * larger and offers Quick Look, Share, Save to Photos for a photo or video, Save to Files and, for a photo, Copy.
+ * VoiceOver has the same in its actions.
  */
 function Row({ target, onOpen }: { target: Target; onOpen: () => void }) {
   const { a } = target;
-  const items = attachmentMenu(a, !!QuickLook);
+  const items = attachmentMenu(a, !!QuickLook, !!QuickLook?.saveToPhotos);
   const [shape, setShape] = useState<{ width: number; height: number } | null>(null);
   const [lifted, setLifted] = useState(false);
   // an item runs once the menu has gone: Share's sheet or Files' picker shown over a menu still closing doesn't show

@@ -1,13 +1,14 @@
 import ExpoModulesCore
 import ImageIO
 import Network
+import Photos
 import QuickLookThumbnailing
 import UIKit
 import UniformTypeIdentifiers
 
 /**
  * What iOS's own Quick Look gives Tern's attachments: a PDF's or a document's first page as a row's thumbnail (as
- * Mail and Files draw them), Save to Files without going through Share, and Copy for a photo.
+ * Mail and Files draw them), Save to Files and Save to Photos without going through Share, and Copy for a photo.
  */
 public class TernQuickLookModule: Module {
   /** The Save to Files picker's delegate, kept while the picker shows (UIKit holds it weakly). */
@@ -90,6 +91,23 @@ public class TernQuickLookModule: Module {
       guard CGImageDestinationFinalize(out) else { throw NotAnImage() }
       return to.absoluteString
     }.runOnQueue(shrinking)
+
+    // The photo or video into the photo library, as Mail's Save Image does. Only adding is asked for (iOS asks the
+    // first time); refused, it rejects with ERR_PHOTOS_DENIED so the app can point to Settings.
+    AsyncFunction("saveToPhotos") { (file: URL, video: Bool, promise: Promise) in
+      PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+        guard status == .authorized || status == .limited else {
+          promise.reject("ERR_PHOTOS_DENIED", "Tern isn't allowed to add to your photos.")
+          return
+        }
+        PHPhotoLibrary.shared().performChanges({
+          PHAssetCreationRequest.forAsset().addResource(with: video ? .video : .photo, fileURL: file, options: nil)
+        }) { saved, error in
+          if saved { promise.resolve(nil) }
+          else { promise.reject("ERR_PHOTOS", error?.localizedDescription ?? "Photos couldn't take this file.") }
+        }
+      }
+    }
 
     // The photo on the clipboard, to paste into Messages, Notes or another mail.
     AsyncFunction("copyImage") { (file: URL) in
