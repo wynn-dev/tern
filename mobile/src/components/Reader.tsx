@@ -9,8 +9,9 @@ import { act, queryClient, useAccounts, useThread } from "@/lib/client";
 import { answerTitle, avatarColor, displayName, fullDate, initials, linkify, messageDate, offersReplyAll, recipientsLine, subjectOf, textBlocks, textDirection, withoutQuote } from "@/lib/format";
 import { subjectClear } from "@/lib/layout";
 import { rowIn, type Page } from "@/lib/lists";
-import { foldRange, isDraft, newest, readerPlace } from "@/lib/reader";
+import { detailLabelWidth, foldRange, isDraft, newest, readerPlace } from "@/lib/reader";
 import { arrivedBy } from "@/lib/useNeighbours";
+import { useToday } from "@/lib/useToday";
 import type { Address, Message, Thread } from "@/lib/types";
 import { addressMenu } from "./address";
 import { Attachments } from "./Attachments";
@@ -94,11 +95,13 @@ function Details({ m }: { m: Message }) {
     ...(m.cc.length ? ([["Cc", m.cc.map((a) => <Who key={a.email} a={a} />)]] as [string, React.ReactNode][]) : []),
     ["Date", <Text key="d" style={styles.detailValue} selectable>{fullDate(m.internal_date)}</Text>],
   ];
+  // beside their values, as wide as the text needs; over them at the accessibility sizes
+  const width = detailLabelWidth(useWindowDimensions().fontScale);
   return (
     <View style={styles.details}>
       {rows.map(([label, value]) => (
-        <View key={label} style={styles.detailRow}>
-          <Text style={styles.detailLabel}>{label}</Text>
+        <View key={label} style={width ? styles.detailRow : styles.detailRowStacked}>
+          <Text style={[styles.detailLabel, width ? { width } : null]}>{label}</Text>
           <View style={{ flex: 1, gap: 2 }}>{value}</View>
         </View>
       ))}
@@ -131,7 +134,9 @@ const MessageView = memo(function MessageView({ m, open, onToggle, last, sep, mi
   const from = displayName({ name: m.from_name, email: m.from_email });
   // at the accessibility text sizes the name gets its own line, the date under it
   const stacked = useWindowDimensions().fontScale >= 1.6;
-  const date = messageDate(m.internal_date);
+  // "Today at 9:41" turns into "Yesterday at 9:41" at midnight, with the thread left open
+  const today = useToday();
+  const date = messageDate(m.internal_date, new Date(today));
   // the newest message is always open, so its header isn't a button (and VoiceOver doesn't call it dimmed)
   const toggle = last ? undefined : () => onToggle(m.id);
   return (
@@ -173,7 +178,7 @@ const MessageView = memo(function MessageView({ m, open, onToggle, last, sep, mi
               accessibilityHint={details ? "Hides the addresses" : "Shows the addresses and the full date"}
             >
               {/* the names give way to the link, not the other way round */}
-              <Text style={styles.to} numberOfLines={1}>
+              <Text style={styles.to} numberOfLines={stacked ? 2 : 1}>
                 {recipients}
               </Text>
               <Text style={[styles.to, styles.more]}>{details ? "Hide" : "Details"}</Text>
@@ -216,12 +221,13 @@ const editDraft = (m: Message) => router.push({ pathname: "/compose", params: { 
 /** A draft begun in this conversation, as Mail shows one: a row to tap and go on writing, not a mail to read. */
 function DraftRow({ m, sep, onEdit }: { m: Message; sep: boolean; onEdit: () => void }) {
   const to = m.to.map((a) => displayName(a)).join(", ");
+  const date = messageDate(m.internal_date, new Date(useToday()));
   return (
     <Pressable
       onPress={onEdit}
       style={({ pressed }) => [styles.message, sep && styles.messageSep, pressed && { opacity: 0.55 }]}
       accessibilityRole="button"
-      accessibilityLabel={`Draft${to ? ` to ${to}` : ""}, ${messageDate(m.internal_date)}${m.snippet ? `, ${m.snippet}` : ""}`}
+      accessibilityLabel={`Draft${to ? ` to ${to}` : ""}, ${date}${m.snippet ? `, ${m.snippet}` : ""}`}
       accessibilityHint="Opens it to go on writing"
     >
       <View style={styles.head}>
@@ -234,7 +240,7 @@ function DraftRow({ m, sep, onEdit }: { m: Message; sep: boolean; onEdit: () => 
               Draft
             </Text>
             <Text style={styles.date} numberOfLines={1}>
-              {messageDate(m.internal_date)}
+              {date}
             </Text>
           </View>
           <Text style={[styles.snippet, !m.snippet && { fontStyle: "italic" }]} numberOfLines={2}>
@@ -481,7 +487,8 @@ const styles = StyleSheet.create({
   more: { flexShrink: 0, color: C.tint },
   details: { gap: 6, marginBottom: 14, padding: 12, borderRadius: 12, backgroundColor: C.fill },
   detailRow: { flexDirection: "row", gap: 10 },
-  detailLabel: { width: 40, fontSize: 14, lineHeight: 19, color: C.secondary },
+  detailRowStacked: { gap: 1 },
+  detailLabel: { fontSize: 14, lineHeight: 19, color: C.secondary },
   detailValue: { fontSize: 14, lineHeight: 19, color: C.secondary },
   fold: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 56, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
   foldCount: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: C.fill },

@@ -19,17 +19,17 @@ import { useConnection } from "@/lib/connection";
 import { openDraft } from "@/lib/drafts";
 import { listColumnWidth, onSizeClassChange, readerPaneWidth, sizeClass as sizeClassOf } from "@/lib/layout";
 import { unreadLabel } from "@/lib/format";
-import { MAILBOXES, mailboxCount, mailboxTitle } from "@/lib/mailboxes";
+import { accountChoiceSubtitle, MAILBOXES, mailboxCount, mailboxTitle } from "@/lib/mailboxes";
+import { dotImage } from "@/lib/dot";
 import { useSession } from "@/lib/session";
 import { covered, withRouteAbove } from "@/lib/stack";
 import { bulkOffer, pickTitle } from "@/lib/select";
+import { searchInput } from "@/lib/searchInput";
 import { threadKey, type Action, type Thread } from "@/lib/types";
 import { useSizeClass } from "@/lib/useSizeClass";
 import { useThreadActions } from "@/lib/useThreadActions";
 import { useShallow } from "zustand/react/shallow";
 import { useUi } from "@/lib/ui";
-
-const SEARCH_PAUSE_MS = 250;
 
 /**
  * The mail screen. Folded (compact width) it's the list, and a thread is pushed on top. Unfolded (regular width)
@@ -54,7 +54,7 @@ export default function Mail() {
   const noAccounts = !!accounts.data && !list.length;
   const labels = [...new Set((accounts.data?.labels ?? []).filter((l) => !ui.account || l.account_id === ui.account).map((l) => l.name))].sort();
   const actions = useThreadActions(regular ? ui.selected : null);
-  const online = useConnection((s) => s.online);
+  const online = !useConnection((s) => s.offlineShown);
   const { fontScale } = useWindowDimensions();
 
   // Select: the picked threads, as the list has them, and what they offer done to all of them at once
@@ -101,6 +101,15 @@ export default function Mail() {
     }
   }, []);
 
+  // opening where you were after iOS ended the app (lib/launch.ts): folded, the open thread is pushed over the list at
+  // once, as it was; unfolded it's in the reader beside it already
+  useEffect(() => {
+    const s = useUi.getState();
+    if (!s.selected || s.threadPushed || sizeClassOf(Dimensions.get("window").width) !== "compact") return;
+    s.setThreadPushed(true);
+    router.push({ pathname: "/thread/[account]/[thread]", params: { account: s.selected.account, thread: s.selected.thread, instant: "1" } });
+  }, []);
+
   // folding with a thread in the reader pane pushes it, so it stays what you're looking at
   const last = useRef(sizeClass);
   useEffect(() => {
@@ -119,15 +128,9 @@ export default function Mail() {
     }
   }, [sizeClass, navigation]);
 
-  // a search runs once you pause typing, not on every letter; clearing the field goes back to the list at once
-  const typing = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const search = useCallback((text: string) => {
-    if (typing.current) clearTimeout(typing.current);
-    const q = text.trim();
-    if (!q) useUi.getState().setQuery("");
-    else typing.current = setTimeout(() => useUi.getState().setQuery(q), SEARCH_PAUSE_MS);
-  }, []);
-  useEffect(() => () => void (typing.current && clearTimeout(typing.current)), []);
+  // a search runs once you pause typing, or at once on the keyboard's Search key (lib/searchInput)
+  const search = useMemo(() => searchInput((q) => useUi.getState().setQuery(q)), []);
+  useEffect(() => search.stop, [search]);
   // switching Tern starts the list afresh (its Inbox, no query): the field's text goes too, with a search still waiting
   // on its pause, rather than standing over a list it no longer filters
   const token = useSession((s) => s.pairing?.token);
@@ -135,9 +138,9 @@ export default function Mail() {
   useEffect(() => {
     if (paired.current === token) return;
     paired.current = token;
-    if (typing.current) clearTimeout(typing.current);
+    search.stop();
     searchBar.current?.cancelSearch();
-  }, [token]);
+  }, [token, search]);
 
   const unreadFilter = ui.view === "inbox" && !ui.query;
   const title = mailboxTitle(ui.view);
@@ -161,8 +164,10 @@ export default function Mail() {
         placeholder="Search"
         placement="integrated"
         autoCapitalize="none"
-        onChangeText={(e) => search(e.nativeEvent.text)}
-        onCancelButtonPress={() => search("")}
+        onChangeText={(e) => search.typed(e.nativeEvent.text)}
+        onCancelButtonPress={() => search.typed("")}
+        // Search on the keyboard: the results now, not after the typing pause (the keyboard goes by itself)
+        onSearchButtonPress={(e) => search.submitted(e.nativeEvent.text)}
       />
       <Stack.Toolbar placement="left">
         <Stack.Toolbar.Button hidden={!picking} onPress={() => (allPicked ? useUi.getState().setPicked(new Set()) : useUi.getState().setPicked(new Set(allKeys())))}>
@@ -187,11 +192,18 @@ export default function Mail() {
           ) : null}
           {list.length > 1 ? (
             <Stack.Toolbar.Menu inline title="Accounts">
-              <Stack.Toolbar.MenuAction icon="person.2" isOn={!ui.account} onPress={() => ui.setAccount(null)}>
+              <Stack.Toolbar.MenuAction icon="person.2" isOn={!ui.account} onPress={() => ui.setAccount(null)} subtitle={accountChoiceSubtitle(ui.view, accounts.data?.counts, null)}>
                 All Accounts
               </Stack.Toolbar.MenuAction>
+              {/* each account in its own colour, as the list marks its rows, with what the mailbox in view holds for it */}
               {list.map((a) => (
-                <Stack.Toolbar.MenuAction key={a.id} icon="person.crop.circle" isOn={ui.account === a.id} onPress={() => ui.setAccount(a.id)} subtitle={a.name || undefined}>
+                <Stack.Toolbar.MenuAction
+                  key={a.id}
+                  icon={dotImage(a.color) ?? "person.crop.circle"}
+                  isOn={ui.account === a.id}
+                  onPress={() => ui.setAccount(a.id)}
+                  subtitle={accountChoiceSubtitle(ui.view, accounts.data?.counts, a)}
+                >
                   {a.email}
                 </Stack.Toolbar.MenuAction>
               ))}
@@ -327,6 +339,7 @@ const styles = StyleSheet.create({
   split: { flexDirection: "row" },
   fill: { flex: 1 },
   reader: { flex: 1, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: C.separator },
-  none: { flex: 1, alignItems: "center", justifyContent: "center", gap: 10, backgroundColor: C.bg },
-  noneText: { fontSize: 17, color: C.secondary, fontWeight: "500" },
+  // at the accessibility sizes the words wrap, centred within the pane, rather than run out of its left-hand side
+  none: { flex: 1, alignItems: "center", justifyContent: "center", gap: 10, paddingHorizontal: 24, backgroundColor: C.bg },
+  noneText: { fontSize: 17, color: C.secondary, fontWeight: "500", textAlign: "center" },
 });

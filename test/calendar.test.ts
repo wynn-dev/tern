@@ -720,3 +720,40 @@ test("in the demo, a change or delete is Tern's alone: this and later times move
   expect(times(id, g.email, "weekly")).toEqual([10]);
   expect(g.calls).toEqual([]);
 });
+
+test("a note sent with an answer reaches Google with it and shows by your name; an answer without one keeps it, an empty one takes it back", async () => {
+  const base = Math.ceil(Date.now() / H) * H + 9 * 24 * H;
+  const { id, email, g } = connect({
+    setup: (g) => {
+      g.put(g.email, {
+        id: "retro", iCalUID: "retro-uid@google.com", summary: "Retro", start: at(base + 14 * H), end: at(base + 15 * H),
+        organizer: { email: "priya@northwind.io", displayName: "Priya Natarajan" },
+        attendees: [
+          { email: "priya@northwind.io", displayName: "Priya Natarajan", responseStatus: "accepted", organizer: true, comment: "Bring the numbers" },
+          { email: g.email, responseStatus: "needsAction", self: true },
+        ],
+      });
+    },
+  });
+  await syncCalendar(id);
+  // a guest's note comes with the event
+  expect(cdb.getEvent(id, email, "retro")!.attendees.find((a) => a.organizer)!.comment).toBe("Bring the numbers");
+  const url = `/api/calendar/events/${id}/${encodeURIComponent(email)}/retro/respond`;
+  const mine = () => cdb.getEvent(id, email, "retro")!.attendees.find((a) => a.self)!;
+  const sent = () => g.calls.filter((c) => c.method === "PATCH").at(-1)!.body.attendees.find((a: any) => a.self);
+
+  expect((await call("POST", url, { response: "tentative", note: "  Might be 10 minutes late  " })).status).toBe(200);
+  expect(sent()).toMatchObject({ responseStatus: "tentative", comment: "Might be 10 minutes late" });
+  expect(mine()).toMatchObject({ response: "tentative", comment: "Might be 10 minutes late" });
+
+  // a change of answer alone leaves the note as it was
+  expect((await call("POST", url, { response: "accepted" })).status).toBe(200);
+  expect(sent()).toMatchObject({ responseStatus: "accepted", comment: "Might be 10 minutes late" });
+
+  // an empty one takes it back
+  expect((await call("POST", url, { response: "accepted", note: "" })).status).toBe(200);
+  expect(sent().comment).toBe("");
+  expect(mine().comment).toBeUndefined();
+
+  expect((await call("POST", url, { response: "accepted", note: 12 })).status).toBe(400);
+});

@@ -64,6 +64,17 @@ export function clampScroll(
 }
 
 /**
+ * Where to scroll so a row shows whole between the bars, moving as little as it takes (as UIKit's scrollToRow does
+ * with no position): the open thread after an archive opened the next, or the reader's arrows stepped to it. Null when
+ * it already shows. `v` is the part of the list the bars leave, in the list's own coordinates (0 is its top edge).
+ */
+export function revealScroll(row: Frame, offset: number, v: { top: number; bottom: number }): number | null {
+  if (row.y < offset + v.top) return row.y - v.top;
+  if (row.y + row.height > offset + v.bottom) return Math.min(row.y - v.top, row.y + row.height - v.bottom);
+  return null;
+}
+
+/**
  * Whether a pinch holds the row under the fingers in place, or leaves the list where it is: a list resting at its top
  * (scrolled to `-top`, the bars' and large title's room above its content) stays at its top, so the first rows never
  * slide under the title. Scrolled down even a little, even while its first rows are still in view, it holds the row

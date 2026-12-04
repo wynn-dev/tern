@@ -1,5 +1,5 @@
-import { expect, test } from "bun:test";
-import { fromSnapshot, MAX_AGE_MS, toSnapshot } from "./snapshot";
+import { describe, expect, test } from "bun:test";
+import { fromPlace, fromSnapshot, MAX_AGE_MS, PLACE_THREAD_MAX, toPlace, toSnapshot } from "./snapshot";
 import type { AccountsResponse, Thread } from "./types";
 
 const accounts = { accounts: [], counts: {}, labels: [] } as unknown as AccountsResponse;
@@ -35,4 +35,35 @@ test("another server's mail, an old inbox, a clock gone back or a broken file sh
   expect(fromSnapshot("{not json", "http://tern:7420", NOW)).toBeNull();
   expect(fromSnapshot(JSON.stringify({ v: 0, server: "http://tern:7420", savedAt: NOW }), "http://tern:7420", NOW)).toBeNull();
   expect(fromSnapshot(null, "http://tern:7420", NOW)).toBeNull();
+});
+
+describe("where you were, kept for a launch after iOS ended the app", () => {
+  const ui = { view: "label:Clients", account: "a", unreadOnly: false, selected: { account: "a", thread: "t1" } };
+  const thread = { thread: { thread_id: "t1" }, messages: [{ id: "m1" }] };
+
+  test("comes back as it was, the open thread's messages with it", () => {
+    const raw = toPlace("http://tern:7420", NOW, ui, thread);
+    expect(fromPlace(raw, "http://tern:7420", NOW + 3_600_000, ["a", "b"])).toEqual({ v: 1, server: "http://tern:7420", savedAt: NOW, ...ui, thread });
+  });
+
+  test("a thread too big to keep comes back without its messages, to be fetched", () => {
+    const big = { messages: [{ body: "x".repeat(PLACE_THREAD_MAX) }] };
+    const p = fromPlace(toPlace("http://tern:7420", NOW, ui, big), "http://tern:7420", NOW);
+    expect(p).toMatchObject({ selected: ui.selected, thread: null });
+  });
+
+  test("an account Tern no longer has goes back to all accounts", () => {
+    expect(fromPlace(toPlace("http://tern:7420", NOW, ui, thread), "http://tern:7420", NOW, ["b"])).toMatchObject({ view: "label:Clients", account: null, selected: null, thread: null });
+    const all = { ...ui, account: null };
+    expect(fromPlace(toPlace("http://tern:7420", NOW, all, thread), "http://tern:7420", NOW, ["b"])).toMatchObject({ account: null, selected: null });
+  });
+
+  test("another Tern's place, an old one, a clock gone back or a broken file: the app opens as new", () => {
+    const raw = toPlace("http://tern:7420", NOW, ui, thread);
+    expect(fromPlace(raw, "http://other:7420", NOW)).toBeNull();
+    expect(fromPlace(raw, "http://tern:7420", NOW + MAX_AGE_MS + 1)).toBeNull();
+    expect(fromPlace(raw, "http://tern:7420", NOW - 1)).toBeNull();
+    expect(fromPlace("{", "http://tern:7420", NOW)).toBeNull();
+    expect(toPlace("", NOW, ui, thread)).toBeNull();
+  });
 });

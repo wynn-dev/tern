@@ -518,8 +518,8 @@ export function demoBulkMail(accounts: Account[], now: number, count: number): M
 /**
  * Mail at the edges, for walking the phone through them (`TERN_DEMO_EDGES=1 bun run demo`): a fourth account with a
  * long name and address, a mail with no subject, one from an address with no name, right-to-left mail in Arabic and
- * Hebrew, and two huge mails (a long plain-text log and a long HTML newsletter). Off unless asked for, so the demo
- * everyone sees stays as written.
+ * Hebrew, a newsletter with its own dark mode, and two huge mails (a long plain-text log and a long HTML newsletter).
+ * Off unless asked for, so the demo everyone sees stays as written.
  */
 export function demoEdgeMail(accounts: Account[], now: number): Message[] {
   const H = 3600_000;
@@ -540,7 +540,23 @@ export function demoEdgeMail(accounts: Account[], now: number): Message[] {
     `<img src="https://picsum.photos/seed/tern${i}/560/300" width="560" height="300" alt="" style="max-width:100%;height:auto">`;
   const newsletter = `<!doctype html><html><body style="margin:0;font-family:Georgia,serif;color:#222"><div style="max-width:600px;margin:0 auto;padding:16px">` +
     `<h1 style="font-size:28px">The Long Weekend Edition</h1>${Array.from({ length: 120 }, (_, i) => story(i)).join("")}</div></body></html>`;
+  // a newsletter with its own dark mode, as Litmus's templates and most builders' are: light colours inline, dark ones
+  // in a prefers-color-scheme block, which WebKit applies whenever the phone is dark
+  const ownDark = `<!doctype html><html><head><meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark">` +
+    `<style>:root{color-scheme:light dark}@media (prefers-color-scheme: dark){.page{background:#0f1115!important}.card{background:#1a1d23!important}` +
+    `.ink{color:#e6e8eb!important}.soft{color:#9aa1ab!important}.btn{background:#7c9cff!important;color:#0f1115!important}}</style></head>` +
+    `<body class="page" style="margin:0;background:#eef0f3"><table class="page" role="presentation" width="100%" bgcolor="#eef0f3" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 12px">` +
+    `<table class="card" role="presentation" width="600" bgcolor="#ffffff" cellpadding="0" cellspacing="0" style="max-width:600px;border-radius:12px"><tr><td style="padding:28px 32px;font-family:-apple-system,Helvetica,Arial,sans-serif">` +
+    `<p class="soft" style="margin:0 0 6px;font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:#6b7280">Field Notes · December</p>` +
+    `<h1 class="ink" style="margin:0 0 14px;font-size:26px;line-height:1.25;color:#111827">Shorter days, longer reads</h1>` +
+    `<p class="ink" style="margin:0 0 14px;font-size:16px;line-height:1.6;color:#1f2937">This month: a cabin with no signal, three books we couldn't put down, and the soup that got us through a week of rain.</p>` +
+    `<p class="ink" style="margin:0 0 22px;font-size:16px;line-height:1.6;color:#1f2937">Reply to this email with yours. We read every one, and the best go in January's edition.</p>` +
+    `<a class="btn" href="https://example.com/field-notes" style="display:inline-block;padding:12px 20px;border-radius:8px;background:#2f54eb;color:#ffffff;font-weight:600;text-decoration:none">Read the edition</a>` +
+    `<p class="soft" style="margin:26px 0 0;font-size:12px;line-height:1.5;color:#6b7280">You get Field Notes because you signed up at a market stall. Unsubscribe any time.</p>` +
+    `</td></tr></table></td></tr></table></body></html>`;
   return [
+    mail("demo-edge-owndark", personal, 0.3, ["Field Notes", "hello@fieldnotes.example"], "Shorter days, longer reads",
+      "This month: a cabin with no signal, three books we couldn't put down, and the soup that got us through a week of rain.", ownDark),
     mail("demo-edge-nosubject", personal, 0.5, ["Jordan Lee", "jordan.lee@icloud.com"], "", "Sent from my iPhone. Did you see the photos I shared?"),
     mail("demo-edge-noname", work, 0.7, ["", "alerts@status.northwind.io"], "Deploy finished: search-api 2026.12.03-1", "search-api 2026.12.03-1 rolled out to all regions in 14 minutes. No errors."),
     mail("demo-edge-arabic", personal, 1.5, ["ليلى حداد", "layla.haddad@example.com"], "موعد العشاء يوم الجمعة",

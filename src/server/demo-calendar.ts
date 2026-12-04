@@ -79,7 +79,7 @@ export function seedDemoCalendar(accounts: Account[], inviteMessageId: string | 
   const me = (a: Account, responseStatus: Response = "accepted") => ({ email: a.email, displayName: a.name, self: true, responseStatus });
   const priya = { email: "priya@northwind.io", displayName: "Priya Natarajan", organizer: true, responseStatus: "accepted" as Response };
   const dana = { email: "dana@northwind.io", displayName: "Dana Kim", responseStatus: "accepted" as Response };
-  const team = [priya, dana, { email: "marco@northwind.io", displayName: "Marco Bianchi", responseStatus: "tentative" as Response }, { email: "li@northwind.io", displayName: "Li Wei", responseStatus: "needsAction" as Response }];
+  const team = [priya, dana, { email: "marco@northwind.io", displayName: "Marco Bianchi", responseStatus: "tentative" as Response, comment: "In Milan that week, will dial in if I can" }, { email: "li@northwind.io", displayName: "Li Wei", responseStatus: "needsAction" as Response }];
 
   const cal = (a: Account, c: Omit<CalendarInput, "account_id" | "description" | "time_zone" | "selected"> & { selected?: boolean; description?: string }, events: GEvent[]) => {
     upsertCalendar({ account_id: a.id, description: "", time_zone: "Europe/Amsterdam", selected: true, ...c });

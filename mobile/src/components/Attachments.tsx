@@ -4,19 +4,18 @@ import { SymbolView, type SFSymbol } from "expo-symbols";
 import { NativeLinkPreview, NativeLinkPreviewAction, NativeLinkPreviewContent } from "expo-router/build/link/preview/native";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Dimensions, FlatList, Image, LayoutAnimation, Modal, PixelRatio, Pressable, ScrollView, Share, StyleSheet, Text, useWindowDimensions, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 import { attachmentMenu, fetches, fitIn, keepsBeside, kindName, pageAt, placeIn, previewOf, sharing, thumbOf, fetchesUnasked, type AttachmentItem } from "@/lib/attachments";
 import { attachmentKind, downloaded, fileSize, foldAttachments } from "@/lib/format";
 import { haptic } from "@/lib/haptics";
-import { sizeClass } from "@/lib/layout";
+import { useSheetInsets } from "@/lib/useSheetInsets";
 import { drawingDocument } from "@/lib/html";
 import { useSession } from "@/lib/session";
 import { pagerOffset, useViewer } from "@/lib/viewer";
 import type { Attachment } from "@/lib/types";
 import { QuickLook } from "../../modules/tern-quicklook";
 import { openLink } from "./MailBody";
-import { C } from "./theme";
+import { BAR_TEXT_MAX, C } from "./theme";
 
 const ICON: Record<ReturnType<typeof attachmentKind>, SFSymbol> = {
   image: "photo",
@@ -361,9 +360,7 @@ function Viewer({ account, message, items, at }: { account: string; message: str
   const pager = useRef<FlatList<Attachment>>(null);
   // folded, the sheet spans the screen, and its bar would run under the status strip down the side; unfolded, it's a
   // card in the middle that the strip doesn't reach, and the insets would only leave a blank band down its edge
-  const insets = useSafeAreaInsets();
-  const spans = sizeClass(useWindowDimensions().width) === "compact";
-  const { left, right } = spans ? insets : { left: 0, right: 0 };
+  const { left, right } = useSheetInsets();
   const a = items[at];
   const file = files[a.id];
   const place = placeIn(at, items.length);
@@ -391,14 +388,14 @@ function Viewer({ account, message, items, at }: { account: string; message: str
       <View style={[styles.sheet, { paddingLeft: left, paddingRight: right }]}>
         <View style={styles.bar}>
           <Pressable onPress={onClose} hitSlop={10} style={styles.barButton} accessibilityRole="button" accessibilityLabel="Done">
-            <Text style={styles.done}>Done</Text>
+            <Text style={styles.done} numberOfLines={1} maxFontSizeMultiplier={BAR_TEXT_MAX}>Done</Text>
           </Pressable>
           <View style={styles.titleBox} accessible accessibilityRole="header" accessibilityLabel={place ? `${a.filename}, ${place}` : a.filename}>
-            <Text style={styles.title} numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={1.6}>
+            <Text style={styles.title} numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={BAR_TEXT_MAX}>
               {a.filename}
             </Text>
             {place ? (
-              <Text style={styles.place} maxFontSizeMultiplier={1.6}>
+              <Text style={styles.place} maxFontSizeMultiplier={BAR_TEXT_MAX}>
                 {place}
               </Text>
             ) : null}
@@ -645,8 +642,9 @@ const styles = StyleSheet.create({
   more: { marginTop: 8, flexDirection: "row", alignItems: "center", gap: 12, minHeight: 52, paddingVertical: 8, paddingLeft: 10, paddingRight: 16, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: C.separator },
   moreText: { flex: 1, fontSize: 15, fontWeight: "500", color: C.tint },
   sheet: { flex: 1, backgroundColor: C.groupedBg },
-  bar: { flexDirection: "row", alignItems: "center", gap: 8, height: 56, paddingHorizontal: 16, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
-  barButton: { width: 64, height: 44, justifyContent: "center" },
+  bar: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 56, paddingVertical: 4, paddingHorizontal: 16, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
+  // at least 64 wide, so the title stays centred; wider for a large "Done"
+  barButton: { minWidth: 64, minHeight: 44, justifyContent: "center" },
   done: { fontSize: 17, fontWeight: "600", color: C.tint },
   titleBox: { flex: 1, minWidth: 0, alignItems: "center" },
   title: { textAlign: "center", fontSize: 17, fontWeight: "600", color: C.label },

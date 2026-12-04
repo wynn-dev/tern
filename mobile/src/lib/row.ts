@@ -47,6 +47,32 @@ export function fullSwipeAt(rowWidth: number, buttons: number) {
   return Math.max(buttons + 16, rowWidth * 0.6);
 }
 
+/**
+ * The row whose swipe buttons show. One at a time, as in Mail: another row swiped open closes it, and a tap or a scroll
+ * anywhere in the list closes it first and does nothing else, so a tap meant to put the buttons away doesn't open a
+ * thread too.
+ */
+type Swiped = { close: () => void };
+let swipedOpen: Swiped | null = null;
+export const swiped = {
+  opened(row: Swiped) {
+    if (swipedOpen && swipedOpen !== row) swipedOpen.close();
+    swipedOpen = row;
+  },
+  /** It shut, or is shutting: a tap from now on is the row's own again. */
+  closed(row: Swiped) {
+    if (swipedOpen === row) swipedOpen = null;
+  },
+  /** Closes the row whose buttons show: true when one did, so the tap or scroll that did it goes no further. */
+  closeOpen(): boolean {
+    const row = swipedOpen;
+    if (!row) return false;
+    swipedOpen = null;
+    row.close();
+    return true;
+  },
+};
+
 /** A row's action for VoiceOver's actions rotor: a long-press menu item, under the name VoiceOver hands back. */
 export type RowA11yAction = { name: string; label: string; item: RowMenuItem };
 

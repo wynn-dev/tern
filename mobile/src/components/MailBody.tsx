@@ -4,12 +4,12 @@ import * as WebBrowser from "expo-web-browser";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming } from "react-native-reanimated";
 import { ActivityIndicator, Linking, Modal, Pressable, StyleSheet, Text, useColorScheme, useWindowDimensions, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent, type WebViewProps } from "react-native-webview";
 import { textDirection, withoutQuote } from "@/lib/format";
-import { hasRemoteContent, isDesigned, mailDocument, MEASURE_SCRIPT, pageOf, splitQuote } from "@/lib/html";
+import { useSheetInsets } from "@/lib/useSheetInsets";
+import { bringsOwnDark, hasRemoteContent, isDesigned, mailDocument, MEASURE_SCRIPT, pageOf, splitQuote } from "@/lib/html";
 import { drawn, firstPage, HANDOFF_MS, stacked, want } from "@/lib/pages";
-import { C } from "./theme";
+import { BAR_TEXT_MAX, C } from "./theme";
 
 /** Opens a link from a mail: web pages in Safari's in-app view, a mail address in Tern's own composer, tel and the rest with the system. */
 export function openLink(url: string) {
@@ -102,12 +102,15 @@ export function MailBody({ id, html, text, title, chrome = true }: { id: string;
   const split = useMemo(() => splitQuote(html), [html]);
   // decided on the whole mail, so showing the quote doesn't turn the page light or dark
   const designed = useMemo(() => isDesigned(html), [html]);
+  // a designed mail with a dark mode of its own shows in it, dark, rather than on a light card
+  const ownDark = useMemo(() => bringsOwnDark(html), [html]);
+  const light = designed && !(dark && ownDark);
   const shown = showQuote ? html : split.body;
   // a written mail's plain text reads nearly as it will draw; a designed one's doesn't, so it gets a sketch of a mail
   const stand = useMemo(() => (designed || !text?.trim() ? null : showQuote ? text.trim() : withoutQuote(text).body), [designed, text, showQuote]);
   const page = useMemo<Shown>(
-    () => ({ key, source: { html: mailDocument(shown, { remote, dark, scale: fontScale, designed }), baseUrl: "about:blank" } }),
-    [key, shown, remote, dark, fontScale, designed],
+    () => ({ key, source: { html: mailDocument(shown, { remote, dark, scale: fontScale, designed, ownDark }), baseUrl: "about:blank" } }),
+    [key, shown, remote, dark, fontScale, designed, ownDark],
   );
   const [pages, setPages] = useState(() => firstPage(page));
   useEffect(() => setPages((p) => want(p, page)), [page]);
@@ -159,7 +162,7 @@ export function MailBody({ id, html, text, title, chrome = true }: { id: string;
           {stand}
         </Text>
       ) : (
-        <Sketch height={height || sketchHeight(width)} page={designed ? (pageOf(html) ?? "#fff") : undefined} dark={dark} />
+        <Sketch height={height || sketchHeight(width)} page={light ? (pageOf(html) ?? "#fff") : undefined} dark={dark} />
       )}
       <View onLayout={(e) => setBox(e.nativeEvent.layout.width)} style={pages.live && pages.next ? styles.clip : null}>
         {stacked(pages).map(({ page: p, as }) => {
@@ -209,7 +212,7 @@ export function MailBody({ id, html, text, title, chrome = true }: { id: string;
         <FullSize
           title={title}
           html={shown}
-          opts={{ remote, dark, scale: fontScale, designed, full: true, width: zoom < 0.98 && box ? box / zoom : undefined }}
+          opts={{ remote, dark, scale: fontScale, designed, ownDark, full: true, width: zoom < 0.98 && box ? box / zoom : undefined }}
           onClose={() => setFull(false)}
         />
       ) : null}
@@ -261,11 +264,14 @@ function Sketch({ height, page, dark }: { height: number; page?: string; dark: b
 const ignore = () => {};
 
 function FullSize({ title, html, opts, onClose }: { title?: string; html: string; opts: Parameters<typeof mailDocument>[1]; onClose: () => void }) {
-  const { left, right } = useSafeAreaInsets();
-  const screen = useWindowDimensions().width - left - right;
+  // folded, the sheet spans the screen and keeps clear of the status strip down its side; unfolded, it's a card the
+  // strip doesn't reach, where the insets only left a blank band down its right-hand edge (as the photo viewer's)
+  const { left, right } = useSheetInsets();
+  const across = useWindowDimensions().width;
+  const screen = across - left - right;
   // fitted only when the mail is wider than the sheet: a narrower one would open zoomed in
   const width = opts.width && opts.width > screen ? opts.width : undefined;
-  const source = useMemo(() => ({ html: mailDocument(html, { ...opts, width }), baseUrl: "about:blank" }), [html, opts.remote, opts.dark, opts.scale, opts.designed, width]);
+  const source = useMemo(() => ({ html: mailDocument(html, { ...opts, width }), baseUrl: "about:blank" }), [html, opts.remote, opts.dark, opts.scale, opts.designed, opts.ownDark, width]);
   // a mail address opens the composer under this sheet, so the sheet goes first and the composer once it's gone:
   // presented while the sheet still covers the screen, the composer never showed (web pages and calls open over it)
   const [shown, setShown] = useState(true);
@@ -284,9 +290,9 @@ function FullSize({ title, html, opts, onClose }: { title?: string; html: string
       <View style={[styles.sheet, { paddingLeft: left, paddingRight: right }]}>
         <View style={styles.bar}>
           <Pressable onPress={onClose} hitSlop={10} style={styles.barButton} accessibilityRole="button" accessibilityLabel="Done">
-            <Text style={styles.done}>Done</Text>
+            <Text style={styles.done} numberOfLines={1} maxFontSizeMultiplier={BAR_TEXT_MAX}>Done</Text>
           </Pressable>
-          <Text style={styles.title} numberOfLines={1} accessibilityRole="header">
+          <Text style={styles.title} numberOfLines={1} maxFontSizeMultiplier={BAR_TEXT_MAX} accessibilityRole="header">
             {title ?? ""}
           </Text>
           <View style={styles.barButton} />
@@ -298,7 +304,7 @@ function FullSize({ title, html, opts, onClose }: { title?: string; html: string
           // the page's measuring script lifts a written mail's dark colours and paints a designed one's page colour;
           // iOS only injects it into a WebView that takes messages, and the sheet has nothing to do with them
           onMessage={ignore}
-          style={{ flex: 1, backgroundColor: opts.designed ? "#fff" : C.bg }}
+          style={{ flex: 1, backgroundColor: opts.designed && !(opts.dark && opts.ownDark) ? "#fff" : C.bg }}
           // WebKit takes a moment to start in a new sheet: a spinner, not a blank page
           startInLoadingState
           renderLoading={() => <ActivityIndicator style={StyleSheet.absoluteFill} />}
@@ -328,8 +334,9 @@ const styles = StyleSheet.create({
   below: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   pill: { alignItems: "center", justifyContent: "center", marginTop: 10, width: 44, height: 26, borderRadius: 13, backgroundColor: C.fill },
   sheet: { flex: 1, backgroundColor: C.groupedBg },
-  bar: { flexDirection: "row", alignItems: "center", gap: 8, height: 56, paddingHorizontal: 16, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
-  barButton: { width: 64, height: 44, justifyContent: "center" },
+  bar: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 56, paddingVertical: 4, paddingHorizontal: 16, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
+  // at least 64 wide, so the title stays centred; wider for a large "Done"
+  barButton: { minWidth: 64, minHeight: 44, justifyContent: "center" },
   done: { fontSize: 17, fontWeight: "600", color: C.tint },
   title: { flex: 1, textAlign: "center", fontSize: 17, fontWeight: "600", color: C.label },
 });

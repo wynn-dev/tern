@@ -198,11 +198,12 @@ export function createApi(
     deleteEvent: (e: Pick<CalEvent, "account_id" | "calendar_id" | "id">, scope: Scope = "one") =>
       req<{ ok: true }>("DELETE", `/api/calendar/events/${path(e.account_id, e.calendar_id, e.id)}?scope=${scope}`),
     /** Answer as yourself; for one time of a repeating event, Tern answers the whole series. */
-    respond: (e: Pick<CalEvent, "account_id" | "calendar_id" | "id">, response: Answer) =>
-      req<{ ok: true }>("POST", `/api/calendar/events/${path(e.account_id, e.calendar_id, e.id)}/respond`, { response }),
+    // `note`: a word for the organizer with the answer ("" takes yours back); left out, any note there was stays
+    respond: (e: Pick<CalEvent, "account_id" | "calendar_id" | "id">, response: Answer, note?: string) =>
+      req<{ ok: true }>("POST", `/api/calendar/events/${path(e.account_id, e.calendar_id, e.id)}/respond`, note === undefined ? { response } : { response, note }),
     invites: (account: string, thread: string) => req<{ invites: Invite[] }>("GET", `/api/invites/${path(account, thread)}`),
-    respondInvite: (account: string, thread: string, message: string, response: Answer) =>
-      req<{ ok: true }>("POST", `/api/invites/${path(account, thread, message)}/respond`, { response }),
+    respondInvite: (account: string, thread: string, message: string, response: Answer, note?: string) =>
+      req<{ ok: true }>("POST", `/api/invites/${path(account, thread, message)}/respond`, note === undefined ? { response } : { response, note }),
   };
 }
 

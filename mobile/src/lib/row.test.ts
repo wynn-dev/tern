@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { listDate } from "./format";
-import { draftTo, fullSwipeAt, rowActions, rowLabel, stacksDate } from "./row";
+import { draftTo, fullSwipeAt, rowActions, rowLabel, stacksDate, swiped } from "./row";
 import type { Thread } from "./types";
 
 const now = new Date(2026, 11, 3, 15, 0);
@@ -60,4 +60,36 @@ test("the date goes under the sender only at the accessibility text sizes", () =
 test("a full swipe is past the buttons and over half the row, so showing the buttons never archives", () => {
   expect(fullSwipeAt(375, 234)).toBe(250); // folded: just past the three buttons, two thirds of the row
   expect(fullSwipeAt(600, 234)).toBe(360); // a wide list column: over half of it
+});
+
+test("one row's swipe buttons show at a time, and a tap or scroll closes them before doing anything else", () => {
+  const shut: string[] = [];
+  const a = { close: () => shut.push("a") };
+  const b = { close: () => shut.push("b") };
+  // nothing open: a tap opens the thread
+  expect(swiped.closeOpen()).toBe(false);
+  swiped.opened(a);
+  // another row swiped open closes the first
+  swiped.opened(b);
+  expect(shut).toEqual(["a"]);
+  // the next tap only closes it; the one after is a tap again
+  expect(swiped.closeOpen()).toBe(true);
+  expect(shut).toEqual(["a", "b"]);
+  expect(swiped.closeOpen()).toBe(false);
+  // a row that shut by itself (its action ran, or it was swiped back) isn't closed again
+  swiped.opened(a);
+  swiped.closed(a);
+  expect(swiped.closeOpen()).toBe(false);
+  // nor does a row that has gone forget another that's open
+  swiped.opened(b);
+  swiped.closed(a);
+  expect(swiped.closeOpen()).toBe(true);
+});
+
+test("a row that goes with its buttons out (a search, another mailbox) doesn't swallow the new list's first tap", () => {
+  const a = { close: () => {} };
+  swiped.opened(a);
+  // the swipeable never says it shut as it unmounts: the row forgets itself (ThreadRow's unmount effect)
+  swiped.closed(a);
+  expect(swiped.closeOpen()).toBe(false); // the first tap on the new list opens its thread
 });

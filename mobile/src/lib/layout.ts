@@ -9,6 +9,20 @@ export const REGULAR_MIN_WIDTH = 600;
 
 export const sizeClass = (width: number): SizeClass => (width >= REGULAR_MIN_WIDTH ? "regular" : "compact");
 
+/** A window shorter than this is a phone turned sideways (UIKit's compact height): there a sheet fills the screen. */
+export const SHORT_MAX_HEIGHT = 500;
+
+/**
+ * The sides a modal sheet's page keeps clear of. Where the sheet fills the screen (a compact window, as the Duo folded,
+ * or a short one, as any iPhone turned sideways) it pads by the safe area's sides, else its rows ran under the Duo's
+ * rail or the camera; unfolded, the sheet is a card in the middle that neither reaches, and the insets only left a
+ * blank band down its right-hand side.
+ */
+export function sheetSides(win: { width: number; height: number }, insets: { left: number; right: number }) {
+  const fills = sizeClass(win.width) === "compact" || win.height < SHORT_MAX_HEIGHT;
+  return fills ? { left: insets.left, right: insets.right } : { left: 0, right: 0 };
+}
+
 /** The list column beside the reader: about 40% of the window, never too narrow to read a row or too wide for the reader. */
 export const listColumnWidth = (width: number) => Math.round(Math.min(420, Math.max(320, width * 0.4)));
 

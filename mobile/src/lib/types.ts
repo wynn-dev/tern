@@ -3,6 +3,8 @@ export type Address = { name: string; email: string };
 export type Attachment = { id: string; filename: string; mimeType: string; size: number };
 export type Account = {
   id: string; email: string; name: string; color: string; status: string; error: string | null; connected: boolean;
+  /** What goes at the end of a message it sends, set in Tern on the computer. Absent on an older Tern. */
+  signature?: string;
   /** The account's calendar: whether it was granted (mail works either way), and its sync state. Absent on an older Tern. */
   calendar?: { granted: boolean; status: string; error: string | null };
 };
@@ -60,7 +62,8 @@ export type Calendar = {
   time_zone: string; shown: number; synced_at: number | null; error: string | null; writable: boolean;
 };
 export type Person = { name: string; email: string };
-export type Attendee = Person & { response: Response; self?: boolean; organizer?: boolean; optional?: boolean };
+/** `comment`: the note a guest sent with their answer. */
+export type Attendee = Person & { response: Response; self?: boolean; organizer?: boolean; optional?: boolean; comment?: string };
 export type CalEvent = {
   account_id: string; calendar_id: string; id: string; ical_uid: string; recurring_id: string | null; summary: string;
   description: string; location: string;

@@ -18,12 +18,12 @@ export const calendarKeys = {
 type Events = { events: CalEvent[] };
 
 /** Answer an event as yourself: every list of events shows it at once, for each time a repeating one comes. */
-export async function respondToEvent(qc: QueryClient, api: Pick<Api, "respond">, event: CalEvent, response: Response) {
+export async function respondToEvent(qc: QueryClient, api: Pick<Api, "respond">, event: CalEvent, response: Response, note?: string) {
   await qc.cancelQueries({ queryKey: ["calendar", "events"] });
   const before = qc.getQueriesData<Events>({ queryKey: ["calendar", "events"] });
-  qc.setQueriesData<Events>({ queryKey: ["calendar", "events"] }, (d) => d && { events: withResponse(d.events, event, response) });
+  qc.setQueriesData<Events>({ queryKey: ["calendar", "events"] }, (d) => d && { events: withResponse(d.events, event, response, note) });
   try {
-    await api.respond(event, response);
+    await api.respond(event, response, note);
   } catch (e) {
     for (const [key, data] of before) qc.setQueryData(key, data);
     throw e;
@@ -34,16 +34,18 @@ export async function respondToEvent(qc: QueryClient, api: Pick<Api, "respond">,
 }
 
 /** Answer the invite in a message, from the mail: the card shows it at once, and the calendar's copy follows. */
-export async function respondToInvite(qc: QueryClient, api: Pick<Api, "respondInvite">, account: string, thread: string, invite: Pick<Invite, "message_id" | "event">, response: Response) {
+export async function respondToInvite(qc: QueryClient, api: Pick<Api, "respondInvite">, account: string, thread: string, invite: Pick<Invite, "message_id" | "event">, response: Response, note?: string) {
   const key = calendarKeys.invites(account, thread);
   await qc.cancelQueries({ queryKey: key });
   const before = qc.getQueryData<{ invites: Invite[] }>(key);
   if (invite.event) await qc.cancelQueries({ queryKey: ["calendar", "events"] });
   const eventsBefore = invite.event ? qc.getQueriesData<Events>({ queryKey: ["calendar", "events"] }) : [];
-  qc.setQueryData<{ invites: Invite[] }>(key, (d) => d && { invites: d.invites.map((i) => (i.message_id === invite.message_id ? { ...i, response } : i)) });
-  if (invite.event) qc.setQueriesData<Events>({ queryKey: ["calendar", "events"] }, (d) => d && { events: withResponse(d.events, invite.event!, response) });
+  // the invite's copy of the event carries your note, as the calendar's does
+  const mark = (i: Invite): Invite => ({ ...i, response, ...(i.event && note !== undefined && { event: withResponse([i.event], i.event, response, note)[0] }) });
+  qc.setQueryData<{ invites: Invite[] }>(key, (d) => d && { invites: d.invites.map((i) => (i.message_id === invite.message_id ? mark(i) : i)) });
+  if (invite.event) qc.setQueriesData<Events>({ queryKey: ["calendar", "events"] }, (d) => d && { events: withResponse(d.events, invite.event!, response, note) });
   try {
-    await api.respondInvite(account, thread, invite.message_id, response);
+    await api.respondInvite(account, thread, invite.message_id, response, note);
   } catch (e) {
     qc.setQueryData(key, before);
     for (const [k, data] of eventsBefore) qc.setQueryData(k, data);

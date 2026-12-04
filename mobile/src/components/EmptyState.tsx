@@ -23,7 +23,9 @@ export function Empty({ icon, title, line, tint, busy }: Props) {
 }
 
 const styles = StyleSheet.create({
-  center: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 32, gap: 8 },
+  // grows to fill its box but never below its own height (flex: 1 sized it from nothing, so at the larger text sizes
+  // its words ran out of a box that only had a minHeight, under the calendar's Try Again)
+  center: { flexGrow: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 32, gap: 8 },
   title: { fontSize: 20, fontWeight: "600", color: C.label, marginTop: 6, textAlign: "center" },
   line: { fontSize: 15, color: C.secondary, textAlign: "center" },
   busy: { marginTop: 8 },

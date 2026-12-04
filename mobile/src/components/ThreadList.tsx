@@ -6,13 +6,16 @@ import { FlatList, GestureDetector, RefreshControl } from "react-native-gesture-
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import { api, queryClient, threadsKey, useAccounts, useThreads, useToast } from "@/lib/client";
 import { sizeClass } from "@/lib/layout";
-import { useConnection } from "@/lib/connection";
-import { animatesRowChange, footOf, heldOpen, refreshFailure, refreshWait, TRYING_MS, withOpen, type Shown } from "@/lib/lists";
+import { listWaiting, useConnection, WAIT_SAID_MS } from "@/lib/connection";
+import { useSession } from "@/lib/session";
+import { animatesRowChange, footOf, heldOpen, refreshFailure, refreshWait, startsAtTop, TRYING_MS, withOpen, type Shown } from "@/lib/lists";
+import { swiped } from "@/lib/row";
 import { emptyCopy, mailboxTitle, noMailYet, placeOf, searchScope, stillListed } from "@/lib/mailboxes";
 import { threadKey, type Thread } from "@/lib/types";
 import { useShallow } from "zustand/react/shallow";
 import { useUi } from "@/lib/ui";
 import { useDensity } from "@/lib/useDensity";
+import { useToday } from "@/lib/useToday";
 import { Empty } from "./EmptyState";
 import { useListGestures } from "./listGestures";
 import { ThreadRow } from "./ThreadRow";
@@ -65,10 +68,15 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
     return withOpen(list, held.current);
   }, [q.data, selected, unreadList, view]);
 
+  const gestures = useListGestures(rows);
+
   const shown: Shown = { list: threadsKey({ view, account, unreadOnly, query }).join("\u0000"), loaded: !!q.data, count: rows.length };
   const was = useRef(shown);
+  // configured in the render that changes the rows, so it's set before React commits them: from an effect (after the
+  // commit) it raced the native mount, and an archive's rows below jumped up in a frame instead of closing the gap
+  if (animatesRowChange(was.current, shown)) collapse();
   useEffect(() => {
-    if (animatesRowChange(was.current, shown)) collapse();
+    if (startsAtTop(was.current, shown)) gestures.toTop();
     was.current = shown;
   }, [shown.list, shown.loaded, shown.count]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -126,6 +134,8 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
   const selKey = selected ? `${selected.account}:${selected.thread}` : null;
   const { width, fontScale } = useWindowDimensions();
   const pushes = sizeClass(width) === "compact";
+  // back after a night away, yesterday's mail says "Yesterday", not the time it came
+  const today = useToday();
   const renderItem = useCallback(
     ({ item }: { item: Thread }) => {
       const a = colors?.get(item.account_id);
@@ -146,22 +156,47 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
           mine={mine}
           picking={picking}
           picked={!!picked?.has(threadKey(item))}
+          today={today}
         />
       );
     },
-    [selKey, colors, me, places, pushes, fontScale, onOpen, lines, mine, picking, picked],
+    [selKey, colors, me, places, pushes, fontScale, onOpen, lines, mine, picking, picked, today],
   );
 
-  const gestures = useListGestures(rows);
+  // the open thread stays in view as it changes from outside the list: an archive opening the next, the reader's
+  // arrows, an Undo opening it again. Beside the reader you see the row you're on; folded, Back lands on it
+  useEffect(() => {
+    if (selKey) gestures.reveal(selKey);
+  }, [selKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The list scrolls under the see-through header and bars. An empty list's message sits over it, in the part left
   // between them, rather than in it: centred in what you see, and still while you drag. The list under it still
   // pulls to refresh, with nothing in it to move or to show a scroll bar for.
   const insets = useSafeAreaInsets();
 
+  // nothing to show yet (no mail kept from the last launch, or a mailbox not opened before): after a moment it says
+  // which computer it's waiting for, and once that's known not to answer, why, and that the mail comes by itself
+  const offlineShown = useConnection((s) => s.offlineShown);
+  const server = useSession((s) => s.pairing?.server ?? "");
+  const waiting = rows.length === 0 && (q.isPending || q.isError);
+  const [waitedLong, setWaitedLong] = useState(false);
+  useEffect(() => {
+    setWaitedLong(false);
+    if (!waiting) return;
+    const t = setTimeout(() => setWaitedLong(true), WAIT_SAID_MS);
+    return () => clearTimeout(t);
+  }, [waiting, shown.list]);
+
   const emptyMessage = () => {
-    if (q.isPending) return <View style={styles.center}><ActivityIndicator /></View>;
-    if (q.isError) return <Empty icon="wifi.exclamationmark" title="Can't Load Mail" line={q.error.message} />;
+    const wait = listWaiting({ pending: q.isPending, error: q.error, offlineShown, waitedLong, server });
+    if (wait?.kind === "waiting")
+      return (
+        <View style={styles.center} accessible accessibilityLabel={wait.line ?? "Loading mail"}>
+          <ActivityIndicator />
+          {wait.line ? <Text style={styles.waitLine}>{wait.line}</Text> : null}
+        </View>
+      );
+    if (wait) return <Empty icon={wait.kind === "unreachable" ? "wifi.exclamationmark" : "exclamationmark.triangle"} title={wait.title} line={wait.line} />;
     // a Tern with no account yet, or only accounts on their first sync: no mailbox's own words would be true
     const first = noMailYet(owned);
     if (first) return <Empty {...first} />;
@@ -184,6 +219,8 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
         scrollEnabled={gestures.scrollEnabled}
         requireToFail={gestures.pick}
         onScroll={gestures.onScroll}
+        // a row's swipe buttons go once the list moves, as in Mail
+        onScrollBeginDrag={swiped.closeOpen}
         onContentSizeChange={gestures.onContentSizeChange}
         // the gestures' jumps are bounded by the list's real ends, under the bars (see useListGestures)
         scrollToOverflowEnabled
@@ -254,7 +291,8 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   // touches go through to the list, so a pull still refreshes
   over: { position: "absolute", left: 0, right: 0, pointerEvents: "none" },
-  center: { flex: 1, alignItems: "center", justifyContent: "center" },
+  center: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 32, gap: 12 },
+  waitLine: { fontSize: 15, color: C.secondary, textAlign: "center" },
   scope: { fontSize: 13, color: C.secondary, paddingHorizontal: 28, paddingTop: 2, paddingBottom: 6 },
   more: { alignItems: "center", paddingVertical: 20, paddingHorizontal: 28 },
   moreBody: { alignItems: "center", gap: 6 },

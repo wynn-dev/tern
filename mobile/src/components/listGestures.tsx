@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
 import { densityName, pinchPassed, pinchStep } from "@/lib/density";
 import { haptic } from "@/lib/haptics";
-import { clampScroll, dragPick, edgeScroll, holding, pinchHolds, rowAt, type Frame, type Hold } from "@/lib/select";
+import { clampScroll, dragPick, edgeScroll, holding, pinchHolds, revealScroll, rowAt, type Frame, type Hold } from "@/lib/select";
 import { threadKey, type Thread } from "@/lib/types";
 import { useDensity } from "@/lib/useDensity";
 import { useUi } from "@/lib/ui";
@@ -221,5 +221,21 @@ export function useListGestures(rows: Thread[]) {
 
   useEffect(() => stopScroller, []);
 
-  return { gesture, pick, listRef, scrollEnabled: holds.size === 0, onScroll, onContentSizeChange, Cell };
+  // back to the list's top under the bars, at once: another list's rows start at their first (lib/lists startsAtTop)
+  const toTop = useCallback(() => {
+    offset.current = -bars.current.top;
+    listRef.current?.scrollToOffset({ offset: offset.current, animated: false });
+  }, []);
+  // a row brought into view, as little as it takes, if it's laid out and not already whole between the bars
+  const reveal = useCallback((key: string) => {
+    const f = frames.current.get(key);
+    if (!f || !height.current) return;
+    const v = viewport();
+    const y = revealScroll(f, offset.current, v);
+    if (y === null) return;
+    offset.current = clamp(y);
+    listRef.current?.scrollToOffset({ offset: offset.current, animated: true });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return { gesture, pick, listRef, scrollEnabled: holds.size === 0, onScroll, onContentSizeChange, Cell, toTop, reveal };
 }

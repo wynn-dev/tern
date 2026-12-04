@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { applyToThread } from "./actions";
-import { emptyCopy, MAILBOXES, noMailYet, mailboxCount, mailboxTitle, placeOf, searchScope, stillListed } from "./mailboxes";
+import { accountChoiceSubtitle, emptyCopy, MAILBOXES, noMailYet, mailboxCount, mailboxTitle, placeOf, searchScope, stillListed } from "./mailboxes";
 import type { Thread } from "./types";
 
 const t = { account_id: "a", thread_id: "t", subject: "", snippet: "", last_date: 0, participants: [], count: 1, unread: 1, starred: 0, in_inbox: 1, in_sent: 0, in_trash: 0, in_spam: 0, has_attachments: 0, labels: [], category: null, priority: null, summary: null, needs_reply: null, ai_at: null } satisfies Thread;
@@ -46,6 +46,15 @@ test("the Mailboxes menu counts unread inbox mail and what needs a reply, for th
   expect(mailboxCount("needs-reply", counts, "b")).toBeUndefined();
   expect(mailboxCount("starred", counts, null)).toBeUndefined();
   expect(mailboxCount("inbox", undefined, null)).toBeUndefined();
+});
+
+test("the account menu names each account and counts the mailbox in view for it", () => {
+  const counts = { categories: {}, accounts: { a: { inbox: 9, inboxUnread: 3, needsReply: 1, categories: {} }, b: { inbox: 4, inboxUnread: 0, needsReply: 0, categories: {} } } };
+  expect(accountChoiceSubtitle("inbox", counts, { id: "a", name: "Priya Shah" })).toBe("Priya Shah · 3 unread");
+  expect(accountChoiceSubtitle("inbox", counts, { id: "b", name: "Priya Shah" })).toBe("Priya Shah");
+  expect(accountChoiceSubtitle("inbox", counts, { id: "a", name: " " })).toBe("3 unread");
+  expect(accountChoiceSubtitle("starred", counts, { id: "b", name: "" })).toBeUndefined();
+  expect(accountChoiceSubtitle("inbox", counts, null)).toBe("3 unread");
 });
 
 test("Drafts is a mailbox, after Sent, counted across accounts as the desktop app counts it", () => {

@@ -32,7 +32,7 @@ mock.module("react-native", () => ({
   ActivityIndicator: Host("ActivityIndicator"), Modal, Pressable: Host("Pressable"), Text: Host("Text"), View: Host("View"),
   StyleSheet: { create: (s: unknown) => s, hairlineWidth: 0.5 },
   useColorScheme: () => "dark",
-  useWindowDimensions: () => ({ fontScale: 1, width: 390 }),
+  useWindowDimensions: () => ({ fontScale: 1, width: 390, height: 844 }),
 }));
 const WebView = Host("WebView");
 mock.module("react-native-webview", () => ({ WebView }));

@@ -21,10 +21,12 @@ const refs: { current: unknown }[] = [];
 const effects: { deps?: unknown[]; cleanup?: void | (() => void) }[] = [];
 const queued: (() => void)[] = [];
 let localParamsCtx: unknown = null;
+// what the screen was opened with: the link, or (Pair opened as the app's own screen) nothing
+let routeParams: unknown = rawRouteParams;
 
 const realReact = await import(`${WORK}/node_modules/react/index.js`);
 const hooks = {
-  use: (ctx: unknown) => (ctx === localParamsCtx ? rawRouteParams : undefined),
+  use: (ctx: unknown) => (ctx === localParamsCtx ? routeParams : undefined),
   useState: (init: unknown) => {
     const i = slot++;
     if (!(i in states)) states[i] = typeof init === "function" ? (init as () => unknown)() : init;
@@ -143,4 +145,45 @@ test("what went wrong goes once the link or the code is changed", async () => {
   expect(said(els)).toBe(true);
   (field(els, "Pairing code").onChangeText as (t: string) => void)("A");
   expect(said(render())).toBe(false);
+});
+
+test("pairing again with the last Tern takes only the code, and tries every address it offered", async () => {
+  const asked: string[] = [];
+  globalThis.fetch = ((url: string) => {
+    asked.push(String(url));
+    return new Promise(() => {});
+  }) as unknown as typeof fetch;
+  const { useSession } = await import(`${WORK}/src/lib/session.ts`);
+  useSession.setState({ last: ["http://mymac.tailnet.ts.net:7420", "http://100.64.1.2:7420"] });
+  // a fresh screen, opened as the app's own (the pairing ended), not from a link
+  routeParams = {};
+  states.length = refs.length = effects.length = 0;
+  const { default: Pair } = await import(`${WORK}/src/app/pair.tsx`);
+  const { TextInput } = await import("react-native");
+  type El = { type?: unknown; props?: Record<string, unknown> };
+  const all = (n: unknown, out: El[] = []): El[] => {
+    if (Array.isArray(n)) n.forEach((c) => all(c, out));
+    else if (n && typeof n === "object" && "props" in n) {
+      out.push(n as El);
+      all((n as El).props?.children, out);
+    }
+    return out;
+  };
+  const render = () => {
+    slot = 0;
+    const tree = Pair();
+    queued.splice(0).forEach((f) => f());
+    return all(tree);
+  };
+  const field = (els: El[], label: string) => els.find((e) => e.type === TextInput && e.props?.accessibilityLabel === label)!.props!;
+  let els = render();
+  expect(field(els, "Pairing link or server address").value).toBe("mymac.tailnet.ts.net:7420");
+  // with an address there, the code isn't "not needed"
+  expect(field(els, "Pairing code").placeholder).toBe("Code");
+  (field(els, "Pairing code").onChangeText as (t: string) => void)("k7px 2m9q");
+  els = render();
+  // pairing stays in flight: the addresses asked are what matters
+  void (field(els, "Pairing code").onSubmitEditing as () => Promise<void>)();
+  await new Promise((r) => setTimeout(r, 0));
+  expect(asked).toEqual(["http://mymac.tailnet.ts.net:7420/api/session", "http://100.64.1.2:7420/api/session"]);
 });

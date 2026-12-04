@@ -103,3 +103,10 @@ export const inviteTitleLines = (fontScale: number) => linesAt(2, fontScale);
  * 1.35)? There, things set side by side go one above the other, as Mail's and Calendar's do, rather than breaking words.
  */
 export const accessibilitySize = (fontScale: number) => fontScale > 1.4;
+
+/**
+ * The width of a message's Details labels (From, To, Cc, Date) beside their values, or null at the accessibility
+ * sizes, where each goes over its value as in Mail. A fixed 40 pt column held "From" only at the usual sizes: at the
+ * largest of them it broke into "Fro" and "m".
+ */
+export const detailLabelWidth = (fontScale: number): number | null => (accessibilitySize(fontScale) ? null : Math.ceil(40 * Math.max(fontScale, 1)));

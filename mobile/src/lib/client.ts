@@ -44,7 +44,8 @@ function forgetPlace() {
   useToast.getState().hide();
   // a draft swiped down is in that Tern's Drafts: it isn't this one's to open
   useMinimised.getState().clear();
-  useConnection.setState({ online: true, lastSeen: null });
+  useConnection.setState({ online: true, offlineShown: false, lastSeen: null });
+  useConnection.getState().resumed();
 }
 
 /** What's open and written (a composer's draft) is kept on the phone, for the Tern paired now, before the pairing ends. */
@@ -72,7 +73,7 @@ export async function switchPairing(offer: PairingOffer, name: string) {
   // this pairing ends as surely as signing out: an open draft is kept for this Tern, and opens again as a new message
   // on the new one, rather than asking Delete / Save / Cancel against a Tern it wasn't written on
   await keepOpen();
-  await useSession.getState().save({ server: r.server, token: r.token, deviceId: r.deviceId });
+  await useSession.getState().save({ server: r.server, token: r.token, deviceId: r.deviceId }, offer.urls);
   forgetPlace();
   void queryClient.resetQueries();
   return r.server;
@@ -434,6 +435,8 @@ export function useLiveEvents() {
     if (!useConnection.getState().online) probe();
     const sub = AppState.addEventListener("change", (s) => {
       if (s === "active") {
+        // the network may still be waking: a miss now is said only if it lasts
+        useConnection.getState().resumed();
         open();
         void api.syncAll().catch(() => {});
         if (!useConnection.getState().online) probe();

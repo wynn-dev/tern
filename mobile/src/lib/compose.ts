@@ -160,6 +160,22 @@ export function firstField(mode: Mode, restored?: Pick<ComposeDraft, "mode" | "t
   return !restored.to ? "to" : !restored.subject ? "subject" : "body";
 }
 
+/** An account's signature as the end of a message: under a blank line to write on, as Mail and the web put it. */
+export const signatureBlock = (sig: string | undefined) => (sig?.trim() ? `\n\n${sig.trim()}` : "");
+
+/**
+ * The body as it should be with the signature of the account it goes from now (`now`) rather than the one it had
+ * (`was`): the old one's place taken if it's still at the end as it was put there, the new one added under what's
+ * written if there was none. One edited or removed is the writer's: left as it is.
+ */
+export function swapSignature(body: string, was: string | undefined, now: string | undefined): string {
+  const old = signatureBlock(was);
+  const next = signatureBlock(now);
+  if (old === next) return body;
+  if (old) return body.endsWith(old) ? body.slice(0, -old.length) + next : body;
+  return body.trim() ? body.replace(/\s+$/, "") + next : next;
+}
+
 /** A subject is one line: a line break pasted into it (or typed, where it wraps at large text) becomes a space. */
 export const oneLine = (s: string) => s.replace(/[ \t]*[\r\n\u2028\u2029]+[ \t]*/g, " ");
 
@@ -328,6 +344,10 @@ export function resolve(d: ComposeDraft, original: Message | undefined, opened =
     .map((a): DraftFile => ({ key: a.id, kind: "original", message: original.id, id: a.id, filename: a.filename, size: a.size, mimeType: a.mimeType }));
   return { ...rest, forward: original.id, files: [...own, ...(d.files ?? [])] };
 }
+
+/** A forward's own files taken off it (by their keys) stay off, though `resolve` adds what it forwards each time. */
+export const withoutDropped = (d: ComposeDraft, dropped: ReadonlySet<string>): ComposeDraft =>
+  dropped.size && d.files?.some((f) => dropped.has(f.key)) ? { ...d, files: d.files.filter((f) => !dropped.has(f.key)) } : d;
 
 /**
  * The send: a reply goes into its conversation under the message it answers, quoted by the server as Gmail quotes

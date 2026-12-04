@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { offlineMessage, quietWatch, retryDelay, useConnection } from "./connection";
+import { ApiError } from "./api";
+import { computerName, GRACE_MS, listWaiting, offlineMessage, quietWatch, retryDelay, useConnection } from "./connection";
 
 test("an answer marks Tern reachable and when; no answer marks it unreachable and keeps the last time", () => {
   const c = useConnection.getState();
@@ -49,4 +50,56 @@ test("a stream heard from keeps going; one quiet for the whole wait is called st
   w.stop();
   await Bun.sleep(40);
   expect(stalled).toBe(1);
+});
+
+test("a miss just after launch or a return is said only if nothing answers in the grace", async () => {
+  const c = useConnection.getState();
+  c.report(true, 0);
+  c.resumed(Date.now() - (GRACE_MS - 30));
+  c.report(false);
+  // the logic knows at once (reads give up sooner, the probe starts)
+  expect(useConnection.getState()).toMatchObject({ online: false, offlineShown: false });
+  await Bun.sleep(60);
+  expect(useConnection.getState().offlineShown).toBe(true);
+
+  // an answer inside the grace: nothing was ever said
+  c.report(true);
+  c.resumed();
+  c.report(false);
+  c.report(true);
+  await Bun.sleep(10);
+  expect(useConnection.getState()).toMatchObject({ online: true, offlineShown: false });
+});
+
+test("a miss well after the return is said at once", () => {
+  const c = useConnection.getState();
+  c.report(true);
+  c.resumed(Date.now() - GRACE_MS - 1);
+  c.report(false);
+  expect(useConnection.getState()).toMatchObject({ online: false, offlineShown: true });
+  c.report(true);
+  expect(useConnection.getState().offlineShown).toBe(false);
+});
+
+test("a list waiting on Tern says for which computer after a moment, then why it can't, then that it comes by itself", () => {
+  const server = "http://mymac.tail1.ts.net:7420";
+  const base = { pending: true, error: null, offlineShown: false, waitedLong: false, server };
+  expect(listWaiting(base)).toEqual({ kind: "waiting", line: null });
+  expect(listWaiting({ ...base, waitedLong: true })).toEqual({ kind: "waiting", line: "Waiting for Tern on mymac…" });
+  const gone = new ApiError(0, "Can't reach Tern. Check…");
+  // a miss inside the grace still waits
+  expect(listWaiting({ ...base, pending: false, error: gone, waitedLong: true })?.kind).toBe("waiting");
+  expect(listWaiting({ ...base, pending: false, error: gone, offlineShown: true })).toEqual({
+    kind: "unreachable",
+    title: "Can't Reach Tern",
+    line: "The computer running Tern may be asleep, or Tailscale may be off on this iPhone. Your mail shows here as soon as it answers.",
+  });
+  expect(listWaiting({ ...base, pending: false, error: new ApiError(500, "Gmail said no"), offlineShown: true })).toEqual({ kind: "failed", title: "Can't Load Mail", line: "Gmail said no" });
+  expect(listWaiting({ ...base, pending: false })).toBeNull();
+});
+
+test("the computer is named as people say it", () => {
+  expect(computerName("http://mymac.tail1.ts.net:7420")).toBe("mymac");
+  expect(computerName("http://192.168.1.5:7420")).toBe("192.168.1.5");
+  expect(computerName("https://tern.example.com")).toBe("tern.example.com");
 });

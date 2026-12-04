@@ -38,7 +38,13 @@ mock.module("react-native", () => ({
 }));
 mock.module("expo-haptics", () => ({ notificationAsync: async () => {}, selectionAsync: async () => {}, impactAsync: async () => {}, NotificationFeedbackType: { Success: 0, Warning: 1, Error: 2 }, ImpactFeedbackStyle: { Light: 0, Medium: 1, Heavy: 2 } }));
 mock.module("expo-updates", () => ({ isEnabled: false }));
-mock.module("expo-secure-store", () => ({ AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 0, getItemAsync: async () => null, setItemAsync: async () => {}, deleteItemAsync: async () => {} }));
+const keychain = new Map<string, string>();
+mock.module("expo-secure-store", () => ({
+  AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 0,
+  getItemAsync: async (k: string) => keychain.get(k) ?? null,
+  setItemAsync: async (k: string, v: string) => void keychain.set(k, v),
+  deleteItemAsync: async (k: string) => void keychain.delete(k),
+}));
 mock.module("react-native-sse", () => ({ default: class {} }));
 globalThis.fetch = (async (url: string) => {
   const body = String(url).endsWith("/api/pair") ? { token: "tok-b", deviceId: "dev-b" } : { ok: true };
@@ -65,6 +71,7 @@ const keep = () => {
 
 beforeEach(() => {
   disk.clear();
+  keychain.clear();
   kept = 0;
   beforeSignOut.clear();
   beforeSignOut.add(keep);
@@ -85,4 +92,27 @@ test("switching to another Tern from a pairing link keeps the open draft too", a
   const d = takeKeptDraft(B);
   expect(d?.body).toBe("See you at 6");
   expect(d?.mode).toBe("new");
+});
+
+test("the pairing ends, the last Tern's addresses stay, so pairing with it again takes only a code", async () => {
+  await useSession.getState().save({ server: A, token: "tok-a", deviceId: "dev-a" }, [A, "http://100.64.1.2:7420"]);
+  await signOut("This iPhone was unpaired from Tern on the computer.");
+  expect(useSession.getState().pairing).toBeNull();
+  expect(useSession.getState().last).toEqual([A, "http://100.64.1.2:7420"]);
+  // and across a launch
+  useSession.setState({ loaded: false, last: [] });
+  await useSession.getState().load();
+  expect(useSession.getState()).toMatchObject({ pairing: null, last: [A, "http://100.64.1.2:7420"] });
+});
+
+test("switching Tern makes the new one the last", async () => {
+  await switchPairing({ urls: [B, "http://100.64.9.9:7420"], code: "ABCD2345" }, "Test iPhone");
+  expect(useSession.getState().last).toEqual([B, "http://100.64.9.9:7420"]);
+});
+
+test("a pairing made before addresses were kept offers its own address once it ends", async () => {
+  keychain.set("tern.pairing", JSON.stringify({ server: A, token: "tok-a", deviceId: "dev-a" }));
+  useSession.setState({ loaded: false, last: [] });
+  await useSession.getState().load();
+  expect(useSession.getState().last).toEqual([A]);
 });

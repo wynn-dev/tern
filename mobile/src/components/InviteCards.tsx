@@ -1,13 +1,13 @@
 import { router } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
-import { dayLabel, fromIsoDay, inviteCancelled, inviteEvent, overlapsText, useCal, whenText } from "@/lib/calendar";
+import { dayLabel, fromIsoDay, inviteCancelled, inviteEvent, myNote, overlapsText, useCal, whenText } from "@/lib/calendar";
 import { useAccounts } from "@/lib/client";
 import { displayName } from "@/lib/format";
 import { accessibilitySize, inviteTitleLines, linesAt } from "@/lib/reader";
 import type { Invite } from "@/lib/types";
 import { useAnswer, useInvites } from "@/lib/useCalendar";
-import { Rsvp } from "./Calendar/Rsvp";
+import { Rsvp, RsvpNote } from "./Calendar/Rsvp";
 import { C } from "./theme";
 
 /**
@@ -97,6 +97,9 @@ function InviteCard({ account, thread, invite: inv }: { account: string; thread:
         ) : (
           <>
             <Rsvp value={inv.response} pending={answer.pending} onChange={(r) => void answer.invite(account, thread, inv, r)} />
+            {inv.response && inv.response !== "needsAction" ? (
+              <RsvpNote note={myNote(inv.event)} to={organizer ? displayName(organizer) : undefined} pending={answer.pending} onSend={(n) => void answer.invite(account, thread, inv, inv.response!, n)} />
+            ) : null}
             {inv.event ? (
               <Pressable onPress={seeInCalendar} style={styles.see} accessibilityRole="button" hitSlop={6}>
                 <SymbolView name="calendar" size={14} tintColor={C.tint} />
@@ -115,7 +118,7 @@ const styles = StyleSheet.create({
   top: { flexDirection: "row", gap: 12, padding: 14 },
   topStacked: { flexDirection: "column", alignItems: "flex-start", gap: 10 },
   badge: { minWidth: 46, borderRadius: 9, overflow: "hidden", backgroundColor: C.bg, alignItems: "center", borderCurve: "continuous" },
-  badgeMonth: { width: "100%", textAlign: "center", fontSize: 10, fontWeight: "700", color: "white", backgroundColor: "#ff3b30", paddingVertical: 2, paddingHorizontal: 4, letterSpacing: 0.4 },
+  badgeMonth: { width: "100%", textAlign: "center", fontSize: 10, fontWeight: "700", color: "white", backgroundColor: C.red, paddingVertical: 2, paddingHorizontal: 4, letterSpacing: 0.4 },
   badgeDay: { fontSize: 20, fontWeight: "600", color: C.label, paddingVertical: 3, fontVariant: ["tabular-nums"] },
   // "Updated" or "Cancelled" goes under a title that needs the whole width, rather than squeezing it to a column
   titleRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: 8 },
