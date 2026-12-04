@@ -609,7 +609,8 @@ export function letGoAt(x: number, target: { x: number } | undefined, vx: number
   if (!target) return Math.abs(vx) < 0.01 ? Math.round(x / colW) : null;
   const f = (noMomentum ? x : target.x) / colW;
   const r = Math.round(f);
-  const i = Math.abs(f - r) < 1e-3 ? r : vx > 0 ? Math.ceil(f) : vx < 0 ? Math.floor(f) : r;
+  // the hair's tolerance is for a target iOS already snapped; where the finger let go, React Native takes as it is
+  const i = !noMomentum && Math.abs(f - r) < 1e-3 ? r : vx > 0 ? Math.ceil(f) : vx < 0 ? Math.floor(f) : r;
   return Math.abs(vx) < 0.01 || Math.abs(i * colW - x) < 0.5 ? i : null;
 }
 

@@ -222,6 +222,10 @@ test("the strip rests on a day only on its edge, and a finger let go settles it 
   // a target a hair off a day edge (the double's rounding) is that day, not the next one the way it went
   expect(letGoAt(480, { x: 480.0000001 }, 0.8, 160)).toBe(3);
   expect(letGoAt(480, { x: 479.9999999 }, -0.8, 160)).toBe(3);
+  // one day a swipe, let go a hair past a day edge going on: React Native glides to the next day (it ceils where the
+  // finger let go, with no tolerance), so the glide's end settles it, not the day being left now
+  expect(letGoAt(160 * 52.0004, { x: 160 * 60 }, 2.64, 160, true)).toBe(null);
+  expect(letGoAt(160 * 51.9996, { x: 0 }, -2.64, 160, true)).toBe(null);
   // no target: speed alone says
   expect(letGoAt(480, undefined, 0, 160)).toBe(3);
   expect(letGoAt(470, undefined, 0.005, 160)).toBe(3);
