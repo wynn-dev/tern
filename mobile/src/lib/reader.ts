@@ -70,15 +70,13 @@ export function readerPlace(account: string, thread: string, now: () => number =
 export const isDraft = (m: { labels: string[] }) => m.labels.includes("DRAFT");
 
 /**
- * A conversation while a reply to it is held for Undo: Tern keeps that reply in Drafts till it goes, as the newest
- * draft, so it's left out rather than shown as a draft being written for the seconds before it shows as sent.
+ * A conversation while replies to it are held for Undo: Tern keeps each in Drafts till it goes, so their drafts (by
+ * the composer's ids, `held`) are left out rather than shown as drafts being written for the seconds before they show
+ * as sent. Any other draft stays: one begun beside them, or one written in Gmail.
  */
-export function withoutHeldReply<M extends { labels: string[]; internal_date: number }>(messages: M[]): M[] {
-  let at = -1;
-  messages.forEach((m, i) => {
-    if (isDraft(m) && (at < 0 || m.internal_date >= messages[at].internal_date)) at = i;
-  });
-  return at < 0 ? messages : messages.filter((_, i) => i !== at);
+export function withoutHeldReply<M extends { draft_id?: string }>(messages: M[], held: ReadonlySet<string>): M[] {
+  if (!held.size || !messages.some((m) => m.draft_id && held.has(m.draft_id))) return messages;
+  return messages.filter((m) => !(m.draft_id && held.has(m.draft_id)));
 }
 
 /**

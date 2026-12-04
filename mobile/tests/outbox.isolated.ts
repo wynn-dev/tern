@@ -23,6 +23,8 @@ let gate: Promise<void> | null = null;
 let sendGate: Promise<void> | null = null;
 let asked = 0;
 let token = "t";
+// the ids Tern gives the next sends; "s1" once they run out
+const sendIds: string[] = [];
 
 mock.module("react-native", () => ({ Alert: { alert: (title: string, message: string, buttons: (typeof alerts)[number]["buttons"]) => alerts.push({ title, message, buttons }) } }));
 mock.module("expo-haptics", () => ({
@@ -37,6 +39,8 @@ mock.module(`${WORK}/src/lib/local.ts`, () => ({
   writeLocal: (name: string, v: unknown) => (v === null ? files.delete(name) : files.set(name, v)),
 }));
 const { create } = await import("zustand");
+const { QueryClient } = await import("@tanstack/react-query");
+const queryClient = new QueryClient();
 const session = create<{ loaded: boolean; pairing: { server: string; token: string } }>(() => ({ loaded: true, pairing: { server: SERVER, token } }));
 mock.module(`${WORK}/src/lib/session.ts`, () => ({
   useSession: { getState: () => ({ ...session.getState(), pairing: { server: SERVER, token } }), setState: session.setState, subscribe: session.subscribe },
@@ -50,7 +54,7 @@ mock.module(`${WORK}/src/lib/drafts.ts`, () => ({ openAgain: (d: ComposeDraft) =
 mock.module(`${WORK}/src/lib/client.ts`, () => ({
   useToast: { getState: () => toast },
   noAnswer: (e: unknown) => e instanceof ApiError && e.status === 0,
-  queryClient: { invalidateQueries: async () => {} },
+  queryClient,
   sendListeners,
   reopenListeners,
   beforeSignOut: new Set(),
@@ -61,7 +65,7 @@ mock.module(`${WORK}/src/lib/client.ts`, () => ({
       if (unreachable) throw new ApiError(0, "Can't reach Tern.");
       if (refusal) throw new ApiError(400, refusal);
       sent.push(d.id);
-      return { id: "s1", sendAt: Date.now() + 7000 };
+      return { id: sendIds.shift() ?? "s1", sendAt: Date.now() + 7000 };
     },
     outbox: async () => {
       asked++;
@@ -75,7 +79,7 @@ mock.module(`${WORK}/src/lib/client.ts`, () => ({
 
 const { ApiError } = await import("../src/lib/api");
 const { useConnection } = await import("../src/lib/connection");
-const { send, reconcileSends, takeBack, useGoingInto, useOutbox } = await import("../src/lib/outbox");
+const { afterSent, heldDraftsIn, send, reconcileSends, takeBack, useGoingInto, useOutbox } = await import("../src/lib/outbox");
 
 const draft = (id: string, subject = "Plans"): ComposeDraft => ({ id, mode: "new", from: "a1", to: "ada@x.dev", cc: "", bcc: "", subject, body: "Hi" });
 const row = (id: string, status: OutboxSend["status"], d?: ComposeDraft, error?: string): OutboxSend => ({ id, accountId: "a1", status, sendAt: Date.now() - 1000, error: error ?? null, draft: d ? toSaved(d) : null });
@@ -91,6 +95,8 @@ beforeEach(() => {
   unreachable = false;
   refusal = null;
   sent.length = saved.length = 0;
+  sendIds.length = 0;
+  queryClient.clear();
   useOutbox.setState({ queued: [] });
   useConnection.setState({ online: true });
 });
@@ -329,20 +335,157 @@ test("taken back from the Outbox while an older one is going: the one taken back
 test("a reply held for Undo: its conversation leaves its draft out till it's back with the message sent", async () => {
   const reply: ComposeDraft = { ...draft("d9", "Re: Plans"), mode: "reply", thread: "t9" };
   await send(reply);
-  expect([...useGoingInto.getState().threads.values()]).toEqual(["a1:t9"]);
+  expect(heldDraftsIn(useGoingInto.getState(), "a1", "t9")).toEqual(["d9"]);
   for (const l of sendListeners) l({ id: "s1", status: "sent", accountId: "a1", threadId: "t9" } as Parameters<typeof l>[0]);
   // gone, but the conversation hasn't come back yet with the sent message: still left out, so it doesn't flash back
-  expect(useGoingInto.getState().threads.size).toBe(1);
+  expect(useGoingInto.getState().held.size).toBe(1);
   await settle();
-  expect(useGoingInto.getState().threads.size).toBe(0);
+  expect(useGoingInto.getState().held.size).toBe(0);
 });
 
 test("a held reply taken back with Undo shows as the draft again, and a new message never hid one", async () => {
   await send({ ...draft("d10", "Re: Plans"), mode: "reply", thread: "t10" });
-  expect(useGoingInto.getState().threads.size).toBe(1);
+  expect(useGoingInto.getState().held.size).toBe(1);
   toast.undo?.();
   await settle();
-  expect(useGoingInto.getState().threads.size).toBe(0);
+  expect(useGoingInto.getState().held.size).toBe(0);
   await send(draft("d11"));
-  expect(useGoingInto.getState().threads.size).toBe(0);
+  expect(useGoingInto.getState().held.size).toBe(0);
+});
+
+test("two replies held at once on one conversation: each leaves out its own draft, and only its own", async () => {
+  sendIds.push("s20", "s21");
+  await send({ ...draft("d20", "Re: Plans"), mode: "reply", thread: "t20" });
+  await send({ ...draft("d21", "Re: Plans"), mode: "reply", thread: "t20" });
+  expect(heldDraftsIn(useGoingInto.getState(), "a1", "t20")).toEqual(["d20", "d21"]);
+  expect(heldDraftsIn(useGoingInto.getState(), "a1", "t9")).toEqual([]);
+  for (const l of sendListeners) l({ id: "s20", status: "sent", accountId: "a1", threadId: "t20" } as Parameters<typeof l>[0]);
+  await settle();
+  expect(heldDraftsIn(useGoingInto.getState(), "a1", "t20")).toEqual(["d21"]);
+  toast.undo?.();
+  await settle();
+  expect(heldDraftsIn(useGoingInto.getState(), "a1", "t20")).toEqual([]);
+});
+
+test("sent, a reply's draft stays left out till the conversation comes back without it, not just till the first refresh", async () => {
+  // real Gmail: Tern says sent before Gmail has let go of the draft, so the first refresh still has it
+  const key = ["thread", "a1", "t30"];
+  const msg = (id: string, draftId?: string) => ({ id, labels: draftId ? ["DRAFT"] : ["INBOX"], draft_id: draftId });
+  queryClient.setQueryData(key, { messages: [msg("m1"), msg("m2", "d30")] });
+  sendIds.push("s30");
+  await send({ ...draft("d30", "Re: Plans"), mode: "reply", thread: "t30" });
+  for (const l of sendListeners) l({ id: "s30", status: "sent", accountId: "a1", threadId: "t30" } as Parameters<typeof l>[0]);
+  await settle();
+  await settle();
+  expect(heldDraftsIn(useGoingInto.getState(), "a1", "t30")).toEqual(["d30"]);
+  // another draft's change doesn't end it; the draft gone from the conversation does
+  queryClient.setQueryData(key, { messages: [msg("m1"), msg("m2", "d30"), msg("m4", "other")] });
+  expect(heldDraftsIn(useGoingInto.getState(), "a1", "t30")).toEqual(["d30"]);
+  queryClient.setQueryData(key, { messages: [msg("m1"), msg("m3")] });
+  expect(heldDraftsIn(useGoingInto.getState(), "a1", "t30")).toEqual([]);
+});
+
+test("sent, a reply's draft Gmail never lets go of shows again after a while, once a fetch since says it's still there", async () => {
+  const was = afterSent.ms;
+  afterSent.ms = 20;
+  try {
+    // Gmail keeps the draft: every fetch of the conversation still has it
+    let fetched = 0;
+    await queryClient.fetchQuery({ queryKey: ["thread", "a1", "t31"], queryFn: async () => (fetched++, { messages: [{ id: "m2", labels: ["DRAFT"], draft_id: "d31" }] }) });
+    sendIds.push("s31");
+    await send({ ...draft("d31", "Re: Plans"), mode: "reply", thread: "t31" });
+    for (const l of sendListeners) l({ id: "s31", status: "sent", accountId: "a1", threadId: "t31" } as Parameters<typeof l>[0]);
+    await settle();
+    expect(heldDraftsIn(useGoingInto.getState(), "a1", "t31")).toEqual(["d31"]);
+    await new Promise((r) => setTimeout(r, 40));
+    // the copy from before the send wasn't enough: it was fetched again, open or not, and that still had it
+    expect(fetched).toBe(2);
+    expect(heldDraftsIn(useGoingInto.getState(), "a1", "t31")).toEqual([]);
+  } finally {
+    afterSent.ms = was;
+  }
+});
+
+test("a sent reply's draft left in a conversation you've left isn't shown again from the cache once Tern has let it go", async () => {
+  const was = afterSent.ms;
+  afterSent.ms = 20;
+  try {
+    const key = ["thread", "a1", "t40"];
+    const msg = (id: string, draftId?: string) => ({ id, labels: draftId ? ["DRAFT"] : ["INBOX"], draft_id: draftId });
+    // Tern's copy of the conversation: the reply's draft is in it till Tern lets go of it
+    let tern = { messages: [msg("m1"), msg("m2", "d40")] };
+    // the reader had it open (folded: the thread's screen), then went back to the list: the query has no observer now
+    await queryClient.fetchQuery({ queryKey: key, queryFn: async () => tern });
+    sendIds.push("s40");
+    await send({ ...draft("d40", "Re: Plans"), mode: "reply", thread: "t40" });
+    for (const l of sendListeners) l({ id: "s40", status: "sent", accountId: "a1", threadId: "t40" } as Parameters<typeof l>[0]);
+    await settle();
+    // Tern lets go of the draft a moment later, and says so (the "threads" event invalidates the conversation)
+    tern = { messages: [msg("m1"), msg("m3")] };
+    await queryClient.invalidateQueries({ queryKey: key });
+    await new Promise((r) => setTimeout(r, 40));
+    // reopening the conversation now: what the reader draws first, from the cache, while it fetches
+    const cached = queryClient.getQueryData<typeof tern>(key)!.messages;
+    const hidden = new Set(heldDraftsIn(useGoingInto.getState(), "a1", "t40"));
+    const { withoutHeldReply } = await import("../src/lib/reader");
+    const shown = withoutHeldReply(cached, hidden);
+    // Tern no longer has the draft, so the reader should never draw it in red
+    expect(shown.map((m) => m.id)).not.toContain("m2");
+  } finally {
+    afterSent.ms = was;
+  }
+});
+
+test("an action on a conversation you've left, after its reply went, doesn't count as a fetch: the stale draft stays out", async () => {
+  const was = afterSent.ms;
+  afterSent.ms = 20;
+  try {
+    const key = ["thread", "a1", "t50"];
+    const msg = (id: string, draftId?: string) => ({ id, labels: draftId ? ["DRAFT"] : ["INBOX"], draft_id: draftId });
+    type One = { thread: { labels: string[] }; messages: ReturnType<typeof msg>[] };
+    let tern: One = { thread: { labels: ["INBOX"] }, messages: [msg("m1"), msg("m2", "d50")] };
+    await queryClient.fetchQuery({ queryKey: key, queryFn: async () => tern });
+    sendIds.push("s50");
+    await send({ ...draft("d50", "Re: Plans"), mode: "reply", thread: "t50" });
+    for (const l of sendListeners) l({ id: "s50", status: "sent", accountId: "a1", threadId: "t50" } as Parameters<typeof l>[0]);
+    await settle();
+    tern = { thread: { labels: [] }, messages: [msg("m1"), msg("m3")] };
+    await queryClient.invalidateQueries({ queryKey: key });
+    await new Promise((r) => setTimeout(r, 2));
+    // back on the list, swipe the conversation to archive it: patchCaches (client.ts) patches the cached copy
+    const one = queryClient.getQueryData<One>(key)!;
+    queryClient.setQueryData(key, { ...one, thread: { ...one.thread, labels: [] } });
+    await queryClient.invalidateQueries({ queryKey: key });
+    await new Promise((r) => setTimeout(r, 40));
+    const cached = queryClient.getQueryData<One>(key)!.messages;
+    const hidden = new Set(heldDraftsIn(useGoingInto.getState(), "a1", "t50"));
+    const { withoutHeldReply } = await import("../src/lib/reader");
+    expect(withoutHeldReply(cached, hidden).map((m) => m.id)).not.toContain("m2");
+  } finally {
+    afterSent.ms = was;
+  }
+});
+
+test("a sent reply's draft stays left out past the cap while the conversation can't be fetched", async () => {
+  const was = afterSent.ms;
+  afterSent.ms = 20;
+  try {
+    let offline = false;
+    await queryClient.fetchQuery({
+      queryKey: ["thread", "a1", "t41"],
+      queryFn: async () => {
+        if (offline) throw new Error("offline");
+        return { messages: [{ id: "m2", labels: ["DRAFT"], draft_id: "d41" }] };
+      },
+    });
+    sendIds.push("s41");
+    await send({ ...draft("d41", "Re: Plans"), mode: "reply", thread: "t41" });
+    for (const l of sendListeners) l({ id: "s41", status: "sent", accountId: "a1", threadId: "t41" } as Parameters<typeof l>[0]);
+    await settle();
+    offline = true;
+    await new Promise((r) => setTimeout(r, 40));
+    expect(heldDraftsIn(useGoingInto.getState(), "a1", "t41")).toEqual(["d41"]);
+  } finally {
+    afterSent.ms = was;
+  }
 });

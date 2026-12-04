@@ -87,10 +87,21 @@ test("Details' labels widen with the text, and go over their values at the acces
   expect(detailLabelWidth(3.12)).toBeNull();
 });
 
-test("withoutHeldReply: the newest draft is left out, the messages and an older draft stay", () => {
-  const m = (id: string, at: number, draft = false) => ({ id, internal_date: at, labels: draft ? ["DRAFT"] : ["INBOX"] });
-  const thread = [m("a", 1), m("old-draft", 2, true), m("b", 3), m("held", 4, true)];
-  expect(withoutHeldReply(thread).map((x) => x.id)).toEqual(["a", "old-draft", "b"]);
+test("withoutHeldReply: a held reply's own draft is left out by its id, never a draft begun beside it", () => {
+  const m = (id: string, at: number, draft?: string) => ({ id, internal_date: at, labels: draft ? ["DRAFT"] : ["INBOX"], draft_id: draft });
+  const ids = (ms: { id: string }[]) => ms.map((x) => x.id);
+  // a quick reply sent before its first autosave never reached Drafts: an older draft in the thread stays
+  const older = [m("a", 1), m("b", 2), m("begun-yesterday", 3, "older")];
+  expect(ids(withoutHeldReply(older, new Set(["quick"])))).toEqual(["a", "b", "begun-yesterday"]);
+  // a second reply begun during the hold is newer than the held one: it stays, the held one goes
+  const second = [m("a", 1), m("held", 2, "r1"), m("second", 3, "r2")];
+  expect(ids(withoutHeldReply(second, new Set(["r1"])))).toEqual(["a", "second"]);
+  // two replies held at once: both go
+  expect(ids(withoutHeldReply(second, new Set(["r1", "r2"])))).toEqual(["a"]);
+  // a draft written in Gmail (no id of ours) is never taken for one
+  const gmail = [m("a", 1), { ...m("theirs", 2), labels: ["DRAFT"] }];
+  expect(ids(withoutHeldReply(gmail, new Set(["r1"])))).toEqual(["a", "theirs"]);
   const none = [m("a", 1), m("b", 2)];
-  expect(withoutHeldReply(none)).toBe(none);
+  expect(withoutHeldReply(none, new Set(["r1"]))).toBe(none);
+  expect(withoutHeldReply(second, new Set())).toBe(second);
 });

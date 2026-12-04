@@ -40,6 +40,11 @@ export type Message = {
   message_id: string;
   references: string;
   attachments: Attachment[];
+  /**
+   * A draft Tern wrote (GET of a thread only): the composer's id for it, sent or discarded too while Tern still knows
+   * it. A phone holding a reply for Undo leaves out that reply's own draft by it, not a draft begun beside it.
+   */
+  draft_id?: string;
 };
 
 export type Thread = {
@@ -246,6 +251,12 @@ function migrateCompose() {
       closed INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS drafts_message ON drafts (gmail_account, message_id);
+    -- drafts a held send went from, by the composer's id: no content, kept 30 days (outbox rows go after one)
+    CREATE TABLE IF NOT EXISTS sent_drafts (
+      draft_id TEXT PRIMARY KEY,
+      send_id TEXT NOT NULL,
+      sent_at INTEGER NOT NULL
+    );
   `);
 }
 
@@ -493,7 +504,17 @@ export function getThread(accountId: string, threadId: string): { thread: Thread
   const rows = db
     .query("SELECT * FROM messages WHERE account_id = ? AND thread_id = ? ORDER BY internal_date")
     .all(accountId, threadId) as MessageRow[];
-  return { thread: toThread(t), messages: rows.map(toMessage) };
+  const messages = rows.map(toMessage);
+  const drafts = messages.filter((m) => m.labels.includes("DRAFT"));
+  if (drafts.length) {
+    // an open draft wins over a closed one on the same message (reopened after Gmail kept a copy it should have dropped)
+    const ours = db
+      .query(`SELECT id, message_id FROM drafts WHERE gmail_account = ? AND message_id IN (${drafts.map(() => "?").join(",")}) ORDER BY closed DESC, updated_at`)
+      .all(accountId, ...drafts.map((m) => m.id)) as { id: string; message_id: string }[];
+    const by = new Map(ours.map((d) => [d.message_id, d.id]));
+    for (const m of drafts) if (by.has(m.id)) m.draft_id = by.get(m.id);
+  }
+  return { thread: toThread(t), messages };
 }
 
 export function getMessage(accountId: string, id: string): Message | null {
@@ -644,6 +665,15 @@ export const listOutbox = () => (db.query("SELECT * FROM outbox ORDER BY send_at
 export const outboxForDraft = (draftId: string) =>
   outboxRow(db.query("SELECT * FROM outbox WHERE draft IS NOT NULL AND json_valid(draft) AND json_extract(draft, '$.id') = ? AND status IN ('held', 'sending', 'sent') ORDER BY updated_at DESC LIMIT 1").get(draftId) as Record<string, unknown> | null);
 
+/**
+ * A phone can ask again for a send whose answer it lost long after Tern let go of the send's outbox row (out of reach
+ * for days): which draft each went from is kept, alone, for 30 days, so it's still that send and not a second message.
+ */
+export const draftSent = (draftId: string, sendId: string) =>
+  db.query("INSERT OR REPLACE INTO sent_drafts (draft_id, send_id, sent_at) VALUES (?, ?, ?)").run(draftId, sendId, Date.now());
+export const sentFromDraft = (draftId: string) =>
+  (db.query("SELECT send_id FROM sent_drafts WHERE draft_id = ?").get(draftId) as { send_id: string } | null)?.send_id ?? null;
+
 /** Move a send from one state to the next; false when it wasn't in `from` (taken back, or already moved on). */
 export function moveSend(id: string, from: OutboxRow["status"], to: OutboxRow["status"], p: { error?: string; threadId?: string } = {}) {
   return db.query("UPDATE outbox SET status = ?, error = ?, thread_id = COALESCE(?, thread_id), updated_at = ? WHERE id = ? AND status = ?")
@@ -658,11 +688,15 @@ export function dropSend(id: string, status?: OutboxRow["status"]) {
   ).changes > 0;
 }
 
-/** Sends that went, after a day (long enough for a closed tab to hear how they went); failed ones after 30. */
+/**
+ * Sends that went, after a day (long enough for a closed tab to hear how they went); failed ones, and the record of
+ * which drafts were sent, after 30.
+ */
 export function pruneOutbox() {
   db.query("DELETE FROM outbox WHERE (status = 'sent' AND updated_at < ?) OR (status = 'failed' AND updated_at < ?)").run(
     Date.now() - 86400_000, Date.now() - 30 * 86400_000,
   );
+  db.query("DELETE FROM sent_drafts WHERE sent_at < ?").run(Date.now() - 30 * 86400_000);
 }
 
 /**

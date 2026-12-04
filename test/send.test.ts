@@ -194,6 +194,41 @@ test("a send asked for again (its answer lost as the connection dropped) is the 
   expect((await call(live, "DELETE", `/api/send/${again.id}`)).status).toBe(200);
 });
 
+test("a send asked for again more than a day after it went is still that send: Tern keeps which drafts it sent for 30 days", async () => {
+  const { resumeOutbox } = await import("../src/server/actions");
+  const { Database } = await import("bun:sqlite");
+  const before = gmail.sent.length;
+  const first = await send({ to: "bo@x.io", subject: "Days later", delayMs: 100, draft: { id: "days-later" } }, live);
+  await Bun.sleep(400);
+  expect(gmail.sent.length).toBe(before + 1);
+  // the phone lost the answer and was out of reach for two days: Tern has let go of the send itself by then
+  const raw = new Database(join(dir, "t.db"));
+  const aged = (days: number) => {
+    const at = Date.now() - days * 86400_000;
+    raw.query("UPDATE outbox SET updated_at = ? WHERE id = ?").run(at, first.id!);
+    if (days > 30) raw.query("UPDATE sent_drafts SET sent_at = ? WHERE draft_id = ?").run(at, "days-later");
+  };
+  try {
+    aged(2);
+    resumeOutbox(false);
+    expect(await outbox(first.id!)).toBeUndefined();
+    const late = await send({ to: "bo@x.io", subject: "Days later", delayMs: 100, draft: { id: "days-later" } }, live);
+    expect(late).toMatchObject({ status: 200, id: first.id });
+    expect(late.sendAt).toBeUndefined();
+    await Bun.sleep(300);
+    expect(gmail.sent.length).toBe(before + 1);
+    // after 30 days the record goes too: what's asked for then is a new message
+    aged(31);
+    resumeOutbox(false);
+    const fresh = await send({ to: "bo@x.io", subject: "Days later", delayMs: 5_000, draft: { id: "days-later" } }, live);
+    expect(fresh.id).not.toBe(first.id);
+    expect(fresh.sendAt).toBeGreaterThan(Date.now());
+    expect((await call(live, "DELETE", `/api/send/${fresh.id}`)).status).toBe(200);
+  } finally {
+    raw.close();
+  }
+});
+
 type Outbox = { sends: { id: string; status: string; error: string | null; threadId: string | null; draft: unknown }[] };
 const outbox = async (id: string) => ((await call(live, "GET", "/api/outbox")) as unknown as Outbox).sends.find((s) => s.id === id);
 

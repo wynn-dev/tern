@@ -11,10 +11,14 @@ import { threadKey, type AccountsResponse, type Thread } from "./types";
  *
  * The row (and one off the Drafts count) goes at once, with an Undo. Tern is told once the Undo pill has gone, so an
  * Undo has nothing to rebuild: a Gmail draft's files would otherwise have to be fetched first just to put it back.
- * Until then a list that refreshes keeps it out. Should the app end first, the draft is still there: nothing is lost.
+ * Until Tern has discarded it, a list that refreshes keeps it out. Should the app end first, the draft is still there:
+ * nothing is lost.
  */
 
-/** Drafts on their way out, by thread: their account, and what's left (to tell Tern). */
+/**
+ * Drafts on their way out, by thread: their account, and what's left (to tell Tern). Each stays till Tern has answered
+ * the discard, so a list from before it let go (a refresh, another delete's Undo) can't bring it back meanwhile.
+ */
 const leaving = new Map<string, { account: string; commit: () => void }>();
 /** Each Undo still showing, told of a Drafts list as Tern sent it (before the leaving drafts were taken out). */
 const undos = new Set<(key: readonly unknown[], data: InfiniteData<Page>) => void>();
@@ -77,10 +81,10 @@ export function deleteDraftRows(rows: Pick<Thread, "account_id" | "thread_id">[]
     told = true;
     stop();
     undos.delete(saw);
-    for (const k of keys) leaving.delete(k);
     // told while the pill still shows (the app went to the background): its Undo couldn't bring the draft back now
     if (useToast.getState().id === mine) useToast.getState().hide();
     void Promise.allSettled(going.map((t) => api.discardDraft(t.account_id, { threadId: t.thread_id }))).then((all) => {
+      for (const k of keys) leaving.delete(k);
       // one that failed is still a draft: the lists show it again, as Tern has them
       void queryClient.invalidateQueries({ queryKey: ["threads", "drafts"] });
       void queryClient.invalidateQueries({ queryKey: ["accounts"] });
@@ -101,8 +105,9 @@ export function deleteDraftRows(rows: Pick<Thread, "account_id" | "thread_id">[]
     useToast.getState().hide();
     if (!undone) return;
     haptic.select();
-    // back where they were: as the lists had them, or as a refresh since brought them (it still had the drafts)
-    for (const [k, data] of restore.values()) if (data) queryClient.setQueryData(k, data);
+    // back where they were: as the lists had them, or as a refresh since brought them (it still had the drafts), less
+    // any deleted before them that Tern is still discarding
+    for (const [k, data] of restore.values()) if (data) queryClient.setQueryData(k, withoutLeaving(data, (t) => leaving.has(threadKey(t))));
     counts(1);
   });
   // the pill went (its time ran out, another took its place): its Undo can't be tapped any more
