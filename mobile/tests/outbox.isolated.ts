@@ -14,7 +14,7 @@ const dismissed: string[] = [];
 const opened: ComposeDraft[] = [];
 const alerts: { title: string; message: string; buttons: { text: string; onPress?: () => void }[] }[] = [];
 const files = new Map<string, unknown>();
-const toast = { id: 0, text: null as string | null, show(text: string) { toast.text = text; toast.id++; }, hide() { toast.text = null; } };
+const toast = { id: 0, text: null as string | null, undo: null as (() => void) | null, show(text: string, undo?: () => void) { toast.text = text; toast.undo = undo ?? null; toast.id++; }, hide() { toast.text = null; } };
 const reopenListeners = new Set<() => void>();
 const sendListeners = new Set<(e: { id: string; status: string; accountId: string; error?: string | null }) => void>();
 // while set, the outbox answers only once it's let go: the live stream can tell meanwhile
@@ -130,6 +130,48 @@ test("the Outbox's Undo (or its bar) takes the message back into the composer, u
   await settle();
   expect(sent).toEqual([]);
   expect(files.get("outbox.json")).toBeUndefined();
+});
+
+test("a tap on the Outbox bar while its message is on its way is answered: it says it's sending, and Undo follows", async () => {
+  const back = outOfReach();
+  await send(draft("g1", "Lunch"));
+  let go!: () => void;
+  sendGate = new Promise((r) => (go = r));
+  back();
+  await settle();
+  toast.show("Archived");
+  // before, the tap only took the list's toast away, and nothing else happened
+  expect(takeBack()).toBe(false);
+  expect(opened).toEqual([]);
+  expect(toast.text).toBe("Sending…");
+  // nothing to undo till Tern has it
+  expect(toast.undo).toBeNull();
+  sendGate = null;
+  go();
+  await settle();
+  await settle();
+  expect(sent).toEqual(["g1"]);
+  // held for Undo, as any send
+  expect(toast.text).toBe("Sending…");
+  expect(toast.undo).not.toBeNull();
+});
+
+test("that tap's \"Sending…\" goes again if Tern drops before it has the message", async () => {
+  const back = outOfReach();
+  await send(draft("g2", "Lunch"));
+  let go!: () => void;
+  sendGate = new Promise((r) => (go = r));
+  back();
+  await settle();
+  expect(takeBack()).toBe(false);
+  expect(toast.text).toBe("Sending…");
+  unreachable = true;
+  go();
+  await settle();
+  await settle();
+  expect(sent).toEqual([]);
+  expect(useOutbox.getState().queued.map((q) => q.draft.id)).toEqual(["g2"]);
+  expect(toast.text).toBeNull();
 });
 
 test("in the Outbox as the app closed: it goes once the app is open again and Tern answers", async () => {

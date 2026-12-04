@@ -339,7 +339,7 @@ function ThreadReader({ account, thread, room }: { account: string; thread: stri
     return (
       <ScrollView style={{ backgroundColor: C.bg }} contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.page}>
         {row ? (
-          <Text style={[styles.subject, clear]} maxFontSizeMultiplier={TITLE_MAX}>
+          <Text style={[styles.subject, clear, textDirection(row.subject) === "rtl" && styles.rtl]} maxFontSizeMultiplier={TITLE_MAX}>
             {subjectOf(row.subject)}
           </Text>
         ) : null}
@@ -393,7 +393,8 @@ function ThreadReader({ account, thread, room }: { account: string; thread: stri
       }}
       onScrollBeginDrag={() => (restoring.current = null)}
     >
-      <Text style={[styles.subject, clear]} maxFontSizeMultiplier={TITLE_MAX} selectable accessibilityRole="header">
+      {/* an Arabic or Hebrew subject reads from the right, as its body does */}
+      <Text style={[styles.subject, clear, textDirection(t.subject) === "rtl" && styles.rtl]} maxFontSizeMultiplier={TITLE_MAX} selectable accessibilityRole="header">
         {subjectOf(t.subject)}
       </Text>
       <View style={styles.chips}>

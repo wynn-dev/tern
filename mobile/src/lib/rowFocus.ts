@@ -19,7 +19,11 @@ export function rotorActing(key: string, now = Date.now()) {
  * The row to focus now the list has gone from `before` to `after`: the row after the one the rotor acted on, or the
  * one before it when it was the last; null when that row is still listed, or no rotor action is waiting on it.
  */
-export function focusAfterRemoval(before: readonly string[], after: readonly string[], now = Date.now()): string | null {
+export const focusAfterRemoval = (before: readonly string[], after: readonly string[], now = Date.now()): string | null =>
+  removalFocus(before, after, now)?.to ?? null;
+
+/** As focusAfterRemoval, with the row that went (`gone`) beside the one to focus (`to`). */
+export function removalFocus(before: readonly string[], after: readonly string[], now = Date.now()): { to: string; gone: string } | null {
   if (!leaving) return null;
   if (now - leaving.at > WINDOW_MS) return (leaving = null);
   const gone = leaving.key;
@@ -28,10 +32,16 @@ export function focusAfterRemoval(before: readonly string[], after: readonly str
   const at = before.indexOf(gone);
   if (at < 0) return null;
   const still = new Set(after);
-  for (let i = at + 1; i < before.length; i++) if (still.has(before[i])) return before[i];
-  for (let i = at - 1; i >= 0; i--) if (still.has(before[i])) return before[i];
+  for (let i = at + 1; i < before.length; i++) if (still.has(before[i])) return { to: before[i], gone };
+  for (let i = at - 1; i >= 0; i--) if (still.has(before[i])) return { to: before[i], gone };
   return null;
 }
+
+/**
+ * Where a focus move waiting on the gap closing goes when its time comes: back to the row that went if the list has
+ * it again (the action failed fast and put it back, the row VoiceOver was on), else on to its neighbour.
+ */
+export const focusDue = (move: { to: string; gone: string }, rows: readonly string[]) => (rows.includes(move.gone) ? move.gone : move.to);
 
 /** For tests: forget a waiting action. */
 export const resetRowFocus = () => void (leaving = null);

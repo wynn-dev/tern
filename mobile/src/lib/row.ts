@@ -85,6 +85,23 @@ export const swiped = {
 };
 
 /** A row's action for VoiceOver's actions rotor: a long-press menu item, under the name VoiceOver hands back. */
+/**
+ * A row on its way off the edge (a full swipe, a tap on Trash or Archive): a second tap on the button, or a tap on the
+ * row itself, in the moment it slides doesn't do it twice or open the thread that's going. Over once the row is back
+ * (a list that keeps it, as All Mail keeps what's archived, slides it back).
+ */
+export function rowExit() {
+  let going = false;
+  return {
+    /** The row starts to go: false if it already is. */
+    start: () => (going ? false : (going = true)),
+    get going() {
+      return going;
+    },
+    back: () => void (going = false),
+  };
+}
+
 export type RowA11yAction = { name: string; label: string; item: RowMenuItem };
 
 /** A draft's one action in Drafts (lib/draftRows): the draft goes, the conversation stays. */

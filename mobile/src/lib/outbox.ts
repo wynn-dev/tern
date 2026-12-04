@@ -114,11 +114,20 @@ export async function send(draft: ComposeDraft) {
   accepted(draft, r);
 }
 
+/** The pill a tap on the Outbox said while its message was on its way: taken away if Tern drops before it has it. */
+let onItsWay: number | null = null;
+
 /** Back into the composer, out of the Outbox (its Undo, or a tap on its bar). False while it's being sent. */
 export function takeBack(id = useOutbox.getState().queued.filter((q) => q.server === connNow().server).at(-1)?.draft.id) {
   const q = useOutbox.getState().queued.find((x) => x.draft.id === id);
+  if (q && going.has(q.draft.id)) {
+    // too late to change: the tap is answered, and its Undo follows as soon as Tern holds it
+    useToast.getState().show("Sending…");
+    onItsWay = useToast.getState().id;
+    return false;
+  }
   useToast.getState().hide();
-  if (!q || going.has(q.draft.id)) return false;
+  if (!q) return false;
   unqueue(q.draft.id);
   returned(q.draft.id);
   haptic.select();
@@ -140,6 +149,8 @@ export async function sendQueued() {
       unqueue(q.draft.id);
       accepted(q.draft, r);
     } catch (e) {
+      // a tap's "Sending…" was wrong after all: it's still waiting, or the alert says why it can't go
+      if (onItsWay === useToast.getState().id) useToast.getState().hide();
       if (noAnswer(e)) {
         sendQueuedOnceBack();
         return;

@@ -42,3 +42,24 @@ export function withRecent(list: readonly string[], query: string): string[] {
   if (!q) return [...list];
   return [q, ...list.filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(0, RECENT_MAX);
 }
+
+/** The recent searches as kept on the phone: with the Tern (its address) they were made on. Kept before: a bare list. */
+export type SavedRecent = { server: string; list: string[] } | string[] | null;
+
+const NONE: string[] = [];
+
+/**
+ * The recent searches to offer while paired with `server`: another Tern's aren't, as its mail isn't shown either. A
+ * list kept before they had a server is offered to whichever Tern it is now (there was only ever the one).
+ */
+export function recentFor(saved: SavedRecent, server: string | undefined): string[] {
+  if (!saved) return NONE;
+  if (Array.isArray(saved)) return saved;
+  return saved.server === server ? saved.list : NONE;
+}
+
+/** What's kept once `query` is run on `server`: another Tern's searches go. */
+export const savedWith = (saved: SavedRecent, server: string, query: string): { server: string; list: string[] } => ({
+  server,
+  list: withRecent(recentFor(saved, server), query),
+});
