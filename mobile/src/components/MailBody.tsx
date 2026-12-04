@@ -7,6 +7,7 @@ import { ActivityIndicator, Linking, Modal, Pressable, StyleSheet, Text, useColo
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent, type WebViewProps } from "react-native-webview";
 import { textDirection, withoutQuote } from "@/lib/format";
+import { sizeClass } from "@/lib/layout";
 import { bringsOwnDark, hasRemoteContent, isDesigned, mailDocument, MEASURE_SCRIPT, pageOf, splitQuote } from "@/lib/html";
 import { drawn, firstPage, HANDOFF_MS, stacked, want } from "@/lib/pages";
 import { BAR_TEXT_MAX, C } from "./theme";
@@ -264,8 +265,12 @@ function Sketch({ height, page, dark }: { height: number; page?: string; dark: b
 const ignore = () => {};
 
 function FullSize({ title, html, opts, onClose }: { title?: string; html: string; opts: Parameters<typeof mailDocument>[1]; onClose: () => void }) {
-  const { left, right } = useSafeAreaInsets();
-  const screen = useWindowDimensions().width - left - right;
+  // folded, the sheet spans the screen and keeps clear of the status strip down its side; unfolded, it's a card the
+  // strip doesn't reach, where the insets only left a blank band down its right-hand edge (as the photo viewer's)
+  const insets = useSafeAreaInsets();
+  const across = useWindowDimensions().width;
+  const { left, right } = sizeClass(across) === "compact" ? insets : { left: 0, right: 0 };
+  const screen = across - left - right;
   // fitted only when the mail is wider than the sheet: a narrower one would open zoomed in
   const width = opts.width && opts.width > screen ? opts.width : undefined;
   const source = useMemo(() => ({ html: mailDocument(html, { ...opts, width }), baseUrl: "about:blank" }), [html, opts.remote, opts.dark, opts.scale, opts.designed, opts.ownDark, width]);

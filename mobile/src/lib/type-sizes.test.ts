@@ -45,3 +45,11 @@ test("the calendar's load error grows with its words", () => {
   expect(src).toContain("<View style={{ minHeight: 220 }}>");
   expect(src).not.toContain("<View style={{ height: 220 }}>");
 });
+
+// Unfolded, a sheet is a card the status strip doesn't reach: the full-size mail padded itself by the window's insets
+// anyway, and its page stopped 84 pt short of the sheet's edge. It takes them only folded, as the photo viewer does.
+test("the full-size mail and the photo viewer keep clear of the strip only when they span the screen", () => {
+  for (const f of ["Attachments.tsx", "MailBody.tsx"]) {
+    expect(component(f), f).toMatch(/const \{ left, right \} = (spans|sizeClass\(across\) === "compact") \? insets : \{ left: 0, right: 0 \};/);
+  }
+});
