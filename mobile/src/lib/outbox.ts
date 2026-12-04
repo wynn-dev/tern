@@ -1,7 +1,9 @@
 import { haptic } from "./haptics";
 import { Alert } from "react-native";
+import { create } from "zustand";
 import type { Connection } from "./api";
-import { api, apiAt, beforeSignOut, queryClient, reopenListeners, sendListeners, useToast } from "./client";
+import { api, apiAt, beforeSignOut, noAnswer, queryClient, reopenListeners, sendListeners, useToast } from "./client";
+import { useConnection, whenAnswering } from "./connection";
 import { asNew, fromSaved, sendInput, toSaved, type ComposeDraft, type SavedDraft } from "./compose";
 import { openAgain, returned, saveDraft, sending } from "./drafts";
 import { keepOpenDraft } from "./kept";
@@ -57,8 +59,38 @@ function hold(id: string, draft: ComposeDraft, sendAt: number) {
 }
 
 /**
- * Send what the composer holds. Resolves once the server has it (held for Undo, so the composer can close) and throws
- * when it's refused outright (no connection, a bad address), so the composer stays open with what you wrote.
+ * Messages sent while Tern couldn't be reached (or whose answer was lost as the connection dropped), as Mail's Outbox
+ * keeps them: on the phone, across a relaunch, till Tern answers, then sent as any other (held for Undo). Asking again
+ * is safe: Tern knows a send by its draft's id, so one that did reach it isn't sent twice. A bar over the toolbar
+ * shows them (UndoPill); a tap takes the newest back into the composer.
+ */
+type Queued = { server: string; draft: ComposeDraft; at: number };
+const QUEUED = "outbox.json";
+export const useOutbox = create<{ queued: Queued[] }>(() => ({ queued: readLocal<Queued[]>(QUEUED) ?? [] }));
+const queue = (queued: Queued[]) => {
+  useOutbox.setState({ queued });
+  writeLocal(QUEUED, queued.length ? queued : null);
+};
+const unqueue = (id: string) => queue(useOutbox.getState().queued.filter((q) => q.draft.id !== id));
+/** Being asked of Tern right now: not to be taken back into the composer meanwhile. */
+const going = new Set<string>();
+
+/** Tern has it: held for Undo (the pill), or sent already (asked for again after it went). */
+function accepted(draft: ComposeDraft, r: Awaited<ReturnType<typeof api.send>>) {
+  haptic.success();
+  if (!r.sendAt) {
+    useToast.getState().show("Sent");
+    refresh(sendInput(draft).accountId, r.threadId);
+    return;
+  }
+  remember({ id: r.id, server: connNow().server, subject: draft.subject, at: Date.now() });
+  hold(r.id, draft, r.sendAt);
+}
+
+/**
+ * Send what the composer holds. Resolves once the server has it (held for Undo, so the composer can close), or, when
+ * Tern doesn't answer, once it's in the Outbox to go when Tern does. Throws when it's refused outright (a bad address,
+ * a file gone), so the composer stays open with what you wrote.
  */
 export async function send(draft: ComposeDraft) {
   const input = sendInput(draft);
@@ -68,18 +100,80 @@ export async function send(draft: ComposeDraft) {
   try {
     r = await api.send({ ...input, delayMs: HOLD_MS }, toSaved(draft));
   } catch (e) {
+    const server = connNow().server;
+    if (noAnswer(e) && server) {
+      queue([...useOutbox.getState().queued.filter((q) => q.draft.id !== draft.id), { server, draft, at: Date.now() }]);
+      haptic.select();
+      useToast.getState().show("In the Outbox. It sends once Tern answers.", () => void takeBack(draft.id));
+      sendQueuedOnceBack();
+      return;
+    }
     returned(draft.id);
     throw e;
   }
-  haptic.success();
-  if (!r.sendAt) {
-    useToast.getState().show("Sent");
-    refresh(input.accountId, r.threadId);
-    return;
-  }
-  remember({ id: r.id, server: connNow().server, subject: draft.subject, at: Date.now() });
-  hold(r.id, draft, r.sendAt);
+  accepted(draft, r);
 }
+
+/** Back into the composer, out of the Outbox (its Undo, or a tap on its bar). False while it's being sent. */
+export function takeBack(id = useOutbox.getState().queued.filter((q) => q.server === connNow().server).at(-1)?.draft.id) {
+  const q = useOutbox.getState().queued.find((x) => x.draft.id === id);
+  useToast.getState().hide();
+  if (!q || going.has(q.draft.id)) return false;
+  unqueue(q.draft.id);
+  returned(q.draft.id);
+  haptic.select();
+  openAgain(q.draft);
+  return true;
+}
+
+/** Sends what's in the Outbox for this Tern, oldest first; any still not answered waits for the next answer. */
+export async function sendQueued() {
+  const server = connNow().server;
+  for (const q of useOutbox.getState().queued) {
+    if (q.server !== server || going.has(q.draft.id)) continue;
+    going.add(q.draft.id);
+    sending(q.draft.id);
+    try {
+      const r = await api.send({ ...sendInput(q.draft), delayMs: HOLD_MS }, toSaved(q.draft));
+      unqueue(q.draft.id);
+      accepted(q.draft, r);
+    } catch (e) {
+      if (noAnswer(e)) {
+        sendQueuedOnceBack();
+        return;
+      }
+      // refused now that Tern has it (an address, a file gone meanwhile): back to Drafts, with the way to it
+      unqueue(q.draft.id);
+      returned(q.draft.id);
+      void saveDraft(q.draft).catch(() => {});
+      haptic.error();
+      const subject = q.draft.subject.trim();
+      Alert.alert(subject ? `“${subject}” wasn't sent` : "Your message wasn't sent", e instanceof Error ? e.message : String(e), [
+        { text: "Close", style: "cancel" },
+        { text: "Open Draft", isPreferred: true, onPress: () => openAgain(q.draft) },
+      ]);
+    } finally {
+      going.delete(q.draft.id);
+    }
+  }
+}
+let waking = false;
+/** Once Tern answers (and a moment at least, so a link dropping every other request isn't asked in a loop). */
+function sendQueuedOnceBack() {
+  if (waking) return;
+  waking = true;
+  void Promise.all([whenAnswering(), new Promise((r) => setTimeout(r, 1_000))]).then(() => {
+    waking = false;
+    return sendQueued();
+  });
+}
+// Tern answering again, the app opening on what the Outbox kept: what's in it goes
+useConnection.subscribe((s, prev) => {
+  if (s.online && !prev.online && useOutbox.getState().queued.length) void sendQueued();
+});
+useSession.subscribe((s, prev) => {
+  if (s.loaded && !prev.loaded && useOutbox.getState().queued.length) sendQueuedOnceBack();
+});
 
 async function undo(id: string) {
   const h = held.get(id);
@@ -135,7 +229,10 @@ function settled(e: Pick<SendEvent, "id" | "status" | "accountId" | "threadId" |
 
 sendListeners.add(settled);
 // the stream was down (Tern restarted, the Wi-Fi dropped) with the app open: a send may have settled unheard
-reopenListeners.add(() => void reconcileSends());
+reopenListeners.add(() => {
+  void reconcileSends();
+  void sendQueued();
+});
 
 const draftOf = (d: unknown): ComposeDraft | null => (d && typeof d === "object" && typeof (d as SavedDraft).id === "string" ? fromSaved(d as SavedDraft) : null);
 

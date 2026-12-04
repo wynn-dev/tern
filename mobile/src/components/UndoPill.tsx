@@ -10,6 +10,8 @@ import { openAgain } from "@/lib/drafts";
 import { haptic } from "@/lib/haptics";
 import { pillBottom } from "@/lib/layout";
 import { minimisedTitle, useMinimised } from "@/lib/minimised";
+import { takeBack, useOutbox } from "@/lib/outbox";
+import { useSession } from "@/lib/session";
 import { C } from "./theme";
 
 /**
@@ -47,6 +49,10 @@ export function UndoPill({ bottom: at, column }: { bottom?: number; column?: { l
     const t = setTimeout(() => bar.current && AccessibilityInfo.sendAccessibilityEvent(bar.current, "focus"), 700);
     return () => clearTimeout(t);
   }, [draft?.id, focused]); // eslint-disable-line react-hooks/exhaustive-deps
+  // messages sent while Tern couldn't be reached, waiting for it to answer (lib/outbox.ts): this Tern's only
+  const server = useSession((s) => s.pairing?.server);
+  const queued = useOutbox((s) => s.queued).filter((q) => q.server === server);
+  const outboxTitle = queued.length > 1 ? `${queued.length} messages` : queued.length ? minimisedTitle(queued[0].draft) : "";
   const glass = isLiquidGlassAvailable();
   const Body = glass ? GlassView : View;
   const glassy = glass ? { glassEffectStyle: "regular" as const, isInteractive: true } : {};
@@ -79,6 +85,27 @@ export function UndoPill({ bottom: at, column }: { bottom?: number; column?: { l
           </Pressable>
         </Animated.View>
       ) : null}
+      {/* the Outbox, as Mail's: what waits for Tern to answer before it can go; a tap takes the newest back to change */}
+      {queued.length ? (
+        <Animated.View key="outbox" entering={FadeInDown.duration(200)} exiting={FadeOutDown.duration(160)} style={styles.item}>
+          <Pressable
+            onPress={() => void takeBack()}
+            accessibilityRole="button"
+            accessibilityLabel={`Outbox: ${outboxTitle}, waiting for Tern to answer`}
+            accessibilityHint={queued.length > 1 ? "Opens the newest one to change. It won't send until you send it again" : "Opens it to change. It won't send until you send it again"}
+          >
+            {({ pressed }) => (
+              <Body style={[styles.pill, styles.draft, !glass && styles.fallback, pressed && { opacity: 0.6 }]} {...glassy}>
+                <SymbolView name="paperplane" size={16} tintColor={C.secondary} />
+                <Text style={styles.text} numberOfLines={1}>
+                  {outboxTitle}
+                </Text>
+                <Text style={styles.waiting}>Outbox</Text>
+              </Body>
+            )}
+          </Pressable>
+        </Animated.View>
+      ) : null}
       {text ? (
         <Animated.View key={id} entering={FadeInDown.duration(200)} exiting={FadeOutDown.duration(160)} style={styles.item}>
           <Body style={[styles.pill, !glass && styles.fallback]} {...glassy}>
@@ -104,5 +131,6 @@ const styles = StyleSheet.create({
   fallback: { backgroundColor: C.cell, shadowColor: "#000", shadowOpacity: 0.15, shadowRadius: 16, shadowOffset: { width: 0, height: 4 } },
   draft: { gap: 10, paddingVertical: 12, minHeight: 48 },
   text: { fontSize: 15, fontWeight: "500", color: C.label, flexShrink: 1 },
+  waiting: { fontSize: 13, fontWeight: "500", color: C.tertiary },
   undo: { fontSize: 15, fontWeight: "600", color: C.tint },
 });

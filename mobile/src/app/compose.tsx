@@ -16,7 +16,7 @@ import {
   adding, answered, breakable, signedWith, swapSignature, chipLine, dropLine, isAddress, moveEntry, otherLines, resting, continueList, firstField, fitting, fromMailto, invalid, isDraft, leftNote, listAt, listOf, moved, newDraftId, noRecipients, oneLine, opening, parseAddress, pick, recipientsOf, resolve, withoutDropped, savedForm, scrollToShow, settle, shownAs, suggest, toggleList, typed, without,
   type ComposeDraft, type Contact, type Fields, type DraftFile, type ListKind, type Mode, type Recipients, type Selection,
 } from "@/lib/compose";
-import { discardDraft, isKept, openDraft, SAVE_MS, saveDraft, takeDraft } from "@/lib/drafts";
+import { discardDraft, isKept, isWaiting, openDraft, SAVE_MS, saveDraft, takeDraft } from "@/lib/drafts";
 import { chipSheet } from "@/lib/address";
 import { attachmentKind, displayName, draftEdited, fileSize, messageDate, withoutQuote } from "@/lib/format";
 import { keepOpenDraft } from "@/lib/kept";
@@ -909,7 +909,8 @@ function Composer() {
       // put away: on to Gmail at once, not when its turn comes
       const why = await save(true);
       if (!why) {
-        useToast.getState().show("Saved to Drafts");
+        // Tern out of reach: it's kept on this iPhone, and reaches Drafts by itself once Tern answers
+        useToast.getState().show(isWaiting(latest.current.id) ? "Saved. It goes to Drafts once Tern answers." : "Saved to Drafts");
         return close(exit);
       }
       haptic.error();

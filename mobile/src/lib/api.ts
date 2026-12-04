@@ -110,6 +110,12 @@ const SEND_TIMEOUT = 30_000;
  */
 export const readWait = (offline: boolean) => (offline ? 3_000 : GET_TIMEOUT);
 /**
+ * How long a change (a send, an action, a draft's save) waits. Once Tern is known not to answer, 5 s rather than 30:
+ * one with no answer waits on the phone and is asked again once Tern answers (lib/client's untilAnswered, the Outbox),
+ * and asking twice is safe (a send is known by its draft), so a Send offline needn't hold the composer for half a minute.
+ */
+export const writeWait = (offline: boolean) => (offline ? 5_000 : SEND_TIMEOUT);
+/**
  * How long the check for Tern coming back waits: the full read wait, offline or not. It's what turns the phone online
  * again, so on a link slower than the offline read wait it would otherwise never get an answer in time, and the phone
  * would stay offline until it next came to the foreground.
@@ -140,7 +146,7 @@ export function createApi(
           ...(body !== undefined && { "content-type": "application/json" }),
         },
         body: body === undefined ? undefined : JSON.stringify(body),
-      }, timeoutMs ?? (method === "GET" ? readWait(!!opts.offline?.()) : SEND_TIMEOUT));
+      }, timeoutMs ?? (method === "GET" ? readWait : writeWait)(!!opts.offline?.()));
     } catch {
       opts.onReachable?.(false, token);
       throw new ApiError(0, UNREACHABLE);

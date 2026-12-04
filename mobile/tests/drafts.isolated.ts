@@ -14,13 +14,26 @@ const gate = { open: Promise.resolve() };
 const toast = { text: null as string | null, undo: null as null | (() => void), show(text: string, undo?: () => void) { toast.text = text; toast.undo = undo ?? null; }, hide() { toast.text = null; } };
 const pushed: unknown[] = [];
 
+// what the app keeps on the phone across launches, in memory here
+const files = new Map<string, unknown>();
+mock.module(`${WORK}/src/lib/local.ts`, () => ({
+  readLocal: (name: string) => files.get(name) ?? null,
+  writeLocal: (name: string, v: unknown) => (v === null ? files.delete(name) : files.set(name, structuredClone(v))),
+}));
+const { create } = await import("zustand");
+const session = create<{ loaded: boolean; pairing: { server: string; token: string } | null }>(() => ({ loaded: true, pairing: { server: "http://tern", token: "t" } }));
+mock.module(`${WORK}/src/lib/session.ts`, () => ({ useSession: session }));
+// Tern out of reach: saves get no answer at all
+let unreachable = false;
 mock.module("expo-router", () => ({ router: { push: (r: unknown) => pushed.push(r), replace: (r: unknown) => pushed.push(r) } }));
 mock.module(`${WORK}/src/lib/client.ts`, () => ({
   useToast: { getState: () => toast },
+  noAnswer: (e: unknown) => e instanceof ApiError && e.status === 0,
   api: {
     saveDraft: async (id: string, _m: unknown, _d: unknown, now: boolean) => {
       calls.push(`save ${id}${now ? " now" : ""}`);
       await gate.open;
+      if (unreachable) throw new ApiError(0, "Can't reach Tern.");
       if (refuse) throw new ApiError(refuse, "This draft has been sent or discarded");
       return { ok: true };
     },
@@ -29,7 +42,8 @@ mock.module(`${WORK}/src/lib/client.ts`, () => ({
   },
 }));
 
-const { discardDraft, isKept, openDraft, returned, saveDraft, sending, takeDraft } = await import("../src/lib/drafts");
+const { useConnection } = await import("../src/lib/connection");
+const { discardDraft, isKept, isWaiting, openDraft, returned, saveDraft, sending, takeDraft } = await import("../src/lib/drafts");
 
 const draft = (id: string): ComposeDraft => ({ id, mode: "new", from: "a1", to: "ada@x.dev", cc: "", bcc: "", subject: "Plans", body: "Hi" });
 
@@ -37,7 +51,47 @@ beforeEach(() => {
   calls.length = 0;
   pushed.length = 0;
   refuse = null;
+  unreachable = false;
+  files.clear();
   gate.open = Promise.resolve();
+  useConnection.setState({ online: true });
+});
+
+test("a draft saved while Tern can't be reached is kept on the phone, and saved to Tern once it answers", async () => {
+  unreachable = true;
+  const d = { ...draft("off1"), body: "Written on the train" };
+  expect(await saveDraft(d)).toBe(true);
+  expect(isWaiting("off1")).toBe(true);
+  expect(files.get("waiting-drafts.json")).toEqual([{ server: "http://tern", draft: d }]);
+  useConnection.setState({ online: false });
+  // Tern answers again
+  unreachable = false;
+  calls.length = 0;
+  useConnection.setState({ online: true });
+  await new Promise((r) => setTimeout(r, 1_100));
+  expect(calls).toEqual(["save off1 now"]);
+  expect(isWaiting("off1")).toBe(false);
+  expect(files.get("waiting-drafts.json")).toBeUndefined();
+});
+
+test("a draft kept on the phone as the app closed goes to Tern the next time it opens", async () => {
+  files.set("waiting-drafts.json", [{ server: "http://tern", draft: draft("off2") }, { server: "http://other", draft: draft("off3") }]);
+  session.setState({ loaded: false });
+  session.setState({ loaded: true });
+  await new Promise((r) => setTimeout(r, 1_100));
+  expect(calls).toEqual(["save off2 now"]);
+  // another Tern's waits for a pairing with it again
+  expect(files.get("waiting-drafts.json")).toEqual([{ server: "http://other", draft: draft("off3") }]);
+});
+
+test("a draft kept on the phone that's then sent or deleted isn't saved back to Drafts", async () => {
+  unreachable = true;
+  await saveDraft(draft("off4"));
+  await saveDraft(draft("off5"));
+  sending("off4");
+  discardDraft(draft("off5"));
+  expect(files.get("waiting-drafts.json")).toBeUndefined();
+  returned("off4");
 });
 
 test("a draft being sent isn't saved, even by a save that was waiting its turn", async () => {
