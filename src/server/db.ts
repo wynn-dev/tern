@@ -42,9 +42,10 @@ export type Message = {
   attachments: Attachment[];
   /**
    * A draft Tern wrote (GET of a thread only): the composer's id for it, sent or discarded too while Tern still knows
-   * it. A phone holding a reply for Undo leaves out that reply's own draft by it, not a draft begun beside it.
+   * it, or null for a draft Tern didn't write. A phone holding a reply for Undo leaves out that reply's own draft by
+   * it, not a draft begun beside it.
    */
-  draft_id?: string;
+  draft_id?: string | null;
 };
 
 export type Thread = {
@@ -516,7 +517,9 @@ export function getThread(accountId: string, threadId: string): { thread: Thread
       .query(`SELECT id, message_id FROM drafts WHERE gmail_account = ? AND message_id IN (${drafts.map(() => "?").join(",")}) ORDER BY closed DESC, updated_at`)
       .all(accountId, ...drafts.map((m) => m.id)) as { id: string; message_id: string }[];
     const by = new Map(ours.map((d) => [d.message_id, d.id]));
-    for (const m of drafts) if (by.has(m.id)) m.draft_id = by.get(m.id);
+    // null for one Tern didn't write (begun in Gmail): a Tern from before these ids sends none at all, and a phone
+    // tells the two apart by that
+    for (const m of drafts) m.draft_id = by.get(m.id) ?? null;
   }
   return { thread: toThread(t), messages };
 }

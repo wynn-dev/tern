@@ -74,9 +74,21 @@ export const isDraft = (m: { labels: string[] }) => m.labels.includes("DRAFT");
  * the composer's ids, `held`) are left out rather than shown as drafts being written for the seconds before they show
  * as sent. Any other draft stays: one begun beside them, or one written in Gmail.
  */
-export function withoutHeldReply<M extends { draft_id?: string }>(messages: M[], held: ReadonlySet<string>): M[] {
-  if (!held.size || !messages.some((m) => m.draft_id && held.has(m.draft_id))) return messages;
+export function withoutHeldReply<M extends { labels: string[]; internal_date: number; draft_id?: string | null }>(messages: M[], held: ReadonlySet<string>): M[] {
+  if (!held.size) return messages;
+  // a Tern from before these ids sends none, not even null for a draft it didn't write: the newest draft is the
+  // reply, as that Tern's own app took it
+  if (messages.every((m) => m.draft_id === undefined)) return withoutNewestDraft(messages);
+  if (!messages.some((m) => m.draft_id && held.has(m.draft_id))) return messages;
   return messages.filter((m) => !(m.draft_id && held.has(m.draft_id)));
+}
+
+function withoutNewestDraft<M extends { labels: string[]; internal_date: number }>(messages: M[]): M[] {
+  let at = -1;
+  messages.forEach((m, i) => {
+    if (isDraft(m) && (at < 0 || m.internal_date >= messages[at].internal_date)) at = i;
+  });
+  return at < 0 ? messages : messages.filter((_, i) => i !== at);
 }
 
 /**

@@ -370,7 +370,7 @@ test("two replies held at once on one conversation: each leaves out its own draf
 test("sent, a reply's draft stays left out till the conversation comes back without it, not just till the first refresh", async () => {
   // real Gmail: Tern says sent before Gmail has let go of the draft, so the first refresh still has it
   const key = ["thread", "a1", "t30"];
-  const msg = (id: string, draftId?: string) => ({ id, labels: draftId ? ["DRAFT"] : ["INBOX"], draft_id: draftId });
+  const msg = (id: string, draftId?: string) => ({ id, internal_date: 1, labels: draftId ? ["DRAFT"] : ["INBOX"], draft_id: draftId });
   queryClient.setQueryData(key, { messages: [msg("m1"), msg("m2", "d30")] });
   sendIds.push("s30");
   await send({ ...draft("d30", "Re: Plans"), mode: "reply", thread: "t30" });
@@ -411,7 +411,7 @@ test("a sent reply's draft left in a conversation you've left isn't shown again 
   afterSent.ms = 20;
   try {
     const key = ["thread", "a1", "t40"];
-    const msg = (id: string, draftId?: string) => ({ id, labels: draftId ? ["DRAFT"] : ["INBOX"], draft_id: draftId });
+    const msg = (id: string, draftId?: string) => ({ id, internal_date: 1, labels: draftId ? ["DRAFT"] : ["INBOX"], draft_id: draftId });
     // Tern's copy of the conversation: the reply's draft is in it till Tern lets go of it
     let tern = { messages: [msg("m1"), msg("m2", "d40")] };
     // the reader had it open (folded: the thread's screen), then went back to the list: the query has no observer now
@@ -441,7 +441,7 @@ test("an action on a conversation you've left, after its reply went, doesn't cou
   afterSent.ms = 20;
   try {
     const key = ["thread", "a1", "t50"];
-    const msg = (id: string, draftId?: string) => ({ id, labels: draftId ? ["DRAFT"] : ["INBOX"], draft_id: draftId });
+    const msg = (id: string, draftId?: string) => ({ id, internal_date: 1, labels: draftId ? ["DRAFT"] : ["INBOX"], draft_id: draftId });
     type One = { thread: { labels: string[] }; messages: ReturnType<typeof msg>[] };
     let tern: One = { thread: { labels: ["INBOX"] }, messages: [msg("m1"), msg("m2", "d50")] };
     await queryClient.fetchQuery({ queryKey: key, queryFn: async () => tern });

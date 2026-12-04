@@ -20,8 +20,11 @@ export type Message = {
   id: string; account_id: string; thread_id: string; internal_date: number; from_name: string; from_email: string;
   to: Address[]; cc: Address[]; subject: string; snippet: string; text: string; html: string; labels: string[];
   message_id: string; references: string; attachments: Attachment[];
-  /** A draft Tern wrote: the composer's id for it (sent or discarded too, while Tern still knows it). */
-  draft_id?: string;
+  /**
+   * A draft Tern wrote: the composer's id for it (sent or discarded too, while Tern still knows it). Null on a draft
+   * Tern didn't write; absent on every message from a Tern older than these ids.
+   */
+  draft_id?: string | null;
 };
 export type Counts = {
   accounts: Record<string, { inbox: number; inboxUnread: number; needsReply: number; drafts?: number; categories: Record<string, number> }>;
