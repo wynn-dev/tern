@@ -70,9 +70,11 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
 
   const shown: Shown = { list: threadsKey({ view, account, unreadOnly, query }).join("\u0000"), loaded: !!q.data, count: rows.length };
   const was = useRef(shown);
+  // configured in the render that changes the rows, so it's set before React commits them: from an effect (after the
+  // commit) it raced the native mount, and an archive's rows below jumped up in a frame instead of closing the gap
+  if (animatesRowChange(was.current, shown)) collapse();
   useEffect(() => {
-    if (animatesRowChange(was.current, shown)) collapse();
-    else if (startsAtTop(was.current, shown)) gestures.toTop();
+    if (startsAtTop(was.current, shown)) gestures.toTop();
     was.current = shown;
   }, [shown.list, shown.loaded, shown.count]); // eslint-disable-line react-hooks/exhaustive-deps
 
