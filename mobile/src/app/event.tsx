@@ -306,9 +306,11 @@ const styles = StyleSheet.create({
   label: { fontSize: 13, fontWeight: "600", color: C.secondary, textTransform: "none", marginLeft: 4 },
   foot: { fontSize: 13, color: C.secondary, marginLeft: 4 },
   group: { backgroundColor: C.cell, borderRadius: GROUP_RADIUS, overflow: "hidden", borderCurve: "continuous" },
-  item: { flexDirection: "row", alignItems: "center", paddingLeft: 14, gap: 10, minHeight: 44 },
-  itemInner: { flex: 1, minHeight: 44, justifyContent: "center", paddingRight: 14, paddingVertical: 10 },
-  itemText: { fontSize: 16, color: C.label },
+  // a grouped row as Settings, New Event and Calendars have them: 17 pt (Body) from a 16 pt inset, so the sheet's rows
+  // match its own Delete Event and the sheets beside it
+  item: { flexDirection: "row", alignItems: "center", paddingLeft: 16, gap: 12, minHeight: 44 },
+  itemInner: { flex: 1, minHeight: 44, justifyContent: "center", paddingRight: 16, paddingVertical: 11 },
+  itemText: { fontSize: 17, color: C.label },
   sep: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
   description: { fontSize: 15, lineHeight: 21, color: C.label },
   footer: { gap: 2, marginTop: 4 },

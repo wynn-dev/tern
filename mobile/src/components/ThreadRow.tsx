@@ -340,7 +340,9 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, accoun
             <Meta t={t} accountColor={accountColor} accountShape={accountShape} today={today} />
           </View>
         ) : null}
-        <Text style={[styles.subject, marked && styles.subjectUnread]} numberOfLines={1}>
+        {/* regular whether read or not, as in Mail: the dot and the sender's weight say unread, and a search's words,
+            heavier, still stand out against it */}
+        <Text style={styles.subject} numberOfLines={1}>
           <Marked text={subjectOf(t.subject)} terms={terms} />
         </Text>
         {/* pinched all the way in, the list is sender and subject alone, as Mail's with no preview lines */}
@@ -434,7 +436,6 @@ const styles = StyleSheet.create({
   account: { marginRight: 6 },
   date: { fontSize: 15, color: C.secondary, fontVariant: ["tabular-nums"] },
   subject: { fontSize: 15, color: C.label, letterSpacing: -0.2 },
-  subjectUnread: { fontWeight: "500" },
   snippet: { fontSize: 15, lineHeight: 20, color: C.secondary, letterSpacing: -0.2, marginTop: 1 },
   place: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 4 },
   placeText: { flexShrink: 1, fontSize: 13, color: C.secondary },

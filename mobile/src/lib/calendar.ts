@@ -250,6 +250,13 @@ export function monthWeeks(month: number): number[][] {
   for (let w = startOfWeek(m1); w < next; w = addDays(w, 7)) weeks.push(Array.from({ length: 7 }, (_, i) => addDays(w, i)));
   return weeks;
 }
+/**
+ * Where the go-to picker's band behind the days on screen is rounded on one day of a week: where the days start and
+ * end, and at the week's own edges too, so a range across two weeks doesn't run flat into the sheet's sides.
+ */
+export function bandEnds(week: number[], i: number, shown: (day: number) => boolean) {
+  return { start: i === 0 || !shown(addDays(week[i], -1)), end: i === week.length - 1 || !shown(addDays(week[i], 1)) };
+}
 /** The 1st of the month so many months on (or back). */
 export const addMonths = (ms: number, n: number) => {
   const d = new Date(ms);

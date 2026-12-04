@@ -3,7 +3,7 @@ import { router, Stack, useNavigation } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { haptic } from "@/lib/haptics";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Dimensions, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { Dimensions, KeyboardAvoidingView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { SearchBarCommands } from "react-native-screens";
 import { PANE_ARROWS_FOOT, PANE_ARROWS_ROOM, PaneArrows } from "@/components/PaneArrows";
@@ -305,10 +305,10 @@ export default function Mail() {
           <View style={styles.reader}>
             {picking ? (
               // the reader waits while you pick, saying how many it would act on, as Mail's on the iPad
-              <View style={styles.none}>
+              <KeyboardAvoidingView behavior="padding" style={styles.none}>
                 <SymbolView name={pickedRows.length ? "checkmark.circle" : "circle.dashed"} size={48} weight="light" tintColor={C.quaternary} />
                 <Text style={styles.noneText}>{pickedRows.length ? `${pickedRows.length} Selected` : "Select Messages"}</Text>
-              </View>
+              </KeyboardAvoidingView>
             ) : ui.selected ? (
               <>
                 <Reader account={ui.selected.account} thread={ui.selected.thread} room={{ right: PANE_ARROWS_ROOM, below: PANE_ARROWS_FOOT, pane: readerPaneWidth(width, { left, right }) }} />
@@ -316,10 +316,11 @@ export default function Mail() {
                 <PaneArrows sel={ui.selected} />
               </>
             ) : (
-              <View style={styles.none}>
+              // centred in what the keyboard leaves: searching, it sat under the search field, half hidden
+              <KeyboardAvoidingView behavior="padding" style={styles.none}>
                 <SymbolView name="envelope" size={48} weight="light" tintColor={C.quaternary} />
                 <Text style={styles.noneText}>No Message Selected</Text>
-              </View>
+              </KeyboardAvoidingView>
             )}
           </View>
         ) : null}
