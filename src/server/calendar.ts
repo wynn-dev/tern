@@ -33,6 +33,8 @@ export type GCalendar = {
   primary?: boolean; selected?: boolean; hidden?: boolean; deleted?: boolean; timeZone?: string; defaultReminders?: Reminder[];
 };
 type Page<T> = { items?: T[]; nextPageToken?: string; nextSyncToken?: string };
+/** Who Google emails about a change: everyone, no one, or only guests on other calendar apps (Google's own see it). */
+type SendUpdates = "all" | "none" | "externalOnly";
 
 const call = <T>(a: string, path: string, init?: Parameters<typeof googleApi>[4]) => googleApi<T>(CAL, a, `${BASE}/${path}`, 1, init);
 
@@ -46,9 +48,9 @@ export const gcal = {
     }),
   get: (a: string, cal: string, id: string) => call<GEvent>(a, `calendars/${enc(cal)}/events/${enc(id)}`),
   /** Guests are told of a change, as Google Calendar tells them; "none" for what's yours alone (your alerts). */
-  patch: (a: string, cal: string, id: string, body: Partial<GEvent>, sendUpdates: "none" | "all" = "all") =>
+  patch: (a: string, cal: string, id: string, body: Partial<GEvent>, sendUpdates: SendUpdates = "all") =>
     call<GEvent>(a, `calendars/${enc(cal)}/events/${enc(id)}`, { method: "PATCH", body: JSON.stringify(body), query: { sendUpdates } }),
-  insert: (a: string, cal: string, body: Partial<GEvent>, sendUpdates: "none" | "all" = "none") =>
+  insert: (a: string, cal: string, body: Partial<GEvent>, sendUpdates: SendUpdates = "none") =>
     call<GEvent>(a, `calendars/${enc(cal)}/events`, { method: "POST", body: JSON.stringify(body), query: { sendUpdates } }),
   /** Guests are told, as Google Calendar tells them: an instance's id takes that one time, a series' id the whole of it. */
   delete: (a: string, cal: string, id: string) =>
@@ -661,14 +663,17 @@ export async function editEvent(accountId: string, calendarId: string, eventId: 
         const before = await pages((pageToken) => gcal.instances(accountId, calendarId, series, { pageToken, timeMax: iso(gTime(at)), showDeleted: "true" }));
         left = Math.max(1, Number(count) - before.items.length);
       }
-      // split for your own alerts alone, the guests' meeting goes on as it was: neither half emails them
-      await gcal.patch(accountId, calendarId, series, { recurrence: rules.map((r) => withRuleEnd(r, { until: untilBefore(at) })) }, tell);
+      // split for your own alerts alone, the guests' meeting goes on as it was, but it is two series now: Google moves
+      // its own guests' copies quietly, while a guest on another calendar app has them only by email. Not told, their
+      // copy would run on, and a later change or cancel of the new series would reach them as a meeting they never had.
+      const split = tell === "none" ? "externalOnly" : tell;
+      await gcal.patch(accountId, calendarId, series, { recurrence: rules.map((r) => withRuleEnd(r, { until: untilBefore(at) })) }, split);
       const fresh = await gcal.insert(accountId, calendarId, {
         summary: master.summary, description: master.description, location: master.location, attendees: master.attendees,
         transparency: master.transparency, colorId: master.colorId, reminders: master.reminders, start: inst.start, end: inst.end,
         recurrence: rules.map((r) => (left ? withRuleEnd(r, { count: left }) : r)),
         ...body,
-      }, tell);
+      }, split);
       target = fresh.id;
       await refreshSeries(accountId, calendarId, series);
     }
