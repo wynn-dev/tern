@@ -5,15 +5,15 @@ import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import { SymbolView, type SFSymbol } from "expo-symbols";
 import { haptic } from "@/lib/haptics";
 import { createContext, forwardRef, use, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ActionSheetIOS, ActivityIndicator, Alert, Image, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type LayoutChangeEvent, type ScrollViewInstance, type TextInputInstance, type ViewInstance } from "react-native";
-import Animated, { useAnimatedKeyboard, useAnimatedStyle, useSharedValue } from "react-native-reanimated";
+import { ActionSheetIOS, ActivityIndicator, Alert, Image, Keyboard, LayoutAnimation, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type LayoutChangeEvent, type ScrollViewInstance, type TextInputInstance, type ViewInstance } from "react-native";
+import Animated, { FadeIn, FadeOut, LinearTransition, useAnimatedKeyboard, useReducedMotion, useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 import { useSheetInsets } from "@/lib/useSheetInsets";
 import { copyAddress } from "@/components/address";
 import { C } from "@/components/theme";
-import { pickFiles, pickPhotos, upload, type Picked } from "@/lib/attach";
+import { NoCamera, pickFiles, pickPhotos, takePhoto, upload, type Picked } from "@/lib/attach";
 import { api, beforeSignOut, useAccounts, useThread, useToast } from "@/lib/client";
 import {
-  adding, answered, breakable, signedWith, swapSignature, chipLine, dropLine, isAddress, moveEntry, otherLines, resting, continueList, firstField, fitting, fromMailto, invalid, isDraft, leftNote, listAt, listOf, moved, newDraftId, noRecipients, oneLine, opening, parseAddress, pick, recipientsOf, resolve, withoutDropped, savedForm, scrollToShow, settle, shownAs, suggest, toggleList, typed, without,
+  adding, answered, breakable, signedWith, swapSignature, chipLine, dropLine, isAddress, moveEntry, otherLines, resting, continueList, nextPhoto, firstField, fitting, fromMailto, invalid, isDraft, leftNote, listAt, listOf, moved, newDraftId, noRecipients, oneLine, opening, parseAddress, pick, recipientsOf, resolve, withoutDropped, savedForm, scrollToShow, settle, shownAs, suggest, toggleList, typed, without,
   type ComposeDraft, type Contact, type Fields, type DraftFile, type ListKind, type Mode, type Recipients, type Selection,
 } from "@/lib/compose";
 import { discardDraft, isKept, openDraft, SAVE_MS, saveDraft, takeDraft } from "@/lib/drafts";
@@ -399,18 +399,21 @@ function BarButton({ icon, label, on, onPress }: { icon: SFSymbol; label: string
 }
 
 /**
- * The bar over the keyboard as you write the message, as Mail's: attach a photo or a file, the one kind of formatting
+ * The bar over the keyboard as you write the message, as Mail's: attach a photo (or take one) or a file, the one kind of formatting
  * plain text carries well (a bulleted or numbered list), and put the keyboard away. It's the sheet's, not the
  * keyboard's (an input accessory): a keyboard that much taller leaves the Duo's rail too little room, and it folds
  * Cancel and Send away into More.
  */
-function ComposeBar({ list, inset, onPhotos, onFiles, onList }: { list: ListKind | null; inset: { left: number; right: number }; onPhotos: () => void; onFiles: () => void; onList: (k: ListKind) => void }) {
+function ComposeBar({ list, inset, onPhotos, onCamera, onFiles, onList }: {
+  list: ListKind | null; inset: { left: number; right: number }; onPhotos: () => void; onCamera: () => void; onFiles: () => void; onList: (k: ListKind) => void;
+}) {
   const glass = isLiquidGlassAvailable();
   const Body = glass ? GlassView : View;
   return (
     <View style={[styles.barWrap, { paddingLeft: 8 + inset.left, paddingRight: 8 + inset.right }]}>
       <Body style={[styles.barPill, !glass && styles.barFallback]} {...(glass ? { glassEffectStyle: "regular" as const, isInteractive: true } : {})}>
         <BarButton icon="photo.on.rectangle" label="Attach Photos" onPress={onPhotos} />
+        <BarButton icon="camera" label="Take Photo" onPress={onCamera} />
         <BarButton icon="paperclip" label="Attach a File" onPress={onFiles} />
         <View style={styles.barRule} />
         <BarButton icon="list.bullet" label="Bulleted List" on={list === "bullet"} onPress={() => onList("bullet")} />
@@ -474,6 +477,8 @@ function Composer() {
   const [uploads, setUploads] = useState<{ p: Picked; progress: number; error?: string; stop: AbortController }[]>([]);
   // a photo attached here shows its own picture, by its upload
   const previews = useRef(new Map<string, string>());
+  // a file attached here keeps its row as it lands: the row it had on its way, not a new one fading in for it
+  const rowKeys = useRef(new Map<string, string>());
   const mode: Mode = restored?.mode ?? p.mode ?? "new";
   const srcAccount = restored ? restored.account : p.account;
   const srcThread = restored ? restored.thread : p.thread;
@@ -689,13 +694,19 @@ function Composer() {
     );
   };
 
+  // Cc, Bcc and From opening out of their one line, and the accounts under From, slide the fields under them down
+  // rather than jumping (with Reduce Motion they're simply there)
+  const still = useReducedMotion();
+  const unfold = () => !still && LayoutAnimation.configureNext(LayoutAnimation.create(220, LayoutAnimation.Types.easeInEaseOut, LayoutAnimation.Properties.opacity));
   const pickFrom = () => {
     if (list.length < 2 || fromLocked) return;
     Keyboard.dismiss();
+    unfold();
     setChoosing((c) => !c);
   };
   const chooseFrom = (accountId: string) => {
     haptic.select();
+    unfold();
     setFrom(accountId);
     setChoosing(false);
   };
@@ -736,11 +747,13 @@ function Composer() {
       (f) => {
         if (stop.signal.aborted) return;
         if (p.image) previews.current.set(f.key, p.uri);
+        rowKeys.current.set(f.key, p.key);
         setUploads((u) => u.filter((x) => x.p.key !== p.key));
         setFiles((fs) => [...(fs ?? latest.current.files ?? []), f]);
       },
       (e) => {
         if (stop.signal.aborted) return;
+        haptic.error();
         setUploads((u) => u.map((x) => (x.p.key === p.key ? { ...x, error: e instanceof Error ? e.message : String(e) } : x)));
       },
     );
@@ -750,6 +763,11 @@ function Composer() {
     try {
       picked = await pick();
     } catch (e) {
+      if (e instanceof NoCamera)
+        return Alert.alert("Tern Can't Use the Camera", "Allow it in Settings › Apps › Tern › Camera.", [
+          { text: "Cancel", style: "cancel" },
+          { text: "Open Settings", isPreferred: true, onPress: () => void Linking.openSettings() },
+        ]);
       Alert.alert("Couldn't Open That", e instanceof Error ? e.message : String(e));
       return;
     }
@@ -772,6 +790,7 @@ function Composer() {
     setFiles((fs) => (fs ?? latest.current.files ?? []).filter((f) => f.key !== key));
   };
   const cancelUpload = (key: string) => {
+    haptic.select();
     setUploads((u) => {
       u.find((x) => x.p.key === key)?.stop.abort();
       return u.filter((x) => x.p.key !== key);
@@ -1088,6 +1107,7 @@ function Composer() {
               ref={rows.more}
               lit={!!lift && over === "cc"}
               onPress={() => {
+                unfold();
                 setShowCc(true);
                 setTimeout(() => refs.cc.current?.focus(), 0);
               }}
@@ -1165,7 +1185,10 @@ function Composer() {
           ) : null}
           {/* its files: attached here, a forward's, or a draft's from Gmail or the web */}
           {shownFiles.length || uploads.length ? (
-            <View
+            <Animated.View
+              entering={FadeIn.duration(200)}
+              exiting={FadeOut.duration(160)}
+              layout={LinearTransition.duration(220)}
               style={styles.attached}
               accessibilityRole="list"
               accessibilityLabel="Attachments"
@@ -1174,23 +1197,34 @@ function Composer() {
                 showFiles();
               }}
             >
-              {shownFiles.map((f) => (
-                <FileRow key={f.key} name={f.filename} size={f.size} mimeType={f.mimeType} preview={previews.current.get(f.key)} onRemove={() => removeFile(f.key)} />
+              {/* one list, so a file that lands keeps its row (rowKeys), its bar giving way to its size */}
+              {[
+                ...shownFiles.map((f) => ({
+                  key: rowKeys.current.get(f.key) ?? f.key,
+                  row: <FileRow name={f.filename} size={f.size} mimeType={f.mimeType} preview={previews.current.get(f.key)} onRemove={() => removeFile(f.key)} />,
+                })),
+                ...uploads.map((u) => ({
+                  key: u.p.key,
+                  row: (
+                    <FileRow
+                      name={u.p.filename}
+                      size={u.p.size}
+                      mimeType={u.p.mimeType}
+                      preview={u.p.image ? u.p.uri : undefined}
+                      progress={u.progress}
+                      error={u.error}
+                      onRetry={() => startUpload(u.p)}
+                      onRemove={() => cancelUpload(u.p.key)}
+                    />
+                  ),
+                })),
+              ].map(({ key, row }) => (
+                // a file attached fades in and one removed fades out, the rows under it closing up, as Mail's do
+                <Animated.View key={key} entering={FadeIn.duration(200)} exiting={FadeOut.duration(160)} layout={LinearTransition.duration(220)}>
+                  {row}
+                </Animated.View>
               ))}
-              {uploads.map((u) => (
-                <FileRow
-                  key={u.p.key}
-                  name={u.p.filename}
-                  size={u.p.size}
-                  mimeType={u.p.mimeType}
-                  preview={u.p.image ? u.p.uri : undefined}
-                  progress={u.progress}
-                  error={u.error}
-                  onRetry={() => startUpload(u.p)}
-                  onRemove={() => cancelUpload(u.p.key)}
-                />
-              ))}
-            </View>
+            </Animated.View>
           ) : null}
           {/* a draft opened again shows only what it quotes or carries; one quoted in its own body (from Gmail) shows none */}
           {original && mode !== "new" && (!restored || pinned.quote || pinned.forward || restored.pending) ? (
@@ -1203,7 +1237,7 @@ function Composer() {
             </View>
           ) : null}
         </ScrollView>
-        {inBody ? <ComposeBar list={listHere} inset={{ left, right }} onPhotos={() => void attach(pickPhotos)} onFiles={() => void attach(pickFiles)} onList={onList} /> : null}
+        {inBody ? <ComposeBar list={listHere} inset={{ left, right }} onPhotos={() => void attach(pickPhotos)} onCamera={() => void attach(() => takePhoto(nextPhoto([...shownFiles.map((f) => f.filename), ...uploads.map((u) => u.p.filename)])))} onFiles={() => void attach(pickFiles)} onList={onList} /> : null}
         <Animated.View style={room} />
         {lift ? (
           <Animated.View pointerEvents="none" style={[styles.ghost, ghostStyle]}>
