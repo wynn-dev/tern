@@ -23,7 +23,7 @@ export function RecentSearches({ onPick }: { onPick: (q: string) => void }) {
           </Pressable>
         </View>
         {list.map((q, i) => (
-          <Pressable key={q} onPress={() => onPick(q)} accessibilityRole="button" accessibilityHint="Searches for this again" style={({ pressed }) => [styles.row, pressed && { backgroundColor: C.selected }]}>
+          <Pressable key={q} onPress={() => onPick(q)} accessibilityRole="button" accessibilityLabel={q} accessibilityHint="Searches for this again" style={({ pressed }) => [styles.row, pressed && { backgroundColor: C.selected }]}>
             <SymbolView name="clock.arrow.circlepath" size={17} tintColor={C.secondary} style={styles.icon} />
             <Text style={[styles.text, i > 0 && styles.line]} numberOfLines={1}>
               {q}
