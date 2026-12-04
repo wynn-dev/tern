@@ -147,7 +147,10 @@ export function sanitize(html: string): string {
 }
 
 /**
- * The page a mail is shown in. `scale` is Dynamic Type's (the mail's own sizes stay as written, as in Mail).
+ * The page a mail is shown in. `scale` is Dynamic Type's, for written mail's text (the mail's own sizes stay as
+ * written, as in Mail). A designed mail keeps its own type whole: it's laid out to a width and scaled to fit, and its
+ * unsized words (a button's, a footer's) growing among its sized ones broke its layout; pinched, it opens at its own
+ * size to read.
  * Written mail is dark in dark mode, its near-black inline colours lifted by the script (`data-dark`); designed mail
  * keeps its light page and is scaled to fit (`data-designed`), where a written mail's wide table scrolls on its own;
  * one with a dark mode of its own goes dark in it (`data-own-dark`).
@@ -165,7 +168,7 @@ export function mailDocument(html: string, opts: { remote: boolean; dark: boolea
   const scheme = designed && !ownDark ? "light" : opts.dark ? "dark" : "light";
   const fg = scheme === "dark" ? "#f2f2f7" : "#1c1c1e";
   const link = scheme === "dark" ? "#64a8ff" : "#0a66d8";
-  const size = Math.round(16 * Math.min(Math.max(opts.scale ?? 1, 0.8), 3.2) * 10) / 10;
+  const size = designed ? 16 : Math.round(16 * Math.min(Math.max(opts.scale ?? 1, 0.8), 3.2) * 10) / 10;
   const mail = unwrapDocument(sanitize(html));
   const page = designed && !ownDark ? (mail.page ?? "#fff") : "transparent";
   const pad = designed ? 12 : 16;

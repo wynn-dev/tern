@@ -177,3 +177,11 @@ test("a mail whose dark styles leave its page light gets dark ink on it; else it
   expect(MEASURE_SCRIPT).toContain("hasAttribute('data-own-dark')&&p&&p[3]>0.5&&lum(p)>0.4");
   expect(MEASURE_SCRIPT.indexOf("var page=")).toBeLessThan(MEASURE_SCRIPT.indexOf("adapt(root,false)"));
 });
+
+// At the larger text sizes a newsletter's unsized words (its button's) grew with Dynamic Type while its sized ones
+// stayed, so "Read the edition" outgrew the paragraphs around it and the 600 px layout it sat in.
+test("written mail's text follows Dynamic Type; a designed mail keeps its own type", () => {
+  expect(mailDocument("<p>Hi</p>", { remote: false, dark: false, scale: 2 })).toContain("font:32px/1.45");
+  expect(mailDocument('<table width="600"><tr><td><a href="#">Read</a></td></tr></table>', { remote: false, dark: false, scale: 2 })).toContain("font:16px/1.45");
+  expect(mailDocument("<p>Hi</p>", { remote: false, dark: false, scale: 9 })).toContain("font:51.2px/1.45");
+});
