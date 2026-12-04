@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { addDays, addMonths, bandEnds, busyDays, allDaySpan, chipSlop, fitsLine, focusHour, monthWeeks, onScreen, sameMonth, stickyShift, tapSlops, textWidth, titleFit, dayLabel, time, allDayAt, agendaWhen, changedText, edgeSpeed, movedAllDay, pinchedFirst, shiftedDays, timesOf, undoEdit, weeksOf, titleShift, atClock, canChange, chipAt, dayAt, defaultCalendar, draftOf, dragged, eventEdit, firstShown, hoursScrollMax, letGoAt, linkParts, nearestColumns, pinchedColumns, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, stripMoves, stripWindow, slotAt, startOfWeek, guestTally, hourLabel, inviteEvent, isoDay, layoutAllDay, layoutDay, newEvent, nextSlot, overlapsText, plain, withResponse, stripStatus, longDay, alertsShown, alertText, eventAlerts, typedGuests } from "./calendar";
+import { addDays, addMonths, bandEnds, busyDays, allDaySpan, chipSlop, fitsLine, focusHour, monthWeeks, onScreen, sameMonth, stickyShift, tapSlops, textWidth, titleFit, dayLabel, time, allDayAt, agendaWhen, changedText, edgeSpeed, movedAllDay, pinchedFirst, shiftedDays, timesOf, undoEdit, weeksOf, titleShift, atClock, canChange, chipAt, dayAt, defaultCalendar, draftOf, dragged, eventEdit, firstShown, hoursScrollMax, letGoAt, linkParts, nearestColumns, pinchedColumns, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, stripMoves, stripWindow, slotAt, startOfWeek, guestTally, hourLabel, inviteEvent, isoDay, layoutAllDay, layoutDay, newEvent, nextSlot, overlapsText, plain, withResponse, stripStatus, longDay, alertsShown, alertText, eventAlerts, typedGuests, alertLabel } from "./calendar";
 import type { CalEvent, Calendar } from "./types";
 
 const DAY0 = new Date(2026, 11, 2).getTime(); // a Wednesday
@@ -703,4 +703,8 @@ test("a name typed in Invitees is one thing to fix, and a quoted comma doesn't s
   });
   // two named addresses with only a space between
   expect(typedGuests("Ana <ana@x.io> Bo <bo@x.io>", []).add.map((g) => g.email)).toEqual(["ana@x.io", "bo@x.io"]);
+});
+
+test("each alert row has its own name, a synced event's third to fifth too", () => {
+  expect([0, 1, 2, 3, 4].map(alertLabel)).toEqual(["Alert", "Second Alert", "Third Alert", "Fourth Alert", "Fifth Alert"]);
 });

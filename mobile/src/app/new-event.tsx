@@ -9,7 +9,7 @@ import { askScope } from "@/components/Calendar/askScope";
 import { Toggle } from "@/components/Toggle";
 import { useSheetInsets } from "@/lib/useSheetInsets";
 import { C, GROUP_RADIUS } from "@/components/theme";
-import { ALL_DAY_ALERTS, alertsShown, alertText, calendarKey, calName, dayOf, defaultCalendar, draftOf, eventEdit, MAX_ALERTS, nextSlot, RESPONSE_WORD, startOfDay, TIMED_ALERTS, typedGuests, useCal, whenText, type Draft, type DraftGuest } from "@/lib/calendar";
+import { ALL_DAY_ALERTS, alertLabel, alertsShown, alertText, calendarKey, calName, dayOf, defaultCalendar, draftOf, eventEdit, MAX_ALERTS, nextSlot, RESPONSE_WORD, startOfDay, TIMED_ALERTS, typedGuests, useCal, whenText, type Draft, type DraftGuest } from "@/lib/calendar";
 import { suggest } from "@/lib/compose";
 import { createEvent } from "@/lib/calendar-data";
 import { defaultEnd, endNotBefore, REPEATS, repeatChoice, repeatEnd, repeatText, withChoice, withEnd } from "@/lib/repeat";
@@ -91,7 +91,7 @@ export default function NewEvent() {
   const pickAlert = (i: number) => {
     const choices = draft.allDay ? ALL_DAY_ALERTS : TIMED_ALERTS;
     const options = ["None", ...choices.map((m) => alertText(m, draft.allDay))];
-    ActionSheetIOS.showActionSheetWithOptions({ title: i ? "Second Alert" : "Alert", options: [...options, "Cancel"], cancelButtonIndex: options.length }, (k) => {
+    ActionSheetIOS.showActionSheetWithOptions({ title: alertLabel(i), options: [...options, "Cancel"], cancelButtonIndex: options.length }, (k) => {
       if (k >= options.length) return;
       haptic.select();
       const next = [...alerts];
@@ -331,8 +331,8 @@ export default function NewEvent() {
         <View style={styles.group}>
           {Array.from({ length: alertRows }, (_, i) => (
             <Pressable key={i} onPress={() => pickAlert(i)} style={({ pressed }) => [styles.row, i < alertRows - 1 && styles.sep, pressed && { backgroundColor: C.selected }]} accessibilityRole="button"
-              accessibilityLabel={`${i ? "Second Alert" : "Alert"}, ${alerts[i] !== undefined ? alertText(alerts[i], draft.allDay) : draft.allDay && draft.alerts == null ? "Default" : "None"}`}>
-              <Text style={styles.rowLabel}>{i ? "Second Alert" : "Alert"}</Text>
+              accessibilityLabel={`${alertLabel(i)}, ${alerts[i] !== undefined ? alertText(alerts[i], draft.allDay) : draft.allDay && draft.alerts == null ? "Default" : "None"}`}>
+              <Text style={styles.rowLabel}>{alertLabel(i)}</Text>
               <View style={styles.value}>
                 <Text style={styles.valueText} numberOfLines={1}>
                   {alerts[i] !== undefined ? alertText(alerts[i], draft.allDay) : draft.allDay && draft.alerts == null ? "Default" : "None"}

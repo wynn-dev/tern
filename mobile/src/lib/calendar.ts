@@ -749,6 +749,11 @@ export function alertsShown(alerts: number[] | null | undefined, cal: Pick<Calen
   return (cal?.default_reminders ?? []).filter((o) => o.method === "popup").map((o) => o.minutes).sort((a, b) => b - a);
 }
 
+/** Google keeps five at most; the phone sets two, but an event made elsewhere can come with all five. */
+const NTH = ["", "Second", "Third", "Fourth", "Fifth"];
+/** An alert row's name, as Calendar's: "Alert", "Second Alert", and on for a synced event's others. */
+export const alertLabel = (i: number) => (i ? `${NTH[i] ?? "Another"} Alert` : "Alert");
+
 /** The reminders Google will have for these alerts: any email reminder it had stays; null: the calendar's own. */
 export const remindersFor = (alerts: number[] | null, had?: CalEvent["reminders"]): NonNullable<CalEvent["reminders"]> =>
   alerts === null ? { useDefault: true } : { useDefault: false, overrides: [...(had?.overrides ?? []).filter((o) => o.method !== "popup"), ...alerts.map((minutes) => ({ method: "popup", minutes }))] };
