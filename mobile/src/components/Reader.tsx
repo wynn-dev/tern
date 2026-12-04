@@ -346,7 +346,7 @@ function ThreadReader({ account, thread, room }: { account: string; thread: stri
         <View style={styles.state}>
           {q.isError && why?.kind !== "waiting" ? (
             <>
-              <SymbolView name={gone ? "tray" : why?.kind === "unreachable" ? "wifi.exclamationmark" : "exclamationmark.triangle"} size={30} tintColor={C.tertiary} />
+              <SymbolView name={gone ? "tray" : why?.kind === "unreachable" ? "wifi.exclamationmark" : "exclamationmark.triangle"} size={44} tintColor={C.tertiary} weight="light" />
               <Text style={styles.stateTitle}>{gone ? "This conversation is gone" : why?.kind === "unreachable" ? why.title : "Couldn't Load This Conversation"}</Text>
               <Text style={styles.stateText}>{gone ? "It was deleted or moved, here or on another device." : why?.kind === "unreachable" ? why.line : q.error.message}</Text>
               {gone ? null : (
