@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { listColumnWidth, onSizeClassChange, pillBottom, readerPaneWidth, sheetSides, sizeClass, subjectClear } from "./layout";
+import { keyboardLift, listColumnWidth, onSizeClassChange, pillBottom, readerPaneWidth, sheetSides, sizeClass, subjectClear } from "./layout";
 
 test("size class follows the window's width, not the device", () => {
   expect(sizeClass(375)).toBe("compact");
@@ -31,6 +31,28 @@ test("the pills sit over a bottom toolbar, and low beside the Duo's rail", () =>
   // with a search open its field runs along the foot, out of the rail: the pills sit over it, not half under it
   expect(pillBottom({ left: 0, right: 64 }, true)).toBe(64);
   expect(pillBottom({ left: 0, right: 0 }, true)).toBe(64);
+});
+
+test("over a search field that grows with larger text, the pills keep the same gap above it", () => {
+  // the field iOS draws, measured on the simulator: 48 pt up to the first accessibility sizes, 79 pt at the largest
+  // (React Native's font scale 3.571), its top 8 pt over the keyboard or the screen's foot plus its height
+  for (const [scale, field] of [[1, 48], [1.786, 48], [2.143, 51], [2.643, 61], [3.143, 71.3], [3.571, 79]]) {
+    const bottom = pillBottom({ left: 0, right: 0 }, true, scale);
+    expect(bottom - (8 + field)).toBeGreaterThanOrEqual(7);
+    expect(bottom - (8 + field)).toBeLessThanOrEqual(10);
+  }
+  // with no search, larger text leaves them where they were: the toolbar's buttons don't grow
+  expect(pillBottom({ left: 0, right: 0 }, false, 3.571)).toBe(64);
+  expect(pillBottom({ left: 0, right: 64 }, false, 3.571)).toBe(20);
+});
+
+test("a keyboard lifts the pills only on the screen in front, not on one a sheet with its own keyboard covers", () => {
+  expect(keyboardLift(336, 34, true)).toBe(302);
+  expect(keyboardLift(0, 34, true)).toBe(0);
+  // a hardware keyboard's shortcut bar shorter than the home indicator's inset: nothing to rise over
+  expect(keyboardLift(20, 34, true)).toBe(0);
+  // compose, New Event or Settings open over the list, typing: the list's Outbox bar stays where it was
+  expect(keyboardLift(336, 34, false)).toBe(0);
 });
 
 test("the reader pane is what the list column and the rail leave", () => {

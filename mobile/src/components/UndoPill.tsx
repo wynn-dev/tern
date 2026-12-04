@@ -8,7 +8,7 @@ import { SymbolView } from "expo-symbols";
 import { useToast } from "@/lib/client";
 import { openAgain } from "@/lib/drafts";
 import { haptic } from "@/lib/haptics";
-import { pillBottom } from "@/lib/layout";
+import { keyboardLift, pillBottom } from "@/lib/layout";
 import { minimisedTitle, useMinimised } from "@/lib/minimised";
 import { takeBack, useOutbox } from "@/lib/outbox";
 import { useSession } from "@/lib/session";
@@ -21,14 +21,12 @@ import { C } from "./theme";
  * A draft swiped down waits here too, over the Undo, till it's tapped to open again (lib/minimised.ts). It sits over a
  * bottom toolbar, or low beside the Duo's rail (`pillBottom`), unless the screen says where. With the keyboard up it
  * rises with it, as far as the keyboard reaches over the safe area: over a search field that sits on the keyboard as it
- * sat on the screen's foot, else over the keyboard.
+ * sat on the screen's foot, else over the keyboard; on the screen in front only, not one a sheet's keyboard is over.
  */
 export function UndoPill({ bottom: at, column }: { bottom?: number; column?: { left: number; width: number } }) {
   const { text, undo, id, hide } = useToast();
   const insets = useSafeAreaInsets();
   const bottom = at ?? pillBottom(insets);
-  const keyboard = useAnimatedKeyboard();
-  const overKeyboard = useAnimatedStyle(() => ({ transform: [{ translateY: -Math.max(0, keyboard.height.value - insets.bottom) }] }));
   useEffect(() => {
     if (!text) return;
     // VoiceOver says what happened, and gives you time to reach Undo before the pill goes
@@ -47,6 +45,8 @@ export function UndoPill({ bottom: at, column }: { bottom?: number; column?: { l
   // a draft just put away: VoiceOver goes to its bar on the screen you're back on (the sheet that had focus is gone,
   // and iOS would leave it on whatever opened the sheet), once the sheet has gone and iOS has put focus back
   const focused = useIsFocused();
+  const keyboard = useAnimatedKeyboard();
+  const overKeyboard = useAnimatedStyle(() => ({ transform: [{ translateY: -keyboardLift(keyboard.height.value, insets.bottom, focused) }] }));
   const bar = useRef<ViewInstance>(null);
   useEffect(() => {
     if (!draft || !focused || !useMinimised.getState().claim()) return;

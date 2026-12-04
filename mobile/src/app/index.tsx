@@ -377,7 +377,7 @@ export default function Mail() {
       {/* unfolded, the bars are in the rail: the pill sits low in the list's column, not across the divider. A search
           open (focused, or its results still up) has its field along the foot instead: the pill sits over it */}
       <UndoPill
-        {...(searchOpen ? { bottom: pillBottom({ left, right }, true) } : regular ? { bottom: 20 } : {})}
+        {...(searchOpen ? { bottom: pillBottom({ left, right }, true, fontScale) } : regular ? { bottom: 20 } : {})}
         {...(regular ? { column: { left, width: listColumnWidth(width) } } : {})}
       />
     </>

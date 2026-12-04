@@ -61,6 +61,24 @@ export function onSizeClassChange(to: SizeClass, state: { selected: boolean; thr
  * toolbar where it runs along the bottom, as on any iPhone; the iPhone Duo, folded or not, keeps its bars in a rail
  * down the right edge (its inset there, with none on the left), so there they sit low, with nothing under them.
  * Except while a search is open: its field then runs along the foot of the screen, out of the rail, and a pill sat
- * low was half under it ("Saved to Photos" over the query), so they sit over it as over a toolbar.
+ * low was half under it ("Saved to Photos" over the query), so they sit over it as over a toolbar. That field grows
+ * with larger text, where a toolbar's buttons don't: the pills rise with it (`fontScale`, React Native's).
  */
-export const pillBottom = (insets: { left: number; right: number }, searchOpen = false) => (!searchOpen && insets.right > insets.left ? 20 : 64);
+export const pillBottom = (insets: { left: number; right: number }, searchOpen = false, fontScale = 1) =>
+  searchOpen ? 8 + searchFieldHeight(fontScale) + 8 : insets.right > insets.left ? 20 : 64;
+
+/**
+ * The search field iOS puts along the screen's foot (and on the keyboard), as measured on the simulator: 48 pt until
+ * its text outgrows it at the larger accessibility sizes, then 51 pt at AX Large up to 79 at the largest.
+ */
+const searchFieldHeight = (fontScale: number) => Math.max(48, 28 + 20.2 * (fontScale - 1));
+
+/**
+ * How far the pills rise for the keyboard: as far as it reaches over the safe area, and only on the screen in front.
+ * One covered by a sheet (compose, New Event, Settings) stays put while the sheet's keyboard is up: on the unfolded
+ * Duo a bar risen with it would float beside the sheet.
+ */
+export const keyboardLift = (keyboard: number, insetBottom: number, focused: boolean) => {
+  "worklet";
+  return focused ? Math.max(0, keyboard - insetBottom) : 0;
+};
