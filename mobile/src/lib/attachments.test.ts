@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { attachmentMenu, fetches, fitIn, keepsBeside, kindName, pageAt, placeIn, previewOf, sharing, THUMB_DEAR_MAX, THUMB_MAX, thumbOf, fetchesUnasked } from "./attachments";
+import { attachmentMenu, toPhotos, fetches, fitIn, keepsBeside, kindName, pageAt, placeIn, previewOf, sharing, THUMB_DEAR_MAX, THUMB_MAX, thumbOf, fetchesUnasked } from "./attachments";
 
 const f = (filename: string, mimeType: string, size = 100_000) => ({ filename, mimeType, size });
 
@@ -42,12 +42,25 @@ test("a page's thumbnail keeps its shape in the row's square", () => {
 });
 
 test("an attachment's long-press menu: Quick Look, Share, Save to Files, and Copy for a picture", () => {
-  const ids = (a: Parameters<typeof attachmentMenu>[0], native = true) => attachmentMenu(a, native).map((i) => i.id);
-  expect(ids(f("Lobby.jpg", "image/jpeg"))).toEqual(["look", "share", "save", "copy"]);
+  const ids = (a: Parameters<typeof attachmentMenu>[0], native = true, photos = native) => attachmentMenu(a, native, photos).map((i) => i.id);
+  expect(ids(f("Lobby.jpg", "image/jpeg"))).toEqual(["look", "share", "photos", "save", "copy"]);
+  expect(ids(f("Terrace.mov", "video/quicktime"))).toEqual(["look", "share", "photos", "save"]);
   expect(ids(f("contract.pdf", "application/pdf"))).toEqual(["look", "share", "save"]);
   expect(ids(f("chart.svg", "image/svg+xml"))).toEqual(["look", "share", "save"]);
   // a build without the Quick Look module: Share's sheet saves and copies
   expect(ids(f("Lobby.jpg", "image/jpeg"), false)).toEqual(["look", "share"]);
+  // a build from before Save to Photos, running newer JavaScript: no item that would do nothing
+  expect(ids(f("Lobby.jpg", "image/jpeg"), true, false)).toEqual(["look", "share", "save", "copy"]);
+});
+
+test("Save to Photos takes pictures and the videos Photos plays, nothing else", () => {
+  expect(toPhotos(f("Lobby.jpg", "image/jpeg"))).toBe("photo");
+  expect(toPhotos(f("IMG_0042.HEIC", "image/heic"))).toBe("photo");
+  expect(toPhotos(f("chart.svg", "image/svg+xml"))).toBeNull();
+  expect(toPhotos(f("Terrace.mov", "video/quicktime"))).toBe("video");
+  expect(toPhotos(f("clip.mp4", "application/octet-stream"))).toBe("video");
+  expect(toPhotos(f("old.avi", "video/x-msvideo"))).toBeNull();
+  expect(toPhotos(f("contract.pdf", "application/pdf"))).toBeNull();
 });
 
 test("the viewer fetches the page in view, and the small ones either side of it", () => {
