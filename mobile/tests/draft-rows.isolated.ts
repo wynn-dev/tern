@@ -26,8 +26,11 @@ mock.module(`${import.meta.dir}/../src/lib/local.ts`, () => {
 
 const sent: { method: string; path: string; body: unknown }[] = [];
 let refuse = false;
+// while set, Tern answers a discard only once it's let go: Gmail taking its time
+let discardGate: Promise<void> | null = null;
 globalThis.fetch = (async (url: string, init?: RequestInit) => {
   sent.push({ method: init?.method ?? "GET", path: new URL(url, "http://tern").pathname, body: init?.body ? JSON.parse(String(init.body)) : null });
+  if (discardGate && new URL(url, "http://tern").pathname === "/api/drafts/discard") await discardGate;
   if (refuse) return new Response(JSON.stringify({ error: "This draft isn't in Tern any more" }), { status: 400, headers: { "content-type": "application/json" } });
   return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
 }) as unknown as typeof fetch;
@@ -48,6 +51,7 @@ beforeEach(async () => {
   await settle();
   sent.length = 0;
   refuse = false;
+  discardGate = null;
   queryClient.clear();
   queryClient.setQueryData<InfiniteData<Page>>(DRAFTS, { pages: [{ threads: [row("t1"), row("demo-3"), row("t3")], next: null }], pageParams: [undefined] });
   queryClient.setQueryData<AccountsResponse>(["accounts"], { accounts: [], labels: [], counts: { categories: {}, accounts: { a1: { inbox: 9, inboxUnread: 2, needsReply: 0, drafts: 3, categories: {} } } } });
@@ -142,4 +146,29 @@ test("a discard Tern refuses says so", async () => {
   await settle();
   await settle();
   expect(useToast.getState().text).toBe("This draft isn't in Tern any more");
+});
+
+test("a draft deleted just before another stays gone while Tern discards it: a refresh, or the other's Undo, can't bring it back", async () => {
+  let done!: () => void;
+  discardGate = new Promise((r) => (done = r));
+  deleteDraftRows([row("t1")]);
+  // the second pill takes the first one's place: Tern is told about t1, and is slow to answer
+  deleteDraftRows([row("demo-3")]);
+  await settle();
+  expect(sent.map((r) => r.path)).toEqual(["/api/drafts/discard"]);
+  // a refresh lands meanwhile, from before Tern let go of t1
+  const tern = { pages: [{ threads: [row("t1"), row("demo-3"), row("t3")], next: null }], pageParams: [undefined] };
+  queryClient.getQueryCache().find({ queryKey: DRAFTS })!.setData(tern, { manual: false });
+  const accounts = queryClient.getQueryData<AccountsResponse>(["accounts"])!;
+  queryClient.getQueryCache().find({ queryKey: ["accounts"] })!.setData({ ...accounts, counts: { ...accounts.counts, accounts: { a1: { ...accounts.counts.accounts.a1, drafts: 3 } } } }, { manual: false });
+  expect(ids()).toEqual(["t3"]);
+  expect(count()).toBe(1);
+  // the second one's Undo brings back that one alone
+  useToast.getState().undo!();
+  expect(ids()).toEqual(["demo-3", "t3"]);
+  expect(count()).toBe(2);
+  done();
+  await settle();
+  await settle();
+  expect(ids()).toEqual(["demo-3", "t3"]);
 });
