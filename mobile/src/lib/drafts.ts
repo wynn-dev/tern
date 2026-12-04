@@ -75,27 +75,30 @@ export const isWaiting = (id: string) => waitingNow().some((w) => w.draft.id ===
  */
 export function saveDraft(d: ComposeDraft, now = false): Promise<boolean> {
   if (away.has(d.id) || !d.from) return Promise.resolve(false);
-  return after(d.id, async () => {
-    if (away.has(d.id)) return false;
-    try {
-      await api.saveDraft(d.id, sendInput(d), toSaved(d), now);
-      kept.add(d.id);
+  return after(d.id, () => store(d, now));
+}
+
+/** One save, in the draft's turn (`after`). */
+async function store(d: ComposeDraft, now: boolean): Promise<boolean> {
+  if (away.has(d.id)) return false;
+  try {
+    await api.saveDraft(d.id, sendInput(d), toSaved(d), now);
+    kept.add(d.id);
+    stopWaiting(d.id);
+    return true;
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 409) {
+      kept.delete(d.id);
       stopWaiting(d.id);
-      return true;
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 409) {
-        kept.delete(d.id);
-        stopWaiting(d.id);
-        return false;
-      }
-      if (!noAnswer(e)) throw e;
-      const server = useSession.getState().pairing?.server;
-      if (!server) throw e;
-      keepWaiting([...waitingNow().filter((w) => w.draft.id !== d.id), { server, draft: d }]);
-      saveWaitingOnceBack();
-      return true;
+      return false;
     }
-  });
+    if (!noAnswer(e)) throw e;
+    const server = useSession.getState().pairing?.server;
+    if (!server) throw e;
+    keepWaiting([...waitingNow().filter((w) => w.draft.id !== d.id), { server, draft: d }]);
+    saveWaitingOnceBack();
+    return true;
+  }
 }
 
 let saving = false;
@@ -116,10 +119,13 @@ useSession.subscribe((s, prev) => {
 /** Saves the drafts kept on the phone for this Tern; one still not answered stays for the next time it is. */
 export async function saveWaiting() {
   const server = useSession.getState().pairing?.server;
-  for (const w of waitingNow()) {
-    if (w.server !== server || away.has(w.draft.id)) continue;
-    // one that fails again is kept again, and waits for the next answer
-    await saveDraft(w.draft, true).catch(() => {});
+  for (const { draft } of waitingNow().filter((w) => w.server === server)) {
+    // in its own turn, the kept copy as it is by then: one the composer saved meanwhile isn't kept any more, and its
+    // older text mustn't land over the newer; one that fails again is kept again, and waits for the next answer
+    await after(draft.id, async () => {
+      const w = waitingNow().find((x) => x.draft.id === draft.id && x.server === server);
+      return w?.draft.from ? store(w.draft, true) : false;
+    }).catch(() => {});
   }
 }
 
