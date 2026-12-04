@@ -174,9 +174,10 @@ export default function CalendarScreen() {
     <>
       <Stack.Screen
         options={{
-          title: mode === "agenda" ? "Calendar" : monthTitle(anchor, addDays(anchor, columns - 1)),
-          // the month's name goes to a date, as Calendar's month does: a month to pick a day from
-          headerTitle: ({ children }) => <MonthButton title={children} />,
+          title: mode === "agenda" || none ? "Calendar" : monthTitle(anchor, addDays(anchor, columns - 1)),
+          // the month's name goes to a date, as Calendar's month does: a month to pick a day from. With no
+          // calendar there is no day to go to, so it's a plain title.
+          headerTitle: none ? undefined : ({ children }) => <MonthButton title={children} />,
           headerLargeTitle: false,
           headerTransparent: false,
           headerBackTitle: "Inbox",
