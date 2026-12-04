@@ -174,6 +174,26 @@ test("a held send can be undone until it goes, and says when it went", async () 
   }
 });
 
+test("a send asked for again (its answer lost as the connection dropped) is the same send, never a second message", async () => {
+  const before = gmail.sent.length;
+  const first = await send({ to: "bo@x.io", subject: "Only once", delayMs: 150, draft: { id: "once" } }, live);
+  // the phone never heard back, so it asks again with the same draft: while held, after it went
+  const held = await send({ to: "bo@x.io", subject: "Only once", delayMs: 150, draft: { id: "once" } }, live);
+  expect(held).toMatchObject({ status: 200, id: first.id, sendAt: first.sendAt });
+  await Bun.sleep(500);
+  const late = await send({ to: "bo@x.io", subject: "Only once", delayMs: 150, draft: { id: "once" } }, live);
+  expect(late).toMatchObject({ status: 200, id: first.id });
+  expect(late.sendAt).toBeUndefined();
+  await Bun.sleep(400);
+  expect(gmail.sent.slice(before).map((m) => /Subject: (.*)/.exec(m.mime)?.[1])).toEqual(["Only once"]);
+  // taken back with Undo, it's a new send when asked for again
+  const undone = await send({ to: "bo@x.io", subject: "Twice", delayMs: 5_000, draft: { id: "twice" } }, live);
+  expect((await call(live, "DELETE", `/api/send/${undone.id}`)).status).toBe(200);
+  const again = await send({ to: "bo@x.io", subject: "Twice", delayMs: 5_000, draft: { id: "twice" } }, live);
+  expect(again.id).not.toBe(undone.id);
+  expect((await call(live, "DELETE", `/api/send/${again.id}`)).status).toBe(200);
+});
+
 type Outbox = { sends: { id: string; status: string; error: string | null; threadId: string | null; draft: unknown }[] };
 const outbox = async (id: string) => ((await call(live, "GET", "/api/outbox")) as unknown as Outbox).sends.find((s) => s.id === id);
 

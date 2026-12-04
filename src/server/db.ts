@@ -637,6 +637,13 @@ export const getOutbox = (id: string) => outboxRow(db.query("SELECT * FROM outbo
 
 export const listOutbox = () => (db.query("SELECT * FROM outbox ORDER BY send_at").all() as Record<string, unknown>[]).map((r) => outboxRow(r)!);
 
+/**
+ * The send already made from this draft (the composer's id), if one is held, going or gone: a send asked for again
+ * after its answer was lost (the connection dropped as Tern took it) is that one, not a second copy of the message.
+ */
+export const outboxForDraft = (draftId: string) =>
+  outboxRow(db.query("SELECT * FROM outbox WHERE draft IS NOT NULL AND json_valid(draft) AND json_extract(draft, '$.id') = ? AND status IN ('held', 'sending', 'sent') ORDER BY updated_at DESC LIMIT 1").get(draftId) as Record<string, unknown> | null);
+
 /** Move a send from one state to the next; false when it wasn't in `from` (taken back, or already moved on). */
 export function moveSend(id: string, from: OutboxRow["status"], to: OutboxRow["status"], p: { error?: string; threadId?: string } = {}) {
   return db.query("UPDATE outbox SET status = ?, error = ?, thread_id = COALESCE(?, thread_id), updated_at = ? WHERE id = ? AND status = ?")
