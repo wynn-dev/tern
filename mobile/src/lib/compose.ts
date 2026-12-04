@@ -164,16 +164,24 @@ export function firstField(mode: Mode, restored?: Pick<ComposeDraft, "mode" | "t
 export const signatureBlock = (sig: string | undefined) => (sig?.trim() ? `\n\n${sig.trim()}` : "");
 
 /**
+ * Does the body still end with `sig` as it was put there? Blank lines or spaces typed after it (a Return under the
+ * signature) don't count: it's still the signature, not the writer's.
+ */
+export const signedWith = (body: string, sig: string | undefined) => body.replace(/\s+$/, "").endsWith(signatureBlock(sig));
+
+/**
  * The body as it should be with the signature of the account it goes from now (`now`) rather than the one it had
- * (`was`): the old one's place taken if it's still at the end as it was put there, the new one added under what's
- * written if there was none. One edited or removed is the writer's: left as it is.
+ * (`was`): the old one's place taken if it's still at the end as it was put there (what's typed under it stays under
+ * the new one), the new one added under what's written if there was none. One edited or removed is the writer's:
+ * left as it is.
  */
 export function swapSignature(body: string, was: string | undefined, now: string | undefined): string {
   const old = signatureBlock(was);
   const next = signatureBlock(now);
   if (old === next) return body;
-  if (old) return body.endsWith(old) ? body.slice(0, -old.length) + next : body;
-  return body.trim() ? body.replace(/\s+$/, "") + next : next;
+  const text = body.replace(/\s+$/, "");
+  if (old) return text.endsWith(old) ? text.slice(0, -old.length) + (next && next + body.slice(text.length)) : body;
+  return text ? text + next : next;
 }
 
 /** A subject is one line: a line break pasted into it (or typed, where it wraps at large text) becomes a space. */

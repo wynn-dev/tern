@@ -5,9 +5,11 @@ import { NativeLinkPreview, NativeLinkPreviewAction, NativeLinkPreviewContent } 
 import { useState, type ReactElement } from "react";
 import { ActivityIndicator, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { act, useThread } from "@/lib/client";
+import { deleteDraftRows } from "@/lib/draftRows";
 import { avatarColor, displayName, initials, messageDate, offersReplyAll, recipientsLine, subjectOf, withoutQuote } from "@/lib/format";
 import { menuFor, previewSize, type RowMenuItem } from "@/lib/rowMenu";
 import { isDraft, newest } from "@/lib/reader";
+import { DELETE_DRAFT } from "@/lib/row";
 import { threadKey, type Thread } from "@/lib/types";
 import { useUi } from "@/lib/ui";
 import { animatePicking } from "./listGestures";
@@ -17,6 +19,7 @@ import { C } from "./theme";
 /** Does what a row's menu item says, from its long-press menu or VoiceOver's actions rotor. */
 export function runRowItem(t: Thread, item: RowMenuItem) {
   if (item.action) return void act(t.account_id, t.thread_id, item.action);
+  if (item.id === DELETE_DRAFT.id) return deleteDraftRows([t]);
   if (item.compose) return router.push({ pathname: "/compose", params: { mode: item.compose, account: t.account_id, thread: t.thread_id } });
   // Select: picking starts with this row picked, as a long press in Photos or Files does
   if (item.id !== "select") return;

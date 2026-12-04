@@ -103,6 +103,17 @@ test("a mail address in the full-size page closes the sheet, then opens the comp
   expect(pushed).toEqual([{ pathname: "/compose", params: { mode: "new", mailto: "mailto:help@x.dev" } }]);
 });
 
+test("VoiceOver's escape scrub (two fingers in a Z) closes the full-size sheet, as it does a system sheet", () => {
+  const props = { id: "m5", html: '<table width="680"><tr><td>Paid</td></tr></table>', text: "Paid", title: "Receipt" };
+  slot = 200;
+  let closed = false;
+  const sheet = FullSizeOf(props, () => (closed = true));
+  const escapes = find(sheet, (e) => typeof e.props?.onAccessibilityEscape === "function");
+  expect(escapes.length).toBe(1);
+  (escapes[0].props.onAccessibilityEscape as () => void)();
+  expect(closed).toBe(true);
+});
+
 test("a preview (chrome={false}) shows the page alone: no Load Images, no Actual Size, and a pinch opens no sheet", () => {
   // a receipt wider than the screen, with a remote image and a quote: in the reader each brings its control
   const html = '<table width="900"><tr><td><img src="https://x.dev/logo.png">Paid</td></tr></table><blockquote>earlier</blockquote>';

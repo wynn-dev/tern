@@ -8,7 +8,7 @@
     "ios": "expo run:ios",
     "prebuild": "expo prebuild --platform ios --clean",
     "typecheck": "tsc --noEmit",
-    "test": "bun test && bun test ./tests/pair-link.screen.tsx && bun test ./tests/drafts.isolated.ts && bun test ./tests/live.isolated.ts && bun test ./tests/act.isolated.ts && bun test ./tests/outbox.isolated.ts && bun test ./tests/switch.isolated.ts && bun test ./tests/place.isolated.ts && bun test ./tests/today-store.isolated.ts && bun test ./tests/switch-sends.isolated.ts && bun test ./tests/full-size.isolated.tsx && bun test ./tests/agenda-today.isolated.tsx"
+    "test": "bun test && bun test ./tests/pair-link.screen.tsx && bun test ./tests/drafts.isolated.ts && bun test ./tests/live.isolated.ts && bun test ./tests/act.isolated.ts && bun test ./tests/outbox.isolated.ts && bun test ./tests/switch.isolated.ts && bun test ./tests/place.isolated.ts && bun test ./tests/today-store.isolated.ts && bun test ./tests/switch-sends.isolated.ts && bun test ./tests/full-size.isolated.tsx && bun test ./tests/agenda-today.isolated.tsx && bun test ./tests/draft-rows.isolated.ts && bun test ./tests/list-focus.isolated.ts && bun test ./tests/new-event-invitees.isolated.ts"
   },
   "dependencies": {
     "@react-native-community/datetimepicker": "9.2.1",

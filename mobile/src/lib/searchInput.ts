@@ -29,3 +29,16 @@ export function searchInput(set: (query: string) => void, pause = SEARCH_PAUSE_M
     stop,
   };
 }
+
+/** How many recent searches the search field offers, as Mail keeps a short list. */
+export const RECENT_MAX = 6;
+
+/**
+ * The recent searches once `query` is run: it goes first, once (an earlier one differing only in case or spacing
+ * goes), and the oldest past the few kept drops off.
+ */
+export function withRecent(list: readonly string[], query: string): string[] {
+  const q = query.trim().replace(/\s+/g, " ");
+  if (!q) return [...list];
+  return [q, ...list.filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(0, RECENT_MAX);
+}

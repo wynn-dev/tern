@@ -8,8 +8,11 @@ import { api, queryClient, threadsKey, useAccounts, useThreads, useToast } from 
 import { sizeClass } from "@/lib/layout";
 import { listWaiting, useConnection, WAIT_SAID_MS } from "@/lib/connection";
 import { useSession } from "@/lib/session";
+import { searchTerms } from "@/lib/highlight";
 import { animatesRowChange, footOf, heldOpen, refreshFailure, refreshWait, startsAtTop, TRYING_MS, withOpen, type Shown } from "@/lib/lists";
 import { swiped } from "@/lib/row";
+import { focusAfterRemoval } from "@/lib/rowFocus";
+import { shapeAt } from "@/lib/accountMark";
 import { emptyCopy, mailboxTitle, noMailYet, placeOf, searchScope, stillListed } from "@/lib/mailboxes";
 import { threadKey, type Thread } from "@/lib/types";
 import { useShallow } from "zustand/react/shallow";
@@ -18,7 +21,7 @@ import { useDensity } from "@/lib/useDensity";
 import { useToday } from "@/lib/useToday";
 import { Empty } from "./EmptyState";
 import { useListGestures } from "./listGestures";
-import { ThreadRow } from "./ThreadRow";
+import { focusRow, ThreadRow } from "./ThreadRow";
 import { C } from "./theme";
 
 /** The open thread as the reader has it, if it belongs in this mailbox read or not (Unread lists it while it's open). */
@@ -26,6 +29,9 @@ function openThread(sel: { account: string; thread: string }, view: string): Thr
   const t = queryClient.getQueryData<{ thread: Thread }>(["thread", sel.account, sel.thread])?.thread;
   return t && stillListed(view, t, false) ? t : null;
 }
+
+/** After the gap closes (`collapse`) and VoiceOver has said what was done (UndoPill's "Archived"). */
+const FOCUS_AFTER_MS = 600;
 
 const collapse = () => LayoutAnimation.configureNext(LayoutAnimation.create(200, "easeInEaseOut", "opacity"));
 
@@ -70,7 +76,22 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
 
   const gestures = useListGestures(rows);
 
-  const shown: Shown = { list: threadsKey({ view, account, unreadOnly, query }).join("\u0000"), loaded: !!q.data, count: rows.length };
+  // a row the actions rotor archived or deleted: VoiceOver goes on to the row in its place once the gap has closed
+  // (lib/rowFocus), rather than back to the top of the screen
+  const keys = useRef<string[]>([]);
+  const focusing = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    const now = rows.map(threadKey);
+    const to = focusAfterRemoval(keys.current, now);
+    keys.current = now;
+    if (!to) return;
+    // not called off by the rows changing again: the refresh Tern's live event brings lands well inside the wait
+    clearTimeout(focusing.current);
+    focusing.current = setTimeout(() => focusRow(to), FOCUS_AFTER_MS);
+  }, [rows]);
+  useEffect(() => () => clearTimeout(focusing.current), []);
+
+  const shown: Shown = { list: threadsKey({ view, account, unreadOnly, query }).join("\u0000"), loaded: !!q.data, pages: q.data?.pages.length ?? 0, count: rows.length };
   const was = useRef(shown);
   // configured in the render that changes the rows, so it's set before React commits them: from an effect (after the
   // commit) it raced the native mount, and an archive's rows below jumped up in a frame instead of closing the gap
@@ -78,7 +99,7 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
   useEffect(() => {
     if (startsAtTop(was.current, shown)) gestures.toTop();
     was.current = shown;
-  }, [shown.list, shown.loaded, shown.count]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [shown.list, shown.loaded, shown.pages, shown.count]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // the foot of the list: a page that didn't load keeps its row's place until the next one lands (lib/lists footOf)
   const stuck = useRef<{ list: string; pages: number } | null>(null);
@@ -100,11 +121,13 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
 
   // from the accounts alone, not the whole answer: its counts change as mail is read, and every row would draw again
   const owned = accounts.data?.accounts;
-  const colors = useMemo(() => (owned && owned.length > 1 && !account ? new Map(owned.map((a) => [a.id, a])) : null), [owned, account]);
+  const colors = useMemo(() => (owned && owned.length > 1 && !account ? new Map(owned.map((a, i) => [a.id, { ...a, shape: shapeAt(i) }])) : null), [owned, account]);
   const mine = useMemo(() => owned?.map((a) => a.email) ?? [], [owned]);
   const me = owned?.length === 1 ? owned[0].email : undefined;
   const scoped = owned?.find((a) => a.id === account);
 
+  // a search's words, marked in its results
+  const terms = useMemo(() => (query ? searchTerms(query) : undefined), [query]);
   // a search through all your mail says where each result is (Inbox, Archived, Trash, a label), as Mail's does
   const places = useMemo(() => {
     if (!query || searchScope(view) !== "all") return null;
@@ -146,6 +169,7 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
           selected={threadKey(item) === selKey}
           accountColor={a?.color ?? null}
           accountEmail={a?.email}
+          accountShape={a?.shape}
           me={me}
           place={place?.text}
           placeIcon={place?.icon}
@@ -157,10 +181,11 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
           picking={picking}
           picked={!!picked?.has(threadKey(item))}
           today={today}
+          terms={terms}
         />
       );
     },
-    [selKey, colors, me, places, pushes, fontScale, onOpen, lines, mine, picking, picked, today],
+    [selKey, colors, me, places, pushes, fontScale, onOpen, lines, mine, picking, picked, today, terms],
   );
 
   // the open thread stays in view as it changes from outside the list: an archive opening the next, the reader's
@@ -200,6 +225,13 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
     // a Tern with no account yet, or only accounts on their first sync: no mailbox's own words would be true
     const first = noMailYet(owned);
     if (first) return <Empty {...first} />;
+    // the last search had nothing, and this one's results aren't in yet: not "No Results" for words not looked for
+    if (query && q.isPlaceholderData)
+      return (
+        <View style={styles.center} accessible accessibilityLabel="Searching">
+          <ActivityIndicator />
+        </View>
+      );
     if (query) return <Empty icon="magnifyingglass" title="No Results" line={`Nothing in ${mailboxTitle(searchScope(view))} matches “${query}”.`} />;
     if (view === "inbox" && unreadOnly) return <Empty icon="checkmark.circle" title="Zero Unread" line="You've read everything in your inbox." tint={C.label} />;
     if (view === "inbox") return <Empty icon="tray" title="Inbox Zero" line="Nothing left in your inbox." />;
@@ -239,15 +271,19 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
         // iOS hides the title bar while the search field is up, so this is the only place that still says it
         ListHeaderComponent={
           scoped || (query && rows.length) ? (
-            <Text style={styles.scope} numberOfLines={1} accessibilityRole="header">
-              {query && rows.length ? `Results in ${mailboxTitle(searchScope(view))}${scoped ? " · " : ""}` : null}
-              {scoped ? (
-                <>
-                  <Text style={{ color: scoped.color }}>● </Text>
-                  {scoped.email}
-                </>
-              ) : null}
-            </Text>
+            <View style={styles.scopeRow}>
+              <Text style={styles.scope} numberOfLines={1} accessibilityRole="header">
+                {query && rows.length ? `Results in ${mailboxTitle(searchScope(view))}${scoped ? " · " : ""}` : null}
+                {scoped ? (
+                  <>
+                    <Text style={{ color: scoped.color }}>● </Text>
+                    {scoped.email}
+                  </>
+                ) : null}
+              </Text>
+              {/* the rows are the last search's until this one's come: a small spinner says the list is about to change */}
+              {query && q.isPlaceholderData ? <ActivityIndicator size="small" style={styles.scopeBusy} accessibilityLabel="Searching" /> : null}
+            </View>
           ) : undefined
         }
         ListFooterComponent={
@@ -293,7 +329,9 @@ const styles = StyleSheet.create({
   over: { position: "absolute", left: 0, right: 0, pointerEvents: "none" },
   center: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 32, gap: 12 },
   waitLine: { fontSize: 15, color: C.secondary, textAlign: "center" },
-  scope: { fontSize: 13, color: C.secondary, paddingHorizontal: 28, paddingTop: 2, paddingBottom: 6 },
+  scopeRow: { flexDirection: "row", alignItems: "center", paddingHorizontal: 28, paddingTop: 2, paddingBottom: 6 },
+  scope: { flexShrink: 1, fontSize: 13, color: C.secondary },
+  scopeBusy: { marginLeft: 8, transform: [{ scale: 0.75 }] },
   more: { alignItems: "center", paddingVertical: 20, paddingHorizontal: 28 },
   moreBody: { alignItems: "center", gap: 6 },
   gone: { opacity: 0 },

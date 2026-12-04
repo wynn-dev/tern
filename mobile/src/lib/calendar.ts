@@ -1,5 +1,6 @@
 import { create } from "zustand";
-import type { Account, Attendee, CalEvent, Calendar, EventEdit, Invite, NewEvent, Response } from "./types";
+import { isAddress, parseAddress } from "./compose";
+import type { Account, Attendee, CalEvent, Calendar, EventEdit, Invite, NewEvent, Person, Response } from "./types";
 
 /**
  * The calendar's logic, without React Native: local days, where events sit on a busy day, quick add's event and the
@@ -655,9 +656,85 @@ export function agendaDays(from: number, to: number, events: CalEvent[], today: 
   return out;
 }
 
+// ---------- guests ----------
+
+/**
+ * What's typed in Invitees, as guests: each address in it (one typed, a pasted list, "Ana Lee <ana@x.io>") added once,
+ * leaving out you and anyone already there, and what isn't an address left in the field to fix.
+ */
+export function typedGuests(text: string, have: string[], me: string[] = []): { add: DraftGuest[]; rest: string } {
+  const taken = new Set([...have, ...me].map((x) => x.toLowerCase()));
+  const add: DraftGuest[] = [];
+  const rest: string[] = [];
+  const pieces = text.split(/[,;\n]+/).flatMap((p) => (p.includes("<") ? [p] : p.split(/\s+/))).map((p) => p.trim()).filter(Boolean);
+  for (const p of pieces) {
+    if (!isAddress(p)) {
+      rest.push(p);
+      continue;
+    }
+    const a = parseAddress(p);
+    if (taken.has(a.email)) continue;
+    taken.add(a.email);
+    add.push({ name: a.name, email: a.email });
+  }
+  return { add, rest: rest.join(", ") };
+}
+
+// ---------- alerts ----------
+
+/** What a timed event's Alert offers, in minutes before, as Calendar does. */
+export const TIMED_ALERTS = [0, 5, 10, 15, 30, 60, 120, 1440, 2880, 10080];
+/** An all-day event's, in minutes before its midnight: 1 day, 2 days and a week before, at 09:00. */
+export const ALL_DAY_ALERTS = [900, 2340, 9540];
+/** Calendar's limit, and Google's is 5: a sheet of alerts nobody reads. */
+export const MAX_ALERTS = 2;
+
+/** An event's own alerts, as minutes before (soonest last); null: it keeps its calendar's. A notification only: an email reminder isn't an alert. */
+export function eventAlerts(r: CalEvent["reminders"]): number[] | null {
+  if (!r || r.useDefault) return null;
+  return (r.overrides ?? []).filter((o) => o.method === "popup").map((o) => o.minutes).sort((a, b) => b - a);
+}
+
+/** The alerts that will go off: its own, or its calendar's. Google's calendar alerts are for events with times, so an all-day one keeping them has none to show. */
+export function alertsShown(alerts: number[] | null | undefined, cal: Pick<Calendar, "default_reminders"> | undefined, allDay: boolean): number[] {
+  if (alerts) return alerts;
+  if (allDay) return [];
+  return (cal?.default_reminders ?? []).filter((o) => o.method === "popup").map((o) => o.minutes).sort((a, b) => b - a);
+}
+
+/** The reminders Google will have for these alerts: any email reminder it had stays; null: the calendar's own. */
+export const remindersFor = (alerts: number[] | null, had?: CalEvent["reminders"]): NonNullable<CalEvent["reminders"]> =>
+  alerts === null ? { useDefault: true } : { useDefault: false, overrides: [...(had?.overrides ?? []).filter((o) => o.method !== "popup"), ...alerts.map((minutes) => ({ method: "popup", minutes }))] };
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+/** "15 minutes before", "1 hour before", "At time of event"; all day: "1 day before at 09:00". */
+export function alertText(minutes: number, allDay: boolean) {
+  if (allDay) {
+    const days = Math.ceil(minutes / 1440);
+    const at = time(atClock(startOfDay(Date.now()), days * 1440 - minutes));
+    const before = days === 0 ? "On the day" : days % 7 === 0 ? `${plural(days / 7, "week")} before` : `${plural(days, "day")} before`;
+    return `${before} at ${at}`;
+  }
+  if (minutes === 0) return "At time of event";
+  if (minutes % 10080 === 0) return `${plural(minutes / 10080, "week")} before`;
+  if (minutes % 1440 === 0) return `${plural(minutes / 1440, "day")} before`;
+  if (minutes % 60 === 0) return `${plural(minutes / 60, "hour")} before`;
+  if (minutes > 60) return `${plural(Math.floor(minutes / 60), "hour")} ${plural(minutes % 60, "minute")} before`;
+  return `${plural(minutes, "minute")} before`;
+}
+
 // ---------- quick add ----------
 
-export type Draft = { summary: string; location?: string; description?: string; allDay: boolean; start: number; end: number; /** All-day: the last day, inclusive. */ lastDay: number; accountId: string; calendarId: string };
+/** A guest in the sheet: who, and (an event's guest already) their answer. */
+export type DraftGuest = Person & { response?: Response };
+export type Draft = {
+  summary: string; location?: string; description?: string; allDay: boolean; start: number; end: number; /** All-day: the last day, inclusive. */ lastDay: number;
+  accountId: string; calendarId: string;
+  /** Who's invited, you aside. */
+  guests?: DraftGuest[];
+  /** Alerts in minutes before; null or absent: the calendar's own. */
+  alerts?: number[] | null;
+};
 
 /** The next half hour, an hour long, on the day you're looking at (at 9:00 on another day). */
 export function nextSlot(day: number, now = Date.now()) {
@@ -674,6 +751,7 @@ export function newEvent(d: Draft, timeZone?: string): NewEvent {
   const base = {
     accountId: d.accountId, calendarId: d.calendarId, summary: d.summary.trim(),
     ...(d.location?.trim() && { location: d.location.trim() }), ...(d.description?.trim() && { description: d.description.trim() }),
+    ...(d.guests?.length && { guests: d.guests.map(asGuest) }), ...(d.alerts && { alerts: d.alerts }),
   };
   if (d.allDay) {
     const first = isoDay(d.start);
@@ -695,8 +773,17 @@ export function draftOf(e: CalEvent): Draft {
     summary: e.summary, location: e.location, description: richNotes(e.description) ? undefined : e.description, allDay: !!e.all_day,
     start: e.all_day ? first : e.start, end: e.all_day ? after : e.end, lastDay: e.all_day ? addDays(after, -1) : startOfDay(e.start),
     accountId: e.account_id, calendarId: e.calendar_id,
+    guests: guestsOf(e).map((a) => ({ name: a.name, email: a.email, response: a.response })), alerts: eventAlerts(e.reminders),
   };
 }
+
+/** A guest as sent: the name goes too, so Google shows it until the guest's own account names them. */
+const asGuest = (g: DraftGuest) => (g.name ? { email: g.email, name: g.name } : { email: g.email });
+
+/** The guests you invite or take off: everyone but you and the organizer (an event of yours: you). */
+export const guestsOf = (e: Pick<CalEvent, "attendees">) => e.attendees.filter((a) => !a.self && !a.organizer);
+
+const sameSet = (a: (string | number)[], b: (string | number)[]) => a.length === b.length && a.every((x) => b.includes(x));
 
 /**
  * What the edit sheet changed: only what differs is sent (Google tells guests of a change, so nothing unchanged goes),
@@ -711,8 +798,17 @@ export function eventEdit(e: CalEvent, d: Draft, timeZone?: string): { edit: Eve
   const was = draftOf(e);
   const moved = n.allDay !== !!e.all_day || (n.allDay ? n.startDate !== e.start_date || addDays(fromIsoDay(n.endDate!), 1) !== fromIsoDay(e.end_date) : n.start !== was.start || n.end !== was.end);
   if (moved) Object.assign(edit, n.allDay ? { allDay: true, startDate: n.startDate, endDate: n.endDate } : { allDay: false, start: n.start, end: n.end, ...(timeZone && { timeZone }) });
+  const guests = (d.guests ?? []).map((g) => g.email);
+  if (!sameSet(guests, was.guests!.map((g) => g.email))) edit.guests = (d.guests ?? []).map(asGuest);
+  const alerts = d.alerts ?? null;
+  if (alerts === null ? was.alerts !== null : was.alerts === null || !sameSet(alerts, was.alerts!)) edit.alerts = alerts;
+  // the guests kept stay as they were (answers and notes too), you and the organizer with them; new ones haven't answered
+  const attendees = edit.guests
+    ? [...e.attendees.filter((a) => a.self || a.organizer || guests.includes(a.email)), ...(d.guests ?? []).filter((g) => !e.attendees.some((a) => a.email === g.email)).map((g): Attendee => ({ name: g.name, email: g.email, response: "needsAction" }))]
+    : e.attendees;
+  const reminders = edit.alerts !== undefined ? remindersFor(alerts, e.reminders) : e.reminders;
   const next: CalEvent = {
-    ...e, summary: n.summary, location: n.location ?? "", description: edit.description ?? e.description,
+    ...e, summary: n.summary, location: n.location ?? "", description: edit.description ?? e.description, attendees, reminders,
     ...(moved && { all_day: n.allDay ? 1 : 0, start: n.start, end: n.end, start_date: n.allDay ? n.startDate! : "", end_date: n.allDay ? isoDay(addDays(fromIsoDay(n.endDate!), 1)) : "" }),
   };
   return { edit, next };

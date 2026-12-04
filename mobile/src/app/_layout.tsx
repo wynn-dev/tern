@@ -10,6 +10,7 @@ import { PairLinkPrompt } from "@/components/PairLinkPrompt";
 import { queryClient, useLiveEvents } from "@/lib/client";
 import { useIncomingPair } from "@/lib/incoming";
 import { keepLaunchInbox } from "@/lib/launch";
+import { deleteLeavingNow } from "@/lib/draftRows";
 import { openAgain } from "@/lib/drafts";
 import { takeKeptDraft } from "@/lib/kept";
 import { reconcileSends } from "@/lib/outbox";
@@ -29,6 +30,11 @@ function Live() {
     const sub = AppState.addEventListener("change", (s) => s === "active" && void reconcileSends());
     return () => sub.remove();
   }, [server]);
+  // a draft deleted from Drafts waits on its Undo before Tern hears of it: put away, the app tells Tern now
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (s) => s === "background" && deleteLeavingNow());
+    return () => sub.remove();
+  }, []);
   // the draft open when the pairing ended opens again, once paired, over the inbox
   useEffect(() => {
     if (!ready || !server) return;

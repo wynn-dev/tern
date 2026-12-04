@@ -13,7 +13,7 @@ import { C } from "@/components/theme";
 import { pickFiles, pickPhotos, upload, type Picked } from "@/lib/attach";
 import { api, beforeSignOut, useAccounts, useThread, useToast } from "@/lib/client";
 import {
-  adding, answered, breakable, signatureBlock, swapSignature, chipLine, dropLine, isAddress, moveEntry, otherLines, resting, continueList, firstField, fitting, fromMailto, invalid, isDraft, leftNote, listAt, listOf, moved, newDraftId, noRecipients, oneLine, opening, parseAddress, pick, recipientsOf, resolve, withoutDropped, savedForm, scrollToShow, settle, shownAs, suggest, toggleList, typed, without,
+  adding, answered, breakable, signedWith, swapSignature, chipLine, dropLine, isAddress, moveEntry, otherLines, resting, continueList, firstField, fitting, fromMailto, invalid, isDraft, leftNote, listAt, listOf, moved, newDraftId, noRecipients, oneLine, opening, parseAddress, pick, recipientsOf, resolve, withoutDropped, savedForm, scrollToShow, settle, shownAs, suggest, toggleList, typed, without,
   type ComposeDraft, type Contact, type Fields, type DraftFile, type ListKind, type Mode, type Recipients, type Selection,
 } from "@/lib/compose";
 import { discardDraft, isKept, openDraft, SAVE_MS, saveDraft, takeDraft } from "@/lib/drafts";
@@ -565,7 +565,7 @@ function Composer() {
     if (!account) return;
     const next = account.signature ?? "";
     if (signedAs.current === undefined) {
-      signedAs.current = body.endsWith(signatureBlock(next)) ? next : null;
+      signedAs.current = signedWith(body, next) ? next : null;
       return;
     }
     if (signedAs.current === null || signedAs.current === next) return;
@@ -1039,7 +1039,8 @@ function Composer() {
         )}
       </Stack.Toolbar>
       {/* the content ends above the keyboard (and the bar), so the caret is scrolled into view as you write */}
-      <View ref={box} style={{ flex: 1, backgroundColor: C.bg }}>
+      {/* VoiceOver's scrub does what Cancel does: closes it, asking first if there's something to keep */}
+      <View ref={box} style={{ flex: 1, backgroundColor: C.bg }} onAccessibilityEscape={cancel}>
         <ScrollView
           ref={scroller}
           style={{ flex: 1 }}

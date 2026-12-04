@@ -11,7 +11,7 @@ const db = await import("../src/server/db");
 const cdb = await import("../src/server/calendar-db");
 const { seal } = await import("../src/server/crypto");
 const { CALENDAR_SCOPES, quota } = await import("../src/server/gmail");
-const { calendarQuota, CALENDAR_LIMITED, captureInvite, editEvent, respondToInvite, syncCalendar, threadInvites } = await import("../src/server/calendar");
+const { calendarQuota, CALENDAR_LIMITED, captureInvite, editEvent, googleRefused, CalendarError, respondToInvite, syncCalendar, threadInvites } = await import("../src/server/calendar");
 const { syncAccount } = await import("../src/server/sync");
 const { createApp } = await import("../src/server/app");
 
@@ -657,6 +657,17 @@ test("one time of a repeating event: only that time changes, or is deleted", asy
   expect((await call("DELETE", path(id, g.email, cdb.eventsBySeries(id, g.email, "weekly")[0].id))).status).toBe(200);
 });
 
+test("only your alerts, from a later time on: the series splits and only guests on other calendar apps are told", async () => {
+  const { id, g } = withSeries();
+  await syncCalendar(id);
+  const third = cdb.eventsBySeries(id, g.email, "weekly")[2];
+  g.calls = [];
+  expect((await call("PATCH", path(id, g.email, third.id), { alerts: [30], scope: "following" })).status).toBe(200);
+  const sent = g.calls.filter((c) => c.method !== "GET");
+  expect(sent.map((c) => [c.method, c.query.sendUpdates])).toEqual([["PATCH", "externalOnly"], ["POST", "externalOnly"]]);
+  expect(sent[1].body.reminders).toEqual({ useDefault: false, overrides: [{ method: "popup", minutes: 30 }] });
+});
+
 test("this and following times: the series ends before this one and a new one takes the rest, with the change and the times left", async () => {
   const { id, g } = withSeries();
   await syncCalendar(id);
@@ -756,4 +767,102 @@ test("a note sent with an answer reaches Google with it and shows by your name; 
   expect(mine().comment).toBeUndefined();
 
   expect((await call("POST", url, { response: "accepted", note: 12 })).status).toBe(400);
+});
+
+test("guests and alerts on a new event: invitations go out only when there are guests, and alerts replace the calendar's own", async () => {
+  const { id, g } = connect();
+  await syncCalendar(id);
+  g.calls = [];
+  const made = await call("POST", "/api/calendar/events", {
+    accountId: id, calendarId: g.email, summary: "Kickoff", start: base + 10 * H, end: base + 11 * H,
+    guests: [" Ana@Example.org", "ana@example.org", g.email, { email: "bo@example.org", name: " Bo Lund " }], alerts: [10, 60, 10],
+  });
+  expect(made.status).toBe(200);
+  const insert = g.calls.find((c) => c.method === "POST")!;
+  expect(insert.query.sendUpdates).toBe("all");
+  // each guest once, you not among them, by the name they were picked by; alerts as phone notifications, soonest last
+  expect(insert.body.attendees).toEqual([{ email: "ana@example.org" }, { email: "bo@example.org", displayName: "Bo Lund" }]);
+  expect(insert.body.reminders).toEqual({ useDefault: false, overrides: [{ method: "popup", minutes: 60 }, { method: "popup", minutes: 10 }] });
+  expect(made.json.event.attendees.map((a: { email: string; name: string }) => [a.email, a.name])).toEqual([["ana@example.org", ""], ["bo@example.org", "Bo Lund"]]);
+  expect(made.json.event.reminders).toEqual(insert.body.reminders);
+
+  // no guests: no invitation, and no alerts asked for keeps the calendar's own
+  g.calls = [];
+  expect((await call("POST", "/api/calendar/events", { accountId: id, calendarId: g.email, summary: "Gym", start: base + 18 * H, end: base + 19 * H, guests: [] })).status).toBe(200);
+  const plain = g.calls.find((c) => c.method === "POST")!;
+  expect(plain.query.sendUpdates).toBe("none");
+  expect(plain.body.attendees).toBeUndefined();
+  expect(plain.body.reminders).toBeUndefined();
+
+  g.calls = [];
+  expect((await call("POST", "/api/calendar/events", { accountId: id, calendarId: g.email, summary: "x", start: base, end: base + H, guests: ["not an address"] })).json.error).toMatch(/“not an address” isn't an email address/);
+  expect((await call("POST", "/api/calendar/events", { accountId: id, calendarId: g.email, summary: "x", start: base, end: base + H, alerts: [-5] })).json.error).toMatch(/four weeks/);
+  expect(g.calls).toEqual([]);
+});
+
+test("changing guests sends Google the whole list, rooms and answers kept; changing only your alerts tells no one", async () => {
+  const room = { email: "c_room42@resource.calendar.google.com", resource: true, responseStatus: "accepted" as const };
+  const { id, g } = connect({
+    setup: (g) =>
+      g.put(g.email, {
+        id: "sync", summary: "Sync", start: at(base + 9 * H), end: at(base + 10 * H), organizer: { email: g.email, self: true },
+        attendees: [{ email: g.email, self: true, organizer: true, responseStatus: "accepted" }, { email: "ana@example.org", responseStatus: "accepted", comment: "Will be late" }, { email: "bo@example.org", responseStatus: "declined" }, room],
+        reminders: { useDefault: false, overrides: [{ method: "email", minutes: 1440 }, { method: "popup", minutes: 10 }] },
+      }),
+  });
+  await syncCalendar(id);
+  expect(cdb.getEvent(id, g.email, "sync")!.reminders).toEqual({ useDefault: false, overrides: [{ method: "email", minutes: 1440 }, { method: "popup", minutes: 10 }] });
+
+  g.calls = [];
+  const r = await call("PATCH", path(id, g.email, "sync"), { guests: ["ana@example.org", { email: "cy@example.org", name: "Cy Park" }] });
+  expect(r.status).toBe(200);
+  const patch = g.calls.find((c) => c.method === "PATCH")!;
+  expect(patch.query.sendUpdates).toBe("all");
+  expect(patch.body.attendees.map((a: { email: string }) => a.email)).toEqual([g.email, "ana@example.org", room.email, "cy@example.org"]);
+  // Ana's answer and note stay hers; Cy goes by the name picked
+  expect(patch.body.attendees[1]).toMatchObject({ responseStatus: "accepted", comment: "Will be late" });
+  expect(patch.body.attendees[3]).toEqual({ email: "cy@example.org", displayName: "Cy Park", responseStatus: "needsAction" });
+  expect(cdb.getEvent(id, g.email, "sync")!.attendees.map((a) => a.email)).toEqual([g.email, "ana@example.org", "cy@example.org"]);
+
+  // the same guests: nothing sent
+  g.calls = [];
+  expect((await call("PATCH", path(id, g.email, "sync"), { guests: ["cy@example.org", "ana@example.org"] })).status).toBe(200);
+  expect(g.calls).toEqual([]);
+
+  // alerts only: the email reminder stays, and the guests hear nothing
+  const a = await call("PATCH", path(id, g.email, "sync"), { alerts: [30] });
+  expect(a.status).toBe(200);
+  const alerts = g.calls.find((c) => c.method === "PATCH")!;
+  expect(alerts.query.sendUpdates).toBe("none");
+  expect(alerts.body).toEqual({ reminders: { useDefault: false, overrides: [{ method: "email", minutes: 1440 }, { method: "popup", minutes: 30 }] } });
+  // back to the calendar's own
+  g.calls = [];
+  expect((await call("PATCH", path(id, g.email, "sync"), { alerts: null })).status).toBe(200);
+  expect(g.calls.find((c) => c.method === "PATCH")!.body).toEqual({ reminders: { useDefault: true } });
+  expect(cdb.getEvent(id, g.email, "sync")!.reminders).toEqual({ useDefault: true });
+});
+
+test("a calendar's own alerts come with it from Google's list", async () => {
+  const { id, g } = connect({ setup: (g) => g.addCalendar({ id: "team@group.calendar.google.com", summary: "Team", accessRole: "writer", defaultReminders: [{ method: "popup", minutes: 15 }] }) });
+  await syncCalendar(id);
+  expect(cdb.getCalendar(id, "team@group.calendar.google.com")!.default_reminders).toEqual([{ method: "popup", minutes: 15 }]);
+  expect(cdb.listCalendars(id).find((c) => c.id === g.email)!.default_reminders).toEqual([]);
+});
+
+test("Google refusing an event change reads as what it means, not its own terse words", async () => {
+  const { GmailError } = await import("../src/server/gmail");
+  const g = (status: number, message: string, reason?: string) => new GmailError(status, message, false, reason ? { error: { errors: [{ reason }] } } : {});
+  const said = (e: unknown, what: "add" | "change" | "delete" = "change") => (googleRefused(e, what) as Error).message;
+  expect(said(g(403, "Forbidden", "forbidden"), "add")).toBe("Google won't let you add events on this calendar.");
+  expect(said(g(403, "Calendar usage limits exceeded.", "quotaExceeded"))).toMatch(/limiting how many changes/);
+  expect(said(new GmailError(429, CALENDAR_LIMITED, true))).toMatch(/limiting how many changes/);
+  expect(said(g(410, "Resource has been deleted"), "delete")).toMatch(/isn't on Google Calendar any more/);
+  expect(said(g(400, "Invalid attendee email."))).toMatch(/guests' addresses/);
+  expect(said(g(503, "Backend Error"))).toMatch(/isn't answering/);
+  expect(said(new TypeError("fetch failed"))).toMatch(/couldn't reach Google/);
+  expect((googleRefused(g(403, "Forbidden"), "change") as InstanceType<typeof CalendarError>).status).toBe(409);
+  // Tern's own words, and what Google said that isn't one of these, pass as they were
+  const own = new CalendarError("Give the event a title");
+  expect(googleRefused(own, "add")).toBe(own);
+  expect(said(g(400, "Bad recurrence rule"))).toBe("Bad recurrence rule");
 });

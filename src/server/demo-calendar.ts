@@ -97,7 +97,7 @@ export function seedDemoCalendar(accounts: Account[], inviteMessageId: string | 
         attendees: [{ ...dana, organizer: true }, me(work), team[2]], hangoutLink: "https://meet.google.com/dmo-stnd-upx",
       });
   const plan = demoInviteTime(now);
-  cal(work, { id: work.email, name: work.email, color: "#4986e7", access: "owner", kind: "primary", position: 0 }, [
+  cal(work, { id: work.email, name: work.email, color: "#4986e7", access: "owner", kind: "primary", position: 0, default_reminders: [{ method: "popup", minutes: 10 }] }, [
     ...standups,
     {
       id: "plan", iCalUID: PLAN_UID, summary: "Search infra planning", start: { dateTime: new Date(plan.start).toISOString() }, end: { dateTime: new Date(plan.end).toISOString() },
@@ -134,7 +134,7 @@ export function seedDemoCalendar(accounts: Account[], inviteMessageId: string | 
         id: `yoga_${iso(addDays(W, w * 7 + i)).replace(/-/g, "")}`, recurringEventId: "yoga", iCalUID: "yoga@google.com", summary: "Yoga",
         location: "De Nieuwe Yogaschool", start: at(w * 7 + i, 7, 30), end: at(w * 7 + i, 8, 30),
       });
-  cal(personal, { id: personal.email, name: personal.email, color: "#9a9cff", access: "owner", kind: "primary", position: 0 }, [
+  cal(personal, { id: personal.email, name: personal.email, color: "#9a9cff", access: "owner", kind: "primary", position: 0, default_reminders: [{ method: "popup", minutes: 30 }] }, [
     ...yoga,
     { id: "dentist", summary: "Dentist", location: "Tandartspraktijk Jordaan", start: { dateTime: new Date(dentist.start).toISOString() }, end: { dateTime: new Date(dentist.end).toISOString() } },
     { id: "dinner", summary: "Dinner at Ana's", location: "Ana's place", start: at(4, 19, 30), end: at(4, 22) },

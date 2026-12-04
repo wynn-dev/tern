@@ -1,5 +1,5 @@
 import {
-  type Access, type Attendee, type CalEvent, type Calendar, type CalendarKind, type Response,
+  type Access, type Attendee, type CalEvent, type Calendar, type CalendarKind, type Reminder, type Reminders, type Response,
   applyEvents, calendarAccount, eventsBetween, eventsBySeries, eventsByUid, getCalendar, getEvent, getInviteRow, keepCalendars, listCalendars,
   replaceEvents, saveInvite, setCalendarAccount, setCalendarSync, setSelfResponse, upsertCalendar, deleteCalendar,
 } from "./calendar-db";
@@ -26,13 +26,15 @@ export type GEvent = {
   id: string; status?: string; iCalUID?: string; recurringEventId?: string; summary?: string; description?: string; location?: string;
   start?: GDate; end?: GDate; transparency?: string; organizer?: { email?: string; displayName?: string; self?: boolean };
   attendees?: GAttendee[]; recurrence?: string[]; originalStartTime?: GDate; htmlLink?: string; hangoutLink?: string; colorId?: string; updated?: string;
-  conferenceData?: { entryPoints?: { entryPointType?: string; uri?: string }[] };
+  conferenceData?: { entryPoints?: { entryPointType?: string; uri?: string }[] }; reminders?: Reminders;
 };
 export type GCalendar = {
   id: string; summary?: string; summaryOverride?: string; description?: string; backgroundColor?: string; accessRole: Access;
-  primary?: boolean; selected?: boolean; hidden?: boolean; deleted?: boolean; timeZone?: string;
+  primary?: boolean; selected?: boolean; hidden?: boolean; deleted?: boolean; timeZone?: string; defaultReminders?: Reminder[];
 };
 type Page<T> = { items?: T[]; nextPageToken?: string; nextSyncToken?: string };
+/** Who Google emails about a change: everyone, no one, or only guests on other calendar apps (Google's own see it). */
+type SendUpdates = "all" | "none" | "externalOnly";
 
 const call = <T>(a: string, path: string, init?: Parameters<typeof googleApi>[4]) => googleApi<T>(CAL, a, `${BASE}/${path}`, 1, init);
 
@@ -45,9 +47,10 @@ export const gcal = {
       query: { maxResults: "2500", singleEvents: q.iCalUID ? undefined : "true", ...q },
     }),
   get: (a: string, cal: string, id: string) => call<GEvent>(a, `calendars/${enc(cal)}/events/${enc(id)}`),
-  patch: (a: string, cal: string, id: string, body: Partial<GEvent>) =>
-    call<GEvent>(a, `calendars/${enc(cal)}/events/${enc(id)}`, { method: "PATCH", body: JSON.stringify(body), query: { sendUpdates: "all" } }),
-  insert: (a: string, cal: string, body: Partial<GEvent>, sendUpdates: "none" | "all" = "none") =>
+  /** Guests are told of a change, as Google Calendar tells them; "none" for what's yours alone (your alerts). */
+  patch: (a: string, cal: string, id: string, body: Partial<GEvent>, sendUpdates: SendUpdates = "all") =>
+    call<GEvent>(a, `calendars/${enc(cal)}/events/${enc(id)}`, { method: "PATCH", body: JSON.stringify(body), query: { sendUpdates } }),
+  insert: (a: string, cal: string, body: Partial<GEvent>, sendUpdates: SendUpdates = "none") =>
     call<GEvent>(a, `calendars/${enc(cal)}/events`, { method: "POST", body: JSON.stringify(body), query: { sendUpdates } }),
   /** Guests are told, as Google Calendar tells them: an instance's id takes that one time, a series' id the whole of it. */
   delete: (a: string, cal: string, id: string) =>
@@ -93,11 +96,7 @@ export function fromGoogle(accountId: string, calendarId: string, g: GEvent, me:
   const allDay = !!g.start.date;
   const start = allDay ? dayStart(g.start.date!) : Date.parse(g.start.dateTime!);
   const end = allDay ? dayStart(g.end?.date ?? g.start.date!) : Date.parse(g.end?.dateTime ?? g.start.dateTime!);
-  const attendees: Attendee[] = (g.attendees ?? []).filter((a) => !a.resource && a.email).map((a) => ({
-    name: a.displayName ?? "", email: a.email!.toLowerCase(), response: a.responseStatus ?? "needsAction",
-    ...(isMe(a, me) && { self: true }), ...(a.organizer && { organizer: true }), ...(a.optional && { optional: true }),
-    ...(a.comment?.trim() && { comment: a.comment.trim() }),
-  }));
+  const attendees = attendeesOf(g.attendees, me);
   return {
     account_id: accountId, calendar_id: calendarId, id: g.id, ical_uid: g.iCalUID ?? "", recurring_id: g.recurringEventId ?? null,
     summary: g.summary ?? "", description: g.description ?? "", location: g.location ?? "",
@@ -107,8 +106,20 @@ export function fromGoogle(accountId: string, calendarId: string, g: GEvent, me:
     self_response: me.primary ? (attendees.find((a) => a.self)?.response ?? null) : null, attendees,
     link: g.htmlLink ?? "", meet: g.hangoutLink ?? g.conferenceData?.entryPoints?.find((p) => p.entryPointType === "video")?.uri ?? "",
     color: g.colorId ? (EVENT_COLORS[g.colorId] ?? null) : null, updated: g.updated ? Date.parse(g.updated) : 0,
+    reminders: g.reminders ? remindersOf(g.reminders) : null,
   };
 }
+
+/** Google's guests as Tern lists them: people (not rooms), with their answers, and you marked. */
+function attendeesOf(list: GAttendee[] | undefined, me: Me): Attendee[] {
+  return (list ?? []).filter((a) => !a.resource && a.email).map((a) => ({
+    name: a.displayName ?? "", email: a.email!.toLowerCase(), response: a.responseStatus ?? "needsAction",
+    ...(isMe(a, me) && { self: true }), ...(a.organizer && { organizer: true }), ...(a.optional && { optional: true }),
+    ...(a.comment?.trim() && { comment: a.comment.trim() }),
+  }));
+}
+
+const remindersOf = (r: Reminders): Reminders => ({ useDefault: !!r.useDefault, ...(!r.useDefault && { overrides: (r.overrides ?? []).map((o) => ({ method: o.method, minutes: o.minutes })) }) });
 
 // ---------- errors Google sends that mean something here ----------
 
@@ -124,9 +135,28 @@ const apiOff = (e: unknown) => e instanceof GmailError && e.status === 403 && re
 export const API_OFF = "Turn on the Google Calendar API in your Google Cloud project (APIs & Services → Library). Tern picks it up by itself.";
 
 export class CalendarError extends Error {
-  constructor(message: string, public status: 400 | 404 | 409 = 400) {
+  constructor(message: string, public status: 400 | 404 | 409 | 429 | 502 = 400) {
     super(message);
   }
+}
+
+/**
+ * Google refusing an event you add, change or delete, in words a person can act on: its own are terse ("Forbidden",
+ * "Invalid attendee email.") or meant for sync ("rate-limiting Tern, catching up"). Anything else passes as it was.
+ */
+export function googleRefused(e: unknown, what: "add" | "change" | "delete"): unknown {
+  if (e instanceof TypeError || (e instanceof Error && /fetch failed|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|Unable to connect/i.test(e.message) && !(e instanceof GmailError)))
+    return new CalendarError("Tern couldn't reach Google. Check that the computer running Tern is online, then try again.", 502);
+  if (!(e instanceof GmailError)) return e;
+  if (e.rateLimited || reasons(e).some((r) => /quotaExceeded|rateLimitExceeded|userRateLimitExceeded/.test(r)))
+    return new CalendarError("Google Calendar is limiting how many changes Tern can make just now. Try again in a few minutes.", 429);
+  if (apiOff(e)) return new CalendarError(API_OFF, 409);
+  if (noScope(e)) return new CalendarError("Google no longer lets Tern change this calendar. Allow calendar access again in Tern on your computer.", 409);
+  if (e.status === 404 || e.status === 410) return new CalendarError("This event isn't on Google Calendar any more. It was probably deleted somewhere else.", 404);
+  if (e.status === 403) return new CalendarError(`Google won't let you ${what} events on this calendar.`, 409);
+  if (e.status === 400 && /attendee|email/i.test(e.message)) return new CalendarError("Google didn't accept one of the guests' addresses. Check them and try again.");
+  if (e.status >= 500) return new CalendarError("Google Calendar isn't answering just now. Try again in a minute.", 502);
+  return e;
 }
 
 // ---------- sync ----------
@@ -176,6 +206,7 @@ async function syncList(accountId: string) {
     upsertCalendar({
       account_id: accountId, id: c.id, name: c.summaryOverride || c.summary || c.id, description: c.description ?? "",
       color: c.backgroundColor ?? "#9e9e9e", access: c.accessRole, kind: calendarKind(c), time_zone: c.timeZone ?? "",
+      default_reminders: (c.defaultReminders ?? []).map((r) => ({ method: r.method, minutes: r.minutes })),
       position: full ? i : (position.get(c.id) ?? position.size + i),
       // on in Tern if it's ticked in Google Calendar; a hidden one (taken off the list there) starts off
       selected: c.selected !== false && !c.hidden,
@@ -373,7 +404,46 @@ export type NewEvent = {
   accountId: string; calendarId: string; summary: string; start: number; end: number; allDay?: boolean;
   /** For all-day events, the first and last day (YYYY-MM-DD), end inclusive. */
   startDate?: string; endDate?: string; location?: string; description?: string; timeZone?: string;
+  /** Who's invited, by address or as { email, name } (you aside): Google sends each an invitation. */
+  guests?: (string | Guest)[];
+  /** Alerts, in minutes before the start (all day: before its midnight); left out, the calendar's own. */
+  alerts?: number[];
 };
+
+const EMAIL = /^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[^\s@<>(),;:"]+$/;
+export type Guest = { email: string; name?: string };
+/**
+ * The guests asked for: each once, by a lower-case address, with the name they were picked by (Google shows it until
+ * the guest's own account names them).
+ */
+export function guestList(v: unknown): Guest[] {
+  if (!Array.isArray(v)) throw new CalendarError("Guests are a list of email addresses");
+  const out: Guest[] = [];
+  for (const x of v) {
+    const o: { email?: unknown; name?: unknown } = x && typeof x === "object" ? x : { email: x };
+    const typed = String(o.email ?? "").trim();
+    const email = typed.toLowerCase();
+    if (!EMAIL.test(email)) throw new CalendarError(`“${typed}” isn't an email address`);
+    const name = typeof o.name === "string" ? o.name.trim().slice(0, 200) : "";
+    if (!out.some((g) => g.email === email)) out.push(name ? { email, name } : { email });
+  }
+  if (out.length > 100) throw new CalendarError("Invite at most 100 guests from Tern");
+  return out;
+}
+const attendee = (g: Guest): GAttendee => ({ email: g.email, ...(g.name && { displayName: g.name }) });
+
+/** Alerts asked for, as minutes before (up to 4 weeks, as Google allows), soonest last, each once; at most 5. */
+export function alertList(v: unknown): number[] {
+  if (!Array.isArray(v)) throw new CalendarError("Alerts are a list of minutes");
+  const out = [...new Set(v.map(Number))].sort((a, b) => b - a);
+  if (out.some((m) => !Number.isInteger(m) || m < 0 || m > 40320)) throw new CalendarError("An alert is up to four weeks before the event");
+  if (out.length > 5) throw new CalendarError("An event takes at most 5 alerts");
+  return out;
+}
+/** The reminders that give these alerts, any email reminders Google already had kept alongside; null: the calendar's own. */
+export const remindersFor = (alerts: number[] | null, had?: Reminders | null): Reminders =>
+  alerts === null ? { useDefault: true } : { useDefault: false, overrides: [...(had?.overrides ?? []).filter((o) => o.method !== "popup"), ...alerts.map((minutes) => ({ method: "popup", minutes }))] };
+const sameReminders = (a: Reminders | null, b: Reminders) => JSON.stringify(a ?? { useDefault: true }) === JSON.stringify(b);
 
 const nextDay = (d: string) => new Date(dayStart(d) + 86400_000).toISOString().slice(0, 10);
 
@@ -399,9 +469,17 @@ export async function createEvent(e: NewEvent, demo = false): Promise<CalEvent> 
   const body: Partial<GEvent> = { summary, ...whenBody(e) };
   if (e.location?.trim()) body.location = e.location.trim();
   if (e.description?.trim()) body.description = e.description.trim();
+  const me = getAccount(e.accountId)?.email.toLowerCase() ?? "";
+  const guests = e.guests === undefined ? [] : guestList(e.guests).filter((g) => g.email !== me);
+  if (guests.length) body.attendees = guests.map(attendee);
+  if (e.alerts !== undefined) body.reminders = remindersFor(alertList(e.alerts));
+  // invitations go out only to an event with guests
   const g: GEvent = demo
-    ? { ...body, id: `demo-${crypto.randomUUID().slice(0, 8)}`, iCalUID: `${crypto.randomUUID()}@demo`, status: "confirmed", updated: new Date().toISOString() }
-    : await gcal.insert(e.accountId, e.calendarId, body);
+    ? {
+        ...body, id: `demo-${crypto.randomUUID().slice(0, 8)}`, iCalUID: `${crypto.randomUUID()}@demo`, status: "confirmed", updated: new Date().toISOString(),
+        reminders: body.reminders ?? { useDefault: true }, ...(guests.length && { organizer: { email: me, self: true } }),
+      }
+    : await gcal.insert(e.accountId, e.calendarId, body, guests.length ? "all" : "none");
   const ev = fromGoogle(e.accountId, e.calendarId, g)!;
   applyEvents(e.accountId, e.calendarId, [ev], []);
   emit(e.accountId);
@@ -416,7 +494,10 @@ export async function createEvent(e: NewEvent, demo = false): Promise<CalEvent> 
  */
 export type Scope = "one" | "following";
 /** What an edit can change; what's left out stays as it is. */
-export type EventEdit = Partial<Pick<NewEvent, "summary" | "location" | "description" | "allDay" | "start" | "end" | "startDate" | "endDate" | "timeZone">>;
+export type EventEdit = Partial<Pick<NewEvent, "summary" | "location" | "description" | "allDay" | "start" | "end" | "startDate" | "endDate" | "timeZone" | "guests">> & {
+  /** The alerts it gets now; null: back to the calendar's own. */
+  alerts?: number[] | null;
+};
 
 /**
  * Who may change or delete an event: someone who can write to its calendar, on an event they organize (or one no one
@@ -441,6 +522,8 @@ const isoDate = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 /** The event with a change Google took applied, as the next sync would bring it. */
 function withBody(e: CalEvent, b: Partial<GEvent>): CalEvent {
   const next: CalEvent = { ...e, updated: Date.now() };
+  if (b.attendees) next.attendees = attendeesOf(b.attendees, whoAmI(e.account_id, e.calendar_id));
+  if (b.reminders) next.reminders = remindersOf(b.reminders);
   if (b.summary !== undefined) next.summary = b.summary;
   if (b.location !== undefined) next.location = b.location;
   if (b.description !== undefined) next.description = b.description;
@@ -464,7 +547,7 @@ function moved(row: CalEvent, edited: CalEvent, was: CalEvent): CalEvent {
   const end = start + (edited.end - edited.start);
   return { ...row, ...pick(edited), start, end, all_day: edited.all_day, start_date: edited.all_day ? isoDate(start) : "", end_date: edited.all_day ? isoDate(end) : "" };
 }
-const pick = (e: CalEvent) => ({ summary: e.summary, location: e.location, description: e.description, updated: e.updated });
+const pick = (e: CalEvent) => ({ summary: e.summary, location: e.location, description: e.description, updated: e.updated, attendees: e.attendees, reminders: e.reminders });
 
 /** A rule's end moved to before a time of the series (it no longer counts how many), or its count set. */
 export function withRuleEnd(rule: string, end: { until: string } | { count: number }) {
@@ -528,7 +611,27 @@ export async function editEvent(accountId: string, calendarId: string, eventId: 
     const next = withBody(ev, when);
     if (next.start !== ev.start || next.end !== ev.end || next.all_day !== ev.all_day) Object.assign(body, when);
   }
+  if (edit.alerts !== undefined) {
+    const want = remindersFor(edit.alerts === null ? null : alertList(edit.alerts), ev.reminders);
+    if (!sameReminders(ev.reminders, want)) body.reminders = want;
+  }
+  if (edit.guests !== undefined) {
+    const asked = guestList(edit.guests).filter((g) => g.email !== acc.email.toLowerCase());
+    const want = asked.map((g) => g.email);
+    const had = ev.attendees.filter((a) => !a.self && !a.organizer).map((a) => a.email);
+    if (want.length !== had.length || want.some((g) => !had.includes(g))) {
+      // Google's own list, rooms and all (Tern lists only people): the ones kept stay as they are, answers and notes too
+      const list = demo ? ev.attendees.map((a): GAttendee => ({ email: a.email, displayName: a.name, responseStatus: a.response, ...(a.self && { self: true }), ...(a.organizer && { organizer: true }), ...(a.comment && { comment: a.comment }) })) : ((await gcal.get(accountId, calendarId, ev.id)).attendees ?? []);
+      const kept = list.filter((a) => a.resource || a.self || a.organizer || want.includes(a.email?.toLowerCase() ?? ""));
+      const added = asked.filter((g) => !kept.some((a) => a.email?.toLowerCase() === g.email)).map((g): GAttendee => ({ ...attendee(g), responseStatus: "needsAction" }));
+      body.attendees = [...kept, ...added];
+      // the first guest makes you the organizer of a meeting, as Google Calendar shows it
+      if (!had.length && !kept.some((a) => a.self || a.organizer) && demo) body.attendees.unshift({ email: acc.email.toLowerCase(), self: true, organizer: true, responseStatus: "accepted" });
+    }
+  }
   if (!Object.keys(body).length) return ev;
+  // your alerts are yours alone: a change to only them tells no one
+  const tell = Object.keys(body).some((k) => k !== "reminders") ? "all" : "none";
   const series = scope === "following" ? ev.recurring_id : null;
   const edited = withBody(ev, body);
 
@@ -542,7 +645,7 @@ export async function editEvent(accountId: string, calendarId: string, eventId: 
   if (!calendarGranted(acc.scopes)) throw new CalendarError(`Allow Tern to use ${acc.email}'s calendar first.`, 409);
   let saved: CalEvent | undefined;
   if (!series) {
-    const g = await gcal.patch(accountId, calendarId, ev.id, body);
+    const g = await gcal.patch(accountId, calendarId, ev.id, body, tell);
     saved = fromGoogle(accountId, calendarId, g) ?? edited;
     applyEvents(accountId, calendarId, [saved], []);
   } else {
@@ -550,7 +653,7 @@ export async function editEvent(accountId: string, calendarId: string, eventId: 
     let target = series;
     if (first) {
       // the series' own start is its first time's: a new start for that is the series' new start
-      await gcal.patch(accountId, calendarId, series, body);
+      await gcal.patch(accountId, calendarId, series, body, tell);
     } else {
       const rules = master.recurrence ?? [];
       const count = rules.map((r) => /(?:^|;)COUNT=(\d+)/i.exec(r)?.[1]).find(Boolean);
@@ -560,13 +663,17 @@ export async function editEvent(accountId: string, calendarId: string, eventId: 
         const before = await pages((pageToken) => gcal.instances(accountId, calendarId, series, { pageToken, timeMax: iso(gTime(at)), showDeleted: "true" }));
         left = Math.max(1, Number(count) - before.items.length);
       }
-      await gcal.patch(accountId, calendarId, series, { recurrence: rules.map((r) => withRuleEnd(r, { until: untilBefore(at) })) });
+      // split for your own alerts alone, the guests' meeting goes on as it was, but it is two series now: Google moves
+      // its own guests' copies quietly, while a guest on another calendar app has them only by email. Not told, their
+      // copy would run on, and a later change or cancel of the new series would reach them as a meeting they never had.
+      const split = tell === "none" ? "externalOnly" : tell;
+      await gcal.patch(accountId, calendarId, series, { recurrence: rules.map((r) => withRuleEnd(r, { until: untilBefore(at) })) }, split);
       const fresh = await gcal.insert(accountId, calendarId, {
         summary: master.summary, description: master.description, location: master.location, attendees: master.attendees,
-        transparency: master.transparency, colorId: master.colorId, start: inst.start, end: inst.end,
+        transparency: master.transparency, colorId: master.colorId, reminders: master.reminders, start: inst.start, end: inst.end,
         recurrence: rules.map((r) => (left ? withRuleEnd(r, { count: left }) : r)),
         ...body,
-      }, "all");
+      }, split);
       target = fresh.id;
       await refreshSeries(accountId, calendarId, series);
     }

@@ -23,7 +23,8 @@ test("a sheet's own bar grows with its text, which stops where UIKit's bars do",
 test("a swipe button's word stays on one line in its button", () => {
   const src = component("ThreadRow.tsx");
   const labels = src.match(/<Text style=\{styles\.actionText\}[^>]*>/g) ?? [];
-  expect(labels.length).toBe(2);
+  // the swipe buttons, the full-swipe cover, and a draft's full-swipe Delete
+  expect(labels.length).toBe(3);
   for (const l of labels) expect(l).toContain("{...ACTION_TEXT}");
   expect(src).toMatch(/ACTION_TEXT = \{[^}]*maxFontSizeMultiplier: 1\.4[^}]*numberOfLines: 1/);
 });

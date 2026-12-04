@@ -69,7 +69,7 @@ export default function GoTo() {
   });
 
   return (
-    <View style={styles.root} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
+    <View style={styles.root} onLayout={(e) => setWidth(e.nativeEvent.layout.width)} onAccessibilityEscape={() => router.back()}>
       <View style={styles.head}>
         <Text style={styles.title} accessibilityRole="header" maxFontSizeMultiplier={1.6}>
           {monthName(month)}

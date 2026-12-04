@@ -20,6 +20,8 @@ export function Rsvp({ value, onChange, pending }: { value: Response | null; onC
             key={r.value}
             disabled={pending}
             onPress={() => !on && onChange(r.value)}
+            // 40 pt pills, 44 pt to a finger
+            hitSlop={{ top: 2, bottom: 2 }}
             accessibilityRole="radio"
             accessibilityState={{ checked: on, disabled: pending }}
             style={({ pressed }) => [styles.pill, !stacked && styles.share, on && styles.on, pressed && !on && { backgroundColor: C.selected }, pending && { opacity: 0.6 }]}

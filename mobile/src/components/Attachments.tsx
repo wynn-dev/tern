@@ -385,7 +385,8 @@ function Viewer({ account, message, items, at }: { account: string; message: str
 
   return (
     <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-      <View style={[styles.sheet, { paddingLeft: left, paddingRight: right }]}>
+      {/* VoiceOver's scrub (two fingers in a Z) closes it, as it does a system sheet */}
+      <View style={[styles.sheet, { paddingLeft: left, paddingRight: right }]} onAccessibilityEscape={onClose}>
         <View style={styles.bar}>
           <Pressable onPress={onClose} hitSlop={10} style={styles.barButton} accessibilityRole="button" accessibilityLabel="Done">
             <Text style={styles.done} numberOfLines={1} maxFontSizeMultiplier={BAR_TEXT_MAX}>Done</Text>

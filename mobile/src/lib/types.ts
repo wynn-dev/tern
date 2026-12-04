@@ -60,7 +60,11 @@ export type Response = "needsAction" | "accepted" | "tentative" | "declined";
 export type Calendar = {
   account_id: string; id: string; name: string; description: string; color: string; access: Access; kind: CalendarKind;
   time_zone: string; shown: number; synced_at: number | null; error: string | null; writable: boolean;
+  /** The alerts an event on it gets unless it has its own. Absent on an older Tern. */
+  default_reminders?: Reminder[];
 };
+/** One of Google's reminders: a notification ("popup") or an email, so many minutes before the start. */
+export type Reminder = { method: string; minutes: number };
 export type Person = { name: string; email: string };
 /** `comment`: the note a guest sent with their answer. */
 export type Attendee = Person & { response: Response; self?: boolean; organizer?: boolean; optional?: boolean; comment?: string };
@@ -71,6 +75,8 @@ export type CalEvent = {
   start: number; end: number; all_day: number; start_date: string; end_date: string; status: string; busy: number;
   organizer: Person | null; self_response: Response | null; attendees: Attendee[]; link: string; meet: string;
   color: string | null; updated: number;
+  /** Your alerts: the calendar's own (useDefault), or its own list. Null or absent: not known, read as the calendar's. */
+  reminders?: { useDefault: boolean; overrides?: Reminder[] } | null;
 };
 export type IcsEvent = {
   method: string; uid: string; sequence: number; summary: string; description: string; location: string; start: number;
@@ -85,9 +91,16 @@ export type NewEvent = {
   accountId: string; calendarId: string; summary: string; start: number; end: number; allDay?: boolean;
   /** All-day: the first and last day (YYYY-MM-DD), end inclusive. */
   startDate?: string; endDate?: string; location?: string; description?: string; timeZone?: string;
+  /** Who's invited, with the name they were picked by; Google sends each an invitation. */
+  guests?: { email: string; name?: string }[];
+  /** Alerts, in minutes before; left out, the calendar's own. */
+  alerts?: number[];
 };
 
 /** Which times of a repeating event a change or a delete takes: this one, or this one and every one after. */
 export type Scope = "one" | "following";
 /** What a change to an event sends: what's left out stays as it is. */
-export type EventEdit = Partial<Omit<NewEvent, "accountId" | "calendarId">>;
+export type EventEdit = Partial<Omit<NewEvent, "accountId" | "calendarId" | "alerts">> & {
+  /** The alerts it gets now; null: back to the calendar's own. */
+  alerts?: number[] | null;
+};

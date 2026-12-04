@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { listDate } from "./format";
-import { draftTo, fullSwipeAt, rowActions, rowLabel, stacksDate, swiped } from "./row";
+import { draftTo, fullSwipeAt, preview, rowActions, rowLabel, stacksDate, swiped } from "./row";
 import type { Thread } from "./types";
 
 const now = new Date(2026, 11, 3, 15, 0);
@@ -31,9 +31,10 @@ test("VoiceOver's actions rotor has the swipes first, then the rest of the long-
   expect(rowActions(t).find((a) => a.name === "forward")?.item).toMatchObject({ compose: "forward" });
 });
 
-test("a draft in Drafts has nothing to reply to: its rotor deals with it, without Reply or Forward", () => {
+test("a draft in Drafts has its swipe's one action: Delete Draft, not Trash, which would take the conversation", () => {
   const draft = { ...t, draft: { to: [], snippet: "", date: 0 } };
-  expect(rowActions(draft).map((a) => a.name)).toEqual(["archive", "trash", "star", "unread", "select", "spam"]);
+  expect(rowActions(draft).map((a) => [a.name, a.label])).toEqual([["deleteDraft", "Delete Draft"]]);
+  expect(rowActions(draft)[0].item.action).toBeUndefined();
 });
 
 test("a search result says where it is; a draft in Drafts reads as who it's to, never as unread", () => {
@@ -92,4 +93,16 @@ test("a row that goes with its buttons out (a search, another mailbox) doesn't s
   // the swipeable never says it shut as it unmounts: the row forgets itself (ThreadRow's unmount effect)
   swiped.closed(a);
   expect(swiped.closeOpen()).toBe(false); // the first tap on the new list opens its thread
+});
+
+test("a search result previews the mail's own words when they, not the summary, have what was searched for", () => {
+  const r = { summary: "Priya needs your roadmap section by Thursday", snippet: "Could you send me your slides on latency?" };
+  expect(preview(r)).toBe(r.summary);
+  expect(preview(r, ["latency"])).toBe(r.snippet);
+  expect(preview(r, ["roadmap"])).toBe(r.summary);
+  expect(preview(r, ["nowhere"])).toBe(r.summary);
+  expect(preview({ summary: null, snippet: "Hi" }, ["latency"])).toBe("Hi");
+  // a hit well into the mail: the preview starts a few words before it, so it's on the row's lines
+  const long = { summary: "Priya needs your roadmap section by Thursday", snippet: "Hi Sam, We're pulling the Q4 roadmap deck together for the board on Monday. Could you send your latency numbers?" };
+  expect(preview(long, ["latency"])).toBe("…Could you send your latency numbers?");
 });

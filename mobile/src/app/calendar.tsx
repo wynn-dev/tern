@@ -309,7 +309,9 @@ export default function CalendarScreen() {
           </View>
         )}
       </View>
-      <UndoPill />
+      {/* over Today and the Agenda/Days pills: the calendar keeps its bar along the foot, even beside the Duo's rail,
+          where the pill's own default sits low and would slide under them */}
+      <UndoPill bottom={64} />
     </>
   );
 }

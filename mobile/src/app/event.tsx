@@ -8,7 +8,7 @@ import { type ColorValue, Linking, Pressable, ScrollView, StyleSheet, Text, useW
 import { Rsvp, RsvpNote } from "@/components/Calendar/Rsvp";
 import { addressMenu } from "@/components/address";
 import { C, GROUP_RADIUS } from "@/components/theme";
-import { answerable, busyOnly, calendarOf, canChange, calName, colorOf, eventKey, guestTally, KIND_LABEL, linkParts, myNote, plain, RESPONSE_WORD, time, title, useCal, viewOnlyReason, whenText } from "@/lib/calendar";
+import { alertsShown, alertText, eventAlerts, answerable, busyOnly, calendarOf, canChange, calName, colorOf, eventKey, guestTally, KIND_LABEL, linkParts, myNote, plain, RESPONSE_WORD, time, title, useCal, viewOnlyReason, whenText } from "@/lib/calendar";
 import { useAccounts } from "@/lib/client";
 import { displayName } from "@/lib/format";
 import { linesAt } from "@/lib/reader";
@@ -95,6 +95,8 @@ function Detail({ e, back }: { e: CalEvent; back?: () => void }) {
   const { fontScale } = useWindowDimensions();
   const shownGuests = allGuests ? guests : guests.slice(0, 8);
   const description = e.description ? plain(e.description) : "";
+  // the alerts that will go off for it, its own or its calendar's, as Calendar lists them under the place
+  const alerts = alertsShown(eventAlerts(e.reminders), cal, !!e.all_day);
   const declined = e.self_response === "declined" || e.status === "cancelled";
   // yours to change: on a calendar you can write to, and not a guest's copy of someone else's event
   const mine = canChange(e, cal, account?.email) && e.status !== "cancelled";
@@ -153,16 +155,21 @@ function Detail({ e, back }: { e: CalEvent; back?: () => void }) {
         </View>
       ) : null}
 
-      {e.meet || e.location ? (
+      {e.meet || e.location || alerts.length ? (
         <View style={styles.group}>
           {e.meet ? (
-            <Item icon="video.fill" onPress={() => open(e.meet)} last={!e.location} tint>
+            <Item icon="video.fill" onPress={() => open(e.meet)} last={!e.location && !alerts.length} tint>
               Join with Google Meet
             </Item>
           ) : null}
           {e.location ? (
-            <Item icon="mappin.and.ellipse" last onPress={/^https?:/i.test(e.location) ? () => open(e.location) : () => open(`https://maps.apple.com/?q=${encodeURIComponent(e.location)}`)}>
+            <Item icon="mappin.and.ellipse" last={!alerts.length} onPress={/^https?:/i.test(e.location) ? () => open(e.location) : () => open(`https://maps.apple.com/?q=${encodeURIComponent(e.location)}`)}>
               {e.location}
+            </Item>
+          ) : null}
+          {alerts.length ? (
+            <Item icon="bell" last label={`Alert, ${alerts.map((m) => alertText(m, !!e.all_day)).join(", ")}`}>
+              {alerts.map((m) => alertText(m, !!e.all_day)).join("\n")}
             </Item>
           ) : null}
         </View>
@@ -235,9 +242,9 @@ function Detail({ e, back }: { e: CalEvent; back?: () => void }) {
   );
 }
 
-function Item({ icon, children, onPress, last, tint }: { icon: SymbolViewProps["name"]; children: React.ReactNode; onPress?: () => void; last?: boolean; tint?: boolean }) {
+function Item({ icon, children, onPress, last, tint, label }: { icon: SymbolViewProps["name"]; children: React.ReactNode; onPress?: () => void; last?: boolean; tint?: boolean; label?: string }) {
   return (
-    <Pressable onPress={onPress} disabled={!onPress} style={({ pressed }) => [styles.item, pressed && { backgroundColor: C.selected }]} accessibilityRole={onPress ? "button" : "text"}>
+    <Pressable onPress={onPress} disabled={!onPress} style={({ pressed }) => [styles.item, pressed && { backgroundColor: C.selected }]} accessibilityRole={onPress ? "button" : "text"} accessibilityLabel={label}>
       <SymbolView name={icon} size={17} tintColor={tint ? C.tint : C.secondary} style={{ width: 22 }} />
       <View style={[styles.itemInner, !last && styles.sep]}>
         <Text style={[styles.itemText, tint && { color: C.tint }]} numberOfLines={3}>

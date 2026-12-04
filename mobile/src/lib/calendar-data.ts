@@ -107,7 +107,8 @@ export async function updateEvent(qc: QueryClient, api: Pick<Api, "updateEvent">
   const by = { start: next.start - event.start, end: next.end - event.end };
   // an all-day series' later times move by whole days, by their dates (a day isn't always 24 hours by the clock)
   const days = event.all_day && next.all_day ? Math.round((fromIsoDay(next.start_date) - fromIsoDay(event.start_date)) / DAY) : null;
-  const fields = { summary: next.summary, location: next.location, description: next.description };
+  // the later times take the words, and the guests and alerts when those changed
+  const fields = { summary: next.summary, location: next.location, description: next.description, ...(edit.guests && { attendees: next.attendees }), ...(edit.alerts !== undefined && { reminders: next.reminders }) };
   reshape(qc, takes(event, scope), (x) =>
     eventKey(x) === eventKey(event) ? next : x.all_day && days !== null ? { ...shiftedDays(x, days), ...fields } : { ...x, ...fields, start: x.start + by.start, end: x.end + by.end },
   );

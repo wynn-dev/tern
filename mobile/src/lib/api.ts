@@ -185,6 +185,8 @@ export function createApi(
     deleteDraft: (id: string) => req<{ ok: boolean }>("DELETE", `/api/drafts/${encodeURIComponent(id)}`),
     /** A draft in Drafts (Gmail's or Tern's), by its message or the newest in a thread, ready for the composer. */
     openDraft: (accountId: string, which: { messageId: string } | { threadId: string }) => req<{ draft: unknown }>("POST", "/api/drafts/open", { accountId, ...which }).then((r) => r.draft),
+    /** Delete a draft in Drafts, here and in Gmail: by its message or the newest in a thread; the mail it answers stays. */
+    discardDraft: (accountId: string, which: { messageId: string } | { threadId: string }) => req<{ ok: boolean; id?: string }>("POST", "/api/drafts/discard", { accountId, ...which }),
 
     // the calendar: every calendar of every account, as the web app's src/web/lib/calendar.ts asks for it
     calendars: () => req<{ calendars: Calendar[] }>("GET", "/api/calendars"),
