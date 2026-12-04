@@ -201,7 +201,9 @@ export default function NewEvent() {
       </Stack.Toolbar>
       <ScrollView ref={scroll} style={{ backgroundColor: C.groupedBg }} contentContainerStyle={[styles.page, { paddingLeft: 16 + left, paddingRight: 16 + right }]} keyboardShouldPersistTaps="handled" contentInsetAdjustmentBehavior="automatic"
         // the keyboard leaves Invitees' suggestions and Notes in view, and a drag down puts it away
-        automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive">
+        automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive"
+        // VoiceOver's scrub does what Cancel does, asking first if there's something to keep, as Compose's
+        onAccessibilityEscape={cancel}>
         <View style={styles.group}>
           <TextInput
             style={styles.titleInput}
