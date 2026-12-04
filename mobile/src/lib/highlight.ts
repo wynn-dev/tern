@@ -42,3 +42,22 @@ export function marked(text: string, terms: readonly string[]): Run[] {
 
 /** Does any word of `text` start with one of `terms`? */
 export const hasHit = (text: string, terms: readonly string[]) => marked(text, terms).some((r) => r.hit);
+
+/**
+ * `text` from a little before its first hit, as Mail's results show the passage that matched: a hit far into a long
+ * mail would otherwise be past the preview's lines, the row giving no sign of why it's there. Starts at a word, after
+ * an ellipsis, about `lead` characters before the hit; one within the first `near` characters (on the row's first
+ * lines as it is) leaves the text whole.
+ */
+export function excerpt(text: string, terms: readonly string[], near = 60, lead = 24): string {
+  let at = 0;
+  for (const r of marked(text, terms)) {
+    if (r.hit) break;
+    at += r.text.length;
+  }
+  if (at <= near || at >= text.length) return text;
+  // back to the start of a word, up to `lead` characters before the hit
+  const space = text.slice(at - lead, at).search(/\s\S/);
+  const from = space < 0 ? at : at - lead + space + 1;
+  return "…" + text.slice(from);
+}

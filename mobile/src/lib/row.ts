@@ -1,4 +1,4 @@
-import { hasHit } from "./highlight";
+import { excerpt, hasHit } from "./highlight";
 import { displayName, firstName, listDate, participantsLine, subjectOf } from "./format";
 import { menuFor, type RowMenuItem } from "./rowMenu";
 import type { Thread } from "./types";
@@ -11,10 +11,13 @@ export function draftTo(d: NonNullable<Thread["draft"]>): string {
 
 /**
  * A row's preview: Tern's summary when it has one, else how the mail starts. A search result shows the mail's own
- * words when they have what was searched for and the summary doesn't, so you can see why it matched.
+ * words when they have what was searched for and the summary doesn't, from just before the first word found, so you
+ * can see why it matched.
  */
-export const preview = (t: Pick<Thread, "summary" | "snippet">, terms?: readonly string[]) =>
-  t.summary && terms?.length && !hasHit(t.summary, terms) && hasHit(t.snippet, terms) ? t.snippet : t.summary || t.snippet;
+export function preview(t: Pick<Thread, "summary" | "snippet">, terms?: readonly string[]): string {
+  if (!terms?.length || (t.summary && hasHit(t.summary, terms)) || !hasHit(t.snippet, terms)) return t.summary || t.snippet;
+  return excerpt(t.snippet, terms);
+}
 
 /**
  * What VoiceOver reads for a list row, in the order Mail reads its own: what's special about it first (unread,

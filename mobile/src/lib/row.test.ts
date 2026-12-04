@@ -102,4 +102,7 @@ test("a search result previews the mail's own words when they, not the summary, 
   expect(preview(r, ["roadmap"])).toBe(r.summary);
   expect(preview(r, ["nowhere"])).toBe(r.summary);
   expect(preview({ summary: null, snippet: "Hi" }, ["latency"])).toBe("Hi");
+  // a hit well into the mail: the preview starts a few words before it, so it's on the row's lines
+  const long = { summary: "Priya needs your roadmap section by Thursday", snippet: "Hi Sam, We're pulling the Q4 roadmap deck together for the board on Monday. Could you send your latency numbers?" };
+  expect(preview(long, ["latency"])).toBe("…Could you send your latency numbers?");
 });

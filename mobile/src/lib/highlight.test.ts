@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { hasHit, marked, searchTerms } from "./highlight";
+import { excerpt, hasHit, marked, searchTerms } from "./highlight";
 
 const hits = (text: string, q: string) => marked(text, searchTerms(q)).filter((r) => r.hit).map((r) => r.text);
 
@@ -26,4 +26,15 @@ test("no search, nothing marked; one run for the whole text", () => {
   expect(marked("Sunday dinner?", [])).toEqual([{ text: "Sunday dinner?", hit: false }]);
   expect(hasHit("Sunday dinner?", searchTerms("din"))).toBe(true);
   expect(hasHit("Sunday dinner?", searchTerms("lunch"))).toBe(false);
+});
+
+test("a result's preview starts a few words before the first word found, unless that's near the start", () => {
+  const mail = "Hi Sam, thanks for Tuesday. As promised, the new dashboard is up and it shows the p99 latency for each shard.";
+  expect(excerpt(mail, ["latency"])).toBe("…and it shows the p99 latency for each shard.");
+  // one already on the row's first lines: the mail as it starts
+  expect(excerpt("Could you send me your slides on latency?", ["latency"])).toBe("Could you send me your slides on latency?");
+  expect(excerpt(mail, ["thanks"])).toBe(mail);
+  expect(excerpt(mail, ["nowhere"])).toBe(mail);
+  // one long word before it: from the word found itself
+  expect(excerpt("x".repeat(70) + " café", ["cafe"])).toBe("…café");
 });
