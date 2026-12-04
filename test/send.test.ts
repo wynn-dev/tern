@@ -201,6 +201,8 @@ test("a send asked for again more than a day after it went is still that send: T
   const first = await send({ to: "bo@x.io", subject: "Days later", delayMs: 100, draft: { id: "days-later" } }, live);
   await Bun.sleep(400);
   expect(gmail.sent.length).toBe(before + 1);
+  const went = (await outbox(first.id!))!.threadId;
+  expect(went).toBeTruthy();
   // the phone lost the answer and was out of reach for two days: Tern has let go of the send itself by then
   const raw = new Database(join(dir, "t.db"));
   const aged = (days: number) => {
@@ -213,7 +215,8 @@ test("a send asked for again more than a day after it went is still that send: T
     resumeOutbox(false);
     expect(await outbox(first.id!)).toBeUndefined();
     const late = await send({ to: "bo@x.io", subject: "Days later", delayMs: 100, draft: { id: "days-later" } }, live);
-    expect(late).toMatchObject({ status: 200, id: first.id });
+    // with the conversation it went into, so the phone refreshes that one too
+    expect(late).toMatchObject({ status: 200, id: first.id, threadId: went });
     expect(late.sendAt).toBeUndefined();
     await Bun.sleep(300);
     expect(gmail.sent.length).toBe(before + 1);

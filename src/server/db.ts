@@ -255,9 +255,13 @@ function migrateCompose() {
     CREATE TABLE IF NOT EXISTS sent_drafts (
       draft_id TEXT PRIMARY KEY,
       send_id TEXT NOT NULL,
-      sent_at INTEGER NOT NULL
+      sent_at INTEGER NOT NULL,
+      thread_id TEXT
     );
   `);
+  // made before it kept the conversation each went into
+  const sentCols = (db.query("PRAGMA table_info(sent_drafts)").all() as { name: string }[]).map((c) => c.name);
+  if (!sentCols.includes("thread_id")) db.exec("ALTER TABLE sent_drafts ADD COLUMN thread_id TEXT");
 }
 
 // ---------- accounts ----------
@@ -669,10 +673,13 @@ export const outboxForDraft = (draftId: string) =>
  * A phone can ask again for a send whose answer it lost long after Tern let go of the send's outbox row (out of reach
  * for days): which draft each went from is kept, alone, for 30 days, so it's still that send and not a second message.
  */
-export const draftSent = (draftId: string, sendId: string) =>
-  db.query("INSERT OR REPLACE INTO sent_drafts (draft_id, send_id, sent_at) VALUES (?, ?, ?)").run(draftId, sendId, Date.now());
-export const sentFromDraft = (draftId: string) =>
-  (db.query("SELECT send_id FROM sent_drafts WHERE draft_id = ?").get(draftId) as { send_id: string } | null)?.send_id ?? null;
+export const draftSent = (draftId: string, sendId: string, threadId?: string) =>
+  db.query("INSERT OR REPLACE INTO sent_drafts (draft_id, send_id, sent_at, thread_id) VALUES (?, ?, ?, ?)").run(draftId, sendId, Date.now(), threadId ?? null);
+/** The send made from this draft, and the conversation it went into (none for one kept before Tern noted it). */
+export function sentFromDraft(draftId: string): { id: string; threadId?: string } | null {
+  const r = db.query("SELECT send_id, thread_id FROM sent_drafts WHERE draft_id = ?").get(draftId) as { send_id: string; thread_id: string | null } | null;
+  return r && { id: r.send_id, threadId: r.thread_id ?? undefined };
+}
 
 /** Move a send from one state to the next; false when it wasn't in `from` (taken back, or already moved on). */
 export function moveSend(id: string, from: OutboxRow["status"], to: OutboxRow["status"], p: { error?: string; threadId?: string } = {}) {
