@@ -764,15 +764,15 @@ test("guests and alerts on a new event: invitations go out only when there are g
   g.calls = [];
   const made = await call("POST", "/api/calendar/events", {
     accountId: id, calendarId: g.email, summary: "Kickoff", start: base + 10 * H, end: base + 11 * H,
-    guests: [" Ana@Example.org", "ana@example.org", g.email, "bo@example.org"], alerts: [10, 60, 10],
+    guests: [" Ana@Example.org", "ana@example.org", g.email, { email: "bo@example.org", name: " Bo Lund " }], alerts: [10, 60, 10],
   });
   expect(made.status).toBe(200);
   const insert = g.calls.find((c) => c.method === "POST")!;
   expect(insert.query.sendUpdates).toBe("all");
-  // each guest once, you not among them; alerts as phone notifications, soonest last
-  expect(insert.body.attendees).toEqual([{ email: "ana@example.org" }, { email: "bo@example.org" }]);
+  // each guest once, you not among them, by the name they were picked by; alerts as phone notifications, soonest last
+  expect(insert.body.attendees).toEqual([{ email: "ana@example.org" }, { email: "bo@example.org", displayName: "Bo Lund" }]);
   expect(insert.body.reminders).toEqual({ useDefault: false, overrides: [{ method: "popup", minutes: 60 }, { method: "popup", minutes: 10 }] });
-  expect(made.json.event.attendees.map((a: { email: string }) => a.email)).toEqual(["ana@example.org", "bo@example.org"]);
+  expect(made.json.event.attendees.map((a: { email: string; name: string }) => [a.email, a.name])).toEqual([["ana@example.org", ""], ["bo@example.org", "Bo Lund"]]);
   expect(made.json.event.reminders).toEqual(insert.body.reminders);
 
   // no guests: no invitation, and no alerts asked for keeps the calendar's own
@@ -803,13 +803,14 @@ test("changing guests sends Google the whole list, rooms and answers kept; chang
   expect(cdb.getEvent(id, g.email, "sync")!.reminders).toEqual({ useDefault: false, overrides: [{ method: "email", minutes: 1440 }, { method: "popup", minutes: 10 }] });
 
   g.calls = [];
-  const r = await call("PATCH", path(id, g.email, "sync"), { guests: ["ana@example.org", "cy@example.org"] });
+  const r = await call("PATCH", path(id, g.email, "sync"), { guests: ["ana@example.org", { email: "cy@example.org", name: "Cy Park" }] });
   expect(r.status).toBe(200);
   const patch = g.calls.find((c) => c.method === "PATCH")!;
   expect(patch.query.sendUpdates).toBe("all");
   expect(patch.body.attendees.map((a: { email: string }) => a.email)).toEqual([g.email, "ana@example.org", room.email, "cy@example.org"]);
-  // Ana's answer and note stay hers
+  // Ana's answer and note stay hers; Cy goes by the name picked
   expect(patch.body.attendees[1]).toMatchObject({ responseStatus: "accepted", comment: "Will be late" });
+  expect(patch.body.attendees[3]).toEqual({ email: "cy@example.org", displayName: "Cy Park", responseStatus: "needsAction" });
   expect(cdb.getEvent(id, g.email, "sync")!.attendees.map((a) => a.email)).toEqual([g.email, "ana@example.org", "cy@example.org"]);
 
   // the same guests: nothing sent

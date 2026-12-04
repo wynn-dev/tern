@@ -3,8 +3,8 @@ import { haptic } from "@/lib/haptics";
 import { router, Stack } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ActionSheetIOS, Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputInstance } from "react-native";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { ActionSheetIOS, Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type ScrollViewInstance, type TextInputInstance } from "react-native";
 import { askScope } from "@/components/Calendar/askScope";
 import { Toggle } from "@/components/Toggle";
 import { useSheetInsets } from "@/lib/useSheetInsets";
@@ -46,6 +46,9 @@ export default function NewEvent() {
   const [typing, setTyping] = useState("");
   const [saving, setSaving] = useState(false);
   const where = useRef<TextInputInstance>(null);
+  const invitees = useRef<TextInputInstance>(null);
+  const scroll = useRef<ScrollViewInstance>(null);
+  const inviteesAt = useRef(0);
   const picked = writable.find((c) => c.account_id === draft.accountId && c.id === draft.calendarId) ?? (editing ? undefined : defaultCalendar(cals, lastKey));
   const account = (id: string) => accounts.find((a) => a.id === id);
   const mine = accounts.map((a) => a.email.toLowerCase());
@@ -143,7 +146,7 @@ export default function NewEvent() {
       <Stack.Toolbar placement="right">
         <Stack.Toolbar.Button icon="checkmark" variant="prominent" disabled={!canAdd} onPress={() => void add()} accessibilityLabel={editing ? "Save" : "Add"} />
       </Stack.Toolbar>
-      <ScrollView style={{ backgroundColor: C.groupedBg }} contentContainerStyle={[styles.page, { paddingLeft: 16 + left, paddingRight: 16 + right }]} keyboardShouldPersistTaps="handled" contentInsetAdjustmentBehavior="automatic"
+      <ScrollView ref={scroll} style={{ backgroundColor: C.groupedBg }} contentContainerStyle={[styles.page, { paddingLeft: 16 + left, paddingRight: 16 + right }]} keyboardShouldPersistTaps="handled" contentInsetAdjustmentBehavior="automatic"
         // the keyboard leaves Invitees' suggestions and Notes in view, and a drag down puts it away
         automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive">
         <View style={styles.group}>
@@ -166,9 +169,10 @@ export default function NewEvent() {
             placeholderTextColor={C.tertiary}
             value={draft.location ?? ""}
             onChangeText={(location) => set({ location })}
-            returnKeyType="done"
-            submitBehavior="blurAndSubmit"
-            onSubmitEditing={() => void add()}
+            // on to Invitees, as Title's goes on here: Return doesn't add the event before its guests and alerts
+            returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={() => invitees.current?.focus()}
             textContentType="fullStreetAddress"
             accessibilityLabel="Location"
           />
@@ -232,7 +236,11 @@ export default function NewEvent() {
         )}
         {picked && accounts.length > 1 ? <Text style={styles.footer}>{account(picked.account_id)?.email}</Text> : null}
 
-        <Invitees guests={draft.guests ?? []} onChange={(guests) => set({ guests })} typing={typing} onTyping={setTyping} mine={mine} editing={!!editing} />
+        <View style={styles.wrap} onLayout={(e) => (inviteesAt.current = e.nativeEvent.layout.y)}>
+          <Invitees field={invitees} guests={draft.guests ?? []} onChange={(guests) => set({ guests })} typing={typing} onTyping={setTyping} mine={mine} editing={!!editing}
+            // the field goes up to the top, so its suggestions show above the keyboard, as Mail's To does
+            onSuggest={(y) => scroll.current?.scrollTo({ y: Math.max(0, inviteesAt.current + y - 8), animated: true })} />
+        </View>
 
         <View style={styles.group}>
           {Array.from({ length: alertRows }, (_, i) => (
@@ -273,12 +281,17 @@ export default function NewEvent() {
  * Invitees, as Calendar has them: each guest a row with their answer and a ✕, then a field that takes an address (or a
  * pasted list) with the people your mail knows suggested under it. Google sends the invitations.
  */
-function Invitees({ guests, onChange, typing, onTyping, mine, editing }: { guests: DraftGuest[]; onChange: (g: DraftGuest[]) => void; typing: string; onTyping: (s: string) => void; mine: string[]; editing: boolean }) {
+function Invitees({ field, guests, onChange, typing, onTyping, mine, editing, onSuggest }: { field: RefObject<TextInputInstance | null>; onSuggest: (y: number) => void; guests: DraftGuest[]; onChange: (g: DraftGuest[]) => void; typing: string; onTyping: (s: string) => void; mine: string[]; editing: boolean }) {
   const contacts = useQuery({ queryKey: ["contacts"], queryFn: () => api.contacts(), staleTime: 5 * 60_000 });
   const [bad, setBad] = useState(false);
   const taken = new Set([...guests.map((g) => g.email), ...mine]);
   const suggestions = suggest(contacts.data?.contacts ?? [], typing, taken, 4);
-  const field = useRef<TextInputInstance>(null);
+  // where the field is in the group, to bring it up when suggestions open under it
+  const fieldAt = useRef(0);
+  const suggesting = suggestions.length > 0;
+  useEffect(() => {
+    if (suggesting) onSuggest(fieldAt.current);
+  }, [suggesting]); // eslint-disable-line react-hooks/exhaustive-deps
   const add = (more: DraftGuest[]) => {
     haptic.select();
     onChange([...guests, ...more]);
@@ -320,7 +333,7 @@ function Invitees({ guests, onChange, typing, onTyping, mine, editing }: { guest
             </Pressable>
           </View>
         ))}
-        <View style={styles.row}>
+        <View style={styles.row} onLayout={(e) => (fieldAt.current = e.nativeEvent.layout.y)}>
           <TextInput
             ref={field}
             style={[styles.guestInput, bad && { color: C.red }]}
@@ -328,7 +341,8 @@ function Invitees({ guests, onChange, typing, onTyping, mine, editing }: { guest
             placeholderTextColor={C.tertiary}
             value={typing}
             onChangeText={(t) => take(t, false)}
-            onSubmitEditing={() => take(typing, true)}
+            // Return takes what's typed and stays for the next; on nothing, it puts the keyboard away
+            onSubmitEditing={() => (typing.trim() ? take(typing, true) : field.current?.blur())}
             onBlur={() => typing.trim() && take(typing, true, true)}
             submitBehavior="submit"
             returnKeyType="done"
@@ -371,6 +385,7 @@ function Invitees({ guests, onChange, typing, onTyping, mine, editing }: { guest
 
 const styles = StyleSheet.create({
   page: { padding: 16, gap: 20 },
+  wrap: { gap: 20 },
   group: { backgroundColor: C.cell, borderRadius: GROUP_RADIUS, overflow: "hidden", borderCurve: "continuous" },
   titleInput: { fontSize: 20, fontWeight: "600", color: C.label, paddingHorizontal: 16, paddingVertical: 14 },
   notesInput: { fontSize: 17, lineHeight: 22, color: C.label, paddingHorizontal: 16, paddingTop: 13, paddingBottom: 13, minHeight: 88, textAlignVertical: "top" },

@@ -751,7 +751,7 @@ export function newEvent(d: Draft, timeZone?: string): NewEvent {
   const base = {
     accountId: d.accountId, calendarId: d.calendarId, summary: d.summary.trim(),
     ...(d.location?.trim() && { location: d.location.trim() }), ...(d.description?.trim() && { description: d.description.trim() }),
-    ...(d.guests?.length && { guests: d.guests.map((g) => g.email) }), ...(d.alerts && { alerts: d.alerts }),
+    ...(d.guests?.length && { guests: d.guests.map(asGuest) }), ...(d.alerts && { alerts: d.alerts }),
   };
   if (d.allDay) {
     const first = isoDay(d.start);
@@ -777,6 +777,9 @@ export function draftOf(e: CalEvent): Draft {
   };
 }
 
+/** A guest as sent: the name goes too, so Google shows it until the guest's own account names them. */
+const asGuest = (g: DraftGuest) => (g.name ? { email: g.email, name: g.name } : { email: g.email });
+
 /** The guests you invite or take off: everyone but you and the organizer (an event of yours: you). */
 export const guestsOf = (e: Pick<CalEvent, "attendees">) => e.attendees.filter((a) => !a.self && !a.organizer);
 
@@ -796,7 +799,7 @@ export function eventEdit(e: CalEvent, d: Draft, timeZone?: string): { edit: Eve
   const moved = n.allDay !== !!e.all_day || (n.allDay ? n.startDate !== e.start_date || addDays(fromIsoDay(n.endDate!), 1) !== fromIsoDay(e.end_date) : n.start !== was.start || n.end !== was.end);
   if (moved) Object.assign(edit, n.allDay ? { allDay: true, startDate: n.startDate, endDate: n.endDate } : { allDay: false, start: n.start, end: n.end, ...(timeZone && { timeZone }) });
   const guests = (d.guests ?? []).map((g) => g.email);
-  if (!sameSet(guests, was.guests!.map((g) => g.email))) edit.guests = guests;
+  if (!sameSet(guests, was.guests!.map((g) => g.email))) edit.guests = (d.guests ?? []).map(asGuest);
   const alerts = d.alerts ?? null;
   if (alerts === null ? was.alerts !== null : was.alerts === null || !sameSet(alerts, was.alerts!)) edit.alerts = alerts;
   // the guests kept stay as they were (answers and notes too), you and the organizer with them; new ones haven't answered
