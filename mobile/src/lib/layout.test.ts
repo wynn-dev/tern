@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { keyboardLift, listColumnWidth, onSizeClassChange, pillBottom, searchAtFoot, readerPaneWidth, sheetSides, sizeClass, subjectClear } from "./layout";
+import { keyboardHeight, keyboardLift, listColumnWidth, onSizeClassChange, pillBottom, searchAtFoot, readerPaneWidth, sheetSides, sizeClass, subjectClear } from "./layout";
 
 test("size class follows the window's width, not the device", () => {
   expect(sizeClass(375)).toBe("compact");
@@ -89,4 +89,20 @@ test("a sheet pads by the safe area's sides only where it fills the screen", () 
   expect(sheetSides({ width: 951, height: 669 }, rail)).toEqual({ left: 0, right: 0 });
   // a wide iPhone turned sideways: the sheet fills the screen, clear of the camera on either side
   expect(sheetSides({ width: 932, height: 430 }, { left: 59, right: 59 })).toEqual({ left: 59, right: 59 });
+});
+
+test("the keyboard's height reads keyboard-controller's value, which runs from 0 down to minus the height", () => {
+  expect(keyboardHeight(0)).toBe(0);
+  expect(keyboardHeight(-336)).toBe(336);
+  // a value just past rest as it settles never lowers the pills under where they sat
+  expect(keyboardHeight(0.5)).toBe(0);
+});
+
+test("nothing uses Reanimated's deprecated keyboard hook: a Reanimated upgrade removes it", async () => {
+  const { Glob } = await import("bun");
+  const users: string[] = [];
+  for await (const f of new Glob("**/*.{ts,tsx}").scan(`${import.meta.dir}/..`)) {
+    if ((await Bun.file(`${import.meta.dir}/../${f}`).text()).match(new RegExp("useAnimated" + "Keyboard\\s*\\(")) !== null) users.push(f);
+  }
+  expect(users).toEqual([]);
 });

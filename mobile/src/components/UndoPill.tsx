@@ -2,12 +2,13 @@ import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect";
 import { useIsFocused } from "expo-router";
 import { useEffect, useRef } from "react";
 import { AccessibilityInfo, Pressable, StyleSheet, Text, View, type ViewInstance } from "react-native";
-import Animated, { FadeInDown, FadeOutDown, useAnimatedKeyboard, useAnimatedStyle } from "react-native-reanimated";
+import Animated, { FadeInDown, FadeOutDown, useAnimatedStyle } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView } from "expo-symbols";
 import { useToast } from "@/lib/client";
 import { openAgain } from "@/lib/drafts";
 import { haptic } from "@/lib/haptics";
+import { useKeyboardHeight } from "@/lib/keyboard";
 import { keyboardLift, pillBottom } from "@/lib/layout";
 import { minimisedTitle, useMinimised } from "@/lib/minimised";
 import { takeBack, useOutbox } from "@/lib/outbox";
@@ -49,8 +50,8 @@ export function UndoPill({ bottom: at, column }: { bottom?: number; column?: { l
   // a draft just put away: VoiceOver goes to its bar on the screen you're back on (the sheet that had focus is gone,
   // and iOS would leave it on whatever opened the sheet), once the sheet has gone and iOS has put focus back
   const focused = useIsFocused();
-  const keyboard = useAnimatedKeyboard();
-  const overKeyboard = useAnimatedStyle(() => ({ transform: [{ translateY: -keyboardLift(keyboard.height.value, insets.bottom, focused) }] }));
+  const keyboard = useKeyboardHeight();
+  const overKeyboard = useAnimatedStyle(() => ({ transform: [{ translateY: -keyboardLift(keyboard.value, insets.bottom, focused) }] }));
   const bar = useRef<ViewInstance>(null);
   useEffect(() => {
     if (!draft || !focused || !useMinimised.getState().claim()) return;
