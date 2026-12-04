@@ -1,5 +1,5 @@
 import { SymbolView, type SFSymbol } from "expo-symbols";
-import { memo, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View, type ColorValue } from "react-native";
 import Swipeable, { type SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 import Animated, { Extrapolation, interpolate, useAnimatedReaction, useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
@@ -145,13 +145,18 @@ function RightActions({ t, progress, translation, rowWidth, onArm, run, leave }:
 
 function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, place, placeIcon, pushes, fontScale, onPress, lines, mine, picking, picked, today }: Props) {
   const ref = useRef<SwipeableMethods>(null);
+  // the row as the list's one-open-row knows it: the same one for the row's life, so it can forget it as it goes
+  const [self] = useState(() => ({ close: () => ref.current?.close() }));
+  // a row that goes with its buttons out (a search, another mailbox) never says it shut: the list's next tap is a
+  // tap, not one that closes a row that's gone
+  useEffect(() => () => swiped.closed(self), [self]);
   const draft = t.draft;
   const unread = t.unread > 0;
   // a draft's row is about the draft, not whether the conversation's been read
   const marked = unread && !draft;
   const stacked = stacksDate(fontScale);
   const shut = () => {
-    if (ref.current) swiped.closed(ref.current);
+    swiped.closed(self);
     ref.current?.close();
   };
   const run = (action: Action) => {
@@ -173,7 +178,7 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, pl
   // (All Mail keeps what's archived) slides back
   const leave = (action: Action) => {
     armed.current = false;
-    if (ref.current) swiped.closed(ref.current);
+    swiped.closed(self);
     if (translation.current) translation.current.value = withTiming(-width.current, { duration: 160 });
     setTimeout(() => {
       void act(t.account_id, t.thread_id, action);
@@ -274,9 +279,9 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, pl
       leftThreshold={LEFT_THRESHOLD}
       rightThreshold={50}
       overshootLeft={false}
-      onSwipeableClose={() => ref.current && swiped.closed(ref.current)}
+      onSwipeableClose={() => swiped.closed(self)}
       onSwipeableWillOpen={(dir) => {
-        if (ref.current) swiped.opened(ref.current);
+        swiped.opened(self);
         if (dir === "left" && armed.current) return leave(t.in_inbox ? "archive" : "inbox");
         // a swipe to the right (the row moving right, opening the left action) toggles read at once, as in Mail;
         // the library names the direction the row moves, not the side that opens

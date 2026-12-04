@@ -85,3 +85,11 @@ test("one row's swipe buttons show at a time, and a tap or scroll closes them be
   swiped.closed(a);
   expect(swiped.closeOpen()).toBe(true);
 });
+
+test("a row that goes with its buttons out (a search, another mailbox) doesn't swallow the new list's first tap", () => {
+  const a = { close: () => {} };
+  swiped.opened(a);
+  // the swipeable never says it shut as it unmounts: the row forgets itself (ThreadRow's unmount effect)
+  swiped.closed(a);
+  expect(swiped.closeOpen()).toBe(false); // the first tap on the new list opens its thread
+});
