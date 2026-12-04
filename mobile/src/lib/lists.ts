@@ -18,7 +18,7 @@ export function rowIn(data: InfiniteData<Page>, account: string, thread: string)
 /**
  * A cached list of `view` once `action` is done to one thread: its row patched, or dropped once it no longer belongs.
  * An undo passes `was`, the row this list had before the action it takes back: gone from the list, it goes back in
- * at once, in date order, rather than after the next refresh.
+ * at once, where the server lists it (listedAfter), rather than after the next refresh.
  */
 export function patchList(data: InfiniteData<Page>, view: string, unreadOnly: boolean, account: string, thread: string, action: Action, was?: Thread): InfiniteData<Page> {
   const pages = data.pages.map((p) => ({
@@ -34,9 +34,9 @@ export function patchList(data: InfiniteData<Page>, view: string, unreadOnly: bo
     const row = applyToThread(was, action);
     if (stillListed(view, row, unreadOnly)) {
       // newest first: before the first older row, else at the end of what's loaded
-      const at = pages.findIndex((p) => p.threads.some((t) => t.last_date < row.last_date));
+      const at = pages.findIndex((p) => p.threads.some((t) => listedAfter(t, row)));
       const page = pages[at < 0 ? pages.length - 1 : at];
-      const i = page.threads.findIndex((t) => t.last_date < row.last_date);
+      const i = page.threads.findIndex((t) => listedAfter(t, row));
       page.threads.splice(i < 0 ? page.threads.length : i, 0, row);
     }
   }
@@ -46,23 +46,25 @@ export function patchList(data: InfiniteData<Page>, view: string, unreadOnly: bo
 /**
  * The thread to open once the open one leaves the list (archived, trashed, spam): the one below it, as in Mail, or
  * the one above when it was the last. A thread the list no longer has (read in Unread, refreshed away while open)
- * goes by its date: the first one older than it.
+ * goes by where the server listed it: the first row below it.
  */
 export function nextAfter(data: InfiniteData<Page> | undefined, account: string, thread: string, lastDate?: number): Thread | null {
   const rows = data?.pages.flatMap((p) => p.threads) ?? [];
   const i = rows.findIndex((t) => isRow(t, account, thread));
   if (i >= 0) return rows[i + 1] ?? rows[i - 1] ?? null;
   if (lastDate === undefined) return null;
-  return rows.find((t) => t.last_date < lastDate) ?? rows.at(-1) ?? null;
+  const gone = { account_id: account, thread_id: thread, last_date: lastDate } as Thread;
+  return rows.find((t) => listedAfter(t, gone)) ?? rows.at(-1) ?? null;
 }
 
 /**
  * The rows the list shows with the open thread kept in it: Unread keeps the thread you're reading listed (it's read
- * now, so the server leaves it out) until you move on. `open` is the thread to keep, or null; it goes in by date.
+ * now, so the server leaves it out) until you move on. `open` is the thread to keep, or null; it goes back where the
+ * server had it (listedAfter), so a thread sent the same moment as another keeps its row when you open it.
  */
 export function withOpen(rows: Thread[], open: Thread | null): Thread[] {
   if (!open || rows.some((t) => isRow(t, open.account_id, open.thread_id))) return rows;
-  const i = rows.findIndex((t) => t.last_date < open.last_date);
+  const i = rows.findIndex((t) => listedAfter(t, open));
   const list = rows.slice();
   list.splice(i < 0 ? list.length : i, 0, { ...open, unread: 0 });
   return list;

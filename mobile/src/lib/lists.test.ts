@@ -255,3 +255,19 @@ test("another list starts at its top; the same list's rows coming and going keep
   expect(startsAtTop(inbox, { ...inbox, count: 90 })).toBe(false);
   expect(startsAtTop({ ...inbox, loaded: false, count: 0 }, inbox)).toBe(false);
 });
+
+test("a thread sent the same moment as another keeps its row when it's opened in Unread, undone, or left", () => {
+  // the server lists ties by account, then thread, both descending (db.ts): "b" over "a", then "t9" over "t5"
+  const priya = { ...row("t9", 40), account_id: "b" };
+  const notes = { ...row("t5", 40), account_id: "a" };
+  const older = row("t1", 30);
+  // read in Unread, the server drops it; held, it goes back above the other thread of its moment, not below
+  expect(withOpen([notes, older], priya).map((t) => t.thread_id)).toEqual(["t9", "t5", "t1"]);
+  expect(withOpen([priya, older], notes).map((t) => t.thread_id)).toEqual(["t9", "t5", "t1"]);
+  // an Undo puts it back in the same place
+  const inbox = list([priya, notes, older]);
+  const was = rowIn(inbox, "b", "t9");
+  expect(ids(patchList(patchList(inbox, "inbox", false, "b", "t9", "archive"), "inbox", false, "b", "t9", "inbox", was))).toEqual([["t9", "t5", "t1"]]);
+  // leaving a thread the list no longer has opens the one below where it was
+  expect(nextAfter(list([notes, older]), "b", "t9", 40)?.thread_id).toBe("t5");
+});
