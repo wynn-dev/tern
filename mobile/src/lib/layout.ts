@@ -80,6 +80,15 @@ export const searchAtFoot = (focused: boolean, text: string) => focused || text.
 const searchFieldHeight = (fontScale: number) => Math.max(48, 28 + 20.2 * (fontScale - 1));
 
 /**
+ * The keyboard's height from keyboard-controller's value, which runs from 0 down to minus the height (a translation
+ * up the screen, as it's meant to be used).
+ */
+export const keyboardHeight = (controller: number) => {
+  "worklet";
+  return Math.max(0, -controller);
+};
+
+/**
  * How far the pills rise for the keyboard: as far as it reaches over the safe area, and only on the screen in front.
  * One covered by a sheet (compose, New Event, Settings) stays put while the sheet's keyboard is up: on the unfolded
  * Duo a bar risen with it would float beside the sheet.

@@ -4,6 +4,7 @@ import * as SplashScreen from "expo-splash-screen";
 import { useEffect } from "react";
 import { AppState, useColorScheme } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { KeyboardProvider } from "react-native-keyboard-controller";
 import { ViewerHost } from "@/components/Attachments";
 import { navigationTheme } from "@/components/navigationTheme";
 import { PairLinkPrompt } from "@/components/PairLinkPrompt";
@@ -63,39 +64,43 @@ export default function RootLayout() {
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <QueryClientProvider client={queryClient}>
-        <ThemeProvider value={navigationTheme(scheme === "dark")}>
-          {paired ? <Live /> : null}
-          {paired ? <PairLinkPrompt /> : null}
-          {/* a soft edge under the bars, as Mail's: the hard one drew a line across the list that stopped short of
-              the Duo's rail */}
-          <Stack screenOptions={{ headerTransparent: true, headerLargeTitleShadowVisible: false, headerShadowVisible: false, scrollEdgeEffects: { top: "soft", bottom: "soft" } }}>
-            <Stack.Protected guard={paired}>
-              <Stack.Screen name="index" />
-              <Stack.Screen
-                name="thread/[account]/[thread]"
-                // unfolding pops the thread into the reader pane, and folding pushes it back, without a slide
-                options={({ route }) => ({ title: "", animation: (route.params as { instant?: string } | undefined)?.instant ? "none" : "default" })}
-              />
-              <Stack.Screen name="compose" options={{ presentation: "modal", headerTransparent: false }} />
-              {/* Settings' grouped list insets itself under the system's bar, as in Apple's own Settings sheets */}
-              <Stack.Screen name="settings" options={{ presentation: "modal", title: "Settings" }} />
-              <Stack.Screen name="calendar" options={{ title: "Calendar" }} />
-              {/* an event over the calendar, folded or unfolded: the grid keeps its whole width */}
-              <Stack.Screen name="event" options={{ presentation: "formSheet", headerShown: false, sheetGrabberVisible: true, sheetAllowedDetents: [0.6, 1], sheetCornerRadius: 20 }} />
-              <Stack.Screen name="new-event" options={{ presentation: "modal", headerTransparent: false }} />
-              <Stack.Screen name="calendars" options={{ presentation: "modal", headerTransparent: false }} />
-              {/* going to a date, from the calendar's title: a month, as tall as it is */}
-              <Stack.Screen name="go-to" options={{ presentation: "formSheet", headerShown: false, sheetGrabberVisible: true, sheetAllowedDetents: "fitToContents", sheetCornerRadius: 20 }} />
-            </Stack.Protected>
-            <Stack.Protected guard={!paired}>
-              <Stack.Screen name="pair" options={{ headerShown: false }} />
-            </Stack.Protected>
-          </Stack>
-          {/* an attachment open in the viewer stays open across a fold, which swaps the reader under it */}
-          {paired ? <ViewerHost /> : null}
-        </ThemeProvider>
-      </QueryClientProvider>
+      {/* the keyboard's height as it moves, for what rises with it (the Undo pill, compose's foot). No warm-up of the
+          keyboard at launch (preload): its hidden field taking focus would stir VoiceOver and the app's own listeners */}
+      <KeyboardProvider preload={false}>
+        <QueryClientProvider client={queryClient}>
+          <ThemeProvider value={navigationTheme(scheme === "dark")}>
+            {paired ? <Live /> : null}
+            {paired ? <PairLinkPrompt /> : null}
+            {/* a soft edge under the bars, as Mail's: the hard one drew a line across the list that stopped short of
+                the Duo's rail */}
+            <Stack screenOptions={{ headerTransparent: true, headerLargeTitleShadowVisible: false, headerShadowVisible: false, scrollEdgeEffects: { top: "soft", bottom: "soft" } }}>
+              <Stack.Protected guard={paired}>
+                <Stack.Screen name="index" />
+                <Stack.Screen
+                  name="thread/[account]/[thread]"
+                  // unfolding pops the thread into the reader pane, and folding pushes it back, without a slide
+                  options={({ route }) => ({ title: "", animation: (route.params as { instant?: string } | undefined)?.instant ? "none" : "default" })}
+                />
+                <Stack.Screen name="compose" options={{ presentation: "modal", headerTransparent: false }} />
+                {/* Settings' grouped list insets itself under the system's bar, as in Apple's own Settings sheets */}
+                <Stack.Screen name="settings" options={{ presentation: "modal", title: "Settings" }} />
+                <Stack.Screen name="calendar" options={{ title: "Calendar" }} />
+                {/* an event over the calendar, folded or unfolded: the grid keeps its whole width */}
+                <Stack.Screen name="event" options={{ presentation: "formSheet", headerShown: false, sheetGrabberVisible: true, sheetAllowedDetents: [0.6, 1], sheetCornerRadius: 20 }} />
+                <Stack.Screen name="new-event" options={{ presentation: "modal", headerTransparent: false }} />
+                <Stack.Screen name="calendars" options={{ presentation: "modal", headerTransparent: false }} />
+                {/* going to a date, from the calendar's title: a month, as tall as it is */}
+                <Stack.Screen name="go-to" options={{ presentation: "formSheet", headerShown: false, sheetGrabberVisible: true, sheetAllowedDetents: "fitToContents", sheetCornerRadius: 20 }} />
+              </Stack.Protected>
+              <Stack.Protected guard={!paired}>
+                <Stack.Screen name="pair" options={{ headerShown: false }} />
+              </Stack.Protected>
+            </Stack>
+            {/* an attachment open in the viewer stays open across a fold, which swaps the reader under it */}
+            {paired ? <ViewerHost /> : null}
+          </ThemeProvider>
+        </QueryClientProvider>
+      </KeyboardProvider>
     </GestureHandlerRootView>
   );
 }

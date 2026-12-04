@@ -3,7 +3,8 @@ import { router, Stack, useNavigation } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { haptic } from "@/lib/haptics";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Dimensions, KeyboardAvoidingView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { Dimensions, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import Animated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { SearchBarCommands } from "react-native-screens";
 import { PANE_ARROWS_FOOT, PANE_ARROWS_ROOM, PaneArrows } from "@/components/PaneArrows";
@@ -20,6 +21,7 @@ import { useConnection } from "@/lib/connection";
 import { deleteDraftRows } from "@/lib/draftRows";
 import { useRecentSearches } from "@/lib/recentSearches";
 import { openDraft } from "@/lib/drafts";
+import { useKeyboardPadding } from "@/lib/keyboard";
 import { listColumnWidth, onSizeClassChange, pillBottom, searchAtFoot, readerPaneWidth, sizeClass as sizeClassOf } from "@/lib/layout";
 import { unreadLabel } from "@/lib/format";
 import { accountChoiceSubtitle, MAILBOXES, mailboxCount, mailboxTitle } from "@/lib/mailboxes";
@@ -309,10 +311,10 @@ export default function Mail() {
           <View style={styles.reader}>
             {picking ? (
               // the reader waits while you pick, saying how many it would act on, as Mail's on the iPad
-              <KeyboardAvoidingView behavior="padding" style={styles.none}>
+              <KeyboardRoom>
                 <SymbolView name={pickedRows.length ? "checkmark.circle" : "circle.dashed"} size={48} weight="light" tintColor={C.quaternary} />
                 <Text style={styles.noneText}>{pickedRows.length ? `${pickedRows.length} Selected` : "Select Messages"}</Text>
-              </KeyboardAvoidingView>
+              </KeyboardRoom>
             ) : ui.selected ? (
               <>
                 <Reader account={ui.selected.account} thread={ui.selected.thread} room={{ right: PANE_ARROWS_ROOM, below: PANE_ARROWS_FOOT, pane: readerPaneWidth(width, { left, right }) }} />
@@ -320,11 +322,10 @@ export default function Mail() {
                 <PaneArrows sel={ui.selected} />
               </>
             ) : (
-              // centred in what the keyboard leaves: searching, it sat under the search field, half hidden
-              <KeyboardAvoidingView behavior="padding" style={styles.none}>
+              <KeyboardRoom>
                 <SymbolView name="envelope" size={48} weight="light" tintColor={C.quaternary} />
                 <Text style={styles.noneText}>No Message Selected</Text>
-              </KeyboardAvoidingView>
+              </KeyboardRoom>
             )}
           </View>
         ) : null}
@@ -383,6 +384,11 @@ export default function Mail() {
       />
     </>
   );
+}
+
+/** The reader pane's placeholder, centred in what the keyboard leaves of it: searching, it sat under the search field, half hidden. */
+function KeyboardRoom({ children }: { children: React.ReactNode }) {
+  return <Animated.View style={[styles.none, useKeyboardPadding()]}>{children}</Animated.View>;
 }
 
 const styles = StyleSheet.create({

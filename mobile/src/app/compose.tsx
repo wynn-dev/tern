@@ -6,7 +6,7 @@ import { SymbolView, type SFSymbol } from "expo-symbols";
 import { haptic } from "@/lib/haptics";
 import { createContext, forwardRef, use, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ActionSheetIOS, ActivityIndicator, Alert, Image, Keyboard, LayoutAnimation, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type LayoutChangeEvent, type ScrollViewInstance, type TextInputInstance, type ViewInstance } from "react-native";
-import Animated, { FadeIn, FadeOut, LinearTransition, useAnimatedKeyboard, useReducedMotion, useAnimatedStyle, useSharedValue } from "react-native-reanimated";
+import Animated, { FadeIn, FadeOut, LinearTransition, useReducedMotion, useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 import { useSheetInsets } from "@/lib/useSheetInsets";
 import { copyAddress } from "@/components/address";
 import { C } from "@/components/theme";
@@ -19,6 +19,7 @@ import {
 import { discardDraft, isKept, isWaiting, openDraft, SAVE_MS, saveDraft, takeDraft } from "@/lib/drafts";
 import { chipSheet } from "@/lib/address";
 import { attachmentKind, displayName, draftEdited, fileSize, originalHeading, withoutQuote } from "@/lib/format";
+import { useKeyboardHeight } from "@/lib/keyboard";
 import { keepOpenDraft } from "@/lib/kept";
 import { send as sendHeld } from "@/lib/outbox";
 import { useSession } from "@/lib/session";
@@ -428,8 +429,8 @@ function ComposeBar({ list, inset, onPhotos, onCamera, onFiles, onList }: {
  * possible, as React Native's measures leave out how far the sheet sits from the top.
  */
 function useKeyboardRoom() {
-  const keyboard = useAnimatedKeyboard();
-  return useAnimatedStyle(() => ({ height: keyboard.height.value }));
+  const keyboard = useKeyboardHeight();
+  return useAnimatedStyle(() => ({ height: keyboard.value }));
 }
 
 /**

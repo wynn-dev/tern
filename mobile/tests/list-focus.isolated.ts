@@ -39,6 +39,8 @@ mock.module("../src/components/ThreadRow", () => ({ ThreadRow: N, focusRow: (k: 
 mock.module("../src/components/listGestures", () => ({ useListGestures: () => ({ toTop: N, reveal: N }) }));
 mock.module("../src/components/EmptyState", () => ({ Empty: N }));
 mock.module("react-native-gesture-handler", () => ({ FlatList: N, GestureDetector: N, RefreshControl: N }));
+mock.module("react-native-reanimated", () => ({ default: { View: N } }));
+mock.module("../src/lib/keyboard", () => ({ useKeyboardPadding: () => ({}) }));
 mock.module("react-native-safe-area-context", () => ({ SafeAreaProvider: N, useSafeAreaInsets: O }));
 mock.module("../src/lib/haptics", () => ({ haptic: {} }));
 mock.module("../src/lib/useToday", () => ({ useToday: N }));

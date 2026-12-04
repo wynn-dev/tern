@@ -1,12 +1,14 @@
 import { haptic } from "@/lib/haptics";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, KeyboardAvoidingView, LayoutAnimation, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, LayoutAnimation, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 // Gesture Handler's list, so its scroll waits for two fingers to be a pick or not (see listGestures)
 import { FlatList, GestureDetector, RefreshControl } from "react-native-gesture-handler";
+import Animated from "react-native-reanimated";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import { api, queryClient, threadsKey, useAccounts, useThreads, useToast } from "@/lib/client";
 import { sizeClass } from "@/lib/layout";
 import { listWaiting, useConnection, WAIT_SAID_MS } from "@/lib/connection";
+import { useKeyboardPadding } from "@/lib/keyboard";
 import { useSession } from "@/lib/session";
 import { searchTerms } from "@/lib/highlight";
 import { animatesRowChange, footOf, heldOpen, refreshFailure, refreshWait, startsAtTop, TRYING_MS, withOpen, type Shown } from "@/lib/lists";
@@ -199,6 +201,7 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
   // between them, rather than in it: centred in what you see, and still while you drag. The list under it still
   // pulls to refresh, with nothing in it to move or to show a scroll bar for.
   const insets = useSafeAreaInsets();
+  const keyboardRoom = useKeyboardPadding();
 
   // nothing to show yet (no mail kept from the last launch, or a mailbox not opened before): after a moment it says
   // which computer it's waiting for, and once that's known not to answer, why, and that the mail comes by itself
@@ -311,11 +314,11 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
       />
       </View>
       </GestureDetector>
-      {/* a search's keyboard covers the bottom, with the search field just above it (about as tall as the bars). Always
-          mounted, so it has heard the keyboard come up even when the list only empties after (a search typed to no match). */}
-      <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={insets.bottom} style={[styles.over, { top: insets.top, bottom: insets.bottom }]}>
+      {/* a search's keyboard covers the bottom, with the search field just above it (about as tall as the bars): the list
+          runs to the screen's foot, so the keyboard's whole height on top of the bottom inset */}
+      <Animated.View style={[styles.over, { top: insets.top, bottom: insets.bottom }, keyboardRoom]}>
         {rows.length === 0 ? emptyMessage() : null}
-      </KeyboardAvoidingView>
+      </Animated.View>
     </View>
   );
 }
