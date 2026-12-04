@@ -156,12 +156,8 @@ export default function Mail() {
         autoCapitalize="none"
         onChangeText={(e) => search.typed(e.nativeEvent.text)}
         onCancelButtonPress={() => search.typed("")}
-        // Search on the keyboard: the results now, and the keyboard goes so they show whole, as in Mail; the field
-        // keeps its text and Cancel
-        onSearchButtonPress={(e) => {
-          search.submitted(e.nativeEvent.text);
-          searchBar.current?.blur();
-        }}
+        // Search on the keyboard: the results now, not after the typing pause (the keyboard goes by itself)
+        onSearchButtonPress={(e) => search.submitted(e.nativeEvent.text)}
       />
       <Stack.Toolbar placement="left">
         <Stack.Toolbar.Button hidden={!picking} onPress={() => (allPicked ? useUi.getState().setPicked(new Set()) : useUi.getState().setPicked(new Set(allKeys())))}>
