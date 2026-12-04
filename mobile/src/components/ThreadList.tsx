@@ -10,6 +10,8 @@ import { listWaiting, useConnection, WAIT_SAID_MS } from "@/lib/connection";
 import { useSession } from "@/lib/session";
 import { animatesRowChange, footOf, heldOpen, refreshFailure, refreshWait, startsAtTop, TRYING_MS, withOpen, type Shown } from "@/lib/lists";
 import { swiped } from "@/lib/row";
+import { focusAfterRemoval } from "@/lib/rowFocus";
+import { shapeAt } from "@/lib/accountMark";
 import { emptyCopy, mailboxTitle, noMailYet, placeOf, searchScope, stillListed } from "@/lib/mailboxes";
 import { threadKey, type Thread } from "@/lib/types";
 import { useShallow } from "zustand/react/shallow";
@@ -18,7 +20,7 @@ import { useDensity } from "@/lib/useDensity";
 import { useToday } from "@/lib/useToday";
 import { Empty } from "./EmptyState";
 import { useListGestures } from "./listGestures";
-import { ThreadRow } from "./ThreadRow";
+import { focusRow, ThreadRow } from "./ThreadRow";
 import { C } from "./theme";
 
 /** The open thread as the reader has it, if it belongs in this mailbox read or not (Unread lists it while it's open). */
@@ -26,6 +28,9 @@ function openThread(sel: { account: string; thread: string }, view: string): Thr
   const t = queryClient.getQueryData<{ thread: Thread }>(["thread", sel.account, sel.thread])?.thread;
   return t && stillListed(view, t, false) ? t : null;
 }
+
+/** After the gap closes (`collapse`) and VoiceOver has said what was done (UndoPill's "Archived"). */
+const FOCUS_AFTER_MS = 600;
 
 const collapse = () => LayoutAnimation.configureNext(LayoutAnimation.create(200, "easeInEaseOut", "opacity"));
 
@@ -70,6 +75,18 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
 
   const gestures = useListGestures(rows);
 
+  // a row the actions rotor archived or deleted: VoiceOver goes on to the row in its place once the gap has closed
+  // (lib/rowFocus), rather than back to the top of the screen
+  const keys = useRef<string[]>([]);
+  useEffect(() => {
+    const now = rows.map(threadKey);
+    const to = focusAfterRemoval(keys.current, now);
+    keys.current = now;
+    if (!to) return;
+    const t = setTimeout(() => focusRow(to), FOCUS_AFTER_MS);
+    return () => clearTimeout(t);
+  }, [rows]);
+
   const shown: Shown = { list: threadsKey({ view, account, unreadOnly, query }).join("\u0000"), loaded: !!q.data, count: rows.length };
   const was = useRef(shown);
   // configured in the render that changes the rows, so it's set before React commits them: from an effect (after the
@@ -100,7 +117,7 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
 
   // from the accounts alone, not the whole answer: its counts change as mail is read, and every row would draw again
   const owned = accounts.data?.accounts;
-  const colors = useMemo(() => (owned && owned.length > 1 && !account ? new Map(owned.map((a) => [a.id, a])) : null), [owned, account]);
+  const colors = useMemo(() => (owned && owned.length > 1 && !account ? new Map(owned.map((a, i) => [a.id, { ...a, shape: shapeAt(i) }])) : null), [owned, account]);
   const mine = useMemo(() => owned?.map((a) => a.email) ?? [], [owned]);
   const me = owned?.length === 1 ? owned[0].email : undefined;
   const scoped = owned?.find((a) => a.id === account);
@@ -146,6 +163,7 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
           selected={threadKey(item) === selKey}
           accountColor={a?.color ?? null}
           accountEmail={a?.email}
+          accountShape={a?.shape}
           me={me}
           place={place?.text}
           placeIcon={place?.icon}

@@ -21,6 +21,8 @@ import { listColumnWidth, onSizeClassChange, readerPaneWidth, sizeClass as sizeC
 import { unreadLabel } from "@/lib/format";
 import { accountChoiceSubtitle, MAILBOXES, mailboxCount, mailboxTitle } from "@/lib/mailboxes";
 import { dotImage } from "@/lib/dot";
+import { shapeAt } from "@/lib/accountMark";
+import { useWithoutColor } from "../../modules/tern-without-color";
 import { useSession } from "@/lib/session";
 import { covered, withRouteAbove } from "@/lib/stack";
 import { bulkOffer, pickTitle } from "@/lib/select";
@@ -51,6 +53,7 @@ export default function Mail() {
   );
   const accounts = useAccounts();
   const list = accounts.data?.accounts ?? [];
+  const withoutColor = useWithoutColor();
   const noAccounts = !!accounts.data && !list.length;
   const labels = [...new Set((accounts.data?.labels ?? []).filter((l) => !ui.account || l.account_id === ui.account).map((l) => l.name))].sort();
   const actions = useThreadActions(regular ? ui.selected : null);
@@ -196,10 +199,11 @@ export default function Mail() {
                 All Accounts
               </Stack.Toolbar.MenuAction>
               {/* each account in its own colour, as the list marks its rows, with what the mailbox in view holds for it */}
-              {list.map((a) => (
+              {list.map((a, i) => (
                 <Stack.Toolbar.MenuAction
                   key={a.id}
-                  icon={dotImage(a.color) ?? "person.crop.circle"}
+                  // with Differentiate Without Color on, the shape that marks the account's rows too (lib/accountMark)
+                  icon={dotImage(a.color, withoutColor ? shapeAt(i) : "circle") ?? "person.crop.circle"}
                   isOn={ui.account === a.id}
                   onPress={() => ui.setAccount(a.id)}
                   subtitle={accountChoiceSubtitle(ui.view, accounts.data?.counts, a)}

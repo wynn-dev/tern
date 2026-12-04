@@ -1,3 +1,4 @@
+import type { Shape } from "./accountMark";
 import { describe, expect, test } from "bun:test";
 import { inflateSync } from "node:zlib";
 import { base64, dotImage, png, rgbOf } from "./dot";
@@ -52,5 +53,27 @@ describe("account colour dots", () => {
     expect(at(27, 8)[3]).toBe(0);
     // the same colour is drawn once
     expect(dotImage("#EC4899")).toBe(src);
+  });
+  test("without colour, each account's shape is drawn: filled in the middle but for the ring, each its own outline", () => {
+    const alpha = (shape: Shape) => {
+      const src = dotImage("#ec4899", shape)!;
+      const bytes = new Uint8Array(Buffer.from(src.uri.replace(/^data:image\/png;base64,/, ""), "base64"));
+      const raw = inflateSync(chunks(bytes)[1].data);
+      return (x: number, y: number) => raw[y * (1 + 54 * 4) + 1 + x * 4 + 3];
+    };
+    const shapes = ["circle", "square", "triangle", "diamond", "ring"] as const;
+    for (const s of shapes) expect(alpha(s)(27, 27)).toBe(s === "ring" ? 0 : 255);
+    // a square fills a corner of the dot's box that a circle leaves clear; a diamond leaves it clear too
+    expect(alpha("square")(13, 13)).toBe(255);
+    expect(alpha("circle")(13, 13)).toBe(0);
+    expect(alpha("diamond")(13, 13)).toBe(0);
+    // a triangle is wide at its foot and a point at its top
+    expect(alpha("triangle")(10, 40)).toBeGreaterThan(200);
+    expect(alpha("triangle")(16, 12)).toBe(0);
+    // the ring is drawn round its edge
+    expect(alpha("ring")(27, 11)).toBe(255);
+    // each shape and colour is drawn once
+    expect(dotImage("#ec4899", "square")).toBe(dotImage("#ec4899", "square"));
+    expect(dotImage("#ec4899", "square")).not.toBe(dotImage("#ec4899"));
   });
 });

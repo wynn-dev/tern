@@ -101,7 +101,7 @@ function InviteCard({ account, thread, invite: inv }: { account: string; thread:
               <RsvpNote note={myNote(inv.event)} to={organizer ? displayName(organizer) : undefined} pending={answer.pending} onSend={(n) => void answer.invite(account, thread, inv, inv.response!, n)} />
             ) : null}
             {inv.event ? (
-              <Pressable onPress={seeInCalendar} style={styles.see} accessibilityRole="button" hitSlop={6}>
+              <Pressable onPress={seeInCalendar} style={styles.see} accessibilityRole="button" hitSlop={{ top: 13, bottom: 13, left: 8, right: 8 }}>
                 <SymbolView name="calendar" size={14} tintColor={C.tint} />
                 <Text style={styles.seeText}>See in Calendar</Text>
               </Pressable>

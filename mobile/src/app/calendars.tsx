@@ -24,7 +24,7 @@ export default function Calendars() {
       <Stack.Toolbar placement="right">
         <Stack.Toolbar.Button icon="checkmark" variant="prominent" onPress={() => router.back()} accessibilityLabel="Done" />
       </Stack.Toolbar>
-      <ScrollView style={{ backgroundColor: C.groupedBg }} contentContainerStyle={[styles.page, { paddingLeft: 16 + left, paddingRight: 16 + right }]} contentInsetAdjustmentBehavior="automatic">
+      <ScrollView style={{ backgroundColor: C.groupedBg }} contentContainerStyle={[styles.page, { paddingLeft: 16 + left, paddingRight: 16 + right }]} contentInsetAdjustmentBehavior="automatic" onAccessibilityEscape={() => router.back()}>
         {isLoading ? <ActivityIndicator style={{ marginTop: 40 }} /> : null}
         {accounts.map((a) => {
           const mine = cals.filter((c) => c.account_id === a.id).sort((x, y) => ORDER[x.kind] - ORDER[y.kind] || x.name.localeCompare(y.name));

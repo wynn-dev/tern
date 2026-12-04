@@ -2,7 +2,7 @@ import type { InfiniteData } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import Animated, { Easing, SlideInDown, SlideInUp } from "react-native-reanimated";
+import Animated, { Easing, FadeIn, ReduceMotion, SlideInDown, SlideInUp, useReducedMotion } from "react-native-reanimated";
 import { ActionSheetIOS, ActivityIndicator, LayoutAnimation, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ScrollViewInstance } from "react-native";
 import { ApiError } from "@/lib/api";
 import { act, queryClient, useAccounts, useThread } from "@/lib/client";
@@ -13,6 +13,8 @@ import { detailLabelWidth, foldRange, isDraft, newest, readerPlace } from "@/lib
 import { arrivedBy } from "@/lib/useNeighbours";
 import { useToday } from "@/lib/useToday";
 import type { Address, Message, Thread } from "@/lib/types";
+import { shapeOf } from "@/lib/accountMark";
+import { AccountDot } from "./AccountDot";
 import { addressMenu } from "./address";
 import { Attachments } from "./Attachments";
 import { InviteCards } from "./InviteCards";
@@ -150,7 +152,9 @@ const MessageView = memo(function MessageView({ m, open, onToggle, last, sep, mi
             onPress={toggle}
             hitSlop={{ top: 12, bottom: open ? 0 : 12 }}
             style={({ pressed }) => pressed && !!toggle && { opacity: 0.55 }}
-            accessibilityRole={toggle ? "button" : undefined}
+            // each message is a heading, so VoiceOver's Headings rotor steps through a long thread a message at a
+            // time; one that opens and closes says which it is, and a double tap still does it
+            accessibilityRole="header"
             accessibilityState={toggle ? { expanded: open } : undefined}
             accessibilityLabel={`${from}, ${date}${open ? "" : `, ${m.snippet}`}`}
           >
@@ -171,9 +175,11 @@ const MessageView = memo(function MessageView({ m, open, onToggle, last, sep, mi
           {open ? (
             <Pressable
               onPress={() => setDetails((v) => !v)}
-              hitSlop={{ top: 4, bottom: 10 }}
+              // the line is 17 pt: its reach goes up to the name and down into the gap above the mail, a 41 pt target
+              hitSlop={{ top: 8, bottom: 16 }}
               style={({ pressed }) => [styles.toRow, pressed && { opacity: 0.55 }]}
               accessibilityRole="button"
+              accessibilityState={{ expanded: details }}
               accessibilityLabel={recipients.replace(/^To:/, "To").replace("  Cc:", ", Cc")}
               accessibilityHint={details ? "Hides the addresses" : "Shows the addresses and the full date"}
             >
@@ -270,13 +276,15 @@ export function Reader({ account, thread, room }: { account: string; thread: str
 
 /**
  * A thread come to by the up or down chevron slides in from that side, as Mail's do, so you see which way you went;
- * one opened from the list just appears. Reduce Motion leaves the slide out (Reanimated follows the system).
+ * one opened from the list just appears. With Reduce Motion it fades in instead, as iOS swaps its own slides for a
+ * dissolve: Reanimated alone would drop the slide and change the page in a blink.
  */
 function Arriving({ id, children }: { id: string; children: React.ReactNode }) {
   const [way] = useState(() => arrivedBy(id));
+  const still = useReducedMotion();
   if (!way) return children;
   return (
-    <Animated.View style={{ flex: 1 }} entering={(way === "down" ? SlideInDown : SlideInUp).duration(260).easing(Easing.out(Easing.cubic))}>
+    <Animated.View style={{ flex: 1 }} entering={still ? FadeIn.duration(200).reduceMotion(ReduceMotion.Never) : (way === "down" ? SlideInDown : SlideInUp).duration(260).easing(Easing.out(Easing.cubic))}>
       {children}
     </Animated.View>
   );
@@ -385,7 +393,7 @@ function ThreadReader({ account, thread, room }: { account: string; thread: stri
       <View style={styles.chips}>
         {multi && acc ? (
           <View style={styles.chip}>
-            <View style={[styles.chipDot, { backgroundColor: acc.color }]} />
+            <AccountDot color={acc.color} shape={shapeOf(accounts.data?.accounts, account)} size={8} />
             <Text style={styles.chipText} maxFontSizeMultiplier={TITLE_MAX} numberOfLines={1} ellipsizeMode="middle">
               {acc.email}
             </Text>
@@ -408,7 +416,7 @@ function ThreadReader({ account, thread, room }: { account: string; thread: stri
         ))}
       </View>
       {t.summary ? (
-        <View style={styles.summary} accessibilityLabel={`Summary: ${t.summary}`}>
+        <View style={styles.summary} accessible accessibilityLabel={`Summary: ${t.summary}`}>
           <SymbolView name="sparkles" size={14} tintColor={C.secondary} />
           <Text style={styles.summaryText}>{t.summary}</Text>
         </View>
@@ -468,7 +476,6 @@ const styles = StyleSheet.create({
   subject: { fontSize: 24, lineHeight: 29, fontWeight: "700", color: C.label, letterSpacing: -0.5 },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 10, marginBottom: 6 },
   chip: { flexDirection: "row", alignItems: "center", maxWidth: "100%", gap: 5, paddingHorizontal: 9, paddingVertical: 4, borderRadius: 999, backgroundColor: C.fill },
-  chipDot: { width: 8, height: 8, borderRadius: 4 },
   chipText: { flexShrink: 1, fontSize: 13, color: C.secondary },
   summary: { flexDirection: "row", gap: 8, padding: 12, marginTop: 8, borderRadius: 14, backgroundColor: C.fill },
   summaryText: { flex: 1, fontSize: 15, lineHeight: 20, color: C.label },

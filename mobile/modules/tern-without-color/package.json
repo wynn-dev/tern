@@ -1,0 +1,10 @@
+{
+  "name": "tern-without-color",
+  "version": "1.0.0",
+  "description": "Whether iOS's Differentiate Without Color is on, which React Native doesn't say",
+  "private": true,
+  "main": "index.ts",
+  "license": "UNLICENSED",
+  "author": "Tern",
+  "homepage": "https://github.com/wynn-dev/tern"
+}
