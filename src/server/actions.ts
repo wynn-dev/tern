@@ -1,7 +1,7 @@
 import { randomId } from "./crypto";
 import {
-  deleteUploads, dropSend, getAccount, getMessage, getOutbox, getThread, getUpload, holdSend, listOutbox, moveSend, outboxForDraft, pruneOutbox, setMessageLabels, threadMessages,
-  upsertMessages, type Account, type Attachment, type Message,
+  deleteUploads, draftSent, dropSend, getAccount, getMessage, getOutbox, getThread, getUpload, holdSend, listOutbox, moveSend, outboxForDraft, pruneOutbox, sentFromDraft,
+  setMessageLabels, threadMessages, upsertMessages, type Account, type Attachment, type Message,
 } from "./db";
 import { closeDraftFor } from "./drafts";
 import { events } from "./events";
@@ -222,6 +222,8 @@ function release(id: string, demo: boolean, ready?: Ready) {
       // held since before a restart: what it refers to is checked again
       const sent = await deliver(ready ?? prepare(JSON.parse(row.input) as SendInput), demo);
       moveSend(id, "sending", "sent", { threadId: sent.threadId });
+      const draftId = idOf(row.draft);
+      if (draftId) draftSent(draftId, id);
       void draftGone(row.draft, demo);
       events.emit({ type: "send", id, status: "sent", accountId: row.accountId, threadId: sent.threadId });
     } catch (e) {
@@ -250,6 +252,9 @@ export async function send(input: SendInput, demo: boolean, draft?: unknown): Pr
   const draftId = (draft as { id?: unknown } | null | undefined)?.id;
   const again = delay && typeof draftId === "string" ? outboxForDraft(draftId) : null;
   if (again) return again.status === "sent" ? { id: again.id, threadId: again.threadId ?? undefined } : { id: again.id, sendAt: again.sendAt };
+  // gone more than a day ago: only that it went is left
+  const went = delay && typeof draftId === "string" ? sentFromDraft(draftId) : null;
+  if (went) return { id: went };
   const ready = prepare(input);
   if (!delay) {
     const sent = await deliver(ready, demo);
@@ -265,12 +270,18 @@ export async function send(input: SendInput, demo: boolean, draft?: unknown): Pr
   return { id, sendAt };
 }
 
-/** The send's draft (the composer's copy, as given or as kept) went: it leaves Drafts, here and in Gmail. */
-function draftGone(draft: unknown, demo: boolean) {
+/** The composer's id for a send's draft, kept as JSON or given as it came. */
+function idOf(draft: unknown): string | undefined {
   try {
     const d = typeof draft === "string" ? JSON.parse(draft) : draft;
-    if (d && typeof d.id === "string") return closeDraftFor(d.id, demo);
+    if (d && typeof d.id === "string") return d.id;
   } catch {}
+}
+
+/** The send's draft (the composer's copy, as given or as kept) went: it leaves Drafts, here and in Gmail. */
+function draftGone(draft: unknown, demo: boolean) {
+  const id = idOf(draft);
+  if (id) return closeDraftFor(id, demo);
 }
 
 /** Take back a held send. False when it has already gone to Gmail (or never was). */
