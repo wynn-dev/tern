@@ -7,9 +7,10 @@ import { scheduleOnRN } from "react-native-worklets";
 import { act } from "@/lib/client";
 import { deleteDraftRows } from "@/lib/draftRows";
 import { haptic } from "@/lib/haptics";
+import { marked } from "@/lib/highlight";
 import { listDate, participantsLine, subjectOf } from "@/lib/format";
 import type { PreviewLines } from "@/lib/density";
-import { draftTo, fullSwipeAt, rowActions, rowLabel, stacksDate, swiped } from "@/lib/row";
+import { draftTo, fullSwipeAt, preview, rowActions, rowLabel, stacksDate, swiped } from "@/lib/row";
 import { threadKey, type Action, type Thread } from "@/lib/types";
 import { useUi } from "@/lib/ui";
 import { RowMenu, runRowItem } from "./RowMenu";
@@ -40,6 +41,8 @@ type Props = {
   picked: boolean;
   /** The start of today (lib/useToday): its date says "Yesterday" once the day turns over, not last night's time. */
   today: number;
+  /** A search's words (lib/highlight), marked in the result's sender, subject and preview, as in Mail's results. */
+  terms?: readonly string[];
 };
 
 /** The sender line's height at the default text size (17 pt San Francisco), which the unread dot centres on. */
@@ -192,7 +195,13 @@ function DraftActions({ progress, translation, rowWidth, onArm, leave }: {
   );
 }
 
-function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, place, placeIcon, pushes, fontScale, onPress, lines, mine, picking, picked, today }: Props) {
+/** Text with a search's words marked, inside a row's Text. */
+function Marked({ text, terms }: { text: string; terms?: readonly string[] }) {
+  if (!terms?.length) return text;
+  return marked(text, terms).map((r, i) => (r.hit ? <Text key={i} style={styles.hit}>{r.text}</Text> : r.text));
+}
+
+function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, place, placeIcon, pushes, fontScale, onPress, lines, mine, picking, picked, today, terms }: Props) {
   const ref = useRef<SwipeableMethods>(null);
   // the row as the list's one-open-row knows it: the same one for the row's life, so it can forget it as it goes
   const [self] = useState(() => ({ close: () => ref.current?.close() }));
@@ -256,7 +265,7 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, pl
       }}
       style={({ pressed }) => [styles.row, lines === 0 && styles.rowDense, (selected || pressed || picked) && { backgroundColor: C.selected }]}
       accessibilityRole="button"
-      accessibilityLabel={rowLabel(t, { me, account: accountColor ? accountEmail : undefined, place, now: new Date(today) })}
+      accessibilityLabel={rowLabel(t, { me, account: accountColor ? accountEmail : undefined, place, now: new Date(today), terms })}
       // picking, VoiceOver says whether it's picked, and a double tap picks it, as Mail's Select does
       accessibilityState={picking ? { selected: picked } : undefined}
       accessibilityHint={picking ? (picked ? "Double tap to deselect" : "Double tap to select") : undefined}
@@ -286,7 +295,7 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, pl
                 {draftTo(draft)}
               </>
             ) : (
-              participantsLine(t, me)
+              <Marked text={participantsLine(t, me)} terms={terms} />
             )}
             {t.count > 1 ? <Text style={styles.count}>{`  ${t.count}`}</Text> : null}
           </Text>
@@ -300,12 +309,12 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, me, pl
           </View>
         ) : null}
         <Text style={[styles.subject, marked && styles.subjectUnread]} numberOfLines={1}>
-          {subjectOf(t.subject)}
+          <Marked text={subjectOf(t.subject)} terms={terms} />
         </Text>
         {/* pinched all the way in, the list is sender and subject alone, as Mail's with no preview lines */}
         {lines ? (
           <Text style={styles.snippet} numberOfLines={lines}>
-            {draft ? draft.snippet || "Nothing written yet" : t.summary || t.snippet}
+            {draft ? draft.snippet || "Nothing written yet" : <Marked text={preview(t, terms)} terms={terms} />}
           </Text>
         ) : null}
         {place ? (
@@ -392,6 +401,8 @@ const styles = StyleSheet.create({
   snippet: { fontSize: 15, lineHeight: 20, color: C.secondary, letterSpacing: -0.2, marginTop: 1 },
   place: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 4 },
   placeText: { flexShrink: 1, fontSize: 13, color: C.secondary },
+  // a search's words: the text's own colour, heavier, as Mail's results mark them
+  hit: { color: C.label, fontWeight: "600" },
   action: { width: ACTION_W, height: "100%" },
   actionHit: { width: ACTION_W, flex: 1, alignItems: "center", justifyContent: "center", gap: 4 },
   actionText: { color: "white", fontSize: 13, fontWeight: "500" },

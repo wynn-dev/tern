@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { listDate } from "./format";
-import { draftTo, fullSwipeAt, rowActions, rowLabel, stacksDate, swiped } from "./row";
+import { draftTo, fullSwipeAt, preview, rowActions, rowLabel, stacksDate, swiped } from "./row";
 import type { Thread } from "./types";
 
 const now = new Date(2026, 11, 3, 15, 0);
@@ -93,4 +93,13 @@ test("a row that goes with its buttons out (a search, another mailbox) doesn't s
   // the swipeable never says it shut as it unmounts: the row forgets itself (ThreadRow's unmount effect)
   swiped.closed(a);
   expect(swiped.closeOpen()).toBe(false); // the first tap on the new list opens its thread
+});
+
+test("a search result previews the mail's own words when they, not the summary, have what was searched for", () => {
+  const r = { summary: "Priya needs your roadmap section by Thursday", snippet: "Could you send me your slides on latency?" };
+  expect(preview(r)).toBe(r.summary);
+  expect(preview(r, ["latency"])).toBe(r.snippet);
+  expect(preview(r, ["roadmap"])).toBe(r.summary);
+  expect(preview(r, ["nowhere"])).toBe(r.summary);
+  expect(preview({ summary: null, snippet: "Hi" }, ["latency"])).toBe("Hi");
 });

@@ -8,6 +8,7 @@ import { api, queryClient, threadsKey, useAccounts, useThreads, useToast } from 
 import { sizeClass } from "@/lib/layout";
 import { listWaiting, useConnection, WAIT_SAID_MS } from "@/lib/connection";
 import { useSession } from "@/lib/session";
+import { searchTerms } from "@/lib/highlight";
 import { animatesRowChange, footOf, heldOpen, refreshFailure, refreshWait, startsAtTop, TRYING_MS, withOpen, type Shown } from "@/lib/lists";
 import { swiped } from "@/lib/row";
 import { emptyCopy, mailboxTitle, noMailYet, placeOf, searchScope, stillListed } from "@/lib/mailboxes";
@@ -105,6 +106,8 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
   const me = owned?.length === 1 ? owned[0].email : undefined;
   const scoped = owned?.find((a) => a.id === account);
 
+  // a search's words, marked in its results
+  const terms = useMemo(() => (query ? searchTerms(query) : undefined), [query]);
   // a search through all your mail says where each result is (Inbox, Archived, Trash, a label), as Mail's does
   const places = useMemo(() => {
     if (!query || searchScope(view) !== "all") return null;
@@ -157,10 +160,11 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
           picking={picking}
           picked={!!picked?.has(threadKey(item))}
           today={today}
+          terms={terms}
         />
       );
     },
-    [selKey, colors, me, places, pushes, fontScale, onOpen, lines, mine, picking, picked, today],
+    [selKey, colors, me, places, pushes, fontScale, onOpen, lines, mine, picking, picked, today, terms],
   );
 
   // the open thread stays in view as it changes from outside the list: an archive opening the next, the reader's

@@ -1,3 +1,4 @@
+import { hasHit } from "./highlight";
 import { displayName, firstName, listDate, participantsLine, subjectOf } from "./format";
 import { menuFor, type RowMenuItem } from "./rowMenu";
 import type { Thread } from "./types";
@@ -9,11 +10,18 @@ export function draftTo(d: NonNullable<Thread["draft"]>): string {
 }
 
 /**
+ * A row's preview: Tern's summary when it has one, else how the mail starts. A search result shows the mail's own
+ * words when they have what was searched for and the summary doesn't, so you can see why it matched.
+ */
+export const preview = (t: Pick<Thread, "summary" | "snippet">, terms?: readonly string[]) =>
+  t.summary && terms?.length && !hasHit(t.summary, terms) && hasHit(t.snippet, terms) ? t.snippet : t.summary || t.snippet;
+
+/**
  * What VoiceOver reads for a list row, in the order Mail reads its own: what's special about it first (unread,
  * starred), then who, what and when, then what the row's small marks say (messages, an attachment, the account,
  * where a search result lives), then the preview. A draft in Drafts reads as the row shows it: who it's to.
  */
-export function rowLabel(t: Thread, o: { me?: string; account?: string; place?: string; now?: Date } = {}): string {
+export function rowLabel(t: Thread, o: { me?: string; account?: string; place?: string; now?: Date; terms?: readonly string[] } = {}): string {
   const d = t.draft;
   return [
     t.unread && !d ? "Unread" : null,
@@ -25,7 +33,7 @@ export function rowLabel(t: Thread, o: { me?: string; account?: string; place?: 
     t.has_attachments ? "Attachment" : null,
     o.account ? `In ${o.account}` : null,
     o.place ? `In ${o.place}` : null,
-    (d ? d.snippet || "Nothing written yet" : t.summary || t.snippet)?.trim() || null,
+    (d ? d.snippet || "Nothing written yet" : preview(t, o.terms))?.trim() || null,
   ]
     .filter(Boolean)
     .join(", ");
