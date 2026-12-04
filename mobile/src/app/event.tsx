@@ -20,6 +20,9 @@ const open = (url: string) => {
   else void Linking.openURL(url).catch(() => {});
 };
 
+/** A line of the sheet's small 13 pt text at the default size. */
+const SMALL_LINE = 16;
+
 // the system's colours, which follow light and dark: dark mode's own greens and reds were too pale on a light sheet
 const ANSWER_ICON: Record<Response, { name: SymbolViewProps["name"]; color: ColorValue }> = {
   accepted: { name: "checkmark.circle.fill", color: C.green },
@@ -196,8 +199,11 @@ function Detail({ e, back }: { e: CalEvent; back?: () => void }) {
       ) : null}
 
       <View style={styles.footer}>
-        <View style={styles.inline}>
-          <View style={[styles.dot, { backgroundColor: colorOf(e, cal) }]} />
+        {/* the dot centred on the first line, as the line wraps at the larger sizes */}
+        <View style={[styles.inline, { alignItems: "flex-start" }]}>
+          <View style={{ height: Math.round(SMALL_LINE * fontScale), justifyContent: "center" }}>
+            <View style={[styles.dot, { backgroundColor: colorOf(e, cal) }]} />
+          </View>
           <Text style={[styles.small, { flex: 1 }]} numberOfLines={linesAt(1, fontScale)}>
             {cal ? `${calName(cal, account)} · ${KIND_LABEL[cal.kind]}` : "Calendar"}
             {account ? ` · ${account.email}` : ""}
@@ -277,7 +283,7 @@ const styles = StyleSheet.create({
   title: { fontSize: 22, fontWeight: "700", color: C.label, letterSpacing: -0.4 },
   when: { fontSize: 15, color: C.label, marginTop: 4 },
   inline: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 4 },
-  small: { fontSize: 13, color: C.secondary },
+  small: { fontSize: 13, lineHeight: SMALL_LINE, color: C.secondary },
   note: { fontSize: 14, color: C.secondary },
   block: { gap: 8 },
   label: { fontSize: 13, fontWeight: "600", color: C.secondary, textTransform: "none", marginLeft: 4 },
