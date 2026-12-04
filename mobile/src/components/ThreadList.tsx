@@ -204,6 +204,13 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
     // a Tern with no account yet, or only accounts on their first sync: no mailbox's own words would be true
     const first = noMailYet(owned);
     if (first) return <Empty {...first} />;
+    // the last search had nothing, and this one's results aren't in yet: not "No Results" for words not looked for
+    if (query && q.isPlaceholderData)
+      return (
+        <View style={styles.center} accessible accessibilityLabel="Searching">
+          <ActivityIndicator />
+        </View>
+      );
     if (query) return <Empty icon="magnifyingglass" title="No Results" line={`Nothing in ${mailboxTitle(searchScope(view))} matches “${query}”.`} />;
     if (view === "inbox" && unreadOnly) return <Empty icon="checkmark.circle" title="Zero Unread" line="You've read everything in your inbox." tint={C.label} />;
     if (view === "inbox") return <Empty icon="tray" title="Inbox Zero" line="Nothing left in your inbox." />;
@@ -243,15 +250,19 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
         // iOS hides the title bar while the search field is up, so this is the only place that still says it
         ListHeaderComponent={
           scoped || (query && rows.length) ? (
-            <Text style={styles.scope} numberOfLines={1} accessibilityRole="header">
-              {query && rows.length ? `Results in ${mailboxTitle(searchScope(view))}${scoped ? " · " : ""}` : null}
-              {scoped ? (
-                <>
-                  <Text style={{ color: scoped.color }}>● </Text>
-                  {scoped.email}
-                </>
-              ) : null}
-            </Text>
+            <View style={styles.scopeRow}>
+              <Text style={styles.scope} numberOfLines={1} accessibilityRole="header">
+                {query && rows.length ? `Results in ${mailboxTitle(searchScope(view))}${scoped ? " · " : ""}` : null}
+                {scoped ? (
+                  <>
+                    <Text style={{ color: scoped.color }}>● </Text>
+                    {scoped.email}
+                  </>
+                ) : null}
+              </Text>
+              {/* the rows are the last search's until this one's come: a small spinner says the list is about to change */}
+              {query && q.isPlaceholderData ? <ActivityIndicator size="small" style={styles.scopeBusy} accessibilityLabel="Searching" /> : null}
+            </View>
           ) : undefined
         }
         ListFooterComponent={
@@ -297,7 +308,9 @@ const styles = StyleSheet.create({
   over: { position: "absolute", left: 0, right: 0, pointerEvents: "none" },
   center: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 32, gap: 12 },
   waitLine: { fontSize: 15, color: C.secondary, textAlign: "center" },
-  scope: { fontSize: 13, color: C.secondary, paddingHorizontal: 28, paddingTop: 2, paddingBottom: 6 },
+  scopeRow: { flexDirection: "row", alignItems: "center", paddingHorizontal: 28, paddingTop: 2, paddingBottom: 6 },
+  scope: { flexShrink: 1, fontSize: 13, color: C.secondary },
+  scopeBusy: { marginLeft: 8, transform: [{ scale: 0.75 }] },
   more: { alignItems: "center", paddingVertical: 20, paddingHorizontal: 28 },
   moreBody: { alignItems: "center", gap: 6 },
   gone: { opacity: 0 },

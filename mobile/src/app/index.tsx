@@ -2,12 +2,13 @@ import type { InfiniteData } from "@tanstack/react-query";
 import { router, Stack, useNavigation } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { haptic } from "@/lib/haptics";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Dimensions, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { SearchBarCommands } from "react-native-screens";
 import { PANE_ARROWS_FOOT, PANE_ARROWS_ROOM, PaneArrows } from "@/components/PaneArrows";
 import { Reader } from "@/components/Reader";
+import { RecentSearches } from "@/components/RecentSearches";
 import { ThreadList } from "@/components/ThreadList";
 import { animatePicking } from "@/components/listGestures";
 import { UndoPill } from "@/components/UndoPill";
@@ -17,6 +18,7 @@ import { actMany, queryClient, threadsKey, useAccounts, useThreads } from "@/lib
 import { orderFor, type Page } from "@/lib/lists";
 import { useConnection } from "@/lib/connection";
 import { deleteDraftRows } from "@/lib/draftRows";
+import { useRecentSearches } from "@/lib/recentSearches";
 import { openDraft } from "@/lib/drafts";
 import { listColumnWidth, onSizeClassChange, readerPaneWidth, sizeClass as sizeClassOf } from "@/lib/layout";
 import { unreadLabel } from "@/lib/format";
@@ -85,7 +87,13 @@ export default function Mail() {
   };
 
   const searchBar = useRef<SearchBarCommands>(null);
+  // the search field up with nothing in it: Recent Searches shows over the list, as in Mail
+  const [searching, setSearching] = useState(false);
+  const [searchEmpty, setSearchEmpty] = useState(true);
   const openThread = useCallback((t: Thread) => {
+    // a search you found something with comes back under Recent Searches
+    const query = useUi.getState().query;
+    if (query) useRecentSearches.getState().add(query);
     // a draft in Drafts opens to be finished, as on the computer; beside the list, its conversation shows under it
     if (useUi.getState().view === "drafts") {
       if (sizeClassOf(Dimensions.get("window").width) === "regular") useUi.getState().select({ account: t.account_id, thread: t.thread_id });
@@ -135,6 +143,17 @@ export default function Mail() {
   // a search runs once you pause typing, or at once on the keyboard's Search key (lib/searchInput)
   const search = useMemo(() => searchInput((q) => useUi.getState().setQuery(q)), []);
   useEffect(() => search.stop, [search]);
+  // a recent search tapped: it runs at once, in the field, and the keyboard goes as with the Search key
+  const runRecent = useCallback(
+    (q: string) => {
+      searchBar.current?.setText(q);
+      setSearchEmpty(false);
+      search.submitted(q);
+      useRecentSearches.getState().add(q);
+      searchBar.current?.blur();
+    },
+    [search],
+  );
   // switching Tern starts the list afresh (its Inbox, no query): the field's text goes too, with a search still waiting
   // on its pause, rather than standing over a list it no longer filters
   const token = useSession((s) => s.pairing?.token);
@@ -144,6 +163,9 @@ export default function Mail() {
     paired.current = token;
     search.stop();
     searchBar.current?.cancelSearch();
+    setSearchEmpty(true);
+    // another Tern's mail: the searches made in the last one aren't offered over it
+    useRecentSearches.getState().clear();
   }, [token, search]);
 
   const unreadFilter = ui.view === "inbox" && !ui.query;
@@ -168,10 +190,21 @@ export default function Mail() {
         placeholder="Search"
         placement="integrated"
         autoCapitalize="none"
-        onChangeText={(e) => search.typed(e.nativeEvent.text)}
-        onCancelButtonPress={() => search.typed("")}
+        onChangeText={(e) => {
+          search.typed(e.nativeEvent.text);
+          setSearchEmpty(!e.nativeEvent.text.trim());
+        }}
+        onFocus={() => setSearching(true)}
+        onBlur={() => setSearching(false)}
+        onCancelButtonPress={() => {
+          search.typed("");
+          setSearchEmpty(true);
+        }}
         // Search on the keyboard: the results now, not after the typing pause (the keyboard goes by itself)
-        onSearchButtonPress={(e) => search.submitted(e.nativeEvent.text)}
+        onSearchButtonPress={(e) => {
+          search.submitted(e.nativeEvent.text);
+          useRecentSearches.getState().add(e.nativeEvent.text);
+        }}
       />
       <Stack.Toolbar placement="left">
         <Stack.Toolbar.Button hidden={!picking} onPress={() => (allPicked ? useUi.getState().setPicked(new Set()) : useUi.getState().setPicked(new Set(allKeys())))}>
@@ -262,6 +295,7 @@ export default function Mail() {
       <View style={[styles.root, regular && styles.split, { paddingLeft: left, paddingRight: right }]} collapsable={false}>
         <View style={regular ? { width: listColumnWidth(width) } : styles.fill} collapsable={false}>
           <ThreadList onOpen={openThread} />
+          {searching && searchEmpty && !picking ? <RecentSearches onPick={runRecent} /> : null}
         </View>
         {regular ? (
           <View style={styles.reader}>

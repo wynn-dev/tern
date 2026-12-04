@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { searchInput } from "./searchInput";
+import { searchInput, withRecent } from "./searchInput";
 
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
@@ -40,4 +40,11 @@ test("stopping drops a search still waiting on its pause", async () => {
   s.stop();
   await wait(40);
   expect(ran).toEqual([]);
+});
+
+test("a search run goes first among the recent ones, once, and only the last few are kept", () => {
+  expect(withRecent([], "  roadmap  review ")).toEqual(["roadmap review"]);
+  expect(withRecent(["invoice", "Roadmap", "lisbon"], "roadmap")).toEqual(["roadmap", "invoice", "lisbon"]);
+  expect(withRecent(["a", "b", "c", "d", "e", "f"], "g")).toEqual(["g", "a", "b", "c", "d", "e"]);
+  expect(withRecent(["a"], "   ")).toEqual(["a"]);
 });
