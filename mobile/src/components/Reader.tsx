@@ -423,7 +423,8 @@ function ThreadReader({ account, thread, room }: { account: string; thread: stri
       </View>
       {t.summary ? (
         <View style={styles.summary} accessible accessibilityLabel={`Summary: ${t.summary}`}>
-          <SymbolView name="sparkles" size={14} tintColor={C.secondary} />
+          {/* centred on the first line (20 pt), not hung above it */}
+          <SymbolView name="sparkles" size={14} tintColor={C.secondary} style={{ marginTop: 3 }} />
           <Text style={styles.summaryText}>{t.summary}</Text>
         </View>
       ) : null}

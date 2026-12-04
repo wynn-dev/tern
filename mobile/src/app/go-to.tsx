@@ -3,7 +3,7 @@ import { SymbolView } from "expo-symbols";
 import { useMemo, useRef, useState } from "react";
 import { FlatList, Pressable, StyleSheet, Text, View, type ListViewToken } from "react-native";
 import { C } from "@/components/theme";
-import { addDays, addMonths, busyDays, dayIndex, dayLabel, longDay, monthWeeks, sameMonth, startOfDay, useCal } from "@/lib/calendar";
+import { addDays, addMonths, bandEnds, busyDays, dayIndex, dayLabel, longDay, monthWeeks, sameMonth, startOfDay, useCal } from "@/lib/calendar";
 import { haptic } from "@/lib/haptics";
 import { useNow, useWeeks } from "@/lib/useCalendar";
 
@@ -114,11 +114,12 @@ export default function GoTo() {
             <View style={{ width }}>
               {monthWeeks(item).map((w) => (
                 <View key={w[0]} style={styles.week}>
-                  {w.map((d) => {
+                  {w.map((d, i) => {
                     const inMonth = sameMonth(d, item);
                     const isToday = d === today;
                     const picked = d === anchor;
                     const on = onScreen(d);
+                    const band = on ? bandEnds(w, i, onScreen) : null;
                     return (
                       <Pressable
                         key={d}
@@ -131,7 +132,7 @@ export default function GoTo() {
                         {({ pressed }) => (
                           <>
                             {/* the days on screen now, as one band behind them */}
-                            {on ? <View style={[styles.band, d === anchor && styles.bandStart, !onScreen(addDays(d, 1)) && styles.bandEnd]} /> : null}
+                            {band ? <View style={[styles.band, band.start && styles.bandStart, band.end && styles.bandEnd]} /> : null}
                             <View style={[styles.num, picked && { backgroundColor: isToday ? C.red : C.label }, pressed && !picked && { backgroundColor: C.selected }]}>
                               <Text
                                 maxFontSizeMultiplier={1.3}

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { addDays, addMonths, busyDays, allDaySpan, chipSlop, fitsLine, focusHour, monthWeeks, onScreen, sameMonth, stickyShift, tapSlops, textWidth, titleFit, dayLabel, time, allDayAt, agendaWhen, changedText, edgeSpeed, movedAllDay, pinchedFirst, shiftedDays, timesOf, undoEdit, weeksOf, titleShift, atClock, canChange, chipAt, dayAt, defaultCalendar, draftOf, dragged, eventEdit, firstShown, hoursScrollMax, letGoAt, linkParts, nearestColumns, pinchedColumns, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, stripMoves, stripWindow, slotAt, startOfWeek, guestTally, hourLabel, inviteEvent, isoDay, layoutAllDay, layoutDay, newEvent, nextSlot, overlapsText, plain, withResponse, stripStatus, longDay, alertsShown, alertText, eventAlerts, typedGuests } from "./calendar";
+import { addDays, addMonths, bandEnds, busyDays, allDaySpan, chipSlop, fitsLine, focusHour, monthWeeks, onScreen, sameMonth, stickyShift, tapSlops, textWidth, titleFit, dayLabel, time, allDayAt, agendaWhen, changedText, edgeSpeed, movedAllDay, pinchedFirst, shiftedDays, timesOf, undoEdit, weeksOf, titleShift, atClock, canChange, chipAt, dayAt, defaultCalendar, draftOf, dragged, eventEdit, firstShown, hoursScrollMax, letGoAt, linkParts, nearestColumns, pinchedColumns, pinchedHour, pinchedScrollY, rowsShown, scrollYFor, stripMoves, stripWindow, slotAt, startOfWeek, guestTally, hourLabel, inviteEvent, isoDay, layoutAllDay, layoutDay, newEvent, nextSlot, overlapsText, plain, withResponse, stripStatus, longDay, alertsShown, alertText, eventAlerts, typedGuests } from "./calendar";
 import type { CalEvent, Calendar } from "./types";
 
 const DAY0 = new Date(2026, 11, 2).getTime(); // a Wednesday
@@ -574,6 +574,18 @@ test("the go-to picker's month: whole weeks from Monday, the 1st's week to the l
   expect(addMonths(new Date(2026, 0, 31).getTime(), -1)).toBe(new Date(2025, 11, 1).getTime());
   expect(sameMonth(new Date(2026, 11, 1).getTime(), new Date(2026, 11, 31, 23).getTime())).toBe(true);
   expect(sameMonth(new Date(2026, 11, 1).getTime(), new Date(2025, 11, 1).getTime())).toBe(false);
+});
+
+test("the go-to band is rounded where the days on screen start and end, and at each week's edges", () => {
+  const [w1, w2] = monthWeeks(new Date(2026, 11, 1).getTime()); // Mon 30 Nov … Sun 6 Dec, Mon 7 … Sun 13 Dec
+  const from = new Date(2026, 11, 4).getTime(); // a Friday, with five days on screen: Fri 4 to Tue 8
+  const shown = (d: number) => d >= from && d < addDays(from, 5);
+  expect(bandEnds(w1, 4, shown)).toEqual({ start: true, end: false });
+  expect(bandEnds(w1, 5, shown)).toEqual({ start: false, end: false });
+  expect(bandEnds(w1, 6, shown)).toEqual({ start: false, end: true }); // Sunday: the week's edge, not the range's
+  expect(bandEnds(w2, 0, shown)).toEqual({ start: true, end: false }); // Monday picks the range up again, rounded
+  expect(bandEnds(w2, 1, shown)).toEqual({ start: false, end: true });
+  expect(bandEnds(w1, 4, (d) => d === from)).toEqual({ start: true, end: true }); // one day: a whole pill
 });
 
 test("an all-day event pressed out on the all-day row covers the days the finger went over, either way", () => {
