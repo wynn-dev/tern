@@ -104,7 +104,7 @@ Keyboard: `j/k` move · `enter` open · `e` archive · `#` trash · `s` star · 
 
 **Find** (`⌘⇧F` on Mac, `Ctrl+Shift+F` elsewhere) searches local mail outside Spam and Trash, shown calendars from 30 days ago to a year ahead, and transactions in Money. It shows up to ten matches per group. `/` still searches mail. Pick a transaction to open that exact entry, or open **Money** (`g m`) for the ledger. Edits go straight to Florin, not to a copy in Tern.
 
-Find matches only the title shown in each Money result. For example, try **Income** for an imported deposit, or **Transfer** for a transfer. Notes, imported text, bank-derived payees and account names aren't searched here. For the ledger's usual search and filters, open **Money → Transactions**.
+Find matches the title shown in each Money result. For example, try **Income** for an imported deposit, or **Transfer** for a transfer. Notes, raw bank text and account names aren't searched here. For the ledger's usual search and filters, open **Money → Transactions**.
 
 <details>
 <summary>See Find and Money on the web and iPhone Duo (example data)</summary>
