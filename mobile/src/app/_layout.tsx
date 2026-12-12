@@ -76,6 +76,8 @@ export default function RootLayout() {
             <Stack screenOptions={{ headerTransparent: true, headerLargeTitleShadowVisible: false, headerShadowVisible: false, scrollEdgeEffects: { top: "soft", bottom: "soft" } }}>
               <Stack.Protected guard={paired}>
                 <Stack.Screen name="index" />
+                <Stack.Screen name="find" options={{ title: "Find", headerTransparent: false }} />
+                <Stack.Screen name="money" options={{ title: "Money", headerTransparent: false }} />
                 <Stack.Screen
                   name="thread/[account]/[thread]"
                   // unfolding pops the thread into the reader pane, and folding pushes it back, without a slide

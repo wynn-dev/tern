@@ -53,7 +53,7 @@ export default function Settings() {
   const unpair = () =>
     ActionSheetIOS.showActionSheetWithOptions(
       {
-        title: "This iPhone stops showing mail until you pair it again. To cut off its key as well, unpair it in Tern's Settings › Phone on the computer.",
+        title: "This iPhone forgets Tern and asks it to unlink Money. To revoke its key too, or if you’re offline, unpair it in Tern’s Settings › Phone on the computer.",
         options: ["Unpair This iPhone", "Cancel"],
         destructiveButtonIndex: 0,
         cancelButtonIndex: 1,

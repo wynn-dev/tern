@@ -1,0 +1,66 @@
+import { CopyIcon, LockKeyholeIcon, WalletIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { toast } from "@/lib/toast";
+import type { Access } from "./client";
+
+export function UnlinkButton({ confirm }: { confirm: () => void }) {
+  return (
+    <Dialog>
+      <DialogTrigger asChild><Button variant="ghost" size="sm">Unlink Money</Button></DialogTrigger>
+      <DialogContent className="sm:max-w-sm" onKeyDown={(event) => event.stopPropagation()}>
+        <DialogTitle>Unlink Money from this browser?</DialogTitle>
+        <DialogDescription>Unsaved Money changes will be lost. Your ledger and other devices won’t change. You’ll need Florin approval to link this browser again.</DialogDescription>
+        <div className="flex justify-end gap-2">
+          <DialogClose asChild><Button variant="outline">Cancel</Button></DialogClose>
+          <Button variant="destructive" onClick={confirm}>Unlink this browser</Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function Approval({ code }: { code: string }) {
+  const command = `florin tern approve ${code}`;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(command);
+      toast.success("Command copied");
+    } catch {
+      toast.error("Select the command and copy it manually.");
+    }
+  };
+  return <>
+    <p>Approve this browser once to view and edit your ledger with your usual Tern sign-in. Only do this on a browser you trust.</p>
+    <div className="space-y-2 rounded-lg border p-4 text-left">
+      <p>On the computer running Tern and Florin, open Terminal and run this command:</p>
+      <div className="flex items-center justify-between gap-1 rounded-md bg-muted px-2.5 py-1.5">
+        <code className="select-all break-all text-foreground">{command}</code>
+        <Button size="icon-sm" variant="ghost" aria-label="Copy approval command" onClick={copy}><CopyIcon /></Button>
+      </div>
+      <p className="text-xs">The code lasts up to 5 minutes. Choose Check again after approval or to refresh an expired code.</p>
+    </div>
+  </>;
+}
+
+export function AccessPanel({ access, suspended, retry }: { access: Access | null; suspended: boolean; retry: () => void }) {
+  const approval = access?.state === "unlinked" || access?.state === "revoked";
+  const message = !access ? "Checking Money access…" : access.state === "unlinked" ? "Money isn’t linked" :
+    access.state === "revoked" ? "Money access ended" : "Money is unavailable";
+  const Icon = approval ? LockKeyholeIcon : WalletIcon;
+  return (
+    <main className="flex flex-1 overflow-y-auto p-6 text-center">
+      <div className="m-auto max-w-[410px] space-y-4 pb-12 text-[13px] leading-relaxed text-muted-foreground">
+        <Icon className="mx-auto size-6" />
+        <h2 role="status" className="text-lg font-semibold tracking-tight text-foreground">{message}</h2>
+        {access && (suspended ? <p>Unlinking hasn’t been confirmed. Reload Tern to check access.</p> : <>
+          {approval ? access.code ? <Approval code={access.code} /> : <p>Check again to see the current link. Reopen any entry from a fresh search.</p> :
+            <p>{access.state === "unavailable" && access.reason === "transport" ?
+              "Open Tern on its computer, through Tailscale, or at your configured HTTPS address." :
+              "Make sure Florin is installed, up to date and running on the same computer as Tern."} Mail and Calendar are still available.</p>}
+          <Button onClick={retry}>{approval ? "Check again" : "Try again"}</Button>
+        </>)}
+      </div>
+    </main>
+  );
+}

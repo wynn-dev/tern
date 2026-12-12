@@ -1,3 +1,4 @@
+import { WorkspaceButton } from "@/money/workspace";
 import { useQuery } from "@tanstack/react-query";
 import {
   Loader2Icon, MonitorIcon, MoonIcon, PenSquareIcon, PlusIcon, SettingsIcon, SunIcon, AlertCircleIcon, HourglassIcon,
@@ -87,6 +88,7 @@ export function Sidebar() {
 
       <nav className="scroll-thin flex-1 space-y-5 overflow-y-auto px-2 pt-1 pb-3">
         <div className="space-y-px">
+          <WorkspaceButton action="find" />
           {NAV.map((n) => (
             <Item
               key={n.view}
@@ -103,6 +105,7 @@ export function Sidebar() {
           <Item active={calendar} onClick={() => setView("calendar")}>
             Calendar
           </Item>
+          <WorkspaceButton action="money" />
         </div>
 
         {calendar && (

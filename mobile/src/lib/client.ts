@@ -16,6 +16,7 @@ import { searchScope } from "./mailboxes";
 import type { PairingOffer } from "./pairing";
 import { doneMany, inBatches } from "./select";
 import { useSession } from "./session";
+import { endMoneyAccess } from "../money/session";
 import { threadKey, type Action, type SendEvent, type Thread, type TernEvent } from "./types";
 import { useMinimised } from "./minimised";
 import { useUi } from "./ui";
@@ -54,6 +55,7 @@ function forgetPlace() {
 /** What's open and written (a composer's draft) is kept on the phone, for the Tern paired now, before the pairing ends. */
 async function keepOpen() {
   for (const keep of beforeSignOut) keep();
+  endMoneyAccess(useSession.getState().pairing);
   // a composer that kept its draft lets its sheet go (it no longer asks to save) before the screens are taken down
   if (beforeSignOut.size) await new Promise((r) => setTimeout(r, 0));
 }

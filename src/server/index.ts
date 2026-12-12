@@ -7,6 +7,7 @@ import { createApp } from "./app";
 import { ensureDataDir, loadConfig, setServeAddress } from "./config";
 import { openDb, pruneUploads } from "./db";
 import { seedDemo } from "./demo";
+import { drainRevocations } from "./money";
 import { startSyncLoop } from "./sync";
 import { dropBackup, startUpdateChecks } from "./update";
 import { installedBin } from "../cli/service";
@@ -42,6 +43,8 @@ export async function serve(opts: { demo?: boolean; port?: number; host?: string
   console.log(`tern ${demo ? "(demo) " : ""}listening on http://${hostname}:${server.port}`);
 
   if (!demo) {
+    void drainRevocations();
+    setInterval(drainRevocations, 30_000).unref();
     startSyncLoop(() => void classifyPending());
     startCalendarLoop();
     startUpdateChecks();

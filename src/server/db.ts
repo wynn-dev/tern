@@ -198,6 +198,19 @@ function migrate() {
       last_seen INTEGER NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS money_clients (
+      client TEXT PRIMARY KEY,
+      subject TEXT UNIQUE,
+      context TEXT,
+      touched INTEGER NOT NULL
+    );
+    CREATE TRIGGER IF NOT EXISTS money_unpair AFTER DELETE ON devices BEGIN
+      UPDATE money_clients SET subject = NULL, context = NULL WHERE subject = 'device:' || old.id;
+    END;
+    CREATE TRIGGER IF NOT EXISTS money_logout AFTER DELETE ON sessions BEGIN
+      UPDATE money_clients SET subject = NULL, context = NULL WHERE subject = 'session:' || old.id;
+    END;
+
     CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
       subject, sender, body, content='messages', content_rowid='rowid', tokenize='unicode61 remove_diacritics 2'
     );

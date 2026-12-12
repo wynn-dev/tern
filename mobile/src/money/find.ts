@@ -1,0 +1,147 @@
+import { createStore } from "zustand/vanilla";
+import { searchInput } from "@/lib/searchInput";
+import { unlinkContext, type Access, type Groups, type Scope, type transport } from "./transport";
+
+export type Screen = { kind: "find" } | { kind: "mail"; account: string; thread: string } | { kind: "money"; id?: number };
+type State = {
+  screen: Screen;
+  text: string;
+  scope: Scope;
+  access?: Access;
+  results: { [K in keyof Groups]?: Groups[K] | null };
+};
+
+export function createFind(api: ReturnType<typeof transport>, start: "money" | "find") {
+  const initial = (): State => ({ screen: { kind: start }, text: "", scope: "all", results: {} });
+  const store = createStore<State>(initial);
+  const { getState: get, setState: set } = store;
+  let check: AbortController | undefined;
+  let query: AbortController | undefined;
+  let unlinking: AbortController | undefined;
+  let active = false;
+  let interrupted: string | undefined;
+
+  function clear() {
+    interrupted = undefined;
+    input.stop();
+    query?.abort();
+    check?.abort();
+    unlinking?.abort();
+    set(initial(), true);
+  }
+  function updateAccess(next: Access) {
+    const old = get().access;
+    if (old?.state === "linked" && next.state === "linked" && old.context === next.context) return true;
+    if (old?.state === "linked" && next.state === "unavailable" && get().screen.kind !== "money" && get().scope !== "money") {
+      interrupted = old.context;
+      const { mail, calendar } = get().results;
+      set({ access: next, results: { mail, calendar } });
+      return false;
+    }
+    if (interrupted && next.state === "linked" && next.context === interrupted) {
+      interrupted = undefined;
+      set({ access: next });
+      if (get().screen.kind === "find" && get().scope === "all") input.submitted(get().text);
+      return false;
+    }
+    if (old?.state === "linked" || (old && next.state === "linked") || (interrupted && next.state !== "unavailable")) {
+      clear();
+    }
+    set({ access: next });
+    return false;
+  }
+  async function refresh() {
+    if (!active || unlinking) return false;
+    check?.abort();
+    check = new AbortController();
+    const { signal } = check;
+    const status = await api.status(signal).catch(() => ({ state: "unavailable" }) as const);
+    if (signal.aborted) return false;
+    const first = !get().access;
+    const same = updateAccess(status);
+    if (first && status.state === "linked" && get().text.trim()) input.submitted(get().text);
+    return same;
+  }
+  async function run(q: string) {
+    query?.abort();
+    if (!active || !q) return;
+    query = new AbortController();
+    const { signal } = query;
+    const { scope, access } = get();
+    const context = access?.state === "linked" ? access.context : undefined;
+    const scopes = scope === "all" ? ["mail", "calendar", "money"] as const : [scope];
+    await Promise.all(scopes.map(async (group) => {
+      if (group === "money" && !context) return;
+      try {
+        const result = await api.search(group, q, signal, context);
+        const current = get().access;
+        if (signal.aborted || (group === "money" && (current?.state !== "linked" || current.context !== context))) return;
+        if (result.status) updateAccess(result.status);
+        else set({ results: { ...get().results, [group]: result[group] } });
+      } catch {
+        if (signal.aborted) return;
+        if (group === "money") updateAccess({ state: "unavailable" });
+        else set({ results: { ...get().results, [group]: null } });
+      }
+    }));
+  }
+  const input = searchInput(run);
+  function edit(text: string, scope = get().scope) {
+    if (!active) return;
+    query?.abort();
+    set({ text, scope, results: {} });
+    input.typed(text);
+  }
+  return {
+    store, edit, refresh, api,
+    unavailable() { if (active) updateAccess({ state: "unavailable" }); },
+    scope(scope: Scope) {
+      const current = get();
+      edit(current.scope === "all" || current.scope === scope ? current.text : "", scope);
+    },
+    submit() { input.submitted(get().text); },
+    async resume() {
+      active = true;
+      const covered = !!get().access;
+      await refresh();
+      if (active && covered && get().screen.kind === "find" && get().text) input.submitted(get().text);
+    },
+    cover() {
+      active = false;
+      input.stop();
+      query?.abort();
+      check?.abort();
+      if (get().screen.kind === "money") clear();
+      else set({ results: {} });
+    },
+    exit() { active = false; clear(); },
+    async unlink(context: string) {
+      if (!active || !context || unlinkContext(get().access) !== context) return;
+      clear();
+      unlinking = new AbortController();
+      const { signal } = unlinking;
+      const confirmed = await api.unlink(context, signal).catch(() => false);
+      unlinking = undefined;
+      if (signal.aborted || !active) return;
+      set({ access: confirmed ? { state: "unlinked" } : { state: "unavailable", unlinkContext: context } });
+      return confirmed;
+    },
+    async open(id: number) {
+      const { results } = get();
+      if (!results.money?.some(t => t.id === id)) return;
+      if (await refresh() && get().results.money === results.money) {
+        query?.abort();
+        set({ screen: { kind: "money", id }, results: {} });
+      }
+    },
+    read(account: string, thread: string) {
+      if (!get().results.mail?.some(t => t.account_id === account && t.thread_id === thread)) return;
+      query?.abort();
+      set({ screen: { kind: "mail", account, thread }, results: {} });
+    },
+    back() {
+      set({ screen: { kind: "find" } });
+      input.submitted(get().text);
+    },
+  };
+}

@@ -1,0 +1,313 @@
+import { afterAll, afterEach, expect, test } from "bun:test";
+import { GlobalWindow } from "happy-dom";
+
+const win = new GlobalWindow({ url: "http://127.0.0.1:17429/" });
+const g = globalThis as Record<string, unknown>;
+for (const k of Object.getOwnPropertyNames(win)) {
+  if (k in globalThis && !/^(Event|EventTarget|\w+Event)$/.test(k)) continue;
+  try { g[k] = (win as unknown as Record<string, unknown>)[k]; } catch {}
+}
+Object.assign(g, { window: win, document: win.document, navigator: win.navigator, location: win.location, history: win.history, IS_REACT_ACT_ENVIRONMENT: true });
+const { act, useEffect } = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { Workspace, WorkspaceButton } = await import("../src/web/money/workspace");
+const { clearMoney } = await import("../src/web/money/lifecycle");
+const { useStore } = await import("../src/web/lib/store");
+const linked = { state: "linked", context: "synthetic-a" };
+const hit = { kind: "transaction", id: 401, title: "Synthetic lunch", date: "2026-12-10", amount: -3450, currency: "EUR" };
+let root: ReturnType<typeof createRoot>;
+let access: object;
+let opened: (number | undefined)[];
+let mounted: boolean;
+let revoke: () => void;
+function Probe({ open, deny, paused }: { open?: number; deny: (next: {state: "revoked"}) => void; paused: boolean }) {
+  useEffect(() => {
+    opened.push(open);
+    mounted = true;
+    revoke = () => deny({ state: "revoked" });
+    return () => { mounted = false; };
+  }, []);
+  return <input data-editor="" inert={paused} />;
+}
+const render = (enabled = true) => act(async () => {
+  root.render(<Workspace enabled={enabled} surface={Probe}>
+    <WorkspaceButton action="find" /><WorkspaceButton action="money" /><textarea defaultValue="keep my draft" />
+  </Workspace>);
+});
+async function setup(state: object = linked) {
+  access = state;
+  opened = [];
+  mounted = false;
+  g.fetch = async (path: string) => Response.json(path === "/api/money/status" ? access : { mail: [], calendar: [], money: { ...linked, items: [hit] } });
+  const el = document.createElement("div");
+  document.body.append(el);
+  root = createRoot(el);
+  await render();
+}
+const click = (name: string) => act(async () => {
+  const button = [...document.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith(name));
+  expect(button).toBeDefined();
+  button!.click();
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  document.body.replaceChildren();
+  Reflect.deleteProperty(document, "hidden");
+  history.replaceState(null, "", "/");
+  useStore.setState({ account: null });
+});
+afterAll(() => void win.happyDOM.close());
+
+test("no surface without an explicit valid grant; retry after approval, revoke, preserve draft", async () => {
+  await setup({ state: "unlinked" });
+  const draft = document.querySelector("textarea");
+  await click("Money");
+  expect(document.body.innerText).toContain("Money isn’t linked");
+  expect(opened).toEqual([]);
+  access = linked;
+  await click("Check again");
+  expect(opened).toEqual([undefined]);
+  await act(async () => revoke());
+  expect(mounted).toBe(false);
+  expect(document.body.innerText).toContain("Money access ended");
+  await click("Back");
+  expect(document.querySelector("textarea")).toBe(draft);
+  expect(draft?.value).toBe("keep my draft");
+});
+
+test("loss of Tern session, account change and page exit discard the provider", async () => {
+  await setup();
+  await click("Money");
+  expect(mounted).toBe(true);
+  await render(false);
+  expect(mounted).toBe(false);
+  expect(document.querySelector("button")).toBeNull();
+  await render();
+  await click("Money");
+  await act(async () => { useStore.setState({ account: "work" }); });
+  expect(mounted).toBe(false);
+  await click("Money");
+  await act(async () => { window.dispatchEvent(new Event("pagehide")); });
+  expect(mounted).toBe(false);
+  expect(opened).toHaveLength(3);
+});
+
+async function search() {
+  await click("Find");
+  const input = document.querySelector<HTMLInputElement>("[cmdk-input]")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "lunch");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 220)); });
+}
+
+async function selectHit(next: object) {
+  await setup();
+  await search();
+  const row = document.querySelector<HTMLElement>("[role=option]")!;
+  expect(row.textContent).toContain(hit.title);
+  access = next;
+  await act(async () => row.click());
+  expect(document.querySelector("[cmdk-input]")).toBeNull();
+  expect(document.body.innerText).not.toContain(hit.title);
+  expect(useStore.getState().query).toBe("");
+  expect(location.pathname + location.search).toBe("/money");
+  expect(history.state).toEqual({ ternMoney: true });
+}
+
+test("selecting a Money hit rechecks the context and sends only the numeric target to the frame adapter", async () => {
+  await selectHit(linked);
+  expect(opened).toEqual([401]);
+});
+
+test("a different owner before open never receives the old transaction", async () => {
+  await selectHit({ state: "linked", context: "synthetic-b" });
+  expect(opened).toEqual([]);
+  expect(document.body.innerText).toContain("Money access ended");
+});
+
+
+function delayRequest(path: string) {
+  const base = fetch;
+  const signals: AbortSignal[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  g.fetch = async (url: string, opts: RequestInit) => {
+    if (url === path) {
+      signals.push(opts.signal!);
+      await gate;
+    }
+    return base(url, opts);
+  };
+  return { signals, release };
+}
+
+test("Calendar Find keeps focus and early typing when the initial status is unavailable", async () => {
+  await setup({ state: "unavailable" });
+  await act(async () => useStore.getState().setView("calendar"));
+  const { signals, release } = delayRequest("/api/money/status");
+  await act(async () => {
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "F", ctrlKey: true, shiftKey: true, bubbles: true }));
+  });
+  const input = document.querySelector<HTMLInputElement>("[cmdk-input]")!;
+  expect(signals).toHaveLength(1);
+  await act(async () => {
+    input.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "planning");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => release());
+  expect(document.body.innerText).toContain("Money is unavailable");
+  expect(document.querySelector<HTMLInputElement>("[cmdk-input]")?.value).toBe("planning");
+  expect(document.activeElement === input).toBe(true);
+  await act(async () => useStore.getState().setView("inbox"));
+});
+
+test("sign-out cancels a pending status check and ignores its late success", async () => {
+  await setup();
+  const { signals, release } = delayRequest("/api/money/status");
+  await click("Money");
+  expect(signals).toHaveLength(1);
+  await render(false);
+  expect(signals[0].aborted).toBe(true);
+  await act(async () => release());
+  expect(opened).toEqual([]);
+  expect(location.pathname).toBe("/");
+});
+
+test("unlink retires both in-flight searches; a late response cannot restore any rows", async () => {
+  await setup();
+  const { signals, release } = delayRequest("/api/search");
+  await search();
+  expect(signals).toHaveLength(2);
+  await act(async () => clearMoney());
+  expect(signals.every((s) => s.aborted)).toBe(true);
+  expect(document.querySelector("[cmdk-input]")).toBeNull();
+  await click("Find");
+  await act(async () => release());
+  expect(document.querySelector<HTMLInputElement>("[cmdk-input]")?.value).toBe("");
+  expect(document.querySelector("[role=option]")).toBeNull();
+});
+
+test("revocation while searching inside Money removes the surface and cancels both providers", async () => {
+  await setup();
+  await click("Money");
+  const { signals, release } = delayRequest("/api/search");
+  await search();
+  expect(signals).toHaveLength(2);
+  await act(async () => revoke());
+  expect(mounted).toBe(false);
+  expect(signals.every((s) => s.aborted)).toBe(true);
+  await act(async () => release());
+  expect(document.querySelector<HTMLInputElement>("[cmdk-input]")?.value).toBe("");
+  expect(document.querySelector("[role=option]")).toBeNull();
+});
+
+
+test("the Unlink action clears before confirmation and stays closed when revocation fails", async () => {
+  await setup();
+  await click("Money");
+  const base = fetch;
+  g.fetch = (url: string, options: RequestInit) => url === "/api/money/unlink" ? Response.json({ state: "unavailable" }, { status: 503 }) : base(url, options);
+  const { signals, release } = delayRequest("/api/money/unlink");
+  await click("Unlink Money");
+  expect(signals).toHaveLength(0);
+  await click("Unlink this browser");
+  expect(signals).toHaveLength(1);
+  expect(signals[0].aborted).toBe(false);
+  expect(mounted).toBe(false);
+  expect(location.pathname).toBe("/");
+  await act(async () => release());
+  await click("Money");
+  expect(document.body.innerText).toContain("Unlinking hasn’t been confirmed");
+  expect(mounted).toBe(false);
+});
+
+
+test("Escape from Find inside Money closes only Find, not the underlying Money view", async () => {
+  await setup();
+  await click("Money");
+  await act(async () => document.querySelector<HTMLButtonElement>('section[aria-label="Money"] header div button')!.click());
+  const input = document.querySelector<HTMLInputElement>("[cmdk-input]")!;
+  const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  await act(async () => { input.dispatchEvent(escape); });
+  expect(document.querySelector("[cmdk-input]")).toBeNull();
+  expect(mounted).toBe(true);
+  expect(location.pathname).toBe("/money");
+});
+
+
+test("Money offers a private return to the same minimized draft", async () => {
+  await setup({ state: "unlinked" });
+  await act(async () => {
+    useStore.getState().openCompose({ subject: "Private draft subject" });
+    useStore.getState().minimizeCompose(true);
+  });
+  const draft = useStore.getState().compose;
+  await click("Money");
+  expect(document.querySelector('section[aria-label="Money"]')?.textContent).not.toContain(draft!.subject);
+  await click("Resume draft");
+  expect(useStore.getState().compose).toBe(draft);
+  expect(useStore.getState().composeMinimized).toBe(false);
+  expect(document.querySelector('section[aria-label="Money"]')).toBeNull();
+  await act(async () => useStore.getState().closeCompose());
+});
+
+
+test("returning focus rechecks an open Find without a Money frame", async () => {
+  await setup();
+  await search();
+  expect(document.body.innerText).toContain(hit.title);
+  access = { state: "linked", context: "synthetic-b" };
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(document.body.innerText).not.toContain(hit.title);
+  expect(document.querySelector<HTMLInputElement>("[cmdk-input]")?.value).toBe("");
+  expect(document.body.innerText).toContain("Money access ended");
+});
+
+const visibility = (hidden: boolean) => act(async () => {
+  Object.defineProperty(document, "hidden", { configurable: true, value: hidden });
+  document.dispatchEvent(new Event("visibilitychange"));
+});
+
+test("rapid tab changes suspend Money and discard Find until the same grant is verified", async () => {
+  await setup();
+  await click("Money");
+  const editor = document.querySelector<HTMLInputElement>("[data-editor]")!;
+  editor.value = "unfinished memo";
+  await search();
+  expect(document.body.innerText).toContain(hit.title);
+  await visibility(true);
+  expect(document.body.innerText).not.toContain(hit.title);
+  expect(document.querySelector("[cmdk-input]")).toBeNull();
+  expect(editor.hasAttribute("inert")).toBe(true);
+  const first = delayRequest("/api/money/status");
+  await visibility(false);
+  await visibility(true);
+  expect(first.signals[0].aborted).toBe(true);
+  const current = delayRequest("/api/money/status");
+  await visibility(false);
+  await act(async () => first.release());
+  expect(editor.hasAttribute("inert")).toBe(true);
+  await act(async () => current.release());
+  expect(editor.hasAttribute("inert")).toBe(false);
+  expect(document.querySelector<HTMLInputElement>("[data-editor]")?.value).toBe("unfinished memo");
+  expect(opened).toHaveLength(1);
+  await visibility(true);
+  access = { state: "linked", context: "synthetic-b" };
+  await visibility(false);
+  expect(mounted).toBe(false);
+  expect(document.body.innerText).toContain("Money access ended");
+});
+
+test("offline drops the embedded surface immediately and offers Retry without reapproval", async () => {
+  await setup();
+  await click("Money");
+  expect(mounted).toBe(true);
+  await act(async () => { window.dispatchEvent(new Event("offline")); });
+  expect(mounted).toBe(false);
+  expect(document.body.innerText).toContain("Money is unavailable");
+  await click("Try again");
+  expect(mounted).toBe(true);
+});

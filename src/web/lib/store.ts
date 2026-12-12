@@ -1,3 +1,4 @@
+import { moneyNavigation, onMoneyRoute } from "@/money/navigation";
 import { create } from "zustand";
 import { formatRoute, historyMode, parseRoute, type Route } from "./route";
 
@@ -123,7 +124,7 @@ export const inboxShows = (s: Pick<State, "account" | "inboxShows">): InboxShows
 /** The Inbox's Unread view is what's listed: the Inbox, not a search, set to Unread. */
 export const unreadView = (s: Pick<State, "view" | "query" | "account" | "inboxShows">) => s.view === "inbox" && !s.query && inboxShows(s) === "unread";
 
-const initial: Route = typeof location === "undefined" ? { view: "inbox", account: null, query: "", selected: null } : parseRoute(location);
+const initial: Route = typeof location === "undefined" || onMoneyRoute() ? { view: "inbox", account: null, query: "", selected: null } : parseRoute(location);
 
 export const useStore = create<State>((set, get) => ({
   ...initial,
@@ -209,7 +210,9 @@ export function syncStoreWithUrl() {
     pending = undefined;
   };
   // the Google sign-in redirect's ?connected / ?error are Mail's to read and clear
-  if (!/[?&](connected|error)=/.test(location.search)) history.replaceState({ from: from() }, "", formatRoute(current));
+  moneyNavigation.flush = flush;
+  if (onMoneyRoute()) moneyNavigation.canonicalize();
+  else if (!/[?&](connected|error)=/.test(location.search)) history.replaceState({ from: from() }, "", formatRoute(current));
 
   useStore.subscribe((s) => {
     if (applying) return;
@@ -235,6 +238,7 @@ export function syncStoreWithUrl() {
     pending = undefined;
     clearTimeout(timer);
     timer = undefined;
+    if (onMoneyRoute()) return moneyNavigation.canonicalize();
     const r = parseRoute(location);
     if (formatRoute(r) === formatRoute(current)) return;
     current = r;
