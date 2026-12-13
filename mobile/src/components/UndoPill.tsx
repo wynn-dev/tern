@@ -1,16 +1,17 @@
 import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect";
-import { useIsFocused } from "expo-router";
-import { useEffect, useRef } from "react";
+import { router, useIsFocused } from "expo-router";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Pressable, StyleSheet, Text, View, type ViewInstance } from "react-native";
 import Animated, { FadeInDown, FadeOutDown, useAnimatedStyle } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView } from "expo-symbols";
+import { useUi } from "@/lib/ui";
 import { useToast } from "@/lib/client";
 import { openAgain } from "@/lib/drafts";
 import { haptic } from "@/lib/haptics";
 import { useKeyboardHeight } from "@/lib/keyboard";
 import { keyboardLift, pillBottom } from "@/lib/layout";
-import { minimisedTitle, useMinimised } from "@/lib/minimised";
+import { dockedReply, minimisedTitle, useMinimised } from "@/lib/minimised";
 import { takeBack, useOutbox } from "@/lib/outbox";
 import { useSession } from "@/lib/session";
 import { C } from "./theme";
@@ -28,7 +29,13 @@ import { C } from "./theme";
  * "Archived" no longer fits beside Undo and breaks in the middle. VoiceOver reads the whole of it either way. */
 const PILL_SCALE = 2;
 
-export function UndoPill({ bottom: at, column }: { bottom?: number; column?: { left: number; width: number } }) {
+export function UndoPill({ bottom: at, column, reader, onDraftHeight, hideDraft }: {
+  bottom?: number;
+  column?: { left: number; width: number };
+  reader?: { account: string; thread: string } | null;
+  onDraftHeight?: (height: number) => void;
+  hideDraft?: boolean;
+}) {
   const { text, undo, id, hide } = useToast();
   const insets = useSafeAreaInsets();
   const bottom = at ?? pillBottom(insets);
@@ -46,7 +53,11 @@ export function UndoPill({ bottom: at, column }: { bottom?: number; column?: { l
       clearTimeout(t);
     };
   }, [id, text, undo, hide]);
-  const draft = useMinimised((s) => s.draft);
+  const draft = useMinimised((s) => hideDraft || dockedReply(s, reader?.account, reader?.thread) ? null : s.draft);
+  // A parked draft shouldn't intercept a tap on a search result underneath. Tell the list the actual height
+  // (including Dynamic Type), rather than reserving a fixed amount even when there is no draft.
+  const [height, setHeight] = useState(0);
+  useLayoutEffect(() => onDraftHeight?.(draft ? height : 0), [draft, height, onDraftHeight]);
   // a draft just put away: VoiceOver goes to its bar on the screen you're back on (the sheet that had focus is gone,
   // and iOS would leave it on whatever opened the sheet), once the sheet has gone and iOS has put focus back
   const focused = useIsFocused();
@@ -69,10 +80,21 @@ export function UndoPill({ bottom: at, column }: { bottom?: number; column?: { l
     <Animated.View style={[styles.wrap, column ? { left: column.left, width: column.width } : { left: insets.left, right: insets.right }, { bottom: insets.bottom + bottom }, overKeyboard]} pointerEvents="box-none">
       {/* a draft swiped down, as Mail keeps it: over the toolbar, a tap away, under any Undo */}
       {draft ? (
-        <Animated.View key={draft.id} entering={FadeInDown.duration(200)} exiting={FadeOutDown.duration(160)} style={styles.item}>
+        <Animated.View key={draft.id} onLayout={onDraftHeight ? (e) => setHeight(e.nativeEvent.layout.height) : undefined} entering={FadeInDown.duration(200)} exiting={FadeOutDown.duration(160)} style={styles.item}>
           <Pressable
             ref={bar}
             onPress={() => {
+              const ui = useUi.getState();
+              const target = reader !== undefined && !ui.picked && ui.view !== "drafts" && useMinimised.getState().resume(draft.id);
+              if (target) {
+                haptic.select();
+                ui.select(target);
+                if (!column && !ui.threadPushed) {
+                  ui.setThreadPushed(true);
+                  router.push({ pathname: "/thread/[account]/[thread]", params: { account: target.account, thread: target.thread } });
+                }
+                return;
+              }
               const d = useMinimised.getState().take(draft.id);
               if (!d) return;
               haptic.select();

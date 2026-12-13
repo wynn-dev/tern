@@ -94,3 +94,15 @@ test("an AI-drafted reply counts as edited from the start", () => {
   s().putAwayCompose();
   expect(left).toEqual(["away Thursday works for me. (edited)"]);
 });
+
+test("answering another message or account never carries over the previous reply, even with identical recipients", () => {
+  s().openCompose({ ...reply, quote: "m1" });
+  type({ text: "Private to the first message" });
+  s().openCompose({ ...reply, quote: "m2" });
+  expect(left).toEqual(["away Private to the first message (edited)"]);
+  expect(liveDraft()).toMatchObject({ quote: "m2", text: "" });
+  type({ text: "Work only" });
+  s().openCompose({ ...reply, accountId: "personal", quote: "m2", to: "someone@x.io" });
+  expect(left.at(-1)).toBe("away Work only (edited)");
+  expect(liveDraft()).toMatchObject({ accountId: "personal", quote: "m2", text: "" });
+});

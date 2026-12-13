@@ -327,7 +327,7 @@ const counted: Partial<Record<Action, number>> = { archive: -1, trash: -1, spam:
 const folded = () => sizeClass(Dimensions.get("window").width) === "compact";
 
 /** Does an action on a thread: optimistic everywhere at once, with a haptic, and an Undo for the ones that remove it. */
-export async function act(account: string, thread: string, action: Action, opts: { undo?: Map<string, Thread>; quiet?: boolean; reopen?: boolean } = {}) {
+export async function act(account: string, thread: string, action: Action, opts: { undo?: Map<string, Thread>; quiet?: boolean; reopen?: boolean; preview?: boolean } = {}) {
   // a refetch still on its way (from the action being undone) would land the list without the thread again
   if (opts.undo) await queryClient.cancelQueries({ queryKey: ["threads"] });
   const ui = useUi.getState();
@@ -339,20 +339,23 @@ export async function act(account: string, thread: string, action: Action, opts:
     counted[action] && open
       ? nextAfter(queryClient.getQueryData<InfiniteData<Page>>(threadsKey(ui)), account, thread, queryClient.getQueryData<{ thread: Thread }>(["thread", account, thread])?.thread.last_date)
       : null;
+  const subject = counted[action] && !opts.undo
+    ? (queryClient.getQueryData<{ thread: Thread }>(["thread", account, thread])?.thread ?? listedRow(account, thread))?.subject?.trim() : null;
+  const preview = open && ui.selected?.preview;
   const { restore, removed } = patchCaches(account, thread, action, opts.undo);
   if (!opts.quiet) {
     if (counted[action]) haptic.removed();
     else haptic.select();
   }
-  if (counted[action] && open) ui.select(next && { account: next.account_id, thread: next.thread_id });
+  if (counted[action] && open) ui.select(next && { account: next.account_id, thread: next.thread_id, ...(preview && { preview: true }) });
   // undoing what you did to the open thread opens it again where it was: beside the list, or on the thread screen if
   // that's still showing (the one after it, now); back on the folded list, it stays there
-  if (opts.reopen && (ui.threadPushed || !folded())) ui.select({ account, thread });
+  if (opts.reopen && (ui.threadPushed || !folded())) ui.select({ account, thread, ...(opts.preview && { preview: true }) });
   const back = UNDO[action];
   if (back && DONE[action] && !opts.undo) {
-    useToast.getState().show(DONE[action]!, () => {
+    useToast.getState().show(subject ? `${DONE[action]}: ${subject}` : DONE[action]!, () => {
       useToast.getState().hide();
-      void act(account, thread, back, { undo: removed, reopen: open });
+      void act(account, thread, back, { undo: removed, reopen: open, preview });
     });
   }
   const op = { account, thread, action, was: opts.undo };

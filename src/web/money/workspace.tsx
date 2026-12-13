@@ -2,6 +2,7 @@ import { ArrowLeftIcon, PenLineIcon, SearchIcon, WalletIcon } from "lucide-react
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { Button } from "@/components/ui/button";
+import { editorSelection } from "@/components/editor";
 import { goingTo } from "@/hooks/keyboard";
 import { formatRoute } from "@/lib/route";
 import { moneyNavigation, onMoneyRoute } from "./navigation";
@@ -23,7 +24,8 @@ export function WorkspaceButton({ action }: { action: "find" | "money" }) {
   const actions = useContext(controls);
   if (!actions) return null;
   return (
-    <Button variant="ghost" size="sm" className="w-full justify-start gap-2 px-2 text-[13px] font-normal" onClick={actions[action]}>
+    <Button variant="ghost" size="sm" className="w-full justify-start gap-2 px-2 text-[13px] font-normal" onClick={actions[action]}
+      onMouseDown={(event) => { if (document.activeElement?.matches(".composer-body")) event.preventDefault(); }}>
       {action === "find" ? <><SearchIcon /> Find <kbd className="ml-auto">{navigator.platform.includes("Mac") ? "⌘⇧F" : "Ctrl ⇧ F"}</kbd></> : <><WalletIcon /> Money <kbd className="ml-auto">G M</kbd></>}
     </Button>
   );
@@ -72,8 +74,17 @@ export function Workspace({ enabled, children, surface = MoneyFrame }: { enabled
     setLayer(null);
     moneyNavigation.exit(formatRoute(useStore.getState()), true);
   }), [internalBack, guard]);
-  const previous = useRef<HTMLElement | null>(null);
-  const remember = () => { previous.current ??= document.activeElement as HTMLElement; };
+  const previous = useRef<(() => void) | null>(null);
+  const remember = () => {
+    const origin = document.activeElement as HTMLElement | null;
+    if (!origin || previous.current) return;
+    const restore = origin.matches(".composer-body") ? editorSelection(origin) : undefined;
+    previous.current = () => {
+      if (!origin.isConnected || origin.closest("[inert]") || (restore && useStore.getState().composeMinimized)) return;
+      origin.focus({ preventScroll: true });
+      restore?.();
+    };
+  };
   const find = useCallback(() => {
     remember();
     setLayer((old) => ({ money: false, ...old, find: true }));
@@ -91,7 +102,7 @@ export function Workspace({ enabled, children, surface = MoneyFrame }: { enabled
   }, [active, account, leave]);
   useLayoutEffect(() => {
     if (!layer) {
-      previous.current?.focus({ preventScroll: true });
+      previous.current?.();
       previous.current = null;
     }
   }, [layer]);

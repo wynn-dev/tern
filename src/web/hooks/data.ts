@@ -145,6 +145,18 @@ export const openCopy = (qc: QueryClient, key: string | null, account: string | 
 const newer = (a: Thread, b: Thread) =>
   a.last_date !== b.last_date ? a.last_date > b.last_date : a.account_id !== b.account_id ? a.account_id > b.account_id : a.thread_id > b.thread_id;
 
+/** Saving a draft dates its conversation from now. Keep the live row and its flags,
+ * but sort it by its old date until the reader moves on. Never re-add a removed row. */
+export function keepReplyPosition(threads: Thread[], key: string, date: number) {
+  const row = threads.find((t) => threadKey(t) === key);
+  if (!row || row.last_date === date) return threads;
+  const at = { ...row, last_date: date };
+  const rest = threads.filter((t) => t !== row);
+  const i = rest.findIndex((t) => newer(at, t));
+  rest.splice(i < 0 ? rest.length : i, 0, row);
+  return rest;
+}
+
 /** What a thread adds to the sidebar's counts, as the server counts them. */
 const inInbox = (t: Thread) => !!t.in_inbox && !t.in_trash && !t.in_spam;
 function tally(t: Thread) {

@@ -1,13 +1,13 @@
 import type { InfiniteData } from "@tanstack/react-query";
-import { router, Stack, useNavigation } from "expo-router";
+import { router, Stack, useIsFocused, useNavigation } from "expo-router";
+import { useHeaderHeight } from "expo-router/build/react-navigation/elements/Header/useHeaderHeight";
 import { SymbolView } from "expo-symbols";
 import { haptic } from "@/lib/haptics";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Dimensions, StyleSheet, Text, useWindowDimensions, View } from "react-native";
-import Animated from "react-native-reanimated";
+import Animated, { useAnimatedStyle } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { SearchBarCommands } from "react-native-screens";
-import { PANE_ARROWS_FOOT, PANE_ARROWS_ROOM, PaneArrows } from "@/components/PaneArrows";
 import { Reader } from "@/components/Reader";
 import { RecentSearches } from "@/components/RecentSearches";
 import { ThreadList } from "@/components/ThreadList";
@@ -21,8 +21,8 @@ import { useConnection } from "@/lib/connection";
 import { deleteDraftRows } from "@/lib/draftRows";
 import { useRecentSearches } from "@/lib/recentSearches";
 import { openDraft } from "@/lib/drafts";
-import { useKeyboardPadding } from "@/lib/keyboard";
-import { listColumnWidth, onSizeClassChange, pillBottom, searchAtFoot, readerPaneWidth, sizeClass as sizeClassOf } from "@/lib/layout";
+import { useKeyboardHeight, useKeyboardPadding } from "@/lib/keyboard";
+import { listColumnWidth, onSizeClassChange, parkedRoom, pillBottom, searchAtFoot, sizeClass as sizeClassOf } from "@/lib/layout";
 import { unreadLabel } from "@/lib/format";
 import { accountChoiceSubtitle, MAILBOXES, mailboxCount, mailboxTitle } from "@/lib/mailboxes";
 import { dotImage } from "@/lib/dot";
@@ -44,10 +44,11 @@ import { useUi } from "@/lib/ui";
  * scroll position, and the open thread moves between the pane and the pushed screen without a slide.
  */
 export default function Mail() {
-  const { left, right } = useSafeAreaInsets();
+  const { left, right, bottom } = useSafeAreaInsets();
   const { sizeClass, width } = useSizeClass();
   const navigation = useNavigation();
   const regular = sizeClass === "regular";
+  const header = useHeaderHeight();
   // what Mail shows from the store, and the open thread only beside the list: opening one folded, or a pick, doesn't
   // draw the toolbars again
   const ui = useUi(
@@ -99,6 +100,13 @@ export default function Mail() {
   // the field is out along the foot of the screen while it's up, and after the keyboard goes while anything is typed
   // in it, a stray space too; Cancel puts it back in the rail
   const searchOpen = searchAtFoot(searching, searchText);
+  const [draftHeight, setDraftHeight] = useState(0);
+  const [writing, setWriting] = useState(false);
+  const editing = regular && !!ui.selected && !picking && writing;
+  const focused = useIsFocused();
+  const keyboard = useKeyboardHeight();
+  const barBottom = searchOpen ? pillBottom({ left, right }, true, fontScale) : regular ? 20 : pillBottom({ left, right });
+  const draftRoom = useAnimatedStyle(() => ({ marginBottom: parkedRoom(draftHeight, barBottom, bottom, keyboard.value, focused) }));
   const openThread = useCallback((t: Thread) => {
     // a search you found something with comes back under Recent Searches
     const query = useUi.getState().query;
@@ -179,7 +187,7 @@ export default function Mail() {
 
   const unreadFilter = ui.view === "inbox" && !ui.query;
   const title = mailboxTitle(ui.view);
-  const showActions = regular && actions.ready;
+  const showActions = regular && actions.ready && !editing;
   const openSettings = () => router.push("/settings");
 
   return (
@@ -256,6 +264,7 @@ export default function Mail() {
               ))}
             </Stack.Toolbar.Menu>
           ) : null}
+          <Stack.Toolbar.MenuAction icon="gearshape" onPress={openSettings}>Settings</Stack.Toolbar.MenuAction>
         </Stack.Toolbar.Menu>
       </Stack.Toolbar>
       <Stack.Toolbar placement="right">
@@ -263,12 +272,10 @@ export default function Mail() {
         <Stack.Toolbar.Button hidden={!picking} variant="done" onPress={endPicking}>
           Done
         </Stack.Toolbar.Button>
-        <Stack.Toolbar.Button hidden={!showActions || picking} icon={actions.inInbox ? "archivebox" : "tray.and.arrow.down"} onPress={actions.archive} accessibilityLabel={actions.inInbox ? "Archive" : "Move to Inbox"} />
         <Stack.Toolbar.Button hidden={!showActions || picking} icon={actions.inTrash ? "trash.slash" : "trash"} onPress={actions.trash} accessibilityLabel={actions.inTrash ? "Restore from Trash" : "Trash"} />
-        {/* Star sits in the Reply menu, as Flag does in Mail's: with it in the rail as well, the rail ran out of room and
-            hid Search and New Message under "•••" */}
-        <Stack.Toolbar.Menu hidden={!showActions || picking} icon="arrowshape.turn.up.left" accessibilityLabel="Reply">
-          <Stack.Toolbar.MenuAction icon="arrowshape.turn.up.left" onPress={actions.reply}>Reply</Stack.Toolbar.MenuAction>
+        {/* The inline action is the visible reply. The full composer and other mail actions stay in More. */}
+        <Stack.Toolbar.Menu hidden={!showActions || picking} icon="ellipsis" accessibilityLabel="More">
+          <Stack.Toolbar.MenuAction icon="arrowshape.turn.up.left" onPress={actions.reply}>Reply in Composer</Stack.Toolbar.MenuAction>
           {actions.canReplyAll ? (
             <Stack.Toolbar.MenuAction icon="arrowshape.turn.up.left.2" onPress={actions.replyAll}>Reply All</Stack.Toolbar.MenuAction>
           ) : null}
@@ -302,16 +309,18 @@ export default function Mail() {
           accessibilityLabel="Can't reach Tern"
           accessibilityHint="Shows why, and tries again"
         />
-        <Stack.Toolbar.Button hidden={(showActions && !online) || picking} icon="gearshape" onPress={openSettings} accessibilityLabel="Settings" />
       </Stack.Toolbar>
 
       {/* the list is the first view on the screen, all the way down, so the large title collapses as it scrolls.
           The iPhone Duo keeps its bars in a rail along the right edge: keep the mail out from under it */}
       <View style={[styles.root, regular && styles.split, { paddingLeft: left, paddingRight: right }]} collapsable={false}>
-        <View style={regular ? { width: listColumnWidth(width) } : styles.fill} collapsable={false}>
-          <ThreadList onOpen={openThread} />
+        <Animated.View style={[regular ? { width: listColumnWidth(width) } : styles.fill, draftRoom]} collapsable={false}>
+          <ThreadList onOpen={openThread} aboveKeyboard={!!draftHeight} writing={editing} />
           {searching && searchEmpty && !picking ? <RecentSearches onPick={runRecent} /> : null}
-        </View>
+          {/* The unfolded title stays in place. Keep mail out of its translucent backdrop, including mid-drag,
+              without moving the list or changing UIKit's insets when the Duo folds. */}
+          {regular ? <View pointerEvents="none" style={[styles.heading, { height: header }]} /> : null}
+        </Animated.View>
         {regular ? (
           <View style={styles.reader}>
             {picking ? (
@@ -321,11 +330,7 @@ export default function Mail() {
                 <Text style={styles.noneText}>{pickedRows.length ? `${pickedRows.length} Selected` : "Select Messages"}</Text>
               </KeyboardRoom>
             ) : ui.selected ? (
-              <>
-                <Reader account={ui.selected.account} thread={ui.selected.thread} room={{ right: PANE_ARROWS_ROOM, below: PANE_ARROWS_FOOT, pane: readerPaneWidth(width, { left, right }) }} />
-                {/* up and down in the reader's own corner, as iPad Mail has them: the rail is full */}
-                <PaneArrows sel={ui.selected} />
-              </>
+              <Reader account={ui.selected.account} thread={ui.selected.thread} split onWriting={setWriting} />
             ) : (
               <KeyboardRoom>
                 <SymbolView name="envelope" size={48} weight="light" tintColor={C.quaternary} />
@@ -355,11 +360,8 @@ export default function Mail() {
         <Stack.Toolbar.Button hidden={!picking} disabled={!pickedRows.length} icon={pickingDrafts || offer.trash === "trash" ? "trash" : "trash.slash"} accessibilityLabel={pickingDrafts ? "Delete Drafts" : offer.trash === "trash" ? "Trash" : "Restore from Trash"} onPress={() => bulk(offer.trash)} />
         <Stack.Toolbar.Button
           hidden={picking}
-          // on, the lines alone sit white on the button's own fill, not a circle in a circle
-          icon={ui.unreadOnly && unreadFilter ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle"}
-          // on, it's filled as Send is: iOS fades a selected button's fill in as it first shows (a launch, after a
-          // search), where a prominent one's is there at once. VoiceOver hears that it's on from its name.
-          variant={ui.unreadOnly && unreadFilter ? "prominent" : "plain"}
+          icon={ui.unreadOnly && unreadFilter ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle"}
+          tintColor={C.label}
           disabled={!unreadFilter}
           accessibilityLabel={unreadLabel(ui.unreadOnly && unreadFilter)}
           accessibilityHint={!unreadFilter ? "Only in the Inbox" : ui.unreadOnly ? "Shows all mail" : "Shows only unread mail"}
@@ -384,7 +386,10 @@ export default function Mail() {
       {/* unfolded, the bars are in the rail: the pill sits low in the list's column, not across the divider. A search
           open (focused, or its results still up) has its field along the foot instead: the pill sits over it */}
       <UndoPill
-        {...(searchOpen ? { bottom: pillBottom({ left, right }, true, fontScale) } : regular ? { bottom: 20 } : {})}
+        reader={regular && !picking ? ui.selected : null}
+        hideDraft={editing}
+        onDraftHeight={setDraftHeight}
+        bottom={barBottom}
         {...(regular ? { column: { left, width: listColumnWidth(width) } } : {})}
       />
     </>
@@ -399,6 +404,7 @@ function KeyboardRoom({ children }: { children: React.ReactNode }) {
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: C.bg },
   split: { flexDirection: "row" },
+  heading: { position: "absolute", top: 0, left: 0, right: 0, backgroundColor: C.bg },
   fill: { flex: 1 },
   reader: { flex: 1, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: C.separator },
   // at the accessibility sizes the words wrap, centred within the pane, rather than run out of its left-hand side

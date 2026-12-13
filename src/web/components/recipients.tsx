@@ -3,6 +3,7 @@ import { forwardRef, useEffect, useId, useImperativeHandle, useMemo, useRef, use
 import type { Contact } from "@/lib/api";
 import { addRecipients, formatRecipient, recipients, removeRecipient, suggest } from "@/lib/compose";
 import { cn } from "@/lib/utils";
+import { Tooltip } from "./ui/tooltip";
 
 export type RecipientFieldHandle = { focus: () => void; /** Turn what's typed into chips; returns the whole list. */ commit: () => string };
 
@@ -134,15 +135,17 @@ export const RecipientField = forwardRef<
               >
                 <span className="truncate">{c.valid ? name || c.email : c.raw}</span>
                 {c.valid && name && <span className="hidden truncate text-muted-foreground @[420px]:inline">{c.email}</span>}
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  aria-label={`Remove ${c.valid ? c.email : c.raw}`}
-                  onClick={() => onChange(removeRecipient(value, i))}
-                  className="grid size-4 place-items-center rounded-[3px] text-muted-foreground opacity-60 hover:bg-accent hover:text-foreground hover:opacity-100"
-                >
-                  <XIcon className="size-3" />
-                </button>
+                <Tooltip label={`Remove ${c.valid ? c.email : c.raw}`}>
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    aria-label={`Remove ${c.valid ? c.email : c.raw}`}
+                    onClick={() => onChange(removeRecipient(value, i))}
+                    className="grid size-4 place-items-center rounded-[3px] text-muted-foreground opacity-60 hover:bg-accent hover:text-foreground hover:opacity-100"
+                  >
+                    <XIcon className="size-3" />
+                  </button>
+                </Tooltip>
               </span>
             );
           })}

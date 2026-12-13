@@ -166,9 +166,9 @@ test("batches run a few at a time and count what failed", async () => {
 });
 
 test("a pinch steps the preview one line at a time, and stops at either end", () => {
-  expect(pinchStep(DEFAULT_LINES, 0.75)).toBe(1);
-  expect(pinchStep(DEFAULT_LINES, 1.3)).toBe(3);
-  expect(pinchStep(DEFAULT_LINES, 0.9)).toBe(2);
+  expect(pinchStep(DEFAULT_LINES, 0.75)).toBe(0);
+  expect(pinchStep(DEFAULT_LINES, 1.3)).toBe(2);
+  expect(pinchStep(DEFAULT_LINES, 0.9)).toBe(1);
   expect(pinchStep(0, 0.5)).toBe(0);
   expect(pinchStep(3, 2)).toBe(3);
   expect(pinchPassed(0.95)).toBe(false);

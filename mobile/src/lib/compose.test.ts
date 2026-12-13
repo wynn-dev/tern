@@ -28,9 +28,9 @@ test("a reply or forward begun on an earlier message answers that one, not the n
   expect(opening("forward", "Plans", ms, ["me@x.dev"], "m1").original?.id).toBe("m1");
   // one of your own goes back to the people it went to
   expect(opening("reply", "Plans", ms, ["me@x.dev"], "m3")).toMatchObject({ to: "bob@x.dev", original: { id: "m3" } });
-  // a message no longer in the thread, or a draft, answers the newest sent one as before
-  expect(opening("reply", "Plans", ms, ["me@x.dev"], "gone")).toMatchObject({ to: "bob@x.dev", original: { id: "m3" } });
-  expect(opening("reply", "Plans", [...ms, msg("d1", "me@x.dev", ["DRAFT"])], ["me@x.dev"], "d1").original?.id).toBe("m3");
+  // A missing message or draft falls back to the same incoming turn as the recipients.
+  expect(opening("reply", "Plans", ms, ["me@x.dev"], "gone")).toMatchObject({ to: "bob@x.dev", original: { id: "m2" } });
+  expect(opening("reply", "Plans", [...ms, msg("d1", "me@x.dev", ["DRAFT"])], ["me@x.dev"], "d1").original?.id).toBe("m2");
 });
 
 test("typing recipients: a comma or a space after a whole address finishes it; a name with spaces stays typing", () => {
@@ -369,4 +369,45 @@ test("a signature edited, then From switched through an account with none to one
   at = signFrom("Hi\n\nSam", "Sam", "");
   expect(at).toEqual({ body: "Hi", signedAs: "" });
   expect(signFrom(at.body, at.signedAs, "Studio K")).toEqual({ body: "Hi\n\nStudio K", signedAs: "Studio K" });
+});
+
+
+test("mixed group replies address and quote the same incoming message even when my note is newest", () => {
+  const me = ["me@x.dev", "studio@x.dev"];
+  const them = ["Tomás", "Dana", "Priya"].map((name, i) => ({ name, email: `${i}@example.test` }));
+  const ms = [
+    ...Array.from({ length: 58 }, (_, i) => msg(`early-${i}`, "other@x.dev", ["INBOX"])),
+    msg("priya", them[2].email, ["INBOX"], { from_name: "Priya", cc: [them[1]] }),
+    msg("mine", "STUDIO@x.dev", ["SENT"], { to: them }),
+    msg("draft", "me@x.dev", ["DRAFT"]),
+  ];
+  for (const mode of ["reply", "replyAll"] as const) {
+    const o = opening(mode, "Shift", ms, me);
+    expect(o.to).toBe("Priya <2@example.test>");
+    expect(o.cc).toBe(mode === "replyAll" ? "Dana <1@example.test>" : "");
+    expect(o.original?.id).toBe("priya");
+    const d = resolve({ id: "d", from: "a1", account: "a1", thread: "t1", mode, to: o.to, cc: o.cc, bcc: "", body: "Hi", subject: o.subject }, o.original);
+    expect(sendInput(d)).toMatchObject({ quote: "priya", threadId: "t1", to: o.to });
+    expect(toSaved(d).quote).toBe("priya");
+    expect(opening(mode, "Shift", ms, me, "mine")).toMatchObject({ original: { id: "mine" }, to: "Tomás <0@example.test>, Dana <1@example.test>, Priya <2@example.test>" });
+  }
+  expect(opening("forward", "Shift", ms, me).original?.id).toBe("mine");
+});
+
+
+test("sent-only targets are unique visible recipients, never my accounts or a Bcc", () => {
+  const mine = ["me@example.com", "studio@example.com"];
+  const people = (...emails: string[]) => emails.map((email) => ({ email, name: "" }));
+  const sent = { ...msg("sent", "ME@example.com", ["SENT"], {
+    to: people("studio@example.com", "team@example.com", "TEAM@example.com"),
+    cc: people("ME@example.com", "team@example.com", "dan@example.com"),
+  }), bcc: people("hidden@example.com") };
+  const reply = opening("reply", "Plans", [sent], mine);
+  expect(reply).toMatchObject({ to: "team@example.com", cc: "", original: { id: "sent" } });
+  const all = opening("replyAll", "Plans", [sent], mine);
+  expect(all).toMatchObject({ to: "team@example.com", cc: "dan@example.com" });
+  const d = resolve({ id: "d", from: "a1", account: "a1", thread: "t1", mode: "replyAll", to: all.to, cc: all.cc, bcc: "", body: "Hi", subject: all.subject }, all.original);
+  expect(sendInput(d).bcc).toBeUndefined();
+  expect(JSON.stringify(sendInput(d))).not.toContain("hidden@example.com");
+  expect(opening("reply", "Plans", [{ ...sent, to: [], cc: [] }], mine).to).toBe("");
 });

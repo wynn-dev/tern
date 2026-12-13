@@ -1,21 +1,26 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  BoldIcon, ChevronDownIcon, ChevronUpIcon, CornerDownLeftIcon, FileIcon, ItalicIcon, LinkIcon, ListIcon, ListOrderedIcon, Loader2Icon,
+  BoldIcon, CalendarDaysIcon, ChevronDownIcon, ChevronUpIcon, FileIcon, ItalicIcon, LinkIcon, ListIcon, ListOrderedIcon, Loader2Icon,
   LockIcon, Maximize2Icon, Minimize2Icon, MinusIcon, PaperclipIcon, Trash2Icon, XIcon,
 } from "lucide-react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useAccounts } from "@/hooks/data";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useAccounts, useThread } from "@/hooks/data";
 import { api, upload } from "@/lib/api";
 import { addRecipients, bytes, draftInput, initialBody, linkHref, MAX_ATTACHMENTS, recipients } from "@/lib/compose";
-import { draftOpened, scheduleSave, sending, unsavedEdits, useSaveState } from "@/lib/drafts";
+import { draftOpened, retryOpenDraft, scheduleSave, sending, unsavedEdits, useSaveState } from "@/lib/drafts";
+import type { Route } from "@/lib/route";
 import { sendDraft } from "@/lib/outbox";
 import { draftFields, editCompose, isDirty, liveDraft, useStore, type ComposeDraft, type DraftFile } from "@/lib/store";
+import { longDate } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { Editor, NO_FORMATS, type EditorHandle, type Format, type Formats } from "./editor";
+import { OfferTime } from "./offer-time";
 import { RecipientField, type RecipientFieldHandle } from "./recipients";
 import { Button } from "./ui/button";
+import { IconButton } from "./ui/icon-button";
+import { Tooltip } from "./ui/tooltip";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "./ui/dropdown-menu";
 
 /** A panel for each time a draft is opened: one brought back (an Undo, a refused send) as its last one animates away is new, not that one returning. */
@@ -52,6 +57,11 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
   const [shown, setShown] = useState({ cc: !!initial.cc, bcc: !!initial.bcc });
   const [showQuoted, setShowQuoted] = useState(false);
   const [big, setBig] = useState(false);
+  const selected = useStore((s) => s.selected);
+  const docked = !min && !big && d.mode === "reply" && selected === `${d.accountId}:${d.threadId}`;
+  const [details, setDetails] = useState(!initial.to);
+  const [offering, setOffering] = useState(false);
+  const bookmark = useRef<ReturnType<EditorHandle["bookmark"]> | null>(null);
   const [problem, setProblem] = useState<string | null>(initial.problem ?? null);
   const [formats, setFormats] = useState<Formats>(NO_FORMATS);
   const [link, setLink] = useState<{ href: string; restore: () => void; editing: boolean } | null>(null);
@@ -61,9 +71,9 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
   const fields = { to: useRef<RecipientFieldHandle>(null), cc: useRef<RecipientFieldHandle>(null), bcc: useRef<RecipientFieldHandle>(null) };
   const fileInput = useRef<HTMLInputElement>(null);
 
-  const from = accounts.find((a) => a.id === (d.accountId ?? view)) ?? accounts[0];
   // a reply or forward stays in its own account: the message it quotes or carries, and its thread, are only there
   const fromLocked = !!(d.quote || d.forward || (d.mode === "reply" && d.threadId));
+  const from = accounts.find((a) => a.id === (d.accountId ?? view)) ?? (fromLocked ? undefined : accounts[0]);
   const up = useCallback((p: Partial<ComposeDraft> | ((d: ComposeDraft) => Partial<ComposeDraft>)) =>
     setD((x) => {
       const next = { ...x, ...(typeof p === "function" ? p(x) : p) };
@@ -111,14 +121,34 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
 
   const panel = useRef<HTMLDivElement>(null);
   const holdsFocus = () => !!panel.current?.contains(document.activeElement);
+  const home = useRef<Route | null>(null);
+  useLayoutEffect(() => {
+    if (d.mode !== "reply" || !d.threadId) return;
+    const key = `${d.accountId}:${d.threadId}`;
+    return useStore.subscribe((next, prev) => {
+      if (next.compose?.id !== d.id || prev.compose !== next.compose || prev.selected !== key || next.selected === key) return;
+      home.current = { view: prev.view, account: prev.account, selected: key, query: prev.query };
+      bookmark.current ??= editor.current?.bookmark() ?? null;
+      setOffering(false);
+      if (!next.composeMinimized) minimize(true);
+    });
+  }, [d.id, d.mode, d.accountId, d.threadId, minimize]);
   const wasMin = useRef(min);
-  useEffect(() => {
-    if (wasMin.current && !min) editor.current?.focus("end");
+  useLayoutEffect(() => {
+    if (liveDraft()?.id !== d.id) return;
+    if (wasMin.current && !min) {
+      if (home.current) useStore.setState({ ...home.current, cursor: 0 });
+      home.current = null;
+      if (bookmark.current) bookmark.current();
+      else editor.current?.focus("end");
+      bookmark.current = null;
+    }
     if (!wasMin.current && min && holdsFocus()) giveBack();
     wasMin.current = min;
-  }, [min]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [min, d.id]);
   // sent or discarded: as it starts to animate away, while the focus is still in it
   const present = useIsPresent();
+  const hasComposer = useStore((s) => !!s.compose);
   useEffect(() => {
     if (!present && holdsFocus()) giveBack();
   }, [present]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -129,7 +159,11 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
       if (pendingUploads.current.size || unsavedEdits()) e.preventDefault();
     };
     addEventListener("beforeunload", warn);
-    return () => removeEventListener("beforeunload", warn);
+    window.addEventListener("online", retryOpenDraft);
+    return () => {
+      removeEventListener("beforeunload", warn);
+      window.removeEventListener("online", retryOpenDraft);
+    };
   }, []);
 
   // ---------- files ----------
@@ -215,7 +249,7 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
   // sent: the panel stays a moment as it animates away, and a second click (a double-click) mustn't send it again
   const sent = useRef(false);
   const trySend = () => {
-    if (!from || sent.current) return;
+    if (!from || sent.current || !present || liveDraft()?.id !== d.id) return;
     const l = lines();
     up(l);
     setTyped({ to: "", cc: "", bcc: "" });
@@ -223,7 +257,10 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
     const stop = (why: string, field?: Line) => {
       setWaiting(false);
       setProblem(why);
-      if (field) fields[field].current?.focus();
+      if (field) {
+        setDetails(true);
+        requestAnimationFrame(() => fields[field].current?.focus());
+      }
     };
     const all = (["to", "cc", "bcc"] as const).map((k) => [k, recipients(l[k])] as const);
     const bad = all.flatMap(([k, rs]) => rs.filter((r) => !r.valid).map((r) => [k, r.raw] as const));
@@ -258,7 +295,20 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
     setLink(null);
   };
 
+  const findTime = () => {
+    if (!from || min || link || waiting || offering || !editor.current) return;
+    bookmark.current = editor.current.bookmark();
+    setOffering(true);
+  };
+  const finishTime = (text?: string) => {
+    setOffering(false);
+    // Let the modal release its focus trap before restoring the original selection.
+    const restore = bookmark.current;
+    bookmark.current = null;
+    requestAnimationFrame(() => { if (liveDraft()?.id === d.id) restore?.(text); });
+  };
   const showLine = (k: "cc" | "bcc") => {
+    setDetails(true);
     setShown((s) => ({ ...s, [k]: true }));
     requestAnimationFrame(() => fields[k].current?.focus());
   };
@@ -267,9 +317,13 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
     // keys in a menu it opened (From) reach here through the portal: Esc there closes the menu, not the draft
     if (!panel.current?.contains(e.target as Node)) return;
     const mod = e.metaKey || e.ctrlKey;
-    if (mod && e.key === "Enter") {
+    if (offering || e.nativeEvent.isComposing) return;
+    if (mod && (e.key === ";" || e.code === "Semicolon")) {
       e.preventDefault();
-      trySend();
+      findTime();
+    } else if (mod && e.key === "Enter") {
+      e.preventDefault();
+      if (!min && !e.repeat) trySend();
     } else if (mod && e.shiftKey && e.key.toLowerCase() === "c") {
       e.preventDefault();
       showLine("cc");
@@ -296,6 +350,27 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
     up((x) => (untouched ? { accountId: id, base: draftFields({ ...x, accountId: id }) } : { accountId: id }));
   };
 
+  const compact = docked && !details && !!d.to && !!from;
+  // Never substitute a contact from another account, or mask an edited recipient.
+  const { data: conversation } = useThread(docked && d.quote ? selected : null);
+  const quoted = conversation?.messages.find((m) => m.id === d.quote);
+  const people = useMemo(() => {
+    const source = quoted ? [{ email: quoted.from_email, name: quoted.from_name }, ...quoted.to, ...quoted.cc] : [];
+    const names = new Map(source.map((p) => [p.email.toLowerCase(), p.name]));
+    return [...recipients(d.to), ...recipients(d.cc)].map((r) =>
+      r.valid ? names.get(r.email.toLowerCase()) || r.email : r.raw);
+  }, [d.to, d.cc, quoted]);
+  const blindCount = recipients(d.bcc ?? "").length;
+  const copiedAt = recipients(d.to).length;
+  const summary = (short: boolean) => people.slice(0, 3).map((name, index) =>
+    `${index === copiedAt ? "cc " : ""}${short ? name.split(" ")[0] : name}`).join(", ");
+  const addresses = `To: ${d.to}${d.cc ? ` · Cc: ${d.cc}` : ""}`;
+  // When the newest mail was mine, Reply quotes the last incoming message. Make
+  // that distinction visible even if the earlier message is folded in the reader.
+  const earlier = quoted && conversation?.messages.findLast((m) => !m.labels.includes("DRAFT")) !== quoted;
+  const quoteLabel = showQuoted ? "Hide quoted text" : earlier
+    ? `Show ${quoted.from_name || quoted.from_email}’s message · ${longDate(quoted.internal_date)}`
+    : "Show quoted text";
   const title = d.mode === "reply" ? "Reply" : d.mode === "forward" ? "Forward" : "New message";
   const field = (k: Line, label: string, extra?: React.ReactNode) => (
     <RecipientField
@@ -319,25 +394,53 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
   return (
     <motion.div
       ref={panel}
+      // An exiting reply must never overlap a new set of recipients or act on their draft.
+      inert={!present}
+      style={!present && hasComposer ? { display: "none" } : undefined}
       role="dialog"
       aria-label={min ? `${title} (minimized)` : title}
-      initial={{ opacity: 0, y: 24, scale: 0.98 }}
+      initial={docked ? { opacity: 0 } : { opacity: 0, y: 24, scale: 0.98 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
-      exit={{ opacity: 0, y: 16, scale: 0.98 }}
-      transition={{ type: "spring", duration: 0.28, bounce: 0.12 }}
+      exit={docked ? { opacity: 0 } : { opacity: 0, y: 16, scale: 0.98 }}
+      transition={docked ? { duration: 0.12 } : { type: "spring", duration: 0.28, bounce: 0.12 }}
       onKeyDown={onKey}
       {...dragProps}
       className={cn(
-        "@container fixed right-6 bottom-6 z-40 flex flex-col overflow-hidden rounded-lg border bg-popover text-[13px] transition-[width,height] duration-200 ease-(--ease-snap)",
-        "shadow-[0_1px_2px_rgb(0_0_0/0.04),0_16px_48px_-16px_rgb(0_0_0/0.22)] dark:shadow-[0_16px_48px_-12px_rgb(0_0_0/0.6)]",
-        min ? "h-10 w-[320px]" : big ? "h-[min(780px,calc(100vh-48px))] w-[min(900px,calc(100vw-48px))]" : "h-[min(600px,calc(100vh-48px))] w-[600px]",
+        "@container flex flex-col overflow-hidden bg-popover text-[13px]",
+        docked ? cn("reply-dock", !compact && "reply-expanded") : [
+          "fixed right-6 bottom-6 z-40 rounded-lg border",
+          !min && "transition-[width,height] duration-200 ease-(--ease-snap)",
+          "shadow-[0_1px_2px_rgb(0_0_0/0.04),0_16px_48px_-16px_rgb(0_0_0/0.22)] dark:shadow-[0_16px_48px_-12px_rgb(0_0_0/0.6)]",
+          min ? "h-10 w-[320px]" : big ? "h-[min(780px,calc(100vh-48px))] w-[min(900px,calc(100vw-48px))]" : "h-[min(600px,calc(100vh-48px))] w-[min(600px,calc(100vw-48px))]",
+        ],
       )}
     >
-      <div className={cn("flex h-10 shrink-0 items-center gap-0.5 pr-2 pl-4", !min && "border-b")}>
+      <div className={cn("flex h-10 shrink-0 items-center gap-0.5 pr-2 pl-4", !min && !docked && "border-b")}>
         {min ? (
           <button onClick={() => minimize(false)} className="flex min-w-0 flex-1 items-baseline gap-2 self-stretch text-left outline-none" title="Show the draft">
             <span className="shrink-0 font-medium">{title}</span>
             <span className="truncate text-[12px] text-muted-foreground">{d.subject || d.to}</span>
+          </button>
+        ) : docked ? (
+          <button type="button" className="mr-auto flex min-w-0 items-center gap-1.5 text-muted-foreground hover:text-foreground"
+            aria-expanded={!compact} title={compact ? `${addresses} · Edit recipients` : "Hide recipients"}
+            onClick={() => setDetails(compact)}>
+            {compact ? <>
+              <span className={cn("flex min-w-0 items-center gap-1.5", people.length > 1 && "@max-[560px]:hidden")}>
+                <span className="shrink-0">{d.cc ? "Reply all to" : "Reply to"}</span>
+                <span className="truncate font-medium text-foreground">
+                  <span className={people.length > 1 ? "@max-[680px]:hidden" : undefined}>{summary(false)}</span>
+                  {people.length > 1 && <span className="@[680px]:hidden">{summary(true)}</span>}
+                </span>
+                {people.length > 3 && <span className="shrink-0">+{people.length - 3}</span>}
+              </span>
+              {people.length > 1 && <span className="shrink-0 font-medium text-foreground @[560px]:hidden">{people.length} recipients</span>}
+              <span className="sr-only"> ({addresses})</span>
+              {blindCount > 0 && <span className="shrink-0">Bcc {blindCount}</span>}
+            </> : <span className="shrink-0 font-medium text-foreground">Recipients</span>}
+            <span className="shrink-0">from</span>
+            <span className="max-w-1/2 truncate" title={from?.email}>{from?.email || "No account"}</span>
+            {compact ? <ChevronDownIcon className="size-3.5 shrink-0" /> : <ChevronUpIcon className="size-3.5 shrink-0" />}
           </button>
         ) : (
           <>
@@ -345,21 +448,29 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
             <div className="flex-1" />
           </>
         )}
-        <Button size="icon-sm" variant="ghost" aria-label={min ? "Show the draft" : "Minimize"} title={min ? "Show the draft" : "Minimize"} onClick={() => minimize(!min)}>
+        {!min && <div className="w-20 shrink-0 text-right"><SaveStatus id={d.id} /></div>}
+        <IconButton label={min ? "Show the draft" : "Minimize"}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => {
+            if (!min) bookmark.current = editor.current?.bookmark() ?? null;
+            minimize(!min);
+          }}>
           {min ? <ChevronUpIcon className="!size-3.5" /> : <MinusIcon className="!size-3.5" />}
-        </Button>
+        </IconButton>
         {!min && (
-          <Button size="icon-sm" variant="ghost" aria-label={big ? "Restore size" : "Maximize"} title={big ? "Restore size" : "Maximize"} onClick={() => setBig((b) => !b)}>
+          <IconButton label={big ? "Restore size" : "Maximize"} onClick={() => setBig((b) => !b)}>
             {big ? <Minimize2Icon className="!size-3.5" /> : <Maximize2Icon className="!size-3.5" />}
-          </Button>
+          </IconButton>
         )}
-        <Button size="icon-sm" variant="ghost" aria-label="Close" title="Close, keeping it in Drafts (Esc)" onClick={close}>
-          <XIcon />
-        </Button>
+        <Tooltip label="Close, keeping it in Drafts" kbd="Esc">
+          <Button size="icon-sm" variant="ghost" aria-label="Close" onClick={close}>
+            <XIcon />
+          </Button>
+        </Tooltip>
       </div>
 
-      <div className={cn("shrink-0 divide-y border-b", min && "hidden")}>
-        {accounts.length > 1 && (
+      <div className={cn("shrink-0", docked ? "reply-recipients" : "divide-y border-b", (min || compact) && "hidden")}>
+        {!docked && (accounts.length > 1 || !from) && (
           <div className="flex h-9 items-center gap-3 px-4">
             <span className="w-12 shrink-0 text-muted-foreground">From</span>
             <DropdownMenu>
@@ -399,10 +510,12 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
         )}
         {shown.cc && field("cc", "Cc")}
         {shown.bcc && field("bcc", "Bcc")}
-        <label className="flex h-9 items-center gap-3 px-4">
-          <span className="w-12 shrink-0 text-muted-foreground">Subject</span>
-          <input value={d.subject} onChange={(e) => up({ subject: e.target.value })} className="min-w-0 flex-1 bg-transparent font-medium outline-none" />
-        </label>
+        {!docked && (
+          <label className="flex h-9 items-center gap-3 px-4">
+            <span className="w-12 shrink-0 text-muted-foreground">Subject</span>
+            <input value={d.subject} onChange={(e) => up({ subject: e.target.value })} className="min-w-0 flex-1 bg-transparent font-medium outline-none" />
+          </label>
+        )}
       </div>
 
       {problem && !min && (
@@ -424,15 +537,15 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
           placeholder={d.mode === "forward" ? "Add a note…" : "Write something…"}
         />
         {d.quoted && (
-          <div className="px-4 pb-4">
+          <div className="px-4 pb-1">
             <button
               onClick={() => setShowQuoted((v) => !v)}
-              aria-label={showQuoted ? "Hide quoted text" : "Show quoted text"}
+              title={quoteLabel}
+              aria-label={quoteLabel}
               aria-expanded={showQuoted}
-              title={showQuoted ? "Hide quoted text" : "Show the message you're replying to; it goes under yours"}
-              className="flex h-5 items-center gap-1 rounded-[4px] border px-1.5 text-[11.5px] text-muted-foreground hover:bg-accent hover:text-foreground"
+              className="h-5 max-w-full truncate text-[12px] text-muted-foreground hover:text-foreground hover:underline"
             >
-              <span className="tracking-[0.2em]">···</span>
+              {quoteLabel}
             </button>
             {showQuoted && <Quoted text={d.quoted} />}
           </div>
@@ -459,23 +572,21 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
         />
       )}
 
-      <div className={cn("flex h-12 shrink-0 items-center gap-0.5 border-t px-2.5", min && "hidden")}>
-        <Button onClick={trySend} disabled={!from || waiting} className="mr-1.5 gap-2 pr-2 pl-3" title={`Send (${keys("Enter").replace("⌘Enter", "⌘↵")})`}>
-          {waiting ? (
-            <>
-              <Loader2Icon className="animate-spin" />
-              Attaching…
-            </>
-          ) : (
-            <>
-              Send
-              <span className="flex items-center gap-0.5 rounded-[4px] bg-primary-foreground/15 px-1 py-px text-[10.5px] font-normal opacity-80">
-                {isMac ? "⌘" : "Ctrl"}
-                <CornerDownLeftIcon className="!size-2.5" />
-              </span>
-            </>
-          )}
-        </Button>
+      {/* A keyboard-opened preview doesn't fire pointerleave. Retire the old toolbar's
+          portal tooltips with it, without remounting the editor or its selection. */}
+      <div key={offering ? "preview" : "tools"} className={cn("compose-actions flex min-h-12 shrink-0 flex-wrap items-center gap-0.5 px-2.5", !docked && "border-t", min && "hidden")}>
+        <Tooltip label="Send" kbd={keys("↵")} side="top">
+          <Button onClick={trySend} disabled={!from || waiting} className="mr-1.5 px-4">
+            {waiting ? <><Loader2Icon className="animate-spin" /> Attaching…</> : "Send"}
+          </Button>
+        </Tooltip>
+        <Tooltip label="Find time" kbd={keys(";")} side="top">
+          <Button variant="ghost" size="sm" disabled={!from || waiting || !!link} onMouseDown={(e) => e.preventDefault()}
+            onClick={findTime} aria-haspopup="dialog" className="mr-2 h-8 gap-2 text-[13px] text-foreground @[560px]:mr-5">
+            <CalendarDaysIcon /> Find time
+          </Button>
+        </Tooltip>
+        <div className="flex-1" />
         <Tool label="Bold" keys={keys("B")} active={formats.bold} onClick={() => format("bold")}>
           <BoldIcon />
         </Tool>
@@ -507,12 +618,21 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
           }}
         />
         <div className="flex-1" />
-        <SaveStatus id={d.id} />
         <Tool label="Discard" onClick={discard}>
           <Trash2Icon />
         </Tool>
       </div>
 
+      {offering && from && (
+        <OfferTime sender={from.id} subject={d.subject} text={quoted?.text ?? ""} docked={docked} finish={finishTime}
+          openCalendar={() => {
+            // Keep the existing editor and its bookmark. Calendar, not the picker,
+            // owns the explicit consent action; no OAuth redirect on this click.
+            setOffering(false);
+            minimize(true);
+            useStore.getState().setView("calendar");
+          }} />
+      )}
       <AnimatePresence>
         {dragging && (
           <motion.div
@@ -563,21 +683,22 @@ function LineToggle({ onClick, keys, children }: { onClick: () => void; keys: st
 
 function Tool({ label, keys, active, onClick, children }: { label: string; keys?: string; active?: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
-    <button
-      type="button"
-      aria-label={label}
-      aria-pressed={active === undefined ? undefined : active}
-      title={keys ? `${label} (${keys})` : label}
-      // the text keeps its selection: the button acts on it
-      onMouseDown={(e) => e.preventDefault()}
-      onClick={onClick}
-      className={cn(
-        "grid size-7 place-items-center rounded-[5px] text-muted-foreground outline-none transition-colors duration-100 hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 [&_svg]:size-[15px]",
-        active && "bg-accent text-foreground",
-      )}
-    >
-      {children}
-    </button>
+    <Tooltip label={label} kbd={keys} side="top">
+      <button
+        type="button"
+        aria-label={label}
+        aria-pressed={active === undefined ? undefined : active}
+        // the text keeps its selection: the button acts on it
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={onClick}
+        className={cn(
+          "grid size-7 place-items-center rounded-[5px] text-muted-foreground outline-none transition-colors duration-100 hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 [&_svg]:size-[15px]",
+          active && "bg-accent text-foreground",
+        )}
+      >
+        {children}
+      </button>
+    </Tooltip>
   );
 }
 
@@ -673,14 +794,16 @@ function FileChip({ f, onRemove }: { f: DraftFile; onRemove: () => void }) {
       <span className={cn("shrink-0 text-[11.5px] tabular-nums", failed ? "text-destructive/80" : "text-muted-foreground")}>
         {failed ? "Failed" : uploading ? `${Math.round((f.progress ?? 0) * 100)}%` : bytes(f.size)}
       </span>
-      <button
-        type="button"
-        onClick={onRemove}
-        aria-label={`Remove ${f.filename}`}
-        className="grid size-6 shrink-0 place-items-center rounded-[4px] text-muted-foreground hover:bg-accent hover:text-foreground"
-      >
-        <XIcon className="size-3.5" />
-      </button>
+      <Tooltip label={`Remove ${f.filename}`}>
+        <button
+          type="button"
+          onClick={onRemove}
+          aria-label={`Remove ${f.filename}`}
+          className="grid size-6 shrink-0 place-items-center rounded-[4px] text-muted-foreground hover:bg-accent hover:text-foreground"
+        >
+          <XIcon className="size-3.5" />
+        </button>
+      </Tooltip>
       {uploading && (
         <span className="absolute inset-x-0 bottom-0 h-px bg-border">
           <span className="block h-full bg-foreground/60 transition-[width] duration-150" style={{ width: `${(f.progress ?? 0) * 100}%` }} />

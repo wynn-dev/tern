@@ -48,6 +48,7 @@ function Mail() {
   useKeyboard();
   const { data, isSuccess } = useAccounts();
   const set = useStore((s) => s.set);
+  const calendar = useStore((s) => s.view === "calendar");
 
   // back to the tab: check for new mail now instead of waiting for the next tick (the stream reconnecting does too)
   useEffect(() => {
@@ -80,7 +81,7 @@ function Mail() {
   }, [isSuccess]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <div className="flex h-full">
+    <div className={calendar ? "flex h-full" : "mail-desk h-full"}>
       <Sidebar />
       <Panes />
       <Composer />

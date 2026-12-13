@@ -4,7 +4,7 @@
  */
 export const PREVIEW_LINES = [0, 1, 2, 3] as const;
 export type PreviewLines = (typeof PREVIEW_LINES)[number];
-export const DEFAULT_LINES: PreviewLines = 2;
+export const DEFAULT_LINES: PreviewLines = 1;
 
 /** How far the fingers go, as a share of where they started, before the list steps one way or the other. */
 const IN = 0.8;

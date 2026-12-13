@@ -3,6 +3,8 @@ export type Address = { name: string; email: string };
 export type Attachment = { id: string; filename: string; mimeType: string; size: number };
 export type Account = {
   id: string; email: string; name: string; color: string; status: string; error: string | null; connected: boolean;
+  /** Absent on older servers; distinct from explicitly declining calendar access. */
+  calendar?: import("./calendar").CalendarState;
   /** Plain text, put under what you write from this account. */
   signature?: string;
 };
@@ -30,6 +32,7 @@ export type Thread = {
   draft?: { to: Address[]; snippet: string; date: number };
 };
 export type Message = {
+  draft_id?: string | null;
   id: string; account_id: string; thread_id: string; internal_date: number; from_name: string; from_email: string;
   to: Address[]; cc: Address[]; subject: string; snippet: string; text: string; html: string; labels: string[];
   message_id: string; references: string; attachments: Attachment[];

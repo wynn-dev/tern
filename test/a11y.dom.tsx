@@ -51,7 +51,7 @@ const messages = [message("m1", "First"), message("m2", "Thursday?\n\nOn Mon, Pr
 
 const accounts = [account("a", "me@x.io"), account("b", "broken@x.io", { status: "error", error: "Sign-in expired. Reconnect this account." })];
 
-function client(accs = accounts) {
+function client(accs = accounts, timeline = messages) {
   const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
   qc.setQueryData(["session"], { authed: true, passwordRequired: true, demo: false });
   qc.setQueryData(["accounts"], {
@@ -64,17 +64,17 @@ function client(accs = accounts) {
   qc.setQueryData(["threads", "inbox", null, ""], { pages: [{ threads: [thread], next: null }], pageParams: [undefined] });
   // the Inbox opens on Unread, where the open thread is listed while it's open
   qc.setQueryData(["threads", "inbox", null, "", "unread"], { pages: [{ threads: [], next: null }], pageParams: [undefined] });
-  qc.setQueryData(["thread", "a:t1"], { thread, messages });
+  qc.setQueryData(["thread", "a:t1"], { thread, messages: timeline });
   return qc;
 }
 
-async function render(accs = accounts) {
+async function render(accs = accounts, timeline = messages) {
   const el = document.createElement("div");
   document.body.append(el);
   const root = createRoot(el);
   await act(async () =>
     root.render(
-      <QueryClientProvider client={client(accs)}>
+      <QueryClientProvider client={client(accs, timeline)}>
         <TooltipProvider>
           <div className="flex h-full">
             <Sidebar />
@@ -164,4 +164,60 @@ test("an account Gmail is rate-limiting says so plainly in the sidebar, the list
   // not a broken account: nothing asks to reconnect it
   expect(document.body.textContent).not.toContain("Couldn't sync");
   expect(document.querySelector('[role=alert]')).toBeNull();
+});
+
+
+test("a reply beneath my newer message identifies and reveals the earlier message it actually quotes", async () => {
+  const mine = { ...message("m3", "My note to the group"), html: "<div>My note to the group</div>", from_name: "Me", from_email: "me@x.io", labels: ["SENT"] };
+  const timeline = [...messages, mine];
+  useStore.setState({ view: "inbox", account: null, query: "", selected: "a:t1", compose: null, settingsOpen: false, paletteOpen: false });
+  await render(accounts, timeline);
+  expect(document.querySelector("main article:last-child .letter-copy")?.textContent).toBe("My note to the group");
+  await act(async () => useStore.getState().openCompose(replyDraft(thread, timeline, "me@x.io", false)));
+  expect(useStore.getState().compose?.quote).toBe("m2");
+  expect(useStore.getState().compose?.to).toBe("priya@x.io");
+  const button = document.querySelector<HTMLButtonElement>('.reply-dock button[aria-label^="Show Priya’s message"]')!;
+  expect(button.getAttribute("aria-expanded")).toBe("false");
+  await act(async () => button.click());
+  expect(document.querySelector(".reply-dock")?.textContent).toContain("Thursday?");
+  expect(document.querySelector(".reply-dock")?.textContent).not.toContain("My note to the group");
+});
+
+test("Reply and Reply all use the named incoming message, not my newer recipients, and support a specific older message", async () => {
+  const to = (...emails: string[]) => emails.map((email) => ({ name: "", email }));
+  const dana = { ...message("m1", "Earlier incident"), from_name: "Dana", from_email: "dana@x.io", to: to("me@x.io", "chris@x.io") };
+  const priya = { ...message("m2", "Last incoming"), to: to("ME@x.io", "tomas@x.io", "Dana@x.io"), cc: to("dana@x.io", "priya@x.io") };
+  const mine = { ...message("m3", "My note"), from_name: "Me", from_email: "me@x.io", to: to("other@x.io"), labels: ["SENT"] };
+  useStore.setState({ view: "inbox", account: null, query: "", selected: "a:t1", compose: null, settingsOpen: false, paletteOpen: false });
+  await render(accounts, [dana, priya, mine]);
+  const click = async (label: string) => {
+    const button = [...document.querySelectorAll<HTMLButtonElement>("main button")].find((b) => accessibleName(b) === label);
+    expect(button).toBeDefined();
+    await act(async () => button!.click());
+    const draft = useStore.getState().compose;
+    await act(async () => useStore.getState().closeCompose());
+    return draft;
+  };
+  expect(await click("Reply to Priya")).toMatchObject({ quote: "m2", to: "priya@x.io", cc: "" });
+  expect(await click("Reply all")).toMatchObject({ quote: "m2", to: "priya@x.io", cc: "tomas@x.io, Dana@x.io" });
+  const pick = async (label: string, name: string) => {
+    const key = (node: Element, key: string) => act(async () => void node.dispatchEvent(new win.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }) as unknown as Event));
+    const settle = () => act(() => new Promise<void>((done) => setTimeout(done, 20)));
+    await key(document.querySelector('main [aria-label="More"]')!, "Enter");
+    await settle();
+    const trigger = [...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent === label);
+    expect(trigger).toBeDefined();
+    await key(trigger!, "ArrowRight");
+    await settle();
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((b) => b.textContent?.startsWith(name));
+    expect(item).toBeDefined();
+    await act(async () => item!.click());
+    await settle();
+    const draft = useStore.getState().compose;
+    await act(async () => useStore.getState().closeCompose());
+    return draft;
+  };
+  expect(await pick("Reply to a message…", "Dana")).toMatchObject({ quote: "m1", to: "dana@x.io", cc: "" });
+  expect(await pick("Reply all to a message…", "Dana")).toMatchObject({ quote: "m1", to: "dana@x.io", cc: "chris@x.io" });
+  expect(await pick("Reply to a message…", "You → other@x.io")).toMatchObject({ quote: "m3", to: "other@x.io", cc: "" });
 });

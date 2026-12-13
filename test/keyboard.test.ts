@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import { Window } from "happy-dom";
-import type { Action, Message, Thread } from "../src/web/lib/api";
+import type { Account, Action, Message, Thread } from "../src/web/lib/api";
 import { makeActions, staysInView } from "../src/web/hooks/data";
 import { goingTo, keyHandler } from "../src/web/hooks/keyboard";
 import { useStore } from "../src/web/lib/store";
@@ -26,7 +26,7 @@ beforeEach(() => {
   threads = [thread("first"), thread("linear"), thread("last")];
   acted = [];
   const act = (async (ts: Thread[], action: Action) => void acted.push([ts.map((t) => t.thread_id), action])) as ReturnType<typeof makeActions>;
-  win.addEventListener("keydown", keyHandler(() => ({ threads, act, qc })) as unknown as (e: Event) => void);
+  win.addEventListener("keydown", keyHandler(() => ({ threads, act, qc, accounts: [{ id: "a", email: "sam@x.io" } as Account] })) as unknown as (e: Event) => void);
   useStore.setState({ view: "inbox", selected: null, compose: null });
 });
 afterEach(() => void win.happyDOM.close());
@@ -271,4 +271,40 @@ test("in the calendar, the key after g goes somewhere and is the calendar's own 
   expect(press("i")).toBe(true);
   expect(goingTo()).toBe(false);
   expect(useStore.getState().view).toBe("inbox");
+});
+
+
+test("R and A ignore incidental focus and keep an explicit older source on a minimized reply", () => {
+  const t = threads[0];
+  const to = (...emails: string[]) => emails.map((email) => ({ name: "", email }));
+  const dana = { ...message(t), id: "57", from_email: "dana@x.io", to: to("sam@x.io", "tomas@x.io", "priya@x.io") };
+  const priya = { ...message(t), id: "58", from_email: "priya@x.io", to: to("tomas@x.io", "dana@x.io", "SAM@x.io") };
+  const sam = { ...message(t), id: "59", from_email: "sam@x.io", to: to("tomas@x.io", "dana@x.io", "priya@x.io"), labels: ["SENT"] };
+  const unsent = { ...message(t), id: "60", from_email: "sam@x.io", labels: ["DRAFT"] };
+  qc.setQueryData(["thread", "a:first"], { thread: t, messages: [dana, priya, sam, unsent] });
+  useStore.setState({ selected: "a:first" });
+  const draft = () => useStore.getState().compose;
+  press("r");
+  expect(draft()).toMatchObject({ quote: "58", to: "priya@x.io", cc: "" });
+  press("a");
+  expect(draft()).toMatchObject({ quote: "58", to: "priya@x.io", cc: "tomas@x.io, dana@x.io" });
+  // Expanding or collapsing older mail is not an explicit reply action.
+  const older = button();
+  older.dataset.replyId = "57";
+  useStore.getState().closeCompose();
+  press("r", older);
+  expect(draft()).toMatchObject({ quote: "58", to: "priya@x.io", cc: "" });
+  // More → Reply to a message picked Dana. A must stay on that source.
+  useStore.getState().openCompose({ mode: "reply", accountId: "a", threadId: "first", quote: "57", to: "dana@x.io" });
+  useStore.getState().minimizeCompose(true);
+  press("a");
+  expect(draft()).toMatchObject({ quote: "57", to: "dana@x.io", cc: "tomas@x.io, priya@x.io" });
+  for (const quote of ["60", "removed"]) {
+    useStore.getState().openCompose({ mode: "reply", accountId: "a", threadId: "first", quote, to: "dana@x.io" });
+    useStore.getState().minimizeCompose(true);
+    press("r");
+    expect(useStore.getState().composeMinimized).toBe(true);
+    expect(draft()?.quote).toBe(quote);
+  }
+  useStore.getState().closeCompose();
 });

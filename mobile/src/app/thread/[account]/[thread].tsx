@@ -1,5 +1,5 @@
 import { router, Stack, useLocalSearchParams, useNavigation, useRoute } from "expo-router";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Reader } from "@/components/Reader";
@@ -9,7 +9,6 @@ import { onSizeClassChange } from "@/lib/layout";
 import { withoutRoute } from "@/lib/stack";
 import { useUi } from "@/lib/ui";
 import { useSizeClass } from "@/lib/useSizeClass";
-import { useNeighbours } from "@/lib/useNeighbours";
 import { useThreadActions } from "@/lib/useThreadActions";
 
 /** A thread on its own screen, folded. Unfolding pops it, and the reader pane beside the list shows it. */
@@ -22,8 +21,8 @@ export default function ThreadScreen() {
   const selected = useUi((s) => s.selected);
   const sel = selected ?? { account, thread };
   const actions = useThreadActions(sel);
-  const near = useNeighbours(sel);
   const unfolding = useRef(false);
+  const [writing, setWriting] = useState(false);
 
   useEffect(() => {
     useUi.getState().setThreadPushed(true);
@@ -55,12 +54,28 @@ export default function ThreadScreen() {
     <>
       <Stack.Screen options={{ title: "", headerLargeTitle: false }} />
       <Stack.Toolbar placement="right">
-        {/* the thread above and below in the list, as Mail's chevrons */}
-        <Stack.Toolbar.Button icon="chevron.up" disabled={!near.hasPrev} onPress={near.up} accessibilityLabel="Previous Message" />
-        <Stack.Toolbar.Button icon="chevron.down" disabled={!near.hasNext} onPress={near.down} accessibilityLabel="Next Message" />
         <Stack.Toolbar.Menu icon="ellipsis" accessibilityLabel="More">
-          <Stack.Toolbar.MenuAction icon={actions.unread ? "envelope.open" : "envelope.badge"} onPress={actions.unreadToggle}>
-            {actions.unread ? "Mark as Read" : "Mark as Unread"}
+          {/* The reader itself starts the common reply. Less frequent actions stay available without an
+              extra cluster beside the keyboard or a second visible Reply control. */}
+          <Stack.Toolbar.Menu inline>
+            <Stack.Toolbar.MenuAction icon="arrowshape.turn.up.left" onPress={actions.reply}>Reply in Composer</Stack.Toolbar.MenuAction>
+            {actions.canReplyAll ? (
+              <Stack.Toolbar.MenuAction icon="arrowshape.turn.up.left.2" onPress={actions.replyAll}>Reply All</Stack.Toolbar.MenuAction>
+            ) : null}
+            <Stack.Toolbar.MenuAction icon="arrowshape.turn.up.right" onPress={actions.forward}>Forward</Stack.Toolbar.MenuAction>
+          </Stack.Toolbar.Menu>
+          <Stack.Toolbar.Menu inline>
+            <Stack.Toolbar.MenuAction icon={actions.unread ? "envelope.open" : "envelope.badge"} onPress={actions.unreadToggle}>
+              {actions.unread ? "Mark as Read" : "Mark as Unread"}
+            </Stack.Toolbar.MenuAction>
+            <Stack.Toolbar.MenuAction icon={actions.starred ? "star.slash" : "star"} onPress={actions.star}>
+              {actions.starred ? "Unstar" : "Star"}
+            </Stack.Toolbar.MenuAction>
+          </Stack.Toolbar.Menu>
+          <Stack.Toolbar.MenuAction icon="calendar" onPress={() => router.push("/calendar")}>Calendar</Stack.Toolbar.MenuAction>
+          <Stack.Toolbar.MenuAction icon="square.and.pencil" onPress={() => router.push({ pathname: "/compose", params: { mode: "new" } })}>New Message</Stack.Toolbar.MenuAction>
+          <Stack.Toolbar.MenuAction icon={actions.inTrash ? "trash.slash" : "trash"} destructive={!actions.inTrash} onPress={actions.trash}>
+            {actions.inTrash ? "Restore from Trash" : "Trash"}
           </Stack.Toolbar.MenuAction>
           {/* a thread opened from Spam offers to take it back out */}
           {actions.inSpam ? (
@@ -74,24 +89,10 @@ export default function ThreadScreen() {
           )}
         </Stack.Toolbar.Menu>
       </Stack.Toolbar>
-      <Stack.Toolbar>
-        <Stack.Toolbar.Button icon={actions.inInbox ? "archivebox" : "tray.and.arrow.down"} onPress={actions.archive} accessibilityLabel={actions.inInbox ? "Archive" : "Move to Inbox"} />
-        <Stack.Toolbar.Button icon={actions.inTrash ? "trash.slash" : "trash"} onPress={actions.trash} accessibilityLabel={actions.inTrash ? "Restore from Trash" : "Trash"} />
-        <Stack.Toolbar.Spacer />
-        <Stack.Toolbar.Button icon={actions.starred ? "star.fill" : "star"} onPress={actions.star} accessibilityLabel={actions.starred ? "Unstar" : "Star"} />
-        <Stack.Toolbar.Menu icon="arrowshape.turn.up.left" accessibilityLabel="Reply">
-          <Stack.Toolbar.MenuAction icon="arrowshape.turn.up.left" onPress={actions.reply}>Reply</Stack.Toolbar.MenuAction>
-          {actions.canReplyAll ? (
-            <Stack.Toolbar.MenuAction icon="arrowshape.turn.up.left.2" onPress={actions.replyAll}>Reply All</Stack.Toolbar.MenuAction>
-          ) : null}
-          <Stack.Toolbar.MenuAction icon="arrowshape.turn.up.right" onPress={actions.forward}>Forward</Stack.Toolbar.MenuAction>
-        </Stack.Toolbar.Menu>
-        <Stack.Toolbar.Button icon="square.and.pencil" onPress={() => router.push({ pathname: "/compose", params: { mode: "new" } })} accessibilityLabel="New Message" />
-      </Stack.Toolbar>
       <View style={{ flex: 1, backgroundColor: C.bg, paddingLeft: left, paddingRight: right }}>
-        <Reader account={sel.account} thread={sel.thread} />
+        <Reader account={sel.account} thread={sel.thread} onWriting={setWriting} />
       </View>
-      <UndoPill />
+      <UndoPill reader={sel} hideDraft={writing} bottom={writing ? undefined : 68} />
     </>
   );
 }

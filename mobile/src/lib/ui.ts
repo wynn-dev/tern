@@ -1,7 +1,13 @@
 import { create } from "zustand";
 import type { Thread } from "./types";
 
-export type Selected = { account: string; thread: string };
+export type Selected = { account: string; thread: string; preview?: true };
+
+/** A scrub is selection only. A deliberate open drops this flag, including when opening the same row. */
+export function openPreview(account: string, thread: string) {
+  const ui = useUi.getState();
+  if (ui.selected?.preview && ui.selected.account === account && ui.selected.thread === thread) ui.select({ account, thread });
+}
 
 /**
  * The list's rows as they were when a thread was opened from it (`list`, its query key), for the reader's up and down

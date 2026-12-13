@@ -149,9 +149,10 @@ export const useStore = create<State>((set, get) => ({
       if (s.compose && s.compose.id === opened.id) return { composeMinimized: false };
       if (isDirty(s.compose)) {
         const cur = s.compose!;
-        // r or a on the thread you're already answering brings that reply back,
-        // with the recipients just asked for and what you've written kept
-        if (!d?.id && !d?.text && d?.mode === cur.mode && !!d.threadId && d.threadId === cur.threadId) {
+        // Change Reply ↔ Reply all only for this exact source message. Another
+        // message, even in the same conversation, gets a separate draft.
+        if (!d?.id && !d?.text && d?.mode === cur.mode && !!d.threadId && d.threadId === cur.threadId &&
+          opened.accountId === cur.accountId && d.quote === cur.quote) {
           if (d.to === cur.to && (d.cc ?? "") === cur.cc) return { composeMinimized: false };
           const was = live!;
           live = { ...was, id: opened.id, to: opened.to, cc: opened.cc };

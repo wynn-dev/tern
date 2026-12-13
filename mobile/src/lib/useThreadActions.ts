@@ -1,7 +1,6 @@
 import { router } from "expo-router";
 import { act, useAccounts, useKnownThread, useThread } from "./client";
-import { isDraft } from "./compose";
-import { offersReplyAll } from "./format";
+import { offersReplyAll, replyTarget } from "./format";
 import type { Selected } from "./ui";
 
 /** The open thread's actions, for the reader's toolbar (bottom when folded, the header when unfolded). */
@@ -11,12 +10,10 @@ export function useThreadActions(sel: Selected | null) {
   const t = useKnownThread(sel?.account, sel?.thread, q.data?.thread);
   const mine = useAccounts().data?.accounts.map((a) => a.email) ?? [];
   // the message Reply answers (compose's replyRecipients): the newest sent one from someone else, else your own
-  const sent = q.data?.messages.filter((m) => !isDraft(m)) ?? [];
-  const own = new Set(mine.map((e) => e.toLowerCase()));
-  const answered = sent.findLast((m) => !own.has(m.from_email.toLowerCase())) ?? sent.at(-1);
+  const answered = replyTarget(q.data?.messages ?? [], mine);
   const run = (a: Parameters<typeof act>[2]) => sel && void act(sel.account, sel.thread, a);
   const compose = (mode: "reply" | "replyAll" | "forward") =>
-    sel && router.push({ pathname: "/compose", params: { mode, account: sel.account, thread: sel.thread } });
+    sel && router.push({ pathname: "/compose", params: { mode, account: sel.account, thread: sel.thread, ...(mode !== "forward" && answered && mine.length && { message: answered.id }) } });
   return {
     ready: !!t,
     starred: !!t?.starred,

@@ -1,5 +1,5 @@
 // What the composer works out without a screen: who a reply answers, the recipients as typed, suggestions, what's sent.
-import { formatRecipient, forwardSubject, replyRecipients, replySubject } from "./format";
+import { formatRecipient, forwardSubject, replyRecipients, replySubject, replyTarget } from "./format";
 import type { Address, Message, SendInput } from "./types";
 
 export { formatRecipient };
@@ -17,13 +17,14 @@ export const answered = (messages: Message[]): Message | undefined => messages.f
 
 /**
  * How a reply or forward opens: addressed (a forward isn't), titled, and the message it's about. `at` picks an earlier
- * message of the thread to answer (the reader's own Reply on it); without it, or once it's gone, the newest sent one.
+ * message of the thread to answer. Otherwise a forward carries the latest sent turn and a reply targets the latest
+ * incoming turn. Choose once: To, Cc, the quote and thus the server's reply headers must all refer to that one.
  */
 export function opening(mode: Exclude<Mode, "new">, subject: string, messages: Message[], myEmails: string[], at?: string) {
   const picked = at ? messages.find((m) => m.id === at && !isDraft(m)) : undefined;
-  const sent = picked ? [picked] : messages.filter((m) => !isDraft(m));
-  const r = mode === "forward" ? { to: "", cc: "" } : replyRecipients(sent, myEmails, mode === "replyAll");
-  return { ...r, subject: mode === "forward" ? forwardSubject(subject) : replySubject(subject), original: sent.at(-1) };
+  const original = picked ?? (mode === "forward" ? answered(messages) : replyTarget(messages, myEmails));
+  const r = mode === "forward" || !original ? { to: "", cc: "" } : replyRecipients([original], myEmails, mode === "replyAll");
+  return { ...r, subject: mode === "forward" ? forwardSubject(subject) : replySubject(subject), original };
 }
 
 // ---------- recipients ----------

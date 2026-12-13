@@ -1,22 +1,23 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { AlertCircleIcon, HourglassIcon, Loader2Icon, PaperclipIcon, SearchIcon, StarIcon, XIcon } from "lucide-react";
+import { ArchiveIcon, AlertCircleIcon, HourglassIcon, Loader2Icon, PaperclipIcon, SearchIcon, StarIcon, XIcon } from "lucide-react";
 import { motion } from "motion/react";
 import { type CSSProperties, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { keepOpen, openCopy, prefetchThread, useAccounts, useStats, useThread, useThreads } from "@/hooks/data";
+import { keepOpen, keepReplyPosition, openCopy, prefetchThread, useActions, useAccounts, useStats, useThread, useThreads } from "@/hooks/data";
 import { openFromDrafts } from "@/lib/drafts";
 import { api, threadKey, type Account, type Thread } from "@/lib/api";
 import { scopedCounts, viewUnread } from "@/lib/counts";
 import { accountTrouble, CATCHING_UP, displayName, firstName, shortDate, signedOut } from "@/lib/format";
-import { inboxShows, unreadView, useStore } from "@/lib/store";
+import { type ComposeDraft, inboxShows, unreadView, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { toast } from "@/lib/toast";
-import { CategoryChip, CATEGORY, Ticker } from "./bits";
+import { CATEGORY, Ticker } from "./bits";
 import { ZeroBand, ZeroPane } from "./inbox-zero";
 import { LoadError } from "./load-error";
 import { Button } from "./ui/button";
+import { Tooltip } from "./ui/tooltip";
 
-const ROW = 76;
+const ROW = 48;
 /** How long a row takes to leave or come back; nothing waits on it. */
 const ROW_MS = 170;
 const noop = () => {};
@@ -63,22 +64,49 @@ export const VIEW_TITLES: Record<string, string> = {
 };
 export const viewTitle = (v: string) => VIEW_TITLES[v] ?? (v.startsWith("category:") ? CATEGORY[v.slice(9)]?.label : v.slice(6)) ?? v;
 
+type Pin = { scope: string; date: number };
+const savedPins = new WeakMap<ComposeDraft, Pin>();
+const listPlaces = new WeakMap<ComposeDraft, { scope: string; top: number }>();
+
 /** The list as shown: in the Unread view, its unread threads and the one you have open. */
 export function useVisibleThreads() {
   const q = useThreads();
   const unread = useStore(unreadView);
-  const open = useStore((s) => (unread ? s.selected : null));
+  const selected = useStore((s) => s.selected);
+  const open = unread ? selected : null;
   const account = useStore((s) => s.account);
   const qc = useQueryClient();
   const all = useMemo(() => q.data?.pages.flatMap((p) => p.threads) ?? [], [q.data]);
   // opened from outside the list (a reload on a read thread): load it, so it's listed while it's open
   const missing = open && !all.some((t) => threadKey(t) === open) ? open : null;
   const { data: fetched } = useThread(missing);
-  const threads = useMemo(
+  const listed = useMemo(
     () => (unread ? keepOpen(all, open, () => openCopy(qc, open, account)) : all),
     [all, unread, open, fetched, account, qc], // eslint-disable-line react-hooks/exhaustive-deps
   );
-  return { ...q, threads };
+  // Pin in the shared list projection so J/K keep following the same neighbours too.
+  const scope = useStore((s) => JSON.stringify([s.view, s.account, s.query, unread, s.selected]));
+  const reply = useStore((s) => s.compose?.mode === "reply" && `${s.compose.accountId}:${s.compose.threadId}` === selected ? s.compose : null);
+  const [localPin, setPin] = useState<Pin | null>(null);
+  const pin = (reply && savedPins.get(reply)) || localPin;
+  useLayoutEffect(() => {
+    if (pin?.scope === scope) {
+      if (pin !== localPin) setPin(pin);
+      return;
+    }
+    const row = reply && !q.isPlaceholderData && listed.find((t) => threadKey(t) === selected);
+    if (reply && row) {
+      const next = { scope, date: row.last_date };
+      savedPins.set(reply, next);
+      setPin(next);
+    } else if (localPin) setPin(null);
+  }, [scope, pin, localPin, reply, q.isPlaceholderData, listed, selected]);
+  const threads = useMemo(() => selected && pin?.scope === scope ? keepReplyPosition(listed, selected, pin.date) : listed,
+    [listed, selected, scope, pin]);
+  // An open read thread can outlive its Unread row. Its saved draft arrives in the
+  // fresh reader response, without changing where the held row belongs.
+  const openHasDraft = fetched?.messages.some((m) => m.labels.includes("DRAFT"));
+  return { ...q, threads, openHasDraft, reply, scope };
 }
 
 /**
@@ -107,13 +135,15 @@ function participantsLabel(t: Thread, me: string | undefined) {
 export type LabelNames = Map<string, string>;
 
 const Row = memo(function Row({
-  t, account, showAccount, selected, showCategory, labelNames, hideLabel, onSelect, onHover,
+  t, account, showAccount, selected, showCategory, labelNames, hideLabel, onSelect, onHover, openHasDraft,
 }: {
   t: Thread; account?: Account; showAccount: boolean; selected: boolean; showCategory: boolean; labelNames: LabelNames; hideLabel?: string;
-  onSelect: () => void; onHover: () => void;
+  onSelect: () => void; onHover: () => void; openHasDraft?: boolean;
 }) {
   const unread = !!t.unread;
   const draft = t.draft;
+  // The aggregate count and date include drafts even outside the Drafts view.
+  const hasDraft = !!draft || (openHasDraft ?? t.labels.includes("DRAFT"));
   const labels = t.labels.flatMap((id) => {
     const name = labelNames.get(`${t.account_id}:${id}`);
     return name && name !== hideLabel ? [name] : [];
@@ -123,50 +153,36 @@ const Row = memo(function Row({
       data-thread={threadKey(t)}
       onClick={onSelect}
       onMouseEnter={onHover}
-      className={cn(
-        "group relative flex h-full w-full flex-col justify-center gap-px border-b border-border/60 py-2 pr-4 pl-[26px] text-left leading-[19px] transition-colors duration-75",
-        "outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-inset",
-        selected ? "bg-selected" : "hover:bg-accent/50",
-      )}
+      aria-current={selected || undefined}
+      className={cn("mail-row focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand",
+        selected ? "bg-selected" : "hover:bg-accent/60")}
     >
-      {unread && <span className="absolute top-[18px] left-[14px] size-1.5 rounded-full bg-brand" />}
-      <div className="flex items-center gap-2">
-        {draft ? (
-          // a draft reads as Gmail's do: who it's going to, under its marker
-          <span className="truncate text-[13.5px] font-medium text-foreground/80">
-            <span className="text-destructive">Draft</span>
-            <span className="text-muted-foreground"> to </span>
-            {draft.to.length ? draft.to.slice(0, 3).map(draft.to.length > 1 ? firstName : displayName).join(", ") : <span className="text-muted-foreground">no one yet</span>}
-          </span>
-        ) : (
-          <span className={cn("truncate text-[13.5px]", unread ? "font-semibold text-foreground" : "font-medium text-foreground/80")}>
-            {participantsLabel(t, account?.email)}
-          </span>
-        )}
-        {t.count > 1 && <span className="font-mono text-[11px] text-muted-foreground">{t.count}</span>}
-        {!!t.needs_reply && !draft && <span className="rounded bg-amber-500/12 px-1 text-[10.5px] leading-4 font-medium text-amber-800 dark:text-amber-400">Reply</span>}
-        <span className="flex-1" />
-        {!!t.has_attachments && <PaperclipIcon className="size-3 text-muted-foreground" />}
-        {!!t.starred && <StarIcon className="size-3 fill-amber-400 text-amber-400" />}
-        {showCategory && t.category && <CategoryChip category={t.category} />}
-        {/* whose mail, in All accounts: a square by the time, so it never reads as the round unread dot */}
-        {showAccount && account && (
-          <span role="img" aria-label={account.email} title={account.email} className="size-[7px] shrink-0 rounded-[2px]" style={{ background: account.color }} />
-        )}
-        <span className={cn("shrink-0 text-[11.5px] tabular-nums", unread ? "text-foreground" : "text-muted-foreground")}>{shortDate(draft?.date ?? t.last_date)}</span>
-      </div>
-      <div className="flex min-w-0 items-center gap-1.5">
-        <span className={cn("flex-1 truncate text-[13px]", unread ? "text-foreground" : "text-foreground/75")}>{t.subject || "(no subject)"}</span>
-        {labels.slice(0, 2).map((name) => (
-          <span key={name} className="max-w-[110px] shrink-0 truncate rounded border px-1 text-[10.5px] leading-[16px] text-muted-foreground">
-            {name}
-          </span>
-        ))}
-        {labels.length > 2 && <span className="shrink-0 text-[10.5px] text-muted-foreground">+{labels.length - 2}</span>}
-      </div>
-      <div className="flex min-w-0 items-center gap-1.5 text-[12.5px] text-muted-foreground">
-        <span className="truncate">{draft ? draft.snippet || "Nothing written yet" : t.summary || t.snippet}</span>
-      </div>
+      {unread && <span className="absolute top-[11px] left-2 size-1.5 rounded-full bg-brand"><span className="sr-only">Unread</span></span>}
+      <span className="mail-person flex min-w-0 items-center gap-1.5">
+        <span className="truncate">
+          {draft ? <>
+            <span className="text-muted-foreground italic">Draft</span><span className="text-muted-foreground"> to </span>
+            {draft.to.length ? draft.to.slice(0, 3).map(draft.to.length > 1 ? firstName : displayName).join(", ") : "no one yet"}
+          </> : participantsLabel(t, account?.email)}
+        </span>
+        {hasDraft && !draft && <span className="text-[12px] font-normal text-muted-foreground italic">Draft</span>}
+        {!hasDraft && t.count > 1 && <span className="text-[12px] font-normal text-muted-foreground tabular-nums">{t.count}</span>}
+        {!!t.needs_reply && !hasDraft && <span className="text-[11px] font-medium text-muted-foreground">Reply</span>}
+      </span>
+      <span className="mail-summary">
+        <span className="mail-subject truncate">{t.subject || "(no subject)"}</span>
+        <span className="mail-snippet truncate text-muted-foreground">{draft ? draft.snippet || "Nothing written yet" : t.snippet}</span>
+      </span>
+      <span className="mail-tags flex min-w-0 justify-end gap-2 truncate text-[12px] text-muted-foreground">
+        {labels.length > 0 && <span className="truncate">{labels.join(", ")}</span>}
+        {showCategory && t.category && <span className="truncate">{CATEGORY[t.category]?.label}</span>}
+      </span>
+      <span className="mail-date flex items-center justify-end gap-2 text-[12px] text-muted-foreground tabular-nums">
+        {!!t.has_attachments && <PaperclipIcon aria-label="Attachment" className="size-3.5" />}
+        {!!t.starred && <StarIcon aria-label="Starred" className="size-3.5 fill-amber-400 text-amber-500" />}
+        {showAccount && account && <span className="sr-only">{account.email}</span>}
+        <span title={showAccount ? account?.email : undefined}>{shortDate(draft?.date ?? t.last_date)}</span>
+      </span>
     </button>
   );
 });
@@ -176,7 +192,7 @@ export function ThreadList() {
   const unreadOnly = useStore(unreadView);
   const zeroScreen = useZeroScreen();
   const {
-    threads, isLoading, error, isRefetchError, isFetchNextPageError, isFetching, refetch, fetchNextPage, hasNextPage, isFetchingNextPage,
+    threads, openHasDraft, reply, scope, isLoading, isPlaceholderData, error, isRefetchError, isFetchNextPageError, isFetching, refetch, fetchNextPage, hasNextPage, isFetchingNextPage,
   } = useVisibleThreads();
   const { data } = useAccounts();
   const qc = useQueryClient();
@@ -184,6 +200,7 @@ export function ThreadList() {
   const labelNames: LabelNames = useMemo(() => new Map((data?.labels ?? []).map((l) => [`${l.account_id}:${l.id}`, l.name])), [data]);
   const parent = useRef<HTMLDivElement>(null);
   const multi = accounts.size > 1;
+  const act = useActions();
 
   const v = useVirtualizer({ count: threads.length, getScrollElement: () => parent.current, estimateSize: () => ROW, overscan: 12 });
   const items = v.getVirtualItems();
@@ -201,34 +218,39 @@ export function ThreadList() {
 
   // keep the selected row in view as j/k move it
   const selectedIndex = useMemo(() => threads.findIndex((t) => threadKey(t) === selected), [threads, selected]);
+  useLayoutEffect(() => {
+    const list = parent.current;
+    if (!reply || !list || isPlaceholderData || isLoading) return;
+    const saved = listPlaces.get(reply);
+    if (saved?.scope === scope) list.scrollTop = saved.top;
+    return () => { listPlaces.set(reply, { scope, top: list.scrollTop }); };
+  }, [reply, scope, isPlaceholderData, isLoading]);
   useEffect(() => {
     if (selectedIndex >= 0) v.scrollToIndex(selectedIndex, { align: "auto" });
   }, [selectedIndex, v]);
 
   // from the server's counts, so it agrees with the sidebar however many pages are loaded
   const unread = query ? undefined : viewUnread(view, scopedCounts(data?.counts, account));
-  // in the inbox, how far you've come toward zero unread today: what you cleared against what's left
+  // Keep the cleared count in the header without moving the rows below it.
   const triaging = view === "inbox" && !query;
   const { data: stats } = useStats(account);
   const cleared = triaging ? (stats?.cleared ?? 0) : 0;
-  const progress = cleared ? cleared / (cleared + (unread ?? 0)) : 0;
   const acc = account ? accounts.get(account) : undefined;
   const broken = useMemo(() => [...accounts.values()].filter((a) => a.status === "error" && (!account || a.id === account)), [accounts, account]);
   const limited = useMemo(() => [...accounts.values()].filter((a) => a.status === "limited" && (!account || a.id === account)), [accounts, account]);
 
   return (
-    // below ~1200 px the list gives up width (down to 320 px) so the reader isn't squeezed
     // at zero in the Unread view it takes the reader's place too, header and search kept so typing a search goes on
     <section
       aria-label="Conversations"
-      className={cn("flex flex-col bg-background", zeroScreen ? "min-w-0 flex-1" : "w-[clamp(320px,calc(50vw-180px),420px)] shrink-0 border-r")}
+      className={cn("mail-index flex min-w-0 flex-col bg-background", zeroScreen && "at-zero")}
     >
-      <header className="relative flex h-12 shrink-0 items-center gap-2 border-b px-4">
-        <motion.h1 key={view} initial={{ opacity: 0, y: 3 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.15 }} className="text-[14px] font-semibold tracking-tight">
+      <header className="relative flex h-14 shrink-0 items-center gap-2 px-5">
+        <motion.h1 key={view} initial={{ opacity: 0, y: 3 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.15 }} className="truncate text-[19px] font-semibold tracking-tight">
           {viewTitle(view)}
         </motion.h1>
         {acc && (
-          <span className="flex min-w-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11.5px] text-muted-foreground">
+          <span className="flex min-w-0 items-center gap-1.5 text-[11.5px] text-muted-foreground">
             <span className="size-1.5 shrink-0 rounded-full" style={{ background: acc.color }} />
             <span className="truncate">{acc.email}</span>
           </span>
@@ -239,20 +261,13 @@ export function ThreadList() {
           </span>
         )}
         {!!cleared && (
-          <span className="ml-auto shrink-0 text-[12px] text-muted-foreground" title="Threads you read or took out of the inbox today">
+          <span className="ml-auto truncate text-[12px] text-muted-foreground" title="Threads you read or took out of the inbox today">
             <Ticker value={cleared} /> cleared today
           </span>
         )}
-        {!!cleared && (
-          <span
-            aria-hidden
-            className="absolute -bottom-px left-0 h-px bg-brand/70 transition-[width] duration-300 ease-(--ease-snap) motion-reduce:transition-none"
-            style={{ width: `${progress * 100}%` }}
-          />
-        )}
         {triaging && <ShowsToggle className={cleared ? undefined : "ml-auto"} />}
       </header>
-      <SearchBox value={query} onChange={setQuery} />
+      <SearchBox value={query} onChange={setQuery} ready={!isLoading && !isPlaceholderData} first={threads[0]} />
       {!!broken.length && !(acc && !threads.length) && <BrokenBanner accounts={broken} />}
       {/* the Unread view has the whole moment once it empties, rather than a band over the one you're reading */}
       {!isLoading && !!threads.length && !unreadOnly && <ZeroBand />}
@@ -315,7 +330,7 @@ export function ThreadList() {
                 <div
                   key={key}
                   className={cn(
-                    "absolute inset-x-0 top-0 transition-transform duration-[170ms] ease-(--ease-snap) motion-reduce:transition-none",
+                    "mail-line absolute inset-x-0 top-0 transition-transform duration-[170ms] ease-(--ease-snap) motion-reduce:transition-none",
                     arrived.has(key) && "row-in",
                   )}
                   style={{ height: ROW, transform: `translateY(${it.start}px)`, "--row-ms": `${ROW_MS}ms` } as CSSProperties}
@@ -325,6 +340,7 @@ export function ThreadList() {
                     account={multi ? accounts.get(t.account_id) : undefined}
                     showAccount={!account}
                     selected={key === selected}
+                    openHasDraft={key === selected ? openHasDraft : undefined}
                     showCategory={!view.startsWith("category:")}
                     labelNames={labelNames}
                     hideLabel={view.startsWith("label:") ? view.slice(6) : undefined}
@@ -335,6 +351,14 @@ export function ThreadList() {
                     }}
                     onHover={() => prefetchThread(qc, t)}
                   />
+                  {view === "inbox" && !!t.in_inbox && key !== selected && !isPlaceholderData && (
+                    <Tooltip label="Archive without opening">
+                      <button className="quick-archive absolute right-7 top-0.5 items-center justify-center rounded-md bg-background text-muted-foreground hover:bg-accent hover:text-foreground"
+                        aria-label={`Archive ${t.subject || "conversation"}`} onClick={() => void act([t], "archive")}>
+                        <ArchiveIcon className="size-4" />
+                      </button>
+                    </Tooltip>
+                  )}
                 </div>
               );
             })}
@@ -374,36 +398,59 @@ function ShowsToggle({ className }: { className?: string }) {
   );
 }
 
-function SearchBox({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+function SearchBox({ value, onChange, ready, first }: { value: string; onChange: (v: string) => void; ready: boolean; first?: Thread }) {
   const [local, setLocal] = useState(value);
+  const [open, setOpen] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  // Enter can beat both the debounce and the result. Never open a previous search’s
+  // placeholder (and mark it read) or grab focus after the user has moved on.
+  useEffect(() => {
+    if (!open || !ready || local !== value) return;
+    setOpen(false);
+    if (first && document.activeElement === input.current) {
+      input.current?.blur();
+      const s = useStore.getState();
+      s.select(threadKey(first));
+      if (s.view === "drafts") void openFromDrafts(first.account_id, { threadId: first.thread_id });
+    }
+  }, [open, ready, local, value, first]);
   useEffect(() => setLocal(value), [value]);
   useEffect(() => {
     const t = setTimeout(() => local !== value && onChange(local), 120);
     return () => clearTimeout(t);
   }, [local, value, onChange]);
   return (
-    <div className="flex h-10 shrink-0 items-center gap-2 border-b px-4 text-muted-foreground focus-within:text-foreground">
+    <div className="flex h-10 shrink-0 items-center gap-2 px-5 text-muted-foreground focus-within:text-foreground">
       <SearchIcon className="size-3.5" />
       <input
+        ref={input}
         id="search"
         aria-label="Search mail"
         value={local}
-        onChange={(e) => setLocal(e.target.value)}
+        onBlur={() => setOpen(false)}
+        onChange={(e) => { setOpen(false); setLocal(e.target.value); }}
         onKeyDown={(e) => {
           if (e.key === "Escape") {
             setLocal("");
             onChange("");
             (e.target as HTMLInputElement).blur();
           }
-          if (e.key === "Enter" || e.key === "ArrowDown") (e.target as HTMLInputElement).blur();
+          if (e.nativeEvent.isComposing || (e.key !== "Enter" && e.key !== "ArrowDown")) return;
+          e.preventDefault();
+          if (local) {
+            onChange(local);
+            setOpen(true);
+          } else e.currentTarget.blur();
         }}
         placeholder="Search mail"
         className="h-full flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground"
       />
       {local ? (
-        <button aria-label="Clear search" onClick={() => (setLocal(""), onChange(""))} className="rounded p-0.5 hover:bg-accent">
-          <XIcon className="size-3.5" />
-        </button>
+        <Tooltip label="Clear search" kbd="Esc">
+          <button aria-label="Clear search" onClick={() => (setLocal(""), onChange(""))} className="rounded p-0.5 hover:bg-accent">
+            <XIcon className="size-3.5" />
+          </button>
+        </Tooltip>
       ) : (
         <kbd>/</kbd>
       )}
@@ -415,7 +462,7 @@ function Skeleton() {
   return (
     <div className="animate-pulse">
       {Array.from({ length: 10 }, (_, i) => (
-        <div key={i} className="flex h-[76px] flex-col justify-center gap-2 border-b border-border/60 px-5">
+        <div key={i} className="flex h-[48px] flex-col justify-center gap-2 border-b border-border/60 px-5">
           <div className="h-3 w-1/3 rounded bg-muted" />
           <div className="h-3 w-3/4 rounded bg-muted" />
           <div className="h-2.5 w-2/3 rounded bg-muted/70" />

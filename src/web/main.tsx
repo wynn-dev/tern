@@ -5,12 +5,25 @@ import { createRoot } from "react-dom/client";
 import { Toaster } from "sonner";
 import { App } from "./app";
 import { TooltipProvider } from "./components/ui/tooltip";
-import { syncStoreWithUrl } from "./lib/store";
+import { syncStoreWithUrl, useStore } from "./lib/store";
 import "./styles.css";
 
 const qc = new QueryClient({
   defaultOptions: { queries: { refetchOnWindowFocus: true, retry: 1 }, mutations: { retry: 0 } },
 });
+
+// An existing Undo or Saved toast can outlive the transition into another reply.
+// Move it clear of both the message toolbar and the calendar's Insert action.
+function Notifications() {
+  const writing = useStore((s) => !!s.compose && !s.composeMinimized);
+  return (
+    <Toaster
+      position={writing ? "top-right" : "bottom-center"}
+      offset={writing ? { top: 64, right: 16 } : 24}
+      toastOptions={{ className: "!font-sans !text-[13px] !rounded-lg !border-border !bg-popover !text-popover-foreground !shadow-lg" }}
+    />
+  );
+}
 
 syncStoreWithUrl();
 
@@ -22,10 +35,7 @@ createRoot(document.getElementById("root")!).render(
         <MotionConfig reducedMotion="user">
           <App />
         </MotionConfig>
-        <Toaster
-          position="bottom-center"
-          toastOptions={{ className: "!font-sans !text-[13px] !rounded-lg !border-border !bg-popover !text-popover-foreground !shadow-lg" }}
-        />
+        <Notifications />
       </TooltipProvider>
     </QueryClientProvider>
   </StrictMode>,

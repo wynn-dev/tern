@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { ApiError } from "./api";
-import { animatesRowChange, footOf, heldOpen, listedAfter, neighbours, nextAfter, orderFor, orderOf, patchList, refreshFailure, refreshWait, rowIn, startsAtTop, withOpen, type Page } from "./lists";
+import { animatesRowChange, footOf, heldOpen, listedAfter, skimTarget, traversalRows, neighbours, nextAfter, orderFor, orderOf, patchList, refreshFailure, refreshWait, rowIn, startsAtTop, withOpen, type Page } from "./lists";
 import type { Thread } from "./types";
-import { useUi } from "./ui";
+import { openPreview, useUi } from "./ui";
 
 const base = { account_id: "a", thread_id: "", subject: "", snippet: "", last_date: 0, participants: [], count: 1, unread: 1, starred: 0, in_inbox: 1, in_sent: 0, in_trash: 0, in_spam: 0, has_attachments: 0, labels: [], category: null, priority: null, summary: null, needs_reply: null, ai_at: null } satisfies Thread;
 const row = (thread_id: string, last_date: number): Thread => ({ ...base, thread_id, last_date });
@@ -273,4 +273,25 @@ test("a thread sent the same moment as another keeps its row when it's opened in
   expect(ids(patchList(patchList(inbox, "inbox", false, "b", "t9", "archive"), "inbox", false, "b", "t9", "inbox", was))).toEqual([["t9", "t5", "t1"]]);
   // leaving a thread the list no longer has opens the one below where it was
   expect(nextAfter(list([notes, older]), "b", "t9", 40)?.thread_id).toBe("t5");
+});
+
+
+test("skim detents use the frozen order, clamp and never alias a removed row across accounts", () => {
+  const a = row("one", 3), b = row("two", 2), c = { ...row("two", 1), account_id: "other" };
+  const rows = traversalRows(list([a, b], [b, c]), a, "a", "one", null, () => false);
+  expect(rows).toEqual([a, b, c]);
+  expect(skimTarget(rows, 0, -34, [row("new", 4), ...rows])).toEqual(b);
+  expect(skimTarget(rows, 0, -34, [a, c])).toBeNull();
+  expect(skimTarget(rows, 0, -76, rows)).toEqual(c);
+  expect(skimTarget(rows, 2, 300, rows)).toEqual(a);
+});
+
+test("a late tap on a different row cannot commit a preview; intentional opening clears it", () => {
+  const ui = useUi.getState();
+  ui.select({ account: "work", thread: "one", preview: true });
+  openPreview("other", "one");
+  expect(useUi.getState().selected?.preview).toBe(true);
+  openPreview("work", "one");
+  expect(useUi.getState().selected).toEqual({ account: "work", thread: "one" });
+  ui.reset();
 });

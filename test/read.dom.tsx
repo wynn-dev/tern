@@ -164,3 +164,17 @@ test("a read the server refuses puts back that thread and the count, not the oth
   expect(listed().slice(0, 3).map((t) => t.unread)).toEqual([0, 1, 0]);
   expect(inboxUnread()).toBe(10);
 });
+
+test("switching between cached conversations shows only the selected reader immediately", async () => {
+  await render();
+  server[0].summary = "Cached summary when AI is off";
+  for (const t of server.slice(0, 2)) qc.setQueryData(["thread", `a:${t.thread_id}`], { thread: t, messages: [message(t)] });
+  const subjects = () => [...document.querySelectorAll("main h2")].map((el) => el.textContent);
+  await press("j");
+  expect(subjects()).toEqual([server[0].subject]);
+  expect(document.querySelector("main")?.textContent).not.toContain(server[0].summary);
+  await press("j");
+  expect(subjects()).toEqual([server[1].subject]);
+  await press("k");
+  expect(subjects()).toEqual([server[0].subject]);
+});

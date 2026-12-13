@@ -1,20 +1,27 @@
-import { router } from "expo-router";
+import { router, useIsFocused } from "expo-router";
+import { useHeaderHeight } from "expo-router/build/react-navigation/elements/Header/useHeaderHeight";
 import { SymbolView } from "expo-symbols";
-import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import Animated, { Easing, FadeIn, ReduceMotion, SlideInDown, SlideInUp, useReducedMotion } from "react-native-reanimated";
-import { ActionSheetIOS, ActivityIndicator, LayoutAnimation, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ScrollViewInstance } from "react-native";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import Animated, { Easing, FadeIn, ReduceMotion, SlideInDown, SlideInUp, useAnimatedStyle, useReducedMotion } from "react-native-reanimated";
+import { ActionSheetIOS, ActivityIndicator, LayoutAnimation, Pressable, ScrollView, StyleSheet, Text, useColorScheme, useWindowDimensions, View, type ScrollViewInstance } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Composer, type InlineReply } from "@/app/compose";
+import { useKeyboardHeight } from "@/lib/keyboard";
+import { carriedReply, dockedReply, useMinimised } from "@/lib/minimised";
+import { openPreview, useUi, type Selected } from "@/lib/ui";
 import { ApiError } from "@/lib/api";
 import { act, listedRow, useAccounts, useThread } from "@/lib/client";
 import { listWaiting, useConnection } from "@/lib/connection";
-import { heldDraftsIn, useGoingInto } from "@/lib/outbox";
+import { heldDraftsIn, useGoingInto, useOutbox } from "@/lib/outbox";
 import { useSession } from "@/lib/session";
-import { answerTitle, avatarColor, displayName, fullDate, initials, linkify, messageDate, offersReplyAll, recipientsLine, subjectOf, textBlocks, textDirection, withoutQuote } from "@/lib/format";
-import { subjectClear } from "@/lib/layout";
-import { detailLabelWidth, foldRange, isDraft, newest, readerPlace, withoutHeldReply } from "@/lib/reader";
+import { answerTitle, displayName, fullDate, linkify, listDate, messageDate, offersReplyAll, recipientsLine, replyTarget, subjectOf, textBlocks, textDirection, withoutQuote } from "@/lib/format";
+import { BODY_LINE, referenceEdge, detailLabelWidth, foldRange, isDraft, newest, pendingDrafts, readerPlace, replyAnchor, withoutHeldReply } from "@/lib/reader";
 import { arrivedBy } from "@/lib/useNeighbours";
 import { useToday } from "@/lib/useToday";
 import type { Address, Message, Thread } from "@/lib/types";
 import { shapeOf } from "@/lib/accountMark";
+import { PaneArrows } from "./PaneArrows";
+import { UndoPill } from "./UndoPill";
 import { AccountDot } from "./AccountDot";
 import { addressMenu } from "./address";
 import { Attachments } from "./Attachments";
@@ -51,20 +58,6 @@ function LinkedBlock({ text }: { text: string }) {
         ),
       )}
     </Text>
-  );
-}
-
-function Avatar({ name, email, size = 40 }: { name: string; email: string; size?: number }) {
-  return (
-    <View
-      style={[styles.avatar, { width: size, height: size, borderRadius: size / 2, backgroundColor: avatarColor(email) }]}
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-    >
-      <Text style={[styles.avatarText, { fontSize: size * 0.4 }]} allowFontScaling={false}>
-        {initials({ name, email })}
-      </Text>
-    </View>
   );
 }
 
@@ -113,7 +106,7 @@ function Details({ m }: { m: Message }) {
 }
 
 /**
- * Answers one message of the thread, not only the newest: Mail's reply button on each message, as a sheet of choices
+ * Answers one message of the thread, not only the newest: its message menu, as a sheet of choices
  * titled with the message it answers.
  */
 function answer(m: Message, mine: string[]) {
@@ -129,7 +122,12 @@ function answer(m: Message, mine: string[]) {
  * One message of the thread. Memoised, with a toggle that never changes: opening one message in a 60-message thread
  * re-renders that message, not the other 59 (each with its mail page).
  */
-const MessageView = memo(function MessageView({ m, open, onToggle, last, sep, mine }: { m: Message; open: boolean; onToggle: (id: string) => void; last: boolean; sep: boolean; mine: string[] }) {
+const MessageView = memo(function MessageView({ m, open, onToggle, last, mine, measure, measureBody, ownLatest }: {
+  ownLatest: boolean;
+  measure?: (box: { y: number; height: number }) => void;
+  measureBody?: (top: number) => void;
+  m: Message; open: boolean; onToggle: (id: string) => void; last: boolean; mine: string[];
+}) {
   const recipients = useMemo(() => recipientsLine(m, mine), [m, mine]);
   const plain = useMemo(() => (m.html ? null : withoutQuote(m.text)), [m.html, m.text]);
   const [showQuote, setShowQuote] = useState(false);
@@ -140,14 +138,12 @@ const MessageView = memo(function MessageView({ m, open, onToggle, last, sep, mi
   // "Today at 9:41" turns into "Yesterday at 9:41" at midnight, with the thread left open
   const today = useToday();
   const date = messageDate(m.internal_date, new Date(today));
+  const shortDate = listDate(m.internal_date, new Date(today));
   // the newest message is always open, so its header isn't a button (and VoiceOver doesn't call it dimmed)
   const toggle = last ? undefined : () => onToggle(m.id);
   return (
-    <View style={[styles.message, sep && styles.messageSep]}>
+    <View style={styles.message} onLayout={measure ? (e) => measure(e.nativeEvent.layout) : undefined}>
       <View style={styles.head}>
-        <Pressable onPress={toggle} accessible={false}>
-          <Avatar name={m.from_name} email={m.from_email} />
-        </Pressable>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Pressable
             onPress={toggle}
@@ -161,14 +157,14 @@ const MessageView = memo(function MessageView({ m, open, onToggle, last, sep, mi
           >
             <View style={stacked ? null : styles.headTop}>
               <Text style={[styles.from, stacked && { flex: 0 }]} numberOfLines={stacked ? 2 : 1}>
-                {from}
+                {mine.some((a) => a.toLowerCase() === m.from_email.toLowerCase()) ? "Me" : from}
               </Text>
               <Text style={stacked ? styles.dateStacked : styles.date} numberOfLines={1}>
-                {date}
+                {shortDate}
               </Text>
             </View>
             {open ? null : (
-              <Text style={styles.snippet} numberOfLines={2}>
+              <Text style={styles.snippet} numberOfLines={stacked ? 2 : 1}>
                 {m.snippet}
               </Text>
             )}
@@ -192,7 +188,7 @@ const MessageView = memo(function MessageView({ m, open, onToggle, last, sep, mi
             </Pressable>
           ) : null}
         </View>
-        {open ? (
+        {open && (!last || ownLatest) ? (
           <Pressable
             onPress={() => answer(m, mine)}
             style={({ pressed }) => [styles.answer, pressed && { opacity: 0.4 }]}
@@ -200,12 +196,12 @@ const MessageView = memo(function MessageView({ m, open, onToggle, last, sep, mi
             accessibilityLabel={mine.some((e) => e.toLowerCase() === m.from_email.toLowerCase()) ? "Reply to your message" : `Reply to ${from}`}
             accessibilityHint={offersReplyAll(m, mine) ? "Reply, reply all or forward this message" : "Reply to or forward this message"}
           >
-            <SymbolView name="arrowshape.turn.up.left" size={18} weight="medium" tintColor={C.tint} />
+            <SymbolView name="ellipsis" size={18} weight="medium" tintColor={C.secondary} />
           </Pressable>
         ) : null}
       </View>
       {open ? (
-        <View style={styles.content}>
+        <View style={styles.content} onLayout={measureBody ? (e) => measureBody(e.nativeEvent.layout.y) : undefined}>
           {details ? <Details m={m} /> : null}
           {m.html ? (
             <MailBody id={`${m.account_id}:${m.id}`} html={m.html} text={m.text} title={from} />
@@ -226,13 +222,13 @@ const MessageView = memo(function MessageView({ m, open, onToggle, last, sep, mi
 const editDraft = (m: Message) => router.push({ pathname: "/compose", params: { draft: m.id, account: m.account_id } });
 
 /** A draft begun in this conversation, as Mail shows one: a row to tap and go on writing, not a mail to read. */
-function DraftRow({ m, sep, onEdit }: { m: Message; sep: boolean; onEdit: () => void }) {
+function DraftRow({ m, onEdit }: { m: Message; onEdit: () => void }) {
   const to = m.to.map((a) => displayName(a)).join(", ");
   const date = messageDate(m.internal_date, new Date(useToday()));
   return (
     <Pressable
       onPress={onEdit}
-      style={({ pressed }) => [styles.message, sep && styles.messageSep, pressed && { opacity: 0.55 }]}
+      style={({ pressed }) => [styles.message, pressed && { opacity: 0.55 }]}
       accessibilityRole="button"
       accessibilityLabel={`Draft${to ? ` to ${to}` : ""}, ${date}${m.snippet ? `, ${m.snippet}` : ""}`}
       accessibilityHint="Opens it to go on writing"
@@ -259,11 +255,48 @@ function DraftRow({ m, sep, onEdit }: { m: Message; sep: boolean; onEdit: () => 
   );
 }
 
-/** A conversation, as the reader pane beside the list or as its own screen when folded. Opening it marks it read. */
-export function Reader({ account, thread, room }: { account: string; thread: string; room?: Room }) {
-  // each thread is its own reader: nothing (expanded messages, a WebView's height) carries over to the next.
-  // `room`: what floats over the subject in the pane's top corner (its arrows) and the pane's width, to keep clear of
-  return <Arriving key={`${account}:${thread}`} id={`${account}:${thread}`}><ThreadReader account={account} thread={thread} room={room} /></Arriving>;
+type ReaderProps = Selected & { split?: boolean; standalone?: boolean; onWriting?: (writing: boolean) => void };
+
+/** Only the mail changes with selection. The same editor, insertion point and picker stay alive while a
+ * different letter is in view. Across a fold the single parked draft hands them to the other posture. */
+export function Reader({ account, thread, split, standalone, onWriting }: ReaderProps) {
+  const [reply, setReply] = useState<InlineReply | null>(null);
+  const [activeId, setActiveId] = useState<string>();
+  const insets = useSafeAreaInsets();
+  const focused = useIsFocused();
+  const keyboard = useKeyboardHeight();
+  const search = useUi((s) => !!s.query);
+  const preview = useUi((s) => !standalone && !!s.selected?.preview);
+  const minimised = useMinimised();
+  const [carried] = useState(() => readerPlace(account, thread).carried());
+  const foot = insets.bottom + (split && search ? 64 : 8);
+  const padding = useAnimatedStyle(() => ({ paddingBottom: Math.max(foot, focused ? keyboard.value : 0) }));
+  const original = reply && reply.account === account && reply.thread === thread;
+  useLayoutEffect(() => onWriting?.(!!reply), [onWriting, reply]);
+  useEffect(() => {
+    if (standalone || (!carried && !minimised.inline?.resume) || !focused || reply) return;
+    const transfer = minimised.takeEmpty(account, thread) ?? carriedReply(minimised, account, thread);
+    if (transfer) setReply(transfer);
+  }, [standalone, carried, focused, reply, minimised, account, thread]);
+  const id = `${account}:${thread}`;
+  return (
+    <>
+      <Arriving key={id} id={id}>
+        <ThreadReader account={account} thread={thread} preview={preview || undefined} writing={!!reply}
+          activeId={original ? activeId : undefined} answering={original ? reply.message : undefined} onBegin={setReply} />
+      </Arriving>
+      {reply ? (
+        <Animated.View style={padding}>
+          <Composer inline={{ ...reply, split: standalone ? undefined : !!split, reference: { account, thread }, onId: setActiveId, close: () => setReply(null),
+            returnToMessage: original ? undefined : () => useUi.getState().select({ account: reply.account, thread: reply.thread }) }} />
+        </Animated.View>
+      ) : standalone ? null : (
+        <PaneArrows sel={{ account, thread, preview: preview || undefined }} bottom={foot}
+          parked={!!(!split && minimised.draft && !dockedReply(minimised, account, thread))} />
+      )}
+      {standalone ? <UndoPill hideDraft /> : null}
+    </>
+  );
 }
 
 /**
@@ -276,24 +309,24 @@ function Arriving({ id, children }: { id: string; children: React.ReactNode }) {
   const still = useReducedMotion();
   if (!way) return children;
   return (
-    <Animated.View style={{ flex: 1 }} entering={still ? FadeIn.duration(200).reduceMotion(ReduceMotion.Never) : (way === "down" ? SlideInDown : SlideInUp).duration(260).easing(Easing.out(Easing.cubic))}>
+    <Animated.View style={{ flexShrink: 1 }} entering={still ? FadeIn.duration(200).reduceMotion(ReduceMotion.Never) : (way === "down" ? SlideInDown : SlideInUp).duration(260).easing(Easing.out(Easing.cubic))}>
       {children}
     </Animated.View>
   );
 }
 
-/** The pane's arrows over the subject: how far they reach from its right edge, and down from under the bar; its width. */
-type Room = { right: number; below: number; pane: number };
-
-function ThreadReader({ account, thread, room }: { account: string; thread: string; room?: Room }) {
-  const clear = room ? subjectClear(room.right, room.below - PAGE_TOP, room.pane, PAGE_SIDE) : null;
+function ThreadReader({ account, thread, preview, writing, activeId, answering, onBegin }: Selected & {
+  writing: boolean; activeId?: string; answering?: string; onBegin: (reply: InlineReply) => void;
+}) {
   const q = useThread(account, thread);
   // replies of yours on their way here, held for Undo: Tern keeps them in Drafts till they go, but they're no drafts to show
   const heldKey = useGoingInto((s) => heldDraftsIn(s, account, thread).join("\n"));
-  const held = useMemo(() => new Set(heldKey ? heldKey.split("\n") : []), [heldKey]);
   // Tern out of reach: said calmly, as the list says it (it opens by itself once Tern answers), not as a failure
   const offlineShown = useConnection((s) => s.offlineShown);
   const server = useSession((s) => s.pairing?.server ?? "");
+  const queued = useOutbox((state) => state.queued);
+  const held = useMemo(() => pendingDrafts(heldKey ? heldKey.split("\n") : [], queued, server, account, thread),
+    [heldKey, queued, account, thread, server]);
   const accounts = useAccounts();
   const acc = accounts.data?.accounts.find((a) => a.id === account);
   const multi = (accounts.data?.accounts.length ?? 0) > 1;
@@ -305,7 +338,37 @@ function ThreadReader({ account, thread, room }: { account: string; thread: stri
   const [carried] = useState(() => place.carried());
   const restoring = useRef(carried && place.y > 0 ? place.y : null);
   const viewport = useRef(0);
+  const extent = useRef(0);
+  const [moreBelow, setMoreBelow] = useState(false);
+  const { fontScale } = useWindowDimensions();
+  const [trim, setTrim] = useState<number | null>(null);
+  const dark = useColorScheme() === "dark";
+  const checkEdge = () => setMoreBelow(place.y + viewport.current + 1 < extent.current);
 
+  const header = useHeaderHeight();
+  const waiting = dockedReply(useMinimised(), account, thread);
+  const revealReply = useRef(writing);
+  const [last, measureLast] = useState({ y: 0, height: 0 });
+  const [bodyTop, measureBody] = useState(0);
+  const alignTurn = useCallback(() => {
+    if (!revealReply.current || !last.height || !viewport.current) return;
+    const y = replyAnchor(last, bodyTop, viewport.current);
+    const atBody = bodyTop > 4 && y >= last.y + bodyTop - 4;
+    const extra = viewport.current - (last.y + last.height - y);
+    setTrim(atBody && extra > 0 ? extra : atBody && fontScale > 1.4 ? referenceEdge(viewport.current, fontScale) : null);
+    scroll.current?.scrollTo({ y, animated: false });
+  }, [last, bodyTop, fontScale]);
+  useLayoutEffect(() => {
+    revealReply.current = writing;
+    if (writing) restoring.current = null;
+  }, [writing]);
+  useLayoutEffect(alignTurn, [alignTurn, writing]);
+  const begin = (message: string, times: boolean) => {
+    restoring.current = null;
+    revealReply.current = true;
+    openPreview(account, thread);
+    onBegin({ ...(waiting ?? { message }), account, thread, times });
+  };
   useEffect(() => place.enter(), [place]);
   const toggle = useCallback(
     (id: string) => {
@@ -320,10 +383,10 @@ function ThreadReader({ account, thread, room }: { account: string; thread: stri
   const marked = useRef(false);
   useEffect(() => {
     const t = q.data?.thread;
-    if (!t || marked.current) return;
+    if (!t || marked.current || preview) return;
     marked.current = true;
     if (t.unread) void act(account, thread, "read", { quiet: true });
-  }, [q.data, account, thread]);
+  }, [q.data, account, thread, preview]);
 
   if (!q.data) {
     const row = listedRow(account, thread);
@@ -332,7 +395,7 @@ function ThreadReader({ account, thread, room }: { account: string; thread: stri
     return (
       <ScrollView style={{ backgroundColor: C.bg }} contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.page}>
         {row ? (
-          <Text style={[styles.subject, clear, textDirection(row.subject) === "rtl" && styles.rtl]} maxFontSizeMultiplier={TITLE_MAX}>
+          <Text style={[styles.subject, textDirection(row.subject) === "rtl" && styles.rtl]} maxFontSizeMultiplier={TITLE_MAX}>
             {subjectOf(row.subject)}
           </Text>
         ) : null}
@@ -356,39 +419,60 @@ function ThreadReader({ account, thread, room }: { account: string; thread: stri
     );
   }
   const { thread: t } = q.data;
-  const messages = withoutHeldReply(q.data.messages, held);
+  const messages = withoutHeldReply(q.data.messages, held).filter((m) => !m.draft_id || m.draft_id !== (activeId ?? waiting?.draft.id));
   place.see(messages);
   // a thread carries Gmail's label ids; only the user's own labels have names to show
   const top = newest(messages);
-  const isOpen = (i: number) => !isDraft(messages[i]) && (i === top || place.opened.has(messages[i].id));
+  const target = replyTarget(messages, mine);
+  const earlier = target && target.id !== messages[top]?.id;
+  const answerIndex = answering ? messages.findIndex((m) => m.id === answering && !isDraft(m)) : -1;
+  const focus = answerIndex >= 0 ? answerIndex : top;
+  const isOpen = (i: number) => !isDraft(messages[i]) && (i === top || i === focus || place.opened.has(messages[i].id));
   const fold = foldRange(messages.findIndex((_, i) => isOpen(i)), place.unfolded);
   const labels = t.labels.flatMap((id) => {
     const name = accounts.data?.labels.find((l) => l.account_id === t.account_id && l.id === id)?.name;
     return name ? [name] : [];
   });
 
+  const replyId = waiting?.message ?? (acc ? target?.id : undefined);
+  const label = earlier ? `Reply to ${displayName({ name: target.from_name, email: target.from_email })}` : "Reply";
   return (
+    <View style={[{ flexShrink: 1, backgroundColor: C.bg },
+        // Fit the turn being answered, even when a newer note from me follows it.
+        // The entire conversation is still there: drag down to look back through it.
+        writing && last.height > 0 && { marginTop: header, maxHeight: last.height + 8 }]}>
     <ScrollView
       ref={scroll}
-      style={{ backgroundColor: C.bg }}
-      contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={styles.page}
-      scrollEventThrottle={100}
-      onLayout={(e) => (viewport.current = e.nativeEvent.layout.height)}
+      style={{ flexGrow: 0, flexShrink: 1 }}
+      contentInsetAdjustmentBehavior="never"
+      contentContainerStyle={[styles.page, { paddingTop: header + PAGE_TOP }, (writing || replyId) && { paddingBottom: 8 }]}
+      onTouchStart={preview ? () => openPreview(account, thread) : undefined}
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="interactive"
+      scrollEventThrottle={32}
+      onLayout={(e) => {
+        viewport.current = e.nativeEvent.layout.height;
+        checkEdge();
+        alignTurn();
+      }}
       onScroll={(e) => {
         if (restoring.current === null) place.y = e.nativeEvent.contentOffset.y;
+        checkEdge();
       }}
       onContentSizeChange={(_, h) => {
+        extent.current = h;
+        checkEdge();
+        if (revealReply.current) return alignTurn();
         // back where you were before folding or unfolding, once the mail above it has its height
         const y = restoring.current;
         if (y === null) return;
         scroll.current?.scrollTo({ y: Math.min(y, Math.max(0, h - viewport.current)), animated: false });
         if (h - viewport.current >= y) restoring.current = null;
       }}
-      onScrollBeginDrag={() => (restoring.current = null)}
+      onScrollBeginDrag={() => { restoring.current = null; revealReply.current = false; setTrim(null); }}
     >
       {/* an Arabic or Hebrew subject reads from the right, as its body does */}
-      <Text style={[styles.subject, clear, textDirection(t.subject) === "rtl" && styles.rtl]} maxFontSizeMultiplier={TITLE_MAX} selectable accessibilityRole="header">
+      <Text style={[styles.subject, textDirection(t.subject) === "rtl" && styles.rtl]} maxFontSizeMultiplier={TITLE_MAX} selectable accessibilityRole="header">
         {subjectOf(t.subject)}
       </Text>
       <View style={styles.chips}>
@@ -448,20 +532,43 @@ function ThreadReader({ account, thread, room }: { account: string; thread: stri
             </Pressable>
           ) : null
         ) : isDraft(m) ? (
-          <DraftRow key={m.id} m={m} sep={i < messages.length - 1} onEdit={() => editDraft(m)} />
+          <DraftRow key={m.id} m={m} onEdit={() => editDraft(m)} />
         ) : (
           <MessageView
             key={m.id}
             m={m}
             mine={mine}
-            last={i === top}
-            sep={i < messages.length - 1}
+            last={i === top || i === answerIndex}
+            ownLatest={i === top && !!earlier}
+            measure={i === focus ? measureLast : undefined}
+            measureBody={i === focus ? measureBody : undefined}
             open={isOpen(i)}
             onToggle={toggle}
           />
         ),
       )}
+    {!writing && replyId ? (
+      <View style={styles.replyRow}>
+        <Pressable accessibilityRole="button" accessibilityLabel={waiting ? "Resume reply" : earlier ? label : "Write a reply"} style={({ pressed }) => [styles.reply, pressed && { opacity: 0.6 }]} onPress={() => begin(replyId, false)}>
+          <SymbolView name="arrowshape.turn.up.left" size={17} tintColor={C.label} />
+          <Text style={styles.replyText} maxFontSizeMultiplier={1.6} numberOfLines={1}>{waiting ? `Draft · ${waiting.draft.body.trim()}` : label}</Text>
+        </Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel="Find time" accessibilityHint="Check your calendars to suggest a time in a reply" onPress={() => begin(replyId, true)} style={({ pressed }) => [styles.find, pressed && { opacity: 0.6 }]}>
+          <SymbolView name="calendar" size={18} tintColor={C.label} />
+          <Text style={styles.findText} maxFontSizeMultiplier={1.5}>Find time</Text>
+        </Pressable>
+      </View>
+    ) : null}
     </ScrollView>
+    {/* Soft edge only while there is more to read. Don't cut the last line of a fitted turn under the draft. */}
+    {writing && trim !== null && !messages[focus]?.html ? (
+      <View pointerEvents="none" style={[styles.edge, { backgroundColor: C.bg, height: trim }]} />
+    ) : moreBelow && (!writing || last.height > viewport.current) ? (
+      <View pointerEvents="none" style={[styles.edge, { backgroundImage: dark
+        ? "linear-gradient(to bottom, rgba(0,0,0,0), #000000)"
+        : "linear-gradient(to bottom, rgba(255,255,255,0), #ffffff)" }]} />
+    ) : null}
+    </View>
   );
 }
 
@@ -475,15 +582,14 @@ const styles = StyleSheet.create({
   stateText: { fontSize: 15, lineHeight: 20, color: C.secondary, textAlign: "center" },
   retry: { marginTop: 8, paddingHorizontal: 18, paddingVertical: 10, borderRadius: 999, backgroundColor: C.fill },
   retryText: { fontSize: 15, fontWeight: "600", color: C.tint },
-  subject: { fontSize: 24, lineHeight: 29, fontWeight: "700", color: C.label, letterSpacing: -0.5 },
+  subject: { fontSize: 26, lineHeight: 31, fontWeight: "700", color: C.label, letterSpacing: -0.5 },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 10, marginBottom: 6 },
-  chip: { flexDirection: "row", alignItems: "center", maxWidth: "100%", gap: 5, paddingHorizontal: 9, paddingVertical: 4, borderRadius: 999, backgroundColor: C.fill },
+  chip: { flexDirection: "row", alignItems: "center", maxWidth: "100%", gap: 5, paddingRight: 6, paddingVertical: 2 },
   chipText: { flexShrink: 1, fontSize: 13, color: C.secondary },
   summary: { flexDirection: "row", gap: 8, padding: 12, marginTop: 8, borderRadius: 14, backgroundColor: C.fill },
   summaryText: { flex: 1, fontSize: 15, lineHeight: 20, color: C.label },
-  message: { paddingTop: 16, paddingBottom: 14 },
+  message: { paddingTop: 11, paddingBottom: 11 },
   draftIcon: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: C.fill },
-  messageSep: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
   head: { flexDirection: "row", gap: 12, alignItems: "center" },
   // the date goes under the name when both don't fit (a narrow pane beside the list), rather than cutting the name
   headTop: { flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: 8, rowGap: 2 },
@@ -493,21 +599,25 @@ const styles = StyleSheet.create({
   snippet: { fontSize: 15, lineHeight: 20, color: C.secondary, marginTop: 2 },
   toRow: { flexDirection: "row", gap: 8, marginTop: 2 },
   to: { flexShrink: 1, fontSize: 14, color: C.secondary },
-  more: { flexShrink: 0, color: C.tint },
+  more: { flexShrink: 0, color: C.secondary, fontWeight: "500" },
   details: { gap: 6, marginBottom: 14, padding: 12, borderRadius: 12, backgroundColor: C.fill },
   detailRow: { flexDirection: "row", gap: 10 },
   detailRowStacked: { gap: 1 },
   detailLabel: { fontSize: 14, lineHeight: 19, color: C.secondary },
   detailValue: { fontSize: 14, lineHeight: 19, color: C.secondary },
-  fold: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 56, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
+  fold: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 56, paddingVertical: 8 },
   foldCount: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: C.fill },
   foldCountText: { fontSize: 15, fontWeight: "600", color: C.secondary, fontVariant: ["tabular-nums"] },
   foldText: { fontSize: 15, fontWeight: "500", color: C.tint },
   // a full 44 pt target, its icon in line with the date above the edge
   answer: { width: 44, height: 44, marginRight: -12, alignItems: "center", justifyContent: "center" },
-  avatar: { alignItems: "center", justifyContent: "center" },
-  avatarText: { color: "white", fontWeight: "600" },
+  edge: { position: "absolute", bottom: 0, left: 0, right: 0, height: 32 },
+  replyRow: { flexDirection: "row", alignItems: "center", gap: 24, backgroundColor: C.bg },
+  reply: { flexShrink: 1, minHeight: 44, flexDirection: "row", alignItems: "center", gap: 7 },
+  replyText: { color: C.label, flexShrink: 1, fontWeight: "600", fontSize: 15 },
+  find: { flexDirection: "row", minHeight: 44, alignItems: "center", gap: 7 },
+  findText: { color: C.label, fontWeight: "600", fontSize: 15 },
   content: { marginTop: 14 },
-  text: { fontSize: 16, lineHeight: 23, color: C.label },
+  text: { fontSize: 17, lineHeight: BODY_LINE, color: C.label },
   rtl: { writingDirection: "rtl", textAlign: "right" },
 });
