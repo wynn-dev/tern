@@ -16,6 +16,13 @@ import { protectedServer, transport, unlinkContext, type Access } from "./transp
 
 const denied = new Set<string>();
 
+function confirmDiscard(discard: () => void) {
+  Alert.alert("Discard unsaved Money changes?", "Leaving this view will lose any unsaved changes.", [
+    { text: "Keep Editing", style: "cancel" },
+    { text: "Discard Changes", style: "destructive", onPress: discard },
+  ]);
+}
+
 function Closed({ access, retry, server }: { access?: Access; retry: () => void; server: string }) {
   const { bottom } = useSafeAreaInsets();
   const linked = access?.state === "linked";
@@ -47,7 +54,7 @@ export function Workspace({ start }: { start: "money" | "find" }) {
   const find = useMemo(() => createFind(transport(server, fetch, () => {
     if (pairing === useSession.getState().pairing) void signOut();
   }, pairing?.token ?? null, denied), start), [server, pairing, start]);
-  const { screen, access } = useStore(find.store);
+  const { screen, access, editor } = useStore(find.store);
   const focused = useIsFocused();
   const [active, setActive] = useState(AppState.currentState === "active");
   const { left, right, bottom } = useSafeAreaInsets();
@@ -71,7 +78,7 @@ export function Workspace({ start }: { start: "money" | "find" }) {
   }, [active, focused, server, find]);
 
   const context = unlinkContext(access);
-  const unlink = () => Alert.alert("Unlink Money?", "This iPhone will need the Florin owner’s approval again. Mail and Calendar stay paired.", [
+  const unlink = () => Alert.alert("Unlink Money?", "Unsaved Money changes will be lost. This iPhone will need the Florin owner’s approval again. Mail and Calendar stay paired.", [
     { text: "Cancel", style: "cancel" },
     { text: "Unlink", style: "destructive", onPress: async () => {
       if (context && await find.unlink(context) === false) Alert.alert("Couldn’t Confirm Unlink", "Try Unlink Money again when connected, or revoke this iPhone on the computer. Its approval may still be active.");
@@ -80,27 +87,30 @@ export function Workspace({ start }: { start: "money" | "find" }) {
   const [inside, setInside] = useState<(() => void) | null>(null);
   const onBack = useCallback((handler: (() => void) | null) => setInside(() => handler), []);
   const detail = start === "find" && screen.kind !== "find";
-  const back = () => inside ? inside() : detail ? find.back() : router.back();
+  const guard = screen.kind === "money" && access?.state === "linked" && editor?.dirty !== false;
+  const customBack = detail || !!inside || guard;
+  const back = () => find.navigate(() => inside ? inside() : detail ? find.back() : router.back(), confirmDiscard);
+  const openFind = useCallback(() => find.navigate(() => router.push("/find"), confirmDiscard), [find]);
   return (
     <>
       <Stack.Screen options={{ title: screen.kind === "money" ? "Money" : screen.kind === "find" ? "Find" : "Mail",
         headerStyle: screen.kind === "find" ? { backgroundColor: C.groupedBg } : undefined,
-        headerTransparent: screen.kind === "mail", headerBackVisible: !detail && !inside, gestureEnabled: !detail && !inside }} />
+        headerTransparent: screen.kind === "mail", headerBackVisible: !customBack, gestureEnabled: !customBack }} />
       <Stack.Toolbar placement="left">
-        <Stack.Toolbar.Button hidden={!detail && !inside} icon="chevron.left" accessibilityLabel={inside ? "Back in Money" : "Back to Find"} onPress={back}>{inside ? "Back" : "Find"}</Stack.Toolbar.Button>
+        <Stack.Toolbar.Button hidden={!customBack} icon="chevron.left" accessibilityLabel={inside ? "Back in Money" : detail ? "Back to Find" : "Back"} onPress={back}>{inside || !detail ? "Back" : "Find"}</Stack.Toolbar.Button>
       </Stack.Toolbar>
       <Stack.Toolbar placement="right">
         <Stack.Toolbar.Menu hidden={screen.kind !== "money" || !context} icon="ellipsis" accessibilityLabel="Money options">
           <Stack.Toolbar.MenuAction destructive icon="minus.circle" onPress={unlink}>Unlink Money</Stack.Toolbar.MenuAction>
         </Stack.Toolbar.Menu>
-        <Stack.Toolbar.Button hidden={start !== "money"} icon="magnifyingglass" accessibilityLabel="Find" onPress={() => router.push("/find")} />
+        <Stack.Toolbar.Button hidden={start !== "money"} icon="magnifyingglass" accessibilityLabel="Find" onPress={openFind} />
         <Stack.Toolbar.Button hidden={start !== "find" || detail} icon="creditcard" accessibilityLabel="Money" onPress={() => router.push("/money")} />
       </Stack.Toolbar>
       <View style={{ flex: 1, backgroundColor: C.bg, paddingLeft: left, paddingRight: right, paddingBottom: screen.kind === "mail" ? bottom : 0 }} onAccessibilityEscape={back}>
         {!server ? <Empty icon="lock" title="Pair with Tern First" line="Use a pairing code from Tern’s Settings › Phone. Money also needs separate owner approval." /> : !active ? null :
           screen.kind === "mail" ? <Reader account={screen.account} thread={screen.thread} /> :
           screen.kind === "find" ? <Results find={find} /> :
-          access?.state === "linked" && focused ? <Surface key={access.context} context={access.context} find={find} open={screen.id} onBack={onBack} /> :
+          access?.state === "linked" && focused ? <Surface key={access.context} context={access.context} find={find} open={screen.id} onBack={onBack} onFind={openFind} /> :
           <Closed access={access} retry={find.refresh} server={server} />}
       </View>
     </>

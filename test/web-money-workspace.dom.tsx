@@ -20,12 +20,14 @@ let access: object;
 let opened: (number | undefined)[];
 let mounted: boolean;
 let revoke: () => void;
-function Probe({ open, deny, paused }: { open?: number; deny: (next: {state: "revoked"}) => void; paused: boolean }) {
+let report: (metadata: { editorId?: number | null; dirty?: boolean }) => void;
+function Probe({ open, deny, paused, navigation }: import("../src/web/money/frame").FrameProps) {
   useEffect(() => {
     opened.push(open);
     mounted = true;
     revoke = () => deny({ state: "revoked" });
-    return () => { mounted = false; };
+    report = metadata => navigation(null, metadata);
+    return () => { mounted = false; navigation(null); };
   }, []);
   return <input data-editor="" inert={paused} />;
 }
@@ -125,6 +127,71 @@ test("a different owner before open never receives the old transaction", async (
   await selectHit({ state: "linked", context: "synthetic-b" });
   expect(opened).toEqual([]);
   expect(document.body.innerText).toContain("Money access ended");
+});
+
+const reselect = async () => {
+  await search();
+  await act(async () => document.querySelector<HTMLElement>('[data-value="money-0"]')!.click());
+};
+
+test("reselecting the active editor keeps unsaved changes and revalidates the grant", async () => {
+  await selectHit(linked);
+  const editor = document.querySelector<HTMLInputElement>("[data-editor]")!;
+  editor.value = "unfinished memo";
+  await act(async () => report({ editorId: hit.id, dirty: true }));
+  await reselect();
+  expect(opened).toEqual([hit.id]);
+  expect(editor.isConnected).toBe(true);
+  expect(editor.value).toBe("unfinished memo");
+  expect(document.querySelector("[role=dialog]")).toBeNull();
+  access = { ...linked, context: "synthetic-b" };
+  await reselect();
+  expect(mounted).toBe(false);
+  expect(document.body.innerText).toContain("Money access ended");
+});
+
+test("different, new and legacy editors need explicit discard; a closed sheet reopens normally", async () => {
+  await selectHit(linked);
+  for (const metadata of [{ editorId: 99, dirty: true }, { editorId: null, dirty: true }, {}]) {
+    await act(async () => report(metadata));
+    await reselect();
+    await click("Keep editing");
+    expect(opened).toEqual([hit.id]);
+  }
+  await reselect();
+  await click("Discard changes");
+  expect(opened).toEqual([hit.id, hit.id]);
+  await act(async () => report({ editorId: null, dirty: false }));
+  await reselect();
+  expect(opened).toHaveLength(3);
+});
+
+test("Resume draft, Back and browser history guard edits, but revocation never waits for confirmation", async () => {
+  await selectHit(linked);
+  await act(async () => {
+    useStore.getState().openCompose({ subject: "Parked" });
+    useStore.getState().minimizeCompose(true);
+    report({ editorId: hit.id, dirty: true });
+  });
+  await click("Resume draft");
+  expect(useStore.getState().composeMinimized).toBe(true);
+  await click("Keep editing");
+  await click("Back");
+  await click("Keep editing");
+  await act(async () => {
+    history.replaceState(null, "", "/");
+    window.dispatchEvent(new Event("popstate"));
+  });
+  expect(location.pathname).toBe("/money");
+  await click("Keep editing");
+  await click("Resume draft");
+  expect(mounted).toBe(true);
+  await act(async () => revoke());
+  expect(mounted).toBe(false);
+  expect(document.body.innerText).not.toContain("Discard changes");
+  await click("Resume draft");
+  expect(useStore.getState().composeMinimized).toBe(false);
+  await act(async () => useStore.getState().closeCompose());
 });
 
 

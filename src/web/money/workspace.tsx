@@ -12,6 +12,7 @@ import { clearMoney, onMoneyClear } from "./lifecycle";
 import { type FrameProps, MoneyFrame } from "./frame";
 import { Find } from "./find";
 import { AccessPanel, UnlinkButton } from "./access";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 
 export type MoneySurface = ComponentType<FrameProps>;
 type Target = { id: number; context: string };
@@ -45,17 +46,32 @@ export function Workspace({ enabled, children, surface = MoneyFrame }: { enabled
     else toast("Money access changed. Check again before unlinking.");
   };
   const active = enabled && window.top === window;
+  const [editor, setEditor] = useState<{ id: number | null; dirty: boolean }>();
+  const [pending, setPending] = useState<(() => void) | null>(null);
+  const guard = useCallback((action: () => void) => {
+    if (!editor?.dirty) return action();
+    setLayer(old => old && { ...old, find: false });
+    setPending(() => action);
+  }, [editor]);
   const leave = useCallback(() => {
+    setPending(null);
     setLayer(null);
     moneyNavigation.exit(formatRoute(useStore.getState()));
   }, []);
   const [internalBack, setInternalBack] = useState<(() => void) | null>(null);
-  const navigation = useCallback((action: (() => void) | null) => setInternalBack(() => action), []);
-  const back = useCallback(() => {
+  const navigation = useCallback<FrameProps["navigation"]>((action, metadata) => {
+    setInternalBack(() => action);
+    setPending(null);
+    const id = metadata?.editorId;
+    const valid = id === null || (typeof id === "number" && Number.isSafeInteger(id) && id > 0);
+    setEditor(!metadata ? undefined : valid && typeof metadata.dirty === "boolean" ?
+      { id, dirty: metadata.dirty } : { id: null, dirty: true });
+  }, []);
+  const back = useCallback(() => guard(() => {
     if (internalBack) return internalBack();
     setLayer(null);
     moneyNavigation.exit(formatRoute(useStore.getState()), true);
-  }, [internalBack]);
+  }), [internalBack, guard]);
   const previous = useRef<HTMLElement | null>(null);
   const remember = () => { previous.current ??= document.activeElement as HTMLElement; };
   const find = useCallback(() => {
@@ -82,15 +98,25 @@ export function Workspace({ enabled, children, surface = MoneyFrame }: { enabled
   useEffect(() => {
     if (!active) return;
     const hide = () => {
+      if (document.hidden) setPending(null);
       if (!document.hidden || !layer?.find) return;
       if (layer.money) setLayer({ ...layer, find: false });
       else leave();
     };
     const exit = () => flushSync(leave);
-    const pop = () => setLayer(onMoneyRoute() ? { money: true, find: false } : null);
+    const pop = (event: PopStateEvent) => {
+      if (layer?.money && editor?.dirty) {
+        event.stopImmediatePropagation();
+        if (!onMoneyRoute()) moneyNavigation.enter();
+        guard(leave);
+        return;
+      }
+      setLayer(onMoneyRoute() ? { money: true, find: false } : null);
+    };
+    const unload = (event: BeforeUnloadEvent) => event.preventDefault();
     const key = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
-      if (e.isComposing || e.defaultPrevented || layer?.find || target.closest('[role="menu"]')) return;
+      if (e.isComposing || e.defaultPrevented || pending || layer?.find || target.closest('[role="menu"]')) return;
       const editing = target.closest('input, textarea, select, [contenteditable="true"]');
       const shortcut = (e.metaKey || e.ctrlKey) && !e.altKey && (e.shiftKey && e.key.toLowerCase() === "f" || layer?.money && e.key.toLowerCase() === "k");
       const dialog = target.closest('[role="dialog"]');
@@ -104,30 +130,43 @@ export function Workspace({ enabled, children, surface = MoneyFrame }: { enabled
     const shield = (e: KeyboardEvent) => {
       if (!layer) return;
       e.stopPropagation();
-      if (e.key === "Escape" && !layer.find) back();
+      if (e.key === "Escape" && !layer.find && !pending) back();
     };
     document.addEventListener("keydown", shield);
     window.addEventListener("keydown", key, true);
     window.addEventListener("pagehide", exit);
-    window.addEventListener("popstate", pop);
+    window.addEventListener("popstate", pop, true);
+    if (editor?.dirty) window.addEventListener("beforeunload", unload);
     document.addEventListener("visibilitychange", hide);
     return () => {
       document.removeEventListener("keydown", shield);
       window.removeEventListener("keydown", key, true);
       window.removeEventListener("pagehide", exit);
-      window.removeEventListener("popstate", pop);
+      window.removeEventListener("popstate", pop, true);
+      window.removeEventListener("beforeunload", unload);
       document.removeEventListener("visibilitychange", hide);
     };
-  }, [active, layer, find, money, leave, back]);
+  }, [active, layer, find, money, leave, back, editor, guard, pending]);
   return (
     <controls.Provider value={active ? { find, money } : null}>
       <div className="h-full" inert={active && layer?.money}>{children}</div>
-      {active && layer && <Overlay key={layer.revision ?? 0} layer={layer} account={account} setLayer={setLayer} leave={leave} goBack={back} inside={!!internalBack} navigation={navigation} find={find} disconnect={disconnect} suspended={suspended} surface={surface} />}
+      {active && layer && <Overlay key={layer.revision ?? 0} layer={layer} account={account} setLayer={setLayer} leave={leave} goBack={back} inside={!!internalBack} navigation={navigation} find={find} disconnect={disconnect} suspended={suspended} surface={surface} guard={guard} editorId={editor?.id} />}
+      {active && layer && pending && <Dialog open onOpenChange={() => setPending(null)}>
+        <DialogContent className="sm:max-w-sm" onEscapeKeyDown={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
+          <DialogTitle>Discard unsaved Money changes?</DialogTitle>
+          <DialogDescription>Leaving this view will lose any unsaved changes.</DialogDescription>
+          <div className="flex justify-end gap-2">
+            <DialogClose asChild><Button variant="outline">Keep editing</Button></DialogClose>
+            <Button variant="destructive" onClick={() => { setPending(null); pending(); }}>Discard changes</Button>
+          </div>
+        </DialogContent>
+      </Dialog>}
     </controls.Provider>
   );
 }
 
-function Overlay({ layer, account, setLayer, leave, goBack, inside, navigation, find, disconnect, suspended, surface: Surface }: {
+function Overlay({ layer, account, setLayer, leave, goBack, inside, navigation, find, disconnect, suspended, surface: Surface, guard, editorId }: {
+  guard: (action: () => void) => void; editorId?: number | null;
   inside: boolean; navigation: FrameProps["navigation"]; find: () => void;
   disconnect: (context: string) => void; suspended: boolean;
   layer: Layer; account: string | null; setLayer: (layer: Layer) => void; leave: () => void; goBack: () => void; surface?: MoneySurface;
@@ -201,7 +240,7 @@ function Overlay({ layer, account, setLayer, leave, goBack, inside, navigation, 
           <Button ref={back} variant="ghost" size="sm" className="focus-visible:ring-1 focus-visible:ring-brand" onClick={goBack}><ArrowLeftIcon /> {inside ? "Back" : calendar ? "Back to Calendar" : "Back to Mail"}</Button>
           <h1 className="flex items-center gap-2 border-l pl-4 text-sm font-semibold"><WalletIcon className="size-4" />Money</h1>
           <div className="ml-auto flex items-center gap-2">
-            {draft && <Button variant="secondary" size="sm" onClick={resume}><PenLineIcon /> Resume draft</Button>}
+            {draft && <Button variant="secondary" size="sm" onClick={() => guard(resume)}><PenLineIcon /> Resume draft</Button>}
             <div><WorkspaceButton action="find" /></div>
           </div>
           {unlinkContext && !paused && <UnlinkButton key={unlinkContext} confirm={() => disconnect(unlinkContext)} />}
@@ -209,11 +248,18 @@ function Overlay({ layer, account, setLayer, leave, goBack, inside, navigation, 
         {access?.state === "linked" && Surface ? <Surface paused={paused} open={layer.target?.id} context={access.context} deny={deny} find={find} navigation={navigation} /> :
           <AccessPanel access={access} suspended={suspended} retry={showMoney} />}
       </section>}
-      {layer.find && !paused && <Find access={access} account={account} deny={deny} leave={leave} showMoney={showMoney}
+      {layer.find && !paused && <Find access={access} account={account} deny={deny} leave={select => guard(() => { leave(); select(); })} showMoney={showMoney}
         close={() => layer.money ? setLayer({ ...layer, find: false }) : leave()}
         open={(id, context) => {
-          moneyNavigation.enter();
-          setLayer({ money: true, find: false, target: { id, context }, revision: (layer.revision ?? 0) + 1 });
+          if (layer.money && editorId === id && access?.state === "linked" && access.context === context) {
+            setVisit(previous => previous + 1);
+            setLayer({ ...layer, find: false });
+            return;
+          }
+          guard(() => {
+            moneyNavigation.enter();
+            setLayer({ money: true, find: false, target: { id, context }, revision: (layer.revision ?? 0) + 1 });
+          });
         }} />}
     </>
   );

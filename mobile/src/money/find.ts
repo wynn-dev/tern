@@ -8,6 +8,7 @@ type State = {
   text: string;
   scope: Scope;
   access?: Access;
+  editor?: { id: number | null; dirty: boolean };
   results: { [K in keyof Groups]?: Groups[K] | null };
 };
 
@@ -94,6 +95,19 @@ export function createFind(api: ReturnType<typeof transport>, start: "money" | "
   }
   return {
     store, edit, refresh, api,
+    editor({ editorId, dirty }: { editorId?: number | null; dirty?: boolean }) {
+      if (!active || get().screen.kind !== "money") return;
+      const valid = editorId === null || (typeof editorId === "number" && Number.isSafeInteger(editorId) && editorId > 0);
+      set({ editor: valid && typeof dirty === "boolean" ? { id: editorId, dirty } : undefined });
+    },
+    navigate(leave: () => void, confirm: (discard: () => void) => void) {
+      const { screen, access, editor } = get();
+      if (screen.kind !== "money" || access?.state !== "linked" || editor?.dirty === false) return leave();
+      confirm(() => {
+        const current = get();
+        if (active && current.screen === screen && current.access === access && current.editor === editor) leave();
+      });
+    },
     unavailable() { if (active) updateAccess({ state: "unavailable" }); },
     scope(scope: Scope) {
       const current = get();
@@ -140,7 +154,7 @@ export function createFind(api: ReturnType<typeof transport>, start: "money" | "
       set({ screen: { kind: "mail", account, thread }, results: {} });
     },
     back() {
-      set({ screen: { kind: "find" } });
+      set({ screen: { kind: "find" }, editor: undefined });
       input.submitted(get().text);
     },
   };

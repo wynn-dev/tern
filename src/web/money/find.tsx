@@ -23,7 +23,7 @@ type Props = {
   account: string | null;
   close: () => void;
   showMoney: () => void;
-  leave: () => void;
+  leave: (select: () => void) => void;
   open: (id: number, context: string) => void;
   deny: (next: Access) => void;
 };
@@ -112,22 +112,20 @@ function Results({ access, account, deny, leave, open, scope, q }: Omit<Props, "
   return (
     <>
       {!!mail?.length && <Command.Group heading="Mail">
-        {mail.map((t, i) => <Command.Item key={threadKey(t)} value={`mail-${i}`} onSelect={() => {
-          leave();
+        {mail.map((t, i) => <Command.Item key={threadKey(t)} value={`mail-${i}`} onSelect={() => leave(() => {
           useStore.setState({ view: "all", selected: threadKey(t), query: "", cursor: 0 });
-        }}>
+        })}>
           <MailIcon /><div className="min-w-0 flex-1"><div className="truncate font-medium">{t.subject || "(no subject)"}</div>
             <div className="truncate text-xs text-muted-foreground">{t.participants.map((p) => p.name || p.email).join(", ")}</div></div>
           <span className="text-xs text-muted-foreground">{dayLabel(t.last_date)}</span>
         </Command.Item>)}
       </Command.Group>}
       {!!calendar?.length && <Command.Group heading="Calendar">
-        {calendar.map((e, i) => <Command.Item key={eventKey(e)} value={`event-${i}`} onSelect={() => {
-          leave();
+        {calendar.map((e, i) => <Command.Item key={eventKey(e)} value={`event-${i}`} onSelect={() => leave(() => {
           useCal.getState().reveal(e.all_day ? fromIsoDay(e.start_date) : e.start);
           useCal.getState().select(eventKey(e));
           useStore.getState().setView("calendar");
-        }}>
+        })}>
           <CalendarIcon /><div className="min-w-0"><div className="truncate font-medium">{e.summary || "Busy"}</div>
             <div className="truncate text-xs text-muted-foreground">{whenText(e, true)}{!e.all_day && ` ${timeZone(e.start)}`}</div></div>
         </Command.Item>)}

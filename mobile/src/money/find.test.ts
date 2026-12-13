@@ -39,6 +39,42 @@ function fixture() {
   };
 }
 
+test("leaving a Money editor for native Find requires explicit discard, including old assets and new entries", async () => {
+  const { find, state, run, status } = fixture();
+  await find.resume();
+  await run();
+  await find.open(hit.id);
+  let discarded = 0;
+  let discard: (() => void) | undefined;
+  const navigate = () => find.navigate(() => { discarded++; }, action => { discard = action; });
+  for (const metadata of [{}, { editorId: hit.id, dirty: true }, { editorId: null, dirty: true }]) {
+    find.editor(metadata);
+    discard = undefined;
+    navigate();
+    expect(discard).toBeFunction();
+    expect(state().screen).toEqual({ kind: "money", id: hit.id });
+    expect(discarded).toBe(0);
+  }
+  const confirm = () => discard?.();
+  confirm();
+  expect(discarded).toBe(1);
+  find.editor({ editorId: null, dirty: false });
+  navigate();
+  expect(discarded).toBe(2);
+  find.editor({ editorId: hit.id, dirty: true });
+  navigate();
+  find.editor({ editorId: 99, dirty: true });
+  confirm();
+  expect(discarded).toBe(2);
+  navigate();
+  status({ state: "linked", context: "changed" });
+  await find.refresh();
+  confirm();
+  expect(discarded).toBe(2);
+  expect(state().screen.kind).toBe("find");
+  expect(state().editor).toBeUndefined();
+});
+
 test("Money refuses plain LAN, decorated and malformed endpoints before making a request", async () => {
   for (const s of ["http://local:12", "http://192.168.1.1", "http://100.64.1.1.example.org:8080", "http://127.0.0.1:1@elsewhere", "http://localhost:99999", "http://localhost:1?q=x", "http://localhost:1#x"]) {
     let sent = false;

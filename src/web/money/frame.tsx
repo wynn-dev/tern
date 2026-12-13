@@ -8,7 +8,7 @@ export type FrameProps = {
   open?: number;
   deny: (next: Access) => void;
   find: () => void;
-  navigation: (back: (() => void) | null) => void;
+  navigation: (back: (() => void) | null, editor?: { editorId?: number | null; dirty?: boolean }) => void;
 };
 
 const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">`;
@@ -39,6 +39,7 @@ export function MoneyFrame({ context, open, deny, find, navigation, paused }: Fr
   }, [paused]);
   useLayoutEffect(() => {
     const controller = new AbortController();
+    navigation(null, {});
     const { signal } = controller;
     const frame = document.createElement("iframe");
     frame.title = "Money · Florin";
@@ -83,7 +84,7 @@ export function MoneyFrame({ context, open, deny, find, navigation, paused }: Fr
         if (signal.aborted) return;
         if (data?.type === "find") return hold.current ? undefined : find();
         if (data?.type === "navigation" && typeof data.canGoBack === "boolean") {
-          navigation(data.canGoBack ? () => port?.postMessage({ type: "back" }) : null);
+          navigation(data.canGoBack ? () => port?.postMessage({ type: "back" }) : null, data);
           return;
         }
         if (data?.type === "request") return void handle(data);

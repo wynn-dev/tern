@@ -1,4 +1,3 @@
-import { router } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, StyleSheet, useWindowDimensions, View } from "react-native";
 import { KeyboardController } from "react-native-keyboard-controller";
@@ -11,9 +10,10 @@ type Props = {
   context: string;
   open?: number;
   onBack: (handler: (() => void) | null) => void;
+  onFind: () => void;
 };
 
-export function Surface({ find, context, open, onBack }: Props) {
+export function Surface({ find, context, open, onBack, onFind }: Props) {
   const web = useRef<WebView<{}>>(null);
   const { width } = useWindowDimensions();
   const previousWidth = useRef(width);
@@ -66,8 +66,11 @@ export function Surface({ find, context, open, onBack }: Props) {
         }
         if (!connected) return;
         switch (data?.type) {
-          case "navigation": onBack(data.canGoBack === true ? () => send({ type: "back" }) : null); break;
-          case "find": router.push("/find"); break;
+          case "navigation":
+            find.editor(data);
+            onBack(data.canGoBack === true ? () => send({ type: "back" }) : null);
+            break;
+          case "find": onFind(); break;
           case "error": error(); break;
           case "request": {
             const id = data.id;
@@ -83,7 +86,7 @@ export function Surface({ find, context, open, onBack }: Props) {
       if (!signal.aborted) setSource({ html: wrapper(html, open) });
     }).catch(error);
     return () => { unwatch(); close(); };
-  }, [find, context, open, onBack]);
+  }, [find, context, open, onBack, onFind]);
   return (
     <View style={styles.root}>
       {source ? <WebView ref={web} source={source} incognito sharedCookiesEnabled={false} cacheEnabled={false}
