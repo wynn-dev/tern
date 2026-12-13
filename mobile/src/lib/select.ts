@@ -82,6 +82,12 @@ export function revealScroll(row: Frame, offset: number, v: { top: number; botto
  */
 export const pinchHolds = (offset: number, top: number) => offset > -top + 1;
 
+export function refreshAnchor(row: Frame, offset: number, view: { top: number; bottom: number }, before: number, after: number) {
+  if (before < 0 || after < 0 || before === after || !pinchHolds(offset, view.top)) return null;
+  const y = row.y - offset;
+  return y < view.bottom && y + row.height > view.top ? y : null;
+}
+
 /** What holds the list still: a two-finger pick, or a pinch. */
 export type Hold = "pick" | "pinch";
 

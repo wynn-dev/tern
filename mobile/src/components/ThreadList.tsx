@@ -72,7 +72,9 @@ function List({ onOpen, aboveKeyboard, writing }: ListProps) {
     return withOpen(list, held.current, latest);
   }, [q.data, selected, unreadList, view, latest]);
 
-  const gestures = useListGestures(rows);
+  const selKey = selected ? `${selected.account}:${selected.thread}` : null;
+  const scope = threadsKey({ view, account, unreadOnly, query }).join("\u0000");
+  const gestures = useListGestures(rows, selKey, scope);
 
   // a row the actions rotor archived or deleted: VoiceOver goes on to the row in its place once the gap has closed
   // (lib/rowFocus), rather than back to the top of the screen
@@ -90,7 +92,7 @@ function List({ onOpen, aboveKeyboard, writing }: ListProps) {
   }, [rows]);
   useEffect(() => () => clearTimeout(focusing.current), []);
 
-  const shown: Shown = { list: threadsKey({ view, account, unreadOnly, query }).join("\u0000"), loaded: !!q.data, pages: q.data?.pages.length ?? 0, count: rows.length };
+  const shown: Shown = { list: scope, loaded: !!q.data, pages: q.data?.pages.length ?? 0, count: rows.length };
   const was = useRef(shown);
   // configured in the render that changes the rows, so it's set before React commits them: from an effect (after the
   // commit) it raced the native mount, and an archive's rows below jumped up in a frame instead of closing the gap
@@ -153,7 +155,6 @@ function List({ onOpen, aboveKeyboard, writing }: ListProps) {
     }
   }, [q, accounts]);
 
-  const selKey = selected ? `${selected.account}:${selected.thread}` : null;
   const { fontScale } = useWindowDimensions();
   // back after a night away, yesterday's mail says "Yesterday", not the time it came
   const today = useToday();
@@ -250,7 +251,7 @@ function List({ onOpen, aboveKeyboard, writing }: ListProps) {
         requireToFail={gestures.pick}
         onScroll={gestures.onScroll}
         // a row's swipe buttons go once the list moves, as in Mail
-        onScrollBeginDrag={swiped.closeOpen}
+        onScrollBeginDrag={() => { gestures.releaseAnchor(); swiped.closeOpen(); }}
         onContentSizeChange={gestures.onContentSizeChange}
         // the gestures' jumps are bounded by the list's real ends, under the bars (see useListGestures)
         scrollToOverflowEnabled

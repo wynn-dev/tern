@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { AccessibilityInfo, LayoutAnimation, View, type FlatList, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { GestureStateManager, useCompetingGestures, usePanGesture, usePinchGesture } from "react-native-gesture-handler";
 import { useSharedValue } from "react-native-reanimated";
@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
 import { densityName, pinchPassed, pinchStep } from "@/lib/density";
 import { haptic } from "@/lib/haptics";
-import { clampScroll, dragPick, edgeScroll, holding, pinchHolds, revealScroll, rowAt, type Frame, type Hold } from "@/lib/select";
+import { clampScroll, dragPick, edgeScroll, holding, pinchHolds, refreshAnchor, revealScroll, rowAt, type Frame, type Hold } from "@/lib/select";
 import { threadKey, type Thread } from "@/lib/types";
 import { useDensity } from "@/lib/useDensity";
 import { useUi } from "@/lib/ui";
@@ -24,7 +24,7 @@ export const animatePicking = () => LayoutAnimation.configureNext(PICKING);
  * Each holds the list still while it runs. The rows' places come from their cells' layouts, by thread.
  * Call it inside the list's own SafeAreaProvider: what the bars cover comes from there (see `viewport`).
  */
-export function useListGestures(rows: Thread[]) {
+export function useListGestures(rows: Thread[], selection: string | null, scope: string) {
   const listRef = useRef<FlatList<Thread>>(null);
   const frames = useRef(new Map<string, Frame>());
   const offset = useRef(0);
@@ -104,6 +104,21 @@ export function useListGestures(rows: Thread[]) {
   // ---- a pinch: fewer or more preview lines, the row under the fingers held in place
   const pinchFrom = useRef(1);
   const anchor = useRef<{ key: string; viewY: number; until: number } | null>(null);
+  const prior = useRef({ rows, selection, scope });
+  useLayoutEffect(() => {
+    const last = prior.current;
+    prior.current = { rows, selection, scope };
+    if (selection !== last.selection || scope !== last.scope) {
+      anchor.current = null;
+      return;
+    }
+    if (!selection || last.rows === rows || holds.size) return;
+    const frame = frames.current.get(selection);
+    if (!frame) return;
+    const matches = (row: Thread) => threadKey(row) === selection;
+    const viewY = refreshAnchor(frame, offset.current, viewport(), last.rows.findIndex(matches), rows.findIndex(matches));
+    if (viewY !== null) anchor.current = { key: selection, viewY, until: Date.now() + 400 };
+  }, [rows, selection, scope, holds]);
   const holdAnchor = (focalY: number) => {
     if (!pinchHolds(offset.current, viewport().top)) return void (anchor.current = null);
     const i = indexAt(focalY);
@@ -237,5 +252,6 @@ export function useListGestures(rows: Thread[]) {
     listRef.current?.scrollToOffset({ offset: offset.current, animated: true });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  return { gesture, pick, listRef, scrollEnabled: holds.size === 0, onScroll, onContentSizeChange, Cell, toTop, reveal };
+  const releaseAnchor = useCallback(() => { anchor.current = null; }, []);
+  return { gesture, pick, listRef, scrollEnabled: holds.size === 0, onScroll, onContentSizeChange, Cell, toTop, reveal, releaseAnchor };
 }
