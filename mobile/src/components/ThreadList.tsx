@@ -5,7 +5,7 @@ import { ActivityIndicator, LayoutAnimation, Pressable, StyleSheet, Text, useWin
 import { FlatList, GestureDetector, RefreshControl } from "react-native-gesture-handler";
 import Animated from "react-native-reanimated";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
-import { api, queryClient, threadsKey, useAccounts, useThreads, useToast } from "@/lib/client";
+import { api, threadsKey, useAccounts, useThread, useThreads, useToast } from "@/lib/client";
 import { listWaiting, useConnection, WAIT_SAID_MS } from "@/lib/connection";
 import { useKeyboardPadding } from "@/lib/keyboard";
 import { useSession } from "@/lib/session";
@@ -24,12 +24,6 @@ import { Empty } from "./EmptyState";
 import { useListGestures } from "./listGestures";
 import { focusRow, ThreadRow } from "./ThreadRow";
 import { C } from "./theme";
-
-/** The open thread as the reader has it, if it belongs in this mailbox read or not (Unread lists it while it's open). */
-function openThread(sel: { account: string; thread: string }, view: string): Thread | null {
-  const t = queryClient.getQueryData<{ thread: Thread }>(["thread", sel.account, sel.thread])?.thread;
-  return t && stillListed(view, t, false) ? t : null;
-}
 
 /** After the gap closes (`collapse`) and VoiceOver has said what was done (UndoPill's "Archived"). */
 const FOCUS_AFTER_MS = 600;
@@ -60,6 +54,8 @@ function List({ onOpen, aboveKeyboard, writing }: ListProps) {
 
   // the open thread, held so the Unread view keeps showing it after it's read
   const unreadList = view === "inbox" && unreadOnly && !query;
+  const current = unreadList ? selected : null;
+  const latest = useThread(current?.account, current?.thread).data?.thread;
   const held = useRef<Thread | null>(null);
   const rows = useMemo(() => {
     const all = q.data?.pages.flatMap((p) => p.threads) ?? [];
@@ -72,9 +68,9 @@ function List({ onOpen, aboveKeyboard, writing }: ListProps) {
       return list;
     }
     // in Unread, the open thread stays listed: the one you read here, or one opened again (an Undo) that's read
-    held.current = heldOpen(unreadList, sel, held.current, () => openThread(selected!, view));
-    return withOpen(list, held.current);
-  }, [q.data, selected, unreadList, view]);
+    held.current = heldOpen(unreadList, sel, held.current, () => latest && stillListed(view, latest, false) ? latest : null);
+    return withOpen(list, held.current, latest);
+  }, [q.data, selected, unreadList, view, latest]);
 
   const gestures = useListGestures(rows);
 

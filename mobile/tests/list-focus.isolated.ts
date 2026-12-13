@@ -52,7 +52,7 @@ const row = (i: number) => ({ account_id: "a", thread_id: `t${i}` });
 const page = (n: number) => Array.from({ length: n }, (_, i) => row(i));
 let data = { pages: [{ threads: page(60) }] };
 mock.module("../src/lib/client", () => ({
-  api: {}, queryClient: O, threadsKey: () => ["threads"], useAccounts: O, useThreads: () => ({ data }), useToast: O,
+  api: {}, threadsKey: () => ["threads"], useAccounts: O, useThread: O, useThreads: () => ({ data }), useToast: O,
 }));
 
 const { ThreadList } = await import("../src/components/ThreadList");

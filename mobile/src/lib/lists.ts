@@ -62,11 +62,12 @@ export function nextAfter(data: InfiniteData<Page> | undefined, account: string,
  * now, so the server leaves it out) until you move on. `open` is the thread to keep, or null; it goes back where the
  * server had it (listedAfter), so a thread sent the same moment as another keeps its row when you open it.
  */
-export function withOpen(rows: Thread[], open: Thread | null): Thread[] {
+export function withOpen(rows: Thread[], open: Thread | null, latest?: Thread): Thread[] {
   if (!open || rows.some((t) => isRow(t, open.account_id, open.thread_id))) return rows;
   const i = rows.findIndex((t) => listedAfter(t, open));
   const list = rows.slice();
-  list.splice(i < 0 ? list.length : i, 0, { ...open, unread: 0 });
+  const preview = latest && threadKey(latest) === threadKey(open) && latest.last_date > open.last_date && !latest.labels.includes("DRAFT") ? latest : open;
+  list.splice(i < 0 ? list.length : i, 0, { ...preview, unread: 0 });
   return list;
 }
 

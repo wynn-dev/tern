@@ -104,6 +104,18 @@ test("Unread keeps the open thread listed, read, in its place by date; one alrea
   expect(rows.map((t) => t.thread_id)).toEqual(["t1", "t3"]);
 });
 
+test("the open Unread row follows a sent reply without moving or showing a queued draft", () => {
+  const held = { ...row("coffee", 40), snippet: "blue", count: 2 };
+  const sent = { ...held, last_date: 60, snippet: "green", count: 3 };
+  const rows = [row("above", 50), row("below", 30)];
+  const shown = withOpen(rows, held, sent);
+  expect(shown.map((item) => item.thread_id)).toEqual(["above", "coffee", "below"]);
+  expect(shown[1]).toMatchObject({ snippet: "green", count: 3, unread: 0 });
+  for (const other of [{ ...sent, labels: ["DRAFT"] }, { ...sent, account_id: "b" }, { ...sent, last_date: 25 }]) {
+    expect(withOpen(rows, held, other)[1]?.snippet).toBe("blue");
+  }
+});
+
 test("only Unread keeps the open thread once it has left the list; a search, Restore from Trash or Unstar lets it go", () => {
   const open = row("t2", 40);
   const undone = row("t9", 90);
