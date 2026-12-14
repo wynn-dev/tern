@@ -1,4 +1,4 @@
-import { ownerMessage, readyPort, startMessage } from "../src/web/money/frame";
+import { ownerMessage, readyPort, reportedPage, reportedSection, shellStart, startMessage, themedSource } from "../src/web/money/frame";
 import { afterEach, expect, test } from "bun:test";
 import { executeOperation, exportLedger, application, searchLocal, searchMoney, status, unavailable, unlink, validHit } from "../src/web/money/client";
 
@@ -198,4 +198,18 @@ test("transaction lookup parameters live only in the Tern POST body", async () =
   await executeOperation(linked.context, { method: "GET", path }, signal);
   expect(calls[0].path).toBe("/api/money/operation");
   expect(JSON.parse(String(calls[0].options.body))).toEqual({ context: linked.context, method: "GET", path });
+});
+
+test("Money starts inside Tern's shell and theme, and an older Money is never sent anywhere", () => {
+  expect(shellStart(startMessage(4), "dark")).toEqual({ ...startMessage(4), shell: "host", theme: "dark" });
+  expect(themedSource('<html lang="en"><head>', "dark")).toBe('<html lang="en" class="host-shell dark"><head>');
+  expect(themedSource("<html><head>", "light")).toBe('<html class="host-shell"><head>');
+  // only the places Money lists, reported by a Money that knows the words
+  expect(reportedSection({ section: "/budget" })).toBe("/budget");
+  expect(reportedSection({})).toBeNull();
+  expect(reportedSection({ section: "/accounts/3" })).toBeNull();
+  expect(reportedSection({ section: "https://example.test/" })).toBeNull();
+  expect(reportedPage({ page: "/settings?section=rules" })).toBe("/settings?section=rules");
+  expect(reportedPage({ page: "/reports/other" })).toBeNull();
+  expect(reportedPage({})).toBeNull();
 });

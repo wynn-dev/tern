@@ -326,7 +326,7 @@ function SignatureEditor({ account: a }: { account: Account }) {
 }
 
 /** Unlinking this browser from Money, while Money is open in it and linked. */
-function MoneySection() {
+export function MoneySection() {
   const { set } = useStore();
   const unlink = useWorkspace()?.unlink;
   if (!unlink) return null;

@@ -10,19 +10,26 @@ for (const k of Object.getOwnPropertyNames(win)) {
 Object.assign(g, { window: win, document: win.document, navigator: win.navigator, location: win.location, history: win.history, IS_REACT_ACT_ENVIRONMENT: true });
 const { act, useEffect } = await import("react");
 const { createRoot } = await import("react-dom/client");
+const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
+const { TooltipProvider } = await import("../src/web/components/ui/tooltip");
 const { Workspace, WorkspaceButton } = await import("../src/web/money/workspace");
+const { MoneySection } = await import("../src/web/components/settings");
 const { clearMoney } = await import("../src/web/money/lifecycle");
 const { useStore } = await import("../src/web/lib/store");
 const linked = { state: "linked", context: "synthetic-a" };
 const hit = { kind: "transaction", id: 401, title: "Synthetic lunch", date: "2026-12-10", amount: -3450, currency: "EUR" };
 let root: ReturnType<typeof createRoot>;
+// Tern's sidebar asks for accounts and counts; nothing here waits on them
+const queries = new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } });
 let access: object;
 let opened: (number | undefined)[];
 let mounted: boolean;
 let revoke: () => void;
 let report: (metadata: { editorId?: number | null; dirty?: boolean }) => void;
-function Probe({ open, deny, paused, navigation }: import("../src/web/money/frame").FrameProps) {
+let place: (where: import("../src/web/money/frame").Place | null) => void;
+function Probe({ open, deny, paused, navigation, place: placed }: import("../src/web/money/frame").FrameProps) {
   useEffect(() => {
+    place = where => placed?.(where);
     opened.push(open);
     mounted = true;
     revoke = () => deny({ state: "revoked" });
@@ -32,10 +39,11 @@ function Probe({ open, deny, paused, navigation }: import("../src/web/money/fram
   return <input data-editor="" inert={paused} />;
 }
 const render = (enabled = true) => act(async () => {
-  root.render(<Workspace enabled={enabled} surface={Probe}>
+  root.render(<QueryClientProvider client={queries}><TooltipProvider><Workspace enabled={enabled} surface={Probe}>
     <WorkspaceButton action="find" /><WorkspaceButton action="money" /><textarea defaultValue="keep my draft" />
     <div contentEditable suppressContentEditableWarning tabIndex={0} className="composer-body">How about then?</div>
-  </Workspace>);
+    <MoneySection />
+  </Workspace></TooltipProvider></QueryClientProvider>);
 });
 async function setup(state: object = linked) {
   access = state;
@@ -47,8 +55,8 @@ async function setup(state: object = linked) {
   root = createRoot(el);
   await render();
 }
-const click = (name: string) => act(async () => {
-  const button = [...document.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith(name));
+const click = (name: string, exact = false) => act(async () => {
+  const button = [...document.querySelectorAll("button")].find((b) => exact ? b.textContent.trim() === name : b.textContent.trim().startsWith(name));
   expect(button).toBeDefined();
   button!.click();
 });
@@ -73,7 +81,7 @@ test("no surface without an explicit valid grant; retry after approval, revoke, 
   await act(async () => revoke());
   expect(mounted).toBe(false);
   expect(document.body.innerText).toContain("Money access ended");
-  await click("Back");
+  await click("Inbox");
   expect(document.querySelector("textarea")).toBe(draft);
   expect(draft?.value).toBe("keep my draft");
 });
@@ -88,7 +96,7 @@ test("a Find detour through Money restores the draft selection, not just focus",
   selection.removeAllRanges();
   await act(async () => document.querySelector<HTMLElement>("[cmdk-item]")!.click());
   expect(opened).toEqual([hit.id]);
-  await click("Back");
+  await click("Inbox");
   expect(document.activeElement).toBe(editor);
   expect(selection.toString()).toBe("then");
 });
@@ -192,7 +200,7 @@ test("Resume draft, Back and browser history guard edits, but revocation never w
   await click("Resume draft");
   expect(useStore.getState().composeMinimized).toBe(true);
   await click("Keep editing");
-  await click("Back");
+  await click("Inbox");
   await click("Keep editing");
   await act(async () => {
     history.replaceState(null, "", "/");
@@ -294,9 +302,9 @@ test("the Unlink action clears before confirmation and stays closed when revocat
   const base = fetch;
   g.fetch = (url: string, options: RequestInit) => url === "/api/money/unlink" ? Response.json({ state: "unavailable" }, { status: 503 }) : base(url, options);
   const { signals, release } = delayRequest("/api/money/unlink");
-  await click("Unlink Money");
+  await click("Unlink this browser…");
   expect(signals).toHaveLength(0);
-  await click("Unlink this browser");
+  await click("Unlink this browser", true);
   expect(signals).toHaveLength(1);
   expect(signals[0].aborted).toBe(false);
   expect(mounted).toBe(false);
@@ -311,7 +319,7 @@ test("the Unlink action clears before confirmation and stays closed when revocat
 test("Escape from Find inside Money closes only Find, not the underlying Money view", async () => {
   await setup();
   await click("Money");
-  await act(async () => document.querySelector<HTMLButtonElement>('section[aria-label="Money"] header div button')!.click());
+  await click("Find");
   const input = document.querySelector<HTMLInputElement>("[cmdk-input]")!;
   const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
   await act(async () => { input.dispatchEvent(escape); });
@@ -419,4 +427,84 @@ test("a Money that couldn't start points to tern money status and keeps Mail wor
   expect(document.body.innerText).toContain("tern money status");
   expect(document.querySelector("textarea")?.value).toBe("keep my draft");
   expect(opened).toEqual([]);
+});
+
+const sidebar = () => document.querySelector<HTMLElement>("aside")!;
+const row = (name: string) => [...sidebar().querySelectorAll("button")].find((b) => b.textContent.trim() === name);
+
+test("Money's places sit in Tern's sidebar; leaving an unsaved edit for another place asks first", async () => {
+  await setup();
+  await click("Money");
+  // Mail's folders step aside; Money's places wait until Money says where it is
+  expect(row("Sent")).toBeUndefined();
+  expect(row("Budget")?.disabled).toBe(true);
+  const sent: string[] = [];
+  const go = (to: string) => void sent.push(to);
+  await act(async () => place({ section: "/", page: null, go }));
+  expect(row("Money")?.getAttribute("aria-current")).toBe("page");
+  expect(row("Budget")?.disabled).toBe(false);
+  expect(row("Net worth")).toBeUndefined();
+  await act(async () => row("Budget")!.click());
+  expect(sent).toEqual(["/budget"]);
+  // Reports lists its reports under it, the open one current; the parent leads back
+  await act(async () => place({ section: "/reports", page: "/reports/spending", go }));
+  expect(row("Spending")?.getAttribute("aria-current")).toBe("page");
+  expect(row("Reports")?.getAttribute("aria-current")).toBeNull();
+  expect(sidebar().querySelector('[role="group"][aria-label="Reports"]')).not.toBeNull();
+  await act(async () => report({ editorId: 7, dirty: true }));
+  await act(async () => row("Spending")!.click());
+  expect(sent).toEqual(["/budget"]);
+  expect(document.body.innerText).not.toContain("Discard");
+  await act(async () => row("Cash flow")!.click());
+  await click("Keep editing");
+  expect(sent).toEqual(["/budget"]);
+  await act(async () => row("Settings")!.click());
+  await click("Discard");
+  expect(sent).toEqual(["/budget", "/settings"]);
+  // a Money that never says where it is gets no places to go
+  await act(async () => place(null));
+  expect(row("Budget")?.disabled).toBe(true);
+});
+
+test("Escape inside a dialog over Money closes the dialog, not Money", async () => {
+  await setup();
+  await click("Money");
+  const section = document.querySelector<HTMLElement>('section[aria-label="Money"]')!;
+  const dialog = document.createElement("div");
+  dialog.setAttribute("role", "dialog");
+  section.append(dialog);
+  await act(async () => { dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  expect(mounted).toBe(true);
+  await act(async () => { section.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  expect(mounted).toBe(false);
+});
+
+test("Unlink sits in Tern's Settings only while Money is open and linked", async () => {
+  await setup();
+  expect(document.body.innerText).not.toContain("Unlink this browser");
+  await click("Money");
+  expect(document.body.innerText).toContain("Unlink this browser");
+  await act(async () => revoke());
+  expect(document.body.innerText).not.toContain("Unlink this browser");
+});
+
+test("a narrow window folds Tern's sidebar into a drawer with the same places", async () => {
+  const media = g.matchMedia;
+  g.matchMedia = (query: string) => ({ matches: query.includes("768"), addEventListener() {}, removeEventListener() {} });
+  try {
+    await setup();
+    await click("Money");
+    expect(document.querySelector("aside")).toBeNull();
+    const menu = document.querySelector<HTMLButtonElement>('[aria-label="Show Tern’s sidebar"]')!;
+    expect(menu.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => menu.click());
+    expect(document.querySelector('[role="dialog"] aside')).not.toBeNull();
+    const sent: string[] = [];
+    await act(async () => place({ section: "/", page: null, go: (to) => void sent.push(to) }));
+    await act(async () => row("Accounts")!.click());
+    expect(sent).toEqual(["/accounts"]);
+    expect(document.querySelector('[role="dialog"] aside')).toBeNull();
+  } finally {
+    g.matchMedia = media;
+  }
 });
