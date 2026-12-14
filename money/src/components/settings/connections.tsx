@@ -54,7 +54,7 @@ export function ConnectionsSettings() {
   const toLink = !started.bank || !started.ibkr || !started.snaptrade
 
   return (
-    <div className="flex flex-col gap-10">
+    <div className="flex flex-col gap-8">
       {started.bank && <EnableBankingSettings />}
       {started.ibkr && <IbkrSettings />}
       {started.snaptrade && <SnapTradeSettings />}

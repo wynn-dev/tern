@@ -225,11 +225,11 @@ export function RenewalStrip({
                 </span>
                 <span
                   className={cn(
-                    "mt-0.5 text-[10px] text-muted-foreground uppercase",
+                    "mt-0.5 text-[10.5px] text-muted-foreground",
                     isToday && "text-foreground"
                   )}
                 >
-                  {isToday ? "today" : weekdayLetter(date)}
+                  {isToday ? "Today" : weekdayLetter(date)}
                 </span>
               </button>
             )
