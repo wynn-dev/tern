@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { runInNewContext } from "node:vm";
 import { hosted, wrapper } from "./frame";
-import { hostChannel, pageOf, pagesOf, SECTIONS, sectionOf } from "./sections";
+import { hostChannel, pageOf, pagesOf, SECTIONS, sectionOf, stays } from "./sections";
 
 test("Money's places are the eight Tern's sidebar lists, in its order, and nothing else is one", () => {
   expect(SECTIONS.map(s => s.label)).toEqual(["Home", "Transactions", "Budget", "Accounts", "Reports", "Subscriptions", "Activity", "Settings"]);
@@ -56,6 +56,20 @@ test("Tern sends Money to a page inside a section, and nowhere else", () => {
   host.go("/reports/spending");
   for (const to of ["/reports/taxes", "/settings?section=general&x=1", "/accounts/3", "https://example.com"]) host.go(to as never);
   expect(sent).toEqual([{ type: "go", to: "/settings?section=rules" }, { type: "go", to: "/reports/spending" }]);
+});
+
+test("choosing the place Money is in still asks and goes, so an open editor closes; only the open report or Settings page stays", () => {
+  // New transaction is open over Transactions, and Money has no Back history yet
+  expect(stays("/transactions", { section: "/transactions", page: null })).toBe(false);
+  expect(stays("/", { section: "/", page: null })).toBe(false);
+  // from a page inside a section, its row goes back to the section's start
+  expect(stays("/reports", { section: "/reports", page: "/reports/cash-flow" })).toBe(false);
+  expect(stays("/reports/spending", { section: "/reports", page: "/reports/cash-flow" })).toBe(false);
+  // the page already open, or Settings while it shows General
+  expect(stays("/reports/cash-flow", { section: "/reports", page: "/reports/cash-flow" })).toBe(true);
+  expect(stays("/settings", { section: "/settings", page: "/settings?section=general" })).toBe(true);
+  expect(stays("/settings?section=general", { section: "/settings", page: "/settings?section=general" })).toBe(true);
+  expect(stays("/settings", { section: "/settings", page: "/settings?section=rules" })).toBe(false);
 });
 
 test("hosted on the phone, Money opens in Tern's theme with Tern's shell, before its first paint", () => {
