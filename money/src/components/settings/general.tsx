@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useLoaderData, useRouter } from "@tanstack/react-router"
 import { CheckIcon, ChevronsUpDownIcon } from "lucide-react"
@@ -40,6 +40,7 @@ import {
 import { Input } from "@/components/ui/input"
 import {
   Popover,
+  PopoverAnchor,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
@@ -200,6 +201,8 @@ function TimeZoneRow({ settings }: { settings: Settings }) {
   const save = useSaveSettings()
   const router = useRouter()
   const [open, setOpen] = useState(false)
+  const [touch, setTouch] = useState(false)
+  useEffect(() => setTouch(matchMedia("(pointer: coarse)").matches), [])
   const effective = useLoaderData({ from: "__root__" }).timeZone
   const pick = (timeZone: string) => {
     setOpen(false)
@@ -214,6 +217,7 @@ function TimeZoneRow({ settings }: { settings: Settings }) {
   return (
     <SettingsRow title="Time zone" htmlFor="time-zone">
       <Popover open={open} onOpenChange={setOpen}>
+        {touch && <PopoverAnchor className="fixed inset-x-0 top-2 h-0" />}
         <PopoverTrigger asChild>
           <Button
             id="time-zone"
@@ -228,8 +232,8 @@ function TimeZoneRow({ settings }: { settings: Settings }) {
             <ChevronsUpDownIcon className="text-muted-foreground" />
           </Button>
         </PopoverTrigger>
-        <PopoverContent align="end" className="w-72 p-0">
-          <Command className="pointer-coarse:flex-col-reverse pointer-coarse:*:data-[slot=command-input-wrapper]:pt-0 pointer-coarse:*:data-[slot=command-input-wrapper]:pb-1">
+        <PopoverContent align={touch ? "center" : "end"} className="w-72 p-0">
+          <Command>
             <CommandInput placeholder="Search time zones" />
             <CommandList className="max-h-72">
               <CommandEmpty>No time zone by that name.</CommandEmpty>
