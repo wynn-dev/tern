@@ -4,10 +4,10 @@ import Animated, { Easing, FadeIn, ReduceMotion, useAnimatedStyle, useReducedMot
 import { C } from "./theme";
 
 /**
- * The art's size at 1×, in points: a tern at rest on the shoreline before a low sun, drawn for Tern. Two layers of the
- * same frame, so the sun can rise behind the bird: the sun, cut off at the horizon, and the bird with the horizon.
+ * The art's size at 1×, in points: a tern at rest at the water's edge before a low sun, drawn for Tern. Two layers of the
+ * same frame, so the sun can rise behind the bird: the sun, cut off at the horizon, and the bird with the horizon and the ripples under it.
  */
-const ART = { width: 254.4, height: 76.8, horizon: 0.928 };
+const ART = { width: 238, height: 98, horizon: 0.763 };
 const SCENE = {
   light: { sun: require("../../assets/zero-unread/sun-light.png"), tern: require("../../assets/zero-unread/tern-light.png") },
   dark: { sun: require("../../assets/zero-unread/sun-dark.png"), tern: require("../../assets/zero-unread/tern-dark.png") },
@@ -59,5 +59,5 @@ const styles = StyleSheet.create({
   center: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 24, paddingBottom: "8%" },
   group: { alignItems: "center" },
   sky: { position: "absolute", left: 0, right: 0, top: 0, overflow: "hidden" },
-  title: { fontSize: 20, fontWeight: "600", color: C.label, marginTop: 22, textAlign: "center" },
+  title: { fontSize: 20, fontWeight: "600", color: C.label, marginTop: 14, textAlign: "center" },
 });
