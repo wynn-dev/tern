@@ -138,7 +138,7 @@ export function Workspace({ start }: { start: "money" | "find" }) {
       <Stack.Toolbar placement="left">
         <Stack.Toolbar.Button hidden={!customBack} icon="chevron.left" accessibilityLabel={inside ? "Back in Money" : detail ? "Back to Find" : "Back"} onPress={back}>{inside || !detail ? "Back" : "Find"}</Stack.Toolbar.Button>
         {/* folded, Money's places are a menu in the bar, as Mail's mailboxes; unfolded, the sidebar beside it */}
-        <Stack.Toolbar.Menu hidden={!places || regular} icon="sidebar.left" accessibilityLabel="Money Sections">
+        <Stack.Toolbar.Menu hidden={!places || regular} icon="list.bullet" accessibilityLabel="Money Sections">
           <Stack.Toolbar.Menu inline title="Money">
             {SECTIONS.map(s => (
               <Stack.Toolbar.MenuAction key={s.to} icon={s.icon} isOn={places?.section === s.to} onPress={() => go(s.to)}>{s.label}</Stack.Toolbar.MenuAction>
