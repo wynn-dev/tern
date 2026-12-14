@@ -5,6 +5,18 @@
 @import "../../src/shared/tern-theme.css";
 
 @custom-variant dark (&:is(.dark *));
+/* Money inside Tern's own shell, laid out as Mail: in a browser at any width
+   beside Tern's sidebar, on the phone once it is wide enough. */
+@custom-variant shell {
+  :where(.host-shell:not(.host-phone)) & {
+    @slot;
+  }
+  @media (width >= 48rem) {
+    :where(.host-phone) & {
+      @slot;
+    }
+  }
+}
 
 /* Money's own names for Tern tokens. Chrome is Tern's neutral; colour means
    something: --ink is the data you read (a single series, the selection, a

@@ -45,7 +45,7 @@ import { cn } from "@/lib/utils"
 /** The width every page's frame shares with the masthead, so edges align. */
 // Inside Tern's shell a page starts where Mail's list does: 20px from the sidebar.
 export const FRAME =
-  "mx-auto w-full max-w-[88rem] px-4 md:px-6 lg:px-8 md:in-[.host-shell]:px-5 lg:in-[.host-shell]:px-5"
+  "mx-auto w-full max-w-[88rem] px-4 md:px-6 lg:px-8 shell:px-5"
 
 export function Masthead() {
   const pathname = useRouterState({ select: (s) => s.location.pathname })

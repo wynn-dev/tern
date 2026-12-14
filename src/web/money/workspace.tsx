@@ -1,4 +1,4 @@
-import { PanelLeftIcon, SearchIcon, WalletIcon } from "lucide-react";
+import { MenuIcon, SearchIcon, WalletIcon } from "lucide-react";
 import { Dialog as Sheet } from "radix-ui";
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { flushSync } from "react-dom";
@@ -351,7 +351,7 @@ function Overlay({ layer, account, setLayer, leave, goBack, navigation, find, se
         </shell.Provider>
         <section aria-label="Money" tabIndex={-1} className="flex min-w-0 flex-1 flex-col outline-none">
           {narrow && <div className="flex h-12 shrink-0 items-center gap-1 border-b px-2">
-            <IconButton ref={opener} label="Show Tern’s sidebar" data-money-menu aria-expanded={menu} onClick={() => setMenu(true)}><PanelLeftIcon /></IconButton>
+            <IconButton ref={opener} label="Menu" data-money-menu aria-expanded={menu} onClick={() => setMenu(true)}><MenuIcon /></IconButton>
             <span className="flex items-center gap-1.5 pl-1 text-[13.5px] font-medium"><WalletIcon className="size-[15px]" /> Money</span>
             <IconButton label="Find" className="ml-auto" onClick={find}><SearchIcon /></IconButton>
           </div>}

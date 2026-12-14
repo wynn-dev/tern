@@ -490,12 +490,12 @@ test("Unlink sits in Tern's Settings only while Money is open and linked", async
 
 test("a narrow window folds Tern's sidebar into a drawer with the same places", async () => {
   const media = g.matchMedia;
-  g.matchMedia = (query: string) => ({ matches: query.includes("960"), addEventListener() {}, removeEventListener() {} });
+  g.matchMedia = (query: string) => ({ matches: query.includes("768"), addEventListener() {}, removeEventListener() {} });
   try {
     await setup();
     await click("Money");
     expect(document.querySelector("aside")).toBeNull();
-    const menu = document.querySelector<HTMLButtonElement>('[aria-label="Show Tern’s sidebar"]')!;
+    const menu = document.querySelector<HTMLButtonElement>('[aria-label="Menu"]')!;
     expect(menu.getAttribute("aria-expanded")).toBe("false");
     const sent: string[] = [];
     await act(async () => place({ section: "/budget", page: null, go: (to) => void sent.push(to) }));
