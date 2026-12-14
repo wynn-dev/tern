@@ -2,7 +2,7 @@ import { SymbolView, type SFSymbol } from "expo-symbols";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Pressable, StyleSheet, Text, View, type ColorValue, type ViewInstance } from "react-native";
 import Swipeable, { type SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
-import Animated, { Extrapolation, interpolate, useAnimatedReaction, useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
+import Animated, { Easing, Extrapolation, interpolate, useAnimatedReaction, useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { act } from "@/lib/client";
 import { deleteDraftRows } from "@/lib/draftRows";
@@ -10,7 +10,7 @@ import { haptic } from "@/lib/haptics";
 import { marked } from "@/lib/highlight";
 import { listDate, participantsLine, subjectOf } from "@/lib/format";
 import type { PreviewLines } from "@/lib/density";
-import { draftTo, fullSwipeAt, preview, rowActions, rowExit, rowLabel, stacksDate, swiped } from "@/lib/row";
+import { draftTo, fullSwipeAt, PILL, pillHeight, pillOffset, pillsRoom, pillWidth, preview, rowActions, rowExit, rowLabel, stacksDate, swiped } from "@/lib/row";
 import { rotorActing } from "@/lib/rowFocus";
 import { threadKey, type Action, type Thread } from "@/lib/types";
 import { useUi } from "@/lib/ui";
@@ -54,45 +54,143 @@ const DOT = 8;
 /** Select's circle, as Mail's, centred on the sender line like the dot. */
 const CHECK = 22;
 
-const ACTION_W = 78;
 /**
  * A swipe button's word grows with Dynamic Type only as far as the largest standard size, as Mail's: past it,
- * "Archive" was wider than its 78 pt button and broke mid-word.
+ * "Archive" was wider than its button and broke mid-word.
  */
 const ACTION_TEXT = { maxFontSizeMultiplier: 1.4, numberOfLines: 1, adjustsFontSizeToFit: true, minimumFontScale: 0.8 } as const;
 /** How far the row moves right before letting go toggles read. */
 const LEFT_THRESHOLD = 70;
-const RIGHT = ACTION_W * 3;
+/** How far the row moves to show its buttons: Read to the right; three, or a draft's Delete, to the left. */
+const LEFT = pillsRoom(1);
+const RIGHT = pillsRoom(3);
+const DRAFT = pillsRoom(1);
+/** A button's word shows when the buttons are this tall; in a row pinched down to two lines, the symbol says it alone. */
+const LABELLED = 58;
+/** Past its buttons the row still follows the finger, a little slower, so a full swipe has some give before it. */
+const OVERSHOOT_FRICTION = 1.3;
+/**
+ * Let go, the row settles where it's going on a spring that starts at the finger's speed: quick, with no bounce, as
+ * a row in iOS does.
+ */
+const SETTLE = { mass: 1, stiffness: 420, damping: 40 } as const;
+/** A button growing to take the whole swipe, or giving it back when the finger does: a spring with a little life in it. */
+const MORPH = { mass: 1, stiffness: 380, damping: 30 } as const;
+/** The full swipe (or a tapped Trash or Archive) carries the row off the edge, keeping the finger's pace. */
+const EXIT = { duration: 160, easing: Easing.out(Easing.cubic) };
 
-function SwipeAction({ icon, label, color, progress, index, count, onPress }: { icon: SFSymbol; label: string; color: ColorValue; progress: SharedValue<number>; index: number; count: number; onPress: () => void }) {
-  // the buttons slide out from under the row, the outermost travelling furthest, as in Mail. Shut, the row hides
-  // them, and they're hidden too, so a row fading in or out of the list never shows them through it.
-  const style = useAnimatedStyle(() => ({
-    opacity: progress.value > 0 ? 1 : 0,
-    transform: [{ translateX: interpolate(progress.value, [0, 1], [((count - index) * ACTION_W) / (count + 1), 0], Extrapolation.CLAMP) }],
-  }));
+type PillAction = { icon: SFSymbol; label: string; color: ColorValue; onPress: () => void };
+
+/** A symbol's small bounce as a swipe crosses the line where letting go acts, with the haptic tick. */
+function popped(pop: SharedValue<number>) {
+  "worklet";
+  pop.value = withSequence(withTiming(1.16, { duration: 90 }), withSpring(1, MORPH));
+}
+
+/**
+ * One swipe button, shaped as Messages' are and moved by the row: it swells from a dot under the finger into its
+ * rounded shape, and stretches on past it. The one a full swipe (or a tap) runs grows over the rest to fill what the
+ * row uncovers, its symbol staying by the row as it goes. Shut, it's hidden, so a row fading in or out of the list
+ * never shows it through.
+ */
+function Pill({ a, side, i, n, translation, rowHeight, armed, cover, pop, labelled }: {
+  a: PillAction; side: "left" | "right"; i: number; n: number; translation: SharedValue<number>; rowHeight: SharedValue<number>;
+  /** 0 to 1 as the covering button takes the whole swipe; the others fade under it. */
+  armed: SharedValue<number>; cover: boolean; pop: SharedValue<number>; labelled: boolean;
+}) {
+  const right = side === "right";
+  // each style reads the shared values itself (a style updates only for the ones it reads), and this works out the rest
+  const frame = (x: number, on: number) => {
+    "worklet";
+    const r = Math.max(0, right ? -x : x);
+    const w = pillWidth(r, n);
+    const k = cover ? on : 0;
+    return { w, k, width: w + (Math.max(0, r - PILL.edge - PILL.gap) - w) * k, off: pillOffset(r, n, i) };
+  };
+  const shape = useAnimatedStyle(() => {
+    const { w, k, width, off } = frame(translation.value, armed.value);
+    const h = pillHeight(w, rowHeight.value);
+    const height = h + (pillHeight(Infinity, rowHeight.value) - h) * Math.min(1, k);
+    const under = cover ? 0 : Math.min(1, Math.max(0, armed.value));
+    const at = off + (PILL.edge - off) * k;
+    return {
+      width,
+      height,
+      top: (rowHeight.value - height) / 2,
+      ...(right ? { right: at } : { left: at }),
+      borderRadius: Math.max(0, Math.min(PILL.radius, width / 2, height / 2)),
+      opacity: interpolate(w, [0, 8], [0, 1], Extrapolation.CLAMP) * (1 - under),
+      transform: [{ scale: 1 - 0.2 * under }],
+    };
+  });
+  const content = useAnimatedStyle(() => {
+    const { w, k, width } = frame(translation.value, armed.value);
+    // centred while the button is no wider than its room; stretched, the symbol keeps to the row's side when it's
+    // the one that runs (the only one, or the full swipe's)
+    const centred = (width - PILL.width) / 2;
+    const byRow = right ? 0 : width - PILL.width;
+    const keep = n === 1 ? 1 : Math.min(1, k);
+    const grown = Math.max(Math.min(1, k), interpolate(w, [18, PILL.width], [0, 1], Extrapolation.CLAMP));
+    return {
+      left: width <= PILL.width ? centred : centred + (byRow - centred) * keep,
+      opacity: Math.max(Math.min(1, k), interpolate(w, [30, 52], [0, 1], Extrapolation.CLAMP)),
+      transform: [{ scale: 0.55 + 0.45 * grown }],
+    };
+  });
+  const symbol = useAnimatedStyle(() => ({ transform: [{ scale: cover ? pop.value : 1 }] }));
   return (
-    <Animated.View style={[styles.action, { backgroundColor: color }, style]}>
-      <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={styles.actionHit}>
-        <SymbolView name={icon} tintColor="white" size={22} weight="medium" />
-        <Text style={styles.actionText} {...ACTION_TEXT}>{label}</Text>
+    <Animated.View style={[styles.pill, { backgroundColor: a.color, zIndex: cover ? 1 : 0 }, shape]}>
+      <Pressable accessibilityRole="button" accessibilityLabel={a.label} onPress={a.onPress} style={StyleSheet.absoluteFill}>
+        <Animated.View style={[styles.pillContent, content]}>
+          <Animated.View style={symbol}>
+            <SymbolView name={a.icon} tintColor="white" size={labelled ? 21 : 20} weight="semibold" />
+          </Animated.View>
+          {labelled ? <Text style={styles.actionText} {...ACTION_TEXT}>{a.label}</Text> : null}
+        </Animated.View>
       </Pressable>
     </Animated.View>
   );
 }
 
-/**
- * The three buttons a swipe to the left shows, and the full swipe past them: once the row is well on its way off
- * the screen, the last button (Archive, or Inbox) takes the whole width, with a tick, and letting go does it, as in
- * Mail. Short of that, the room the row leaves past the buttons is the first button's colour, so nothing shows through.
- */
-function RightActions({ t, progress, translation, rowWidth, onArm, run, leave }: {
-  t: Thread; progress: SharedValue<number>; translation: SharedValue<number>; rowWidth: SharedValue<number>;
-  onArm: (armed: boolean) => void; run: (a: Action) => void; leave: (a: Action) => boolean;
+/** Read or Unread, which a swipe to the right shows; letting go past its line runs it, and the row springs back. */
+function LeadingAction({ a, progress, translation, rowHeight, labelled }: {
+  a: PillAction; progress: SharedValue<number>; translation: SharedValue<number>; rowHeight: SharedValue<number>; labelled: boolean;
 }) {
+  const still = useSharedValue(0);
+  const pop = useSharedValue(1);
+  useAnimatedReaction(
+    () => translation.value >= LEFT_THRESHOLD,
+    (past, was) => {
+      if (was !== null && past && !was) popped(pop);
+    },
+  );
+  return (
+    <View style={{ width: LEFT }}>
+      <SwipeHaptic progress={progress} at={LEFT_THRESHOLD / LEFT} />
+      <Pill a={a} side="left" i={0} n={1} translation={translation} rowHeight={rowHeight} armed={still} cover pop={pop} labelled={labelled} />
+    </View>
+  );
+}
+
+/** A button the row's trailing swipe shows. One that takes the thread out of the list says so, and goes as it says. */
+type Trailing = Omit<PillAction, "onPress"> & ({ onPress: () => void; leave?: never } | { leave: () => boolean; onPress?: never });
+
+/**
+ * The buttons a swipe to the left shows, and the full swipe past them: once the row is well on its way off the
+ * screen, the outermost button (Archive or Inbox, a draft's Delete) grows over the others to fill the swipe, with a
+ * tick, and letting go runs it, as in Mail. Dragged back, it gives the room back. A tap on a button that takes the
+ * thread out of the list sends the row off the edge under that button, the same way.
+ */
+function TrailingActions({ buttons, translation, rowWidth, rowHeight, labelled, onArm }: {
+  buttons: Trailing[]; translation: SharedValue<number>; rowWidth: SharedValue<number>; rowHeight: SharedValue<number>;
+  labelled: boolean; onArm: (armed: boolean) => void;
+}) {
+  const n = buttons.length;
+  const room = pillsRoom(n);
   const armed = useSharedValue(0);
-  // the button that takes the row's whole width as it goes: the last one for a full swipe, or the one tapped
-  const [cover, setCover] = useState<"trash" | "primary">("primary");
+  const pop = useSharedValue(1);
+  // the button that takes the swipe as the row goes: the outermost for a full swipe, or the one tapped
+  const [cover, setCover] = useState(n - 1);
   // a tapped button sending the row off: its way past the full swipe's line doesn't arm (or tick) a full swipe too
   const leaving = useSharedValue(false);
   // shut again (a row that stays listed slides back): the next swipe starts afresh
@@ -102,51 +200,42 @@ function RightActions({ t, progress, translation, rowWidth, onArm, run, leave }:
       if (!shut || !leaving.value) return;
       leaving.value = false;
       armed.value = 0;
-      scheduleOnRN(setCover, "primary");
+      scheduleOnRN(setCover, n - 1);
     },
   );
   useAnimatedReaction(
-    () => !leaving.value && rowWidth.value > 0 && -translation.value > fullSwipeAt(rowWidth.value, RIGHT),
+    () => !leaving.value && rowWidth.value > 0 && -translation.value > fullSwipeAt(rowWidth.value, room),
     (now, was) => {
       if (was === null || now === was) return;
-      armed.value = withTiming(now ? 1 : 0, { duration: 160 });
+      armed.value = withSpring(now ? 1 : 0, MORPH);
+      if (now) popped(pop);
       scheduleOnRN(onArm, now);
     },
   );
-  // both layers sit at the row's right edge and reach as far left as the row has gone
-  const gap = useAnimatedStyle(() => ({ opacity: translation.value < 0 ? 1 : 0, width: Math.max(RIGHT, -translation.value) }));
-  // it grows from the button's own place at the right to wherever the row has got to
-  const from = cover === "trash" ? 2 * ACTION_W : ACTION_W;
-  const full = useAnimatedStyle(() => ({
-    opacity: armed.value > 0 ? 1 : 0,
-    width: interpolate(armed.value, [0, 1], [from, Math.max(RIGHT, -translation.value)]),
-  }));
-  const primary = t.in_inbox
-    ? { icon: "archivebox.fill" as const, label: "Archive", action: "archive" as const, color: C.purple }
-    : { icon: "tray.and.arrow.down.fill" as const, label: "Inbox", action: "inbox" as const, color: C.purple };
-  const trash = { icon: "trash.fill" as const, label: "Trash", action: "trash" as const, color: C.red };
-  const covering = cover === "trash" ? trash : primary;
-  // a tap on a button that takes the thread out of the list sends the row off the edge under that button, as a full
-  // swipe does, rather than closing the row back over it as it fades out
-  const go = (b: typeof trash | typeof primary) => {
-    // already going (a second tap, on this button or the other): it goes as the first tap said
-    if (!leave(b.action)) return;
-    setCover(b === trash ? "trash" : "primary");
+  const go = (i: number, leave: () => boolean) => {
+    // already going (a second tap, on this button or another): it goes as the first tap said
+    if (!leave()) return;
+    setCover(i);
     leaving.value = true;
-    armed.value = withTiming(1, { duration: 160 });
+    armed.value = withSpring(1, MORPH);
   };
   return (
-    <View style={{ width: RIGHT, flexDirection: "row" }}>
-      <Animated.View style={[styles.layer, { backgroundColor: C.orange }, gap]} pointerEvents="none" />
-      <SwipeAction icon={t.starred ? "star.slash.fill" : "star.fill"} label={t.starred ? "Unstar" : "Star"} color={C.orange} progress={progress} index={0} count={3} onPress={() => run(t.starred ? "unstar" : "star")} />
-      <SwipeAction icon={trash.icon} label={trash.label} color={trash.color} progress={progress} index={1} count={3} onPress={() => go(trash)} />
-      <SwipeAction icon={primary.icon} label={primary.label} color={primary.color} progress={progress} index={2} count={3} onPress={() => go(primary)} />
-      <Animated.View style={[styles.layer, { backgroundColor: covering.color }, full]} pointerEvents="none">
-        <View style={styles.actionHit}>
-          <SymbolView name={covering.icon} tintColor="white" size={22} weight="medium" />
-          <Text style={styles.actionText} {...ACTION_TEXT}>{covering.label}</Text>
-        </View>
-      </Animated.View>
+    <View style={{ width: room }}>
+      {buttons.map((b, i) => (
+        <Pill
+          key={b.label}
+          a={{ ...b, onPress: b.leave ? () => go(i, b.leave!) : b.onPress! }}
+          side="right"
+          i={i}
+          n={n}
+          translation={translation}
+          rowHeight={rowHeight}
+          armed={armed}
+          cover={i === cover}
+          pop={pop}
+          labelled={labelled}
+        />
+      ))}
     </View>
   );
 }
@@ -158,54 +247,6 @@ const rowViews = new Map<string, ViewInstance>();
 export function focusRow(key: string) {
   const v = rowViews.get(key);
   if (v) AccessibilityInfo.sendAccessibilityEvent(v, "focus");
-}
-
-/**
- * A draft's swipe, as in Mail's Drafts: one Delete, which takes the draft and leaves the conversation it answers
- * (lib/draftRows). Swiped well past it, the button takes the row's whole width, with a tick, and letting go deletes it.
- */
-function DraftActions({ progress, translation, rowWidth, onArm, leave }: {
-  progress: SharedValue<number>; translation: SharedValue<number>; rowWidth: SharedValue<number>;
-  onArm: (armed: boolean) => void; leave: () => boolean;
-}) {
-  const armed = useSharedValue(0);
-  const leaving = useSharedValue(false);
-  useAnimatedReaction(
-    () => translation.value === 0,
-    (shut) => {
-      if (!shut || !leaving.value) return;
-      leaving.value = false;
-      armed.value = 0;
-    },
-  );
-  useAnimatedReaction(
-    () => !leaving.value && rowWidth.value > 0 && -translation.value > fullSwipeAt(rowWidth.value, ACTION_W),
-    (now, was) => {
-      if (was === null || now === was) return;
-      armed.value = withTiming(now ? 1 : 0, { duration: 160 });
-      scheduleOnRN(onArm, now);
-    },
-  );
-  // the red reaches as far left as the row has gone, so nothing shows through past the button
-  const gap = useAnimatedStyle(() => ({ opacity: translation.value < 0 ? 1 : 0, width: Math.max(ACTION_W, -translation.value) }));
-  const full = useAnimatedStyle(() => ({ opacity: armed.value > 0 ? 1 : 0, width: interpolate(armed.value, [0, 1], [ACTION_W, Math.max(ACTION_W, -translation.value)]) }));
-  const go = () => {
-    if (!leave()) return;
-    leaving.value = true;
-    armed.value = withTiming(1, { duration: 160 });
-  };
-  return (
-    <View style={{ width: ACTION_W, flexDirection: "row" }}>
-      <Animated.View style={[styles.layer, { backgroundColor: C.red }, gap]} pointerEvents="none" />
-      <SwipeAction icon="trash.fill" label="Delete" color={C.red} progress={progress} index={0} count={1} onPress={go} />
-      <Animated.View style={[styles.layer, { backgroundColor: C.red }, full]} pointerEvents="none">
-        <View style={styles.actionHit}>
-          <SymbolView name="trash.fill" tintColor="white" size={22} weight="medium" />
-          <Text style={styles.actionText} {...ACTION_TEXT}>Delete</Text>
-        </View>
-      </Animated.View>
-    </View>
-  );
 }
 
 /** Text with a search's words marked, inside a row's Text. */
@@ -236,10 +277,21 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, accoun
     shut();
     void act(t.account_id, t.thread_id, action);
   };
+  // What the swipe's buttons say (Read or Unread, Star or Unstar, Archive or Inbox), and do: held from the swipe's
+  // start until the row is shut again, so the one just done doesn't turn into its opposite as the row settles over it.
+  // The mail changes at once; the next swipe shows what's next.
+  const live = { unread, starred: !!t.starred, inbox: !!t.in_inbox };
+  const now = useRef(live);
+  now.current = live;
+  const [held, setHeld] = useState<typeof live | null>(null);
+  const face = held ?? live;
 
   // the full swipe: armed past the line, with a tick; done on letting go
   const rowWidth = useSharedValue(0);
+  const rowHeight = useSharedValue(0);
   const width = useRef(0);
+  // the buttons' words, when the row is tall enough for them under their symbols
+  const [labelled, setLabelled] = useState(true);
   const armed = useRef(false);
   const translation = useRef<SharedValue<number> | null>(null);
   const onArm = (on: boolean) => {
@@ -254,7 +306,7 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, accoun
     if (!exit.start()) return false;
     armed.current = false;
     swiped.closed(self);
-    if (translation.current) translation.current.value = withTiming(-width.current, { duration: 160 });
+    if (translation.current) translation.current.value = withTiming(-width.current, EXIT);
     setTimeout(() => {
       if (action === "deleteDraft") deleteDraftRows([t]);
       else void act(t.account_id, t.thread_id, action);
@@ -300,6 +352,8 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, accoun
       onLayout={(e) => {
         width.current = e.nativeEvent.layout.width;
         rowWidth.value = width.current;
+        rowHeight.value = e.nativeEvent.layout.height;
+        setLabelled(e.nativeEvent.layout.height - 2 * PILL.inset >= LABELLED);
       }}
       style={({ pressed }) => [styles.row, lines === 0 && styles.rowDense, (selected || pressed || picked) && styles.selected]}
       accessibilityRole="button"
@@ -370,35 +424,50 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, accoun
     <Swipeable
       ref={ref}
       enabled={!picking}
-      // the row follows the finger, as in Mail, so a full swipe is a swipe across, not further than the screen
+      // the row follows the finger, as in Mail, so a full swipe is a swipe across, not further than the screen; past
+      // its buttons it gives a little, and let go it settles on a spring from the finger's own speed
       friction={1}
+      overshootFriction={OVERSHOOT_FRICTION}
+      animationOptions={SETTLE}
       leftThreshold={LEFT_THRESHOLD}
       rightThreshold={50}
-      overshootLeft={false}
-      onSwipeableClose={() => swiped.closed(self)}
+      onSwipeableOpenStartDrag={() => setHeld(now.current)}
+      onSwipeableClose={() => {
+        swiped.closed(self);
+        setHeld(null);
+      }}
       onSwipeableWillOpen={(dir) => {
         swiped.opened(self);
-        if (dir === "left" && armed.current) return void leave(draft ? "deleteDraft" : t.in_inbox ? "archive" : "inbox");
+        if (dir === "left" && armed.current) return void leave(draft ? "deleteDraft" : face.inbox ? "archive" : "inbox");
         // a swipe to the right (the row moving right, opening the left action) toggles read at once, as in Mail;
         // the library names the direction the row moves, not the side that opens
-        if (dir === "right" && !draft) run(unread ? "read" : "unread");
+        if (dir === "right" && !draft) run(face.unread ? "read" : "unread");
       }}
       // a draft is yours: there's nothing to mark read
-      renderLeftActions={draft ? undefined : (progress) => (
-        <View style={{ width: ACTION_W, flexDirection: "row" }}>
-          {touched ? (
-            <>
-              <SwipeHaptic progress={progress} at={LEFT_THRESHOLD / ACTION_W} />
-              <SwipeAction icon={unread ? "envelope.open.fill" : "envelope.badge.fill"} label={unread ? "Read" : "Unread"} color={C.blue} progress={progress} index={0} count={1} onPress={() => run(unread ? "read" : "unread")} />
-            </>
-          ) : null}
-        </View>
-      )}
-      renderRightActions={(progress, tr) => {
+      renderLeftActions={draft ? undefined : (progress, tr) =>
+        touched ? (
+          <LeadingAction
+            a={{ icon: face.unread ? "envelope.open.fill" : "envelope.badge.fill", label: face.unread ? "Read" : "Unread", color: C.blue, onPress: () => run(face.unread ? "read" : "unread") }}
+            progress={progress}
+            translation={tr}
+            rowHeight={rowHeight}
+            labelled={labelled}
+          />
+        ) : <View style={{ width: LEFT }} />
+      }
+      renderRightActions={(_, tr) => {
         translation.current = tr;
-        if (!touched) return <View style={{ width: draft ? ACTION_W : RIGHT }} />;
-        if (draft) return <DraftActions progress={progress} translation={tr} rowWidth={rowWidth} onArm={onArm} leave={() => leave("deleteDraft")} />;
-        return <RightActions t={t} progress={progress} translation={tr} rowWidth={rowWidth} onArm={onArm} run={run} leave={leave} />;
+        if (!touched) return <View style={{ width: draft ? DRAFT : RIGHT }} />;
+        const buttons: Trailing[] = draft
+          ? [{ icon: "trash.fill", label: "Delete", color: C.red, leave: () => leave("deleteDraft") }]
+          : [
+              { icon: face.starred ? "star.slash.fill" : "star.fill", label: face.starred ? "Unstar" : "Star", color: C.orange, onPress: () => run(face.starred ? "unstar" : "star") },
+              { icon: "trash.fill", label: "Trash", color: C.red, leave: () => leave("trash") },
+              face.inbox
+                ? { icon: "archivebox.fill", label: "Archive", color: C.purple, leave: () => leave("archive") }
+                : { icon: "tray.and.arrow.down.fill", label: "Inbox", color: C.purple, leave: () => leave("inbox") },
+            ];
+        return <TrailingActions buttons={buttons} translation={tr} rowWidth={rowWidth} rowHeight={rowHeight} labelled={labelled} onArm={onArm} />;
       }}
     >
       {/* a draft opens in the composer: it has no thread to preview or answer */}
@@ -444,9 +513,7 @@ const styles = StyleSheet.create({
   placeText: { flexShrink: 1, fontSize: 13, color: C.secondary },
   // a search's words: the text's own colour, heavier, as Mail's results mark them
   hit: { color: C.label, fontWeight: "700" },
-  action: { width: ACTION_W, height: "100%" },
-  actionHit: { width: ACTION_W, flex: 1, alignItems: "center", justifyContent: "center", gap: 4 },
-  actionText: { color: "white", fontSize: 13, fontWeight: "500" },
-  // the full swipe's layers: from the row's right edge to wherever the row has got to
-  layer: { position: "absolute", right: 0, top: 0, bottom: 0 },
+  pill: { position: "absolute", overflow: "hidden", borderCurve: "continuous" },
+  pillContent: { position: "absolute", top: 0, bottom: 0, width: PILL.width, alignItems: "center", justifyContent: "center", gap: 3 },
+  actionText: { color: "white", fontSize: 12, fontWeight: "600", letterSpacing: -0.1 },
 });

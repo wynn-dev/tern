@@ -19,12 +19,12 @@ test("a sheet's own bar grows with its text, which stops where UIKit's bars do",
   }
 });
 
-// A swipe button is 78 pt wide: "Archive" at the accessibility sizes broke into "Archiv" and "e".
+// A swipe button is 66 pt wide: "Archive" at the accessibility sizes broke into "Archiv" and "e".
 test("a swipe button's word stays on one line in its button", () => {
   const src = component("ThreadRow.tsx");
   const labels = src.match(/<Text style=\{styles\.actionText\}[^>]*>/g) ?? [];
-  // the swipe buttons, the full-swipe cover, and a draft's full-swipe Delete
-  expect(labels.length).toBe(3);
+  // one button draws them all: both sides', the full swipe's as it grows over the rest, and a draft's Delete
+  expect(labels.length).toBe(1);
   for (const l of labels) expect(l).toContain("{...ACTION_TEXT}");
   expect(src).toMatch(/ACTION_TEXT = \{[^}]*maxFontSizeMultiplier: 1\.4[^}]*numberOfLines: 1/);
 });

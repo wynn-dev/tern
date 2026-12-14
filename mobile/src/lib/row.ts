@@ -59,6 +59,49 @@ export function fullSwipeAt(rowWidth: number, buttons: number) {
 }
 
 /**
+ * A swipe's buttons, as Messages draws them: each one its own rounded shape, inset from the screen's edge and from the
+ * row, with a gap between them, rather than slabs of colour edge to edge.
+ */
+export const PILL = {
+  /** A button's width once the row is open. */
+  width: 66,
+  /** Between two buttons, and between the row and the button beside it. */
+  gap: 6,
+  /** Between the outermost button and the screen's edge. */
+  edge: 8,
+  /** Above and below each button, inside the row. */
+  inset: 6,
+  radius: 20,
+} as const;
+
+/** How far the row moves to show n buttons whole: the edge, and each button with the gap on its inner side. */
+export const pillsRoom = (n: number) => PILL.edge + n * (PILL.width + PILL.gap);
+
+/**
+ * Each of n buttons' width when the row has moved `revealed` points: they share what the row has uncovered, so they
+ * grow under the finger together and stretch on past their room, as Messages' do.
+ */
+export function pillWidth(revealed: number, n: number) {
+  "worklet";
+  return Math.max(0, (revealed - PILL.edge - n * PILL.gap) / n);
+}
+
+/** How far button i (0 the innermost, by the row) is from the screen's edge. */
+export function pillOffset(revealed: number, n: number, i: number) {
+  "worklet";
+  return PILL.edge + (n - 1 - i) * (pillWidth(revealed, n) + PILL.gap);
+}
+
+/**
+ * A button's height for its width: a small dot to begin with, a capsule as it grows, then the row's height less its
+ * insets, so it swells into its shape rather than sliding in as a thin sliver of a bar.
+ */
+export function pillHeight(width: number, rowHeight: number) {
+  "worklet";
+  return Math.max(0, Math.min(rowHeight - 2 * PILL.inset, width * 1.2));
+}
+
+/**
  * The row whose swipe buttons show. One at a time, as in Mail: another row swiped open closes it, and a tap or a scroll
  * anywhere in the list closes it first and does nothing else, so a tap meant to put the buttons away doesn't open a
  * thread too.
