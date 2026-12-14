@@ -115,7 +115,7 @@ function Overview() {
               error="Couldn’t load currency settings."
             >
               {({ currency }) => (
-                <div className="grid w-full lg:[&:not(:has([data-needs]))_aside>:first-child]:pt-0 lg:grid-cols-[minmax(0,1fr)_20rem] lg:grid-rows-[auto_1fr] lg:gap-x-8 xl:grid-cols-[minmax(0,1fr)_22rem] xl:gap-x-10">
+                <div className="grid w-full lg:[&:not(:has([data-needs]))_aside>:first-child]:pt-0 lg:grid-cols-[minmax(0,1fr)_22rem] lg:grid-rows-[auto_1fr] lg:gap-x-8 xl:gap-x-10">
                   {/* What needs the person leads a single column, and heads
                       the side column when there is one. */}
                   <div className="mb-6 hidden border-b border-rule pb-5 has-[[data-needs]]:block lg:col-start-2 lg:row-start-1 lg:mb-0 lg:border-b-0 lg:border-l lg:pb-0 lg:pl-8 xl:pl-10">
