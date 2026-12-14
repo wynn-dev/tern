@@ -9,6 +9,8 @@ import { join } from "node:path";
 import {
   acquireMoney, acquireMoneyClient, adoptMoney, initMoney, moneyStatus, rollbackMoney,
 } from "../src/server/money-adoption";
+import { openDatabase } from "../money/src/server/db";
+import { legacyLedger } from "./fixtures/money/legacy";
 
 const keys = ["HOME", "XDG_CONFIG_HOME", "TERN_HOME", "FLORIN_HOME", "FLORIN_PORT", "PATH"];
 let previous: Record<string, string | undefined>;
@@ -40,26 +42,25 @@ afterEach(() => {
   rmSync(sandbox, { recursive: true, force: true });
 });
 
-function fixture(home = original) {
+function fixture(home = original, historical = false) {
   mkdirSync(join(home, "tern"), { recursive: true, mode: 0o700 });
   const listener = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
   const port = listener.port;
   listener.stop(true);
   const data = { host: "127.0.0.1", port, sessionSecret: "mock", secrets: { bank: { value: "synthetic" } } };
   writeFileSync(config(home), JSON.stringify(data), { mode: 0o600 });
-  const database = new Database(ledger(home));
-  database.exec(`
-    PRAGMA journal_mode=WAL;
-    CREATE TABLE __drizzle_migrations(id INTEGER PRIMARY KEY, name TEXT);
-    INSERT INTO __drizzle_migrations VALUES(13,'20261212215638_transaction_identity');
-    CREATE TABLE transactions(history_after INTEGER, amount INTEGER);
-    INSERT INTO transactions VALUES(1,4200);
-    CREATE TABLE mcp_tokens(hash TEXT);
-    INSERT INTO mcp_tokens VALUES('synthetic');
-    CREATE TABLE settings(publicUrl TEXT);
-    INSERT INTO settings VALUES('https://money.invalid');
-  `);
-  database.close();
+  if (historical) legacyLedger(ledger(home));
+  else {
+    const database = openDatabase(ledger(home)).$client;
+    database.exec(`
+      INSERT INTO accounts(id,name,type,currency,on_budget) VALUES (1,'Current','checking','EUR',1);
+      INSERT INTO transactions(account_id,date,amount) VALUES (1,'2026-09-01',4200);
+      INSERT INTO mcp_tokens(name,token_hash) VALUES ('Assistant','synthetic');
+      INSERT INTO settings VALUES ('publicUrl','https://money.invalid');
+    `);
+    database.close();
+    Bun.gc(true);
+  }
   const links = new Database(clients(home));
   links.exec("CREATE TABLE links(client TEXT, state TEXT, grant TEXT); INSERT INTO links VALUES ('device','linked','ledger')");
   links.close();
@@ -127,6 +128,36 @@ test("unrecognized schema and symlinked state fail before taking ownership", asy
   await expect(adoptMoney()).rejects.toThrow("unsafe");
   expect(existsSync(journal)).toBeFalse();
   expect(readdirSync(tern).some(name => name.startsWith("money-backup"))).toBeFalse();
+});
+
+test("adopt snapshots the original schema; rollback accepts both unstarted and repaired ledgers", async () => {
+  fixture(original, true);
+  await adoptMoney();
+  rollbackMoney();
+  expect(first(original, "transactions")).not.toHaveProperty("pending_bank_date");
+  await adoptMoney();
+  const lease = acquireMoney();
+  try {
+    const client = openDatabase(ledger(lease.home)).$client;
+    client.exec("UPDATE transactions SET notes='after upgrade' WHERE id=1");
+    client.close();
+    Bun.gc(true);
+  } finally { lease.close(); }
+  rollbackMoney();
+  expect(first(original, "transactions")).toMatchObject({ notes: "after upgrade", pending_bank_date: null });
+  expect(first(backup(), "transactions")).not.toHaveProperty("pending_bank_date");
+  expect(first(original, "links")).toEqual(first(backup(), "links"));
+  await adoptMoney();
+});
+
+test("adoption refuses a partial repair even with recognized historical hashes", async () => {
+  fixture(original, true);
+  const database = new Database(ledger(original));
+  database.exec("ALTER TABLE subscriptions ADD settled_through text");
+  database.close();
+  await expect(adoptMoney()).rejects.toThrow("0.5.7");
+  expect(existsSync(journal)).toBeFalse();
+  expect(first(original, "transactions")).not.toHaveProperty("pending_bank_date");
 });
 
 test("refuse Florin cleanup trees through either alias before opening the ledger", async () => {
