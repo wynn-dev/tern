@@ -7,7 +7,7 @@ import { defaults, saveConfig } from "../src/server/config";
 import { randomId } from "../src/server/crypto";
 import { getDb, openDb } from "../src/server/db";
 import { seedDemo } from "../src/server/demo";
-import { newCode, pair, resetPairing, tailnetRoute } from "../src/server/devices";
+import { moneyTransport, newCode, pair, resetPairing, tailnetRoute } from "../src/server/devices";
 import { attachMoney, digest, type Command } from "../src/server/florin";
 import { drainRevocations } from "../src/server/money";
 
@@ -130,6 +130,29 @@ test("direct Tailscale needs this host's actual interface, exact private name or
   expect(tailnetRoute(net, local, "other.example.ts.net", peer)).toBe(false);
   expect(tailnetRoute(net, new Set(), dns, peer)).toBe(false);
   expect(tailnetRoute({}, local, own, peer)).toBe(false);
+});
+
+test("Tailscale Serve matches the self name but keeps the HTTPS port in browser and configured origins", async () => {
+  const dns = "desktop.example.ts.net";
+  const host = `${dns}:7421`;
+  const tailnet = async () => ({ Self: { DNSName: `${dns}.` } });
+  const env = { requestIP: () => ({ address: "127.0.0.1" }) };
+  const allowed = (headers: Headers, cfg = defaults) => moneyTransport(new Request(`http://localhost${state}`, {
+    headers: { "x-tern": "1", "x-forwarded-proto": "https", "x-forwarded-for": "192.0.2.2", "x-forwarded-host": headers.host, ...headers },
+  }), env, cfg, tailnet);
+  const browser = { host, origin: `https://${host}`, "sec-fetch-site": "same-origin" };
+  const password = { ...defaults, passwordHash: "synthetic" };
+  const paired = { host, authorization: "Bearer synthetic" };
+  expect(await allowed(browser, password)).toBe(true);
+  expect(await allowed(paired)).toBe(true);
+  expect(await allowed({ ...paired, host: dns })).toBe(true);
+  expect(await allowed(browser)).toBe(false);
+  expect(await allowed({ ...browser, origin: `https://${dns}` }, password)).toBe(false);
+  expect(await allowed({ ...browser, origin: `https://${dns}:7422` }, password)).toBe(false);
+  expect(await allowed(paired, { ...defaults, publicUrl: `https://${dns}:7422` })).toBe(false);
+  for (const invalid of ["other.example.ts.net:7421", `not-${host}`, `other@${host}`, `${host}/`, `${dns}:0`, `${dns}:65536`]) {
+    expect(await allowed({ ...paired, host: invalid })).toBe(false);
+  }
 });
 
 test("the bearer alone doesn't allow LAN, forwarded loopback or mismatched origins; HTTPS must match the configured local proxy", async () => {
