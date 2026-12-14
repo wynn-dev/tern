@@ -112,12 +112,21 @@ export async function copyText(text: string): Promise<void> {
   area.setAttribute("readonly", "")
   area.style.position = "fixed"
   area.style.opacity = "0"
-  const parent = document.activeElement?.closest('[role="dialog"]') ?? document.body
+  const parent = document.activeElement?.closest('[role="dialog"], [role="menu"]') ?? document.body
   parent.appendChild(area)
+  let written = false
+  const write = (event: ClipboardEvent) => {
+    if (!event.clipboardData) return
+    event.clipboardData.setData("text/plain", text)
+    event.preventDefault()
+    written = true
+  }
+  document.addEventListener("copy", write, true)
   try {
     area.select()
-    if (!document.execCommand("copy")) throw new Error("copy failed")
+    if (!document.execCommand("copy") || !written) throw new Error("copy failed")
   } finally {
+    document.removeEventListener("copy", write, true)
     area.remove()
   }
 }

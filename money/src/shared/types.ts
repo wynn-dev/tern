@@ -288,6 +288,7 @@ export type Transaction = {
   transferKept: boolean
   /** An account's opening balance, which can't be a transfer. */
   startingBalance: boolean
+  createdInChange?: boolean
   /** The account's balance after this transaction; only when listing one account. */
   balance?: number
 }

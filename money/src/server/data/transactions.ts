@@ -73,7 +73,8 @@ export function startingBalanceRow(): SQL {
 
 function selectTransactions(
   tx: Pick<Database, "select"> = db(),
-  withBalance = false
+  withBalance = false,
+  change?: number
 ) {
   return tx
     .select({
@@ -100,6 +101,12 @@ function selectTransactions(
           Boolean
         ),
       startingBalance: startingBalanceRow().mapWith(Boolean),
+      ...(change !== undefined && {
+        createdInChange: sql<boolean>`exists (
+          select 1 from ${changes} where ${liveTransactionChange()}
+          and ${changes.batch} = ${change} and ${changes.action} = 'create'
+        )`.mapWith(Boolean),
+      }),
       ...(withBalance
         ? {
             // The account's balance after this row, in the list's own order (date, then id).
@@ -214,7 +221,7 @@ export function listTransactions(
   const where = filterConditions(filter)
   const limit = Math.min(Math.max(filter.limit ?? 100, 1), 1000)
   const offset = Math.max(filter.offset ?? 0, 0)
-  const rows = selectTransactions(db(), filter.accountId !== undefined)
+  const rows = selectTransactions(db(), filter.accountId !== undefined, filter.change)
   const totals = db()
     .select({
       currency: accounts.currency,

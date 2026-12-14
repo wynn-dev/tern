@@ -345,12 +345,15 @@ export function useSaveTransaction() {
 
 export async function undoImport(change: number) {
   const ids: number[] = []
-  for (let total = Infinity; ids.length < total;) {
+  for (let offset = 0, total = Infinity; offset < total;) {
     const page = await api<TransactionPage>(
-      `/transactions${qs({ change, limit: PAGE_SIZE, offset: ids.length })}`
+      `/transactions${qs({ change, limit: PAGE_SIZE, offset })}`
     )
     if (!page.items.length) break
-    ids.push(...page.items.map((row) => row.id))
+    for (const row of page.items) {
+      if (row.createdInChange === true) ids.push(row.id)
+    }
+    offset += page.items.length
     total = page.total
   }
   for (let offset = 0; offset < ids.length; offset += PAGE_SIZE) {
