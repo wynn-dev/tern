@@ -1,15 +1,16 @@
-import { operation, type Reply } from "./operation";
+import { operation, type Reply, type Role } from "./operation";
 import { serverUrl } from "@/lib/pairing";
 import type { CalEvent, Thread } from "@/lib/types";
 
 export type Access =
-  | { state: "linked"; context: string }
+  | { state: "linked"; context: string; role: Role; code?: string }
   | { state: "unlinked" | "revoked"; code?: string }
-  | { state: "unavailable"; unlinkContext?: string; reason?: "transport" };
+  | { state: "unavailable"; unlinkContext?: string; reason?: "transport" | "adoption" };
+export type ExportKind = "transactions" | "database";
 export type Transaction = { kind: "transaction"; id: number; title: string; date: string; amount: number; currency: string };
 export type Scope = "all" | "mail" | "calendar" | "money";
 export type Groups = { mail: Thread[]; calendar: CalEvent[]; money: Transaction[] };
-export type Request = (url: string, init: RequestInit) => Promise<Pick<Response, "ok" | "status" | "json"> & Partial<Pick<Response, "text" | "headers">>>;
+export type Request = (url: string, init: RequestInit) => Promise<Pick<Response, "ok" | "status" | "json"> & Partial<Pick<Response, "text" | "headers" | "arrayBuffer">>>;
 
 export function protectedServer(server: string) {
   if (serverUrl(server) !== server) return false;
@@ -20,13 +21,18 @@ export function protectedServer(server: string) {
 
 export function access(value: unknown): Access {
   const a = value as Partial<Access> | null;
-  if (a?.state === "linked" && typeof a.context === "string" && a.context.trim()) return { state: "linked", context: a.context };
+  if (a?.state === "linked" && typeof a.context === "string" && a.context.trim()) {
+    if (a.role === "owner") return { state: "linked", context: a.context, role: "owner" };
+    // A ledger client's code in `tern money list`, so Money can name the exact `tern money owner` command.
+    const code = typeof a.code === "string" && /^[a-f0-9]{12}$/.test(a.code) ? a.code : undefined;
+    return { state: "linked", context: a.context, role: "ledger", ...(code && { code }) };
+  }
   if (a?.state === "revoked" || a?.state === "unlinked") {
     const code = typeof a.code === "string" && /^[a-f0-9]{12}$/.test(a.code) ? a.code : undefined;
     return { state: a.state, ...(code && { code }) };
   }
   if (a?.state === "unavailable") {
-    if (a.reason === "transport") return { state: "unavailable", reason: "transport" };
+    if (a.reason === "transport" || a.reason === "adoption") return { state: "unavailable", reason: a.reason };
     if (typeof a.unlinkContext === "string" && a.unlinkContext.trim()) return { state: "unavailable", unlinkContext: a.unlinkContext };
   }
   return { state: "unavailable" };
@@ -42,14 +48,24 @@ export function transaction(t: Transaction) {
     typeof t.currency === "string" && /^[A-Z]{3}$/.test(t.currency);
 }
 
+// An owner's sync, import or export can take minutes; Tern allows them ten.
+const ownerWait = 10 * 60_000 + 10_000;
+const exportTypes = { transactions: /^text\/csv(?:;|$)/i, database: /^application\/(?:vnd\.sqlite3|x-sqlite3|octet-stream)(?:;|$)/i };
+
+/** The file name Tern gives an owner's export, as on the computer. */
+export function exportName(kind: ExportKind, now = new Date()) {
+  const date = now.toISOString().slice(0, 10);
+  return kind === "database" ? `money-${date}.db` : `money-transactions-${date}.csv`;
+}
+
 export function transport(server: string, request: Request, refused: () => void, token: string | null, denied = new Set<string>()) {
   const protectedAddress = protectedServer(server);
-  async function read(path: string, signal: AbortSignal, body?: object, money = true): Promise<unknown> {
+  async function read(path: string, signal: AbortSignal, body?: object, money = true, wait?: number): Promise<unknown> {
     if (serverUrl(server) !== server || (money && (!token || !protectedAddress)) || signal.aborted) throw new Error("Unavailable");
     const ctl = new AbortController();
     const stop = () => ctl.abort();
     signal.addEventListener("abort", stop);
-    const timeout = setTimeout(stop, path === "/api/money/app" ? 12000 : 5000);
+    const timeout = setTimeout(stop, wait ?? (path === "/api/money/app" ? 12000 : 5000));
     try {
       const response = await request(server + path, {
         method: body ? "POST" : "GET", credentials: "omit", redirect: "error", cache: "no-store", signal: ctl.signal,
@@ -58,6 +74,13 @@ export function transport(server: string, request: Request, refused: () => void,
       });
       if (response.status === 401 && !ctl.signal.aborted) refused();
       if (ctl.signal.aborted) throw new Error();
+      if (path === "/api/money/export") {
+        const kind = (body as { kind: ExportKind }).kind;
+        if (response.status !== 200 || !exportTypes[kind].test(response.headers?.get("content-type") ?? "") || !response.arrayBuffer) throw new Error();
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        if (ctl.signal.aborted) throw new Error();
+        return bytes;
+      }
       if (path === "/api/money/operation") {
         if (![200, 201, 204, 400, 404, 409, 422].includes(response.status)) throw new Error();
         const body = response.status === 204 ? undefined : await response.json();
@@ -80,13 +103,22 @@ export function transport(server: string, request: Request, refused: () => void,
   }
   return {
     async operation(context: string, input: unknown, signal: AbortSignal): Promise<Reply> {
-      const op = operation(input);
-      if (!op) return { status: 400, body: { error: "Unsupported operation" } };
       const current = await this.status(signal);
       if (current.state !== "linked" || current.context !== context) throw new Error("Unavailable");
-      const reply = await read("/api/money/operation", signal, { context, ...op });
+      const op = operation(input, current.role);
+      if (!op) return { status: 400, body: { error: "Unsupported operation" } };
+      const reply = await read("/api/money/operation", signal, { context, ...op }, true, current.role === "owner" ? ownerWait : undefined);
       if (denied.has(context)) throw new Error("Unavailable");
       return reply as Reply;
+    },
+    /** An owner's whole-ledger export, only for the grant still linked as owner, never kept by Tern's phone app. */
+    async export(context: string, kind: ExportKind, signal: AbortSignal) {
+      if (!Object.hasOwn(exportTypes, kind)) throw new Error("Unavailable");
+      const current = await this.status(signal);
+      if (current.state !== "linked" || current.context !== context || current.role !== "owner") throw new Error("Unavailable");
+      const bytes = await read("/api/money/export", signal, { context, kind }, true, ownerWait);
+      if (!(bytes instanceof Uint8Array) || denied.has(context)) throw new Error("Unavailable");
+      return bytes;
     },
     async app(context: string, signal: AbortSignal) {
       if (!token || !context || denied.has(context)) throw new Error("Unavailable");

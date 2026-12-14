@@ -11,6 +11,7 @@ import { beforeSignOut, signOut } from "@/lib/client";
 import { useSession } from "@/lib/session";
 import { createFind } from "./find";
 import { moneyNotice, Results } from "./Results";
+import { clearPhoneExports as clearExports } from "./share";
 import { Surface } from "./Surface";
 import { protectedServer, transport, unlinkContext, type Access } from "./transport";
 
@@ -27,17 +28,25 @@ function Closed({ access, retry, server }: { access?: Access; retry: () => void;
   const { bottom } = useSafeAreaInsets();
   const linked = access?.state === "linked";
   const unavailable = !access || linked || access.state === "unavailable";
+  const adoption = access?.state === "unavailable" && access.reason === "adoption";
   return (
     <ScrollView contentContainerStyle={[styles.center, { paddingBottom: bottom + 24 }]}>
       <View style={styles.notice}>
         <Empty icon={unavailable ? "creditcard" : "lock"} busy={!access}
-          title={moneyNotice(access) ?? (linked ? "Money is unavailable" : "Checking access…")}
+          title={adoption ? "Money Needs Attention" : moneyNotice(access) ?? (linked ? "Money is unavailable" : "Checking access…")}
           line={!protectedServer(server) || (access?.state === "unavailable" && access.reason === "transport") ? "Pair with Tern over HTTPS or Tailscale to use Money. Mail and Calendar still work here." :
-            !access ? undefined : unavailable ? "Check that Tern and Florin are up to date and running on the same computer. Mail and Calendar still work without Money." :
-            "The Florin owner approves this iPhone once. Pairing with Tern doesn’t link Money."} />
+            !access ? undefined : adoption ? "Tern couldn’t open your ledger, and nothing was changed. Mail and Calendar still work here." :
+            unavailable ? "Check that Tern is up to date and running. Mail and Calendar still work without Money." :
+            "Approve this iPhone once on the computer running Tern. Pairing with Tern doesn’t link Money."} />
+        {adoption ? <View style={styles.match}>
+          <Text style={styles.label}>In Terminal on the computer running Tern, run:</Text>
+          <Text selectable style={styles.code}>tern money status</Text>
+          <Text style={styles.label}>It says what’s in the way, such as Florin still running on the same ledger, and what to do next.</Text>
+        </View> : null}
         {access && (access.state === "unlinked" || access.state === "revoked") && access.code ? <View style={styles.match}>
-          <Text style={styles.label}>In Terminal on the computer running Florin, run this command within five minutes:</Text>
-          <Text style={styles.code}>florin tern approve {access.code}</Text>
+          <Text style={styles.label}>In Terminal on the computer running Tern, run this command within five minutes:</Text>
+          <Text selectable style={styles.code}>tern money approve {access.code}</Text>
+          <Text style={styles.label}>To also manage settings, bank and broker connections, rules, imports and assistants from this iPhone, run <Text style={styles.inline}>tern money owner {access.code}</Text> instead. Only do that for your own iPhone.</Text>
           <Text style={styles.label}>Approve only the code shown on this iPhone. Then tap Check Access.</Text>
         </View> : null}
         {access ? <Pressable onPress={retry} accessibilityRole="button" style={styles.retry}>
@@ -59,8 +68,10 @@ export function Workspace({ start }: { start: "money" | "find" }) {
   const [active, setActive] = useState(AppState.currentState === "active");
   const { left, right, bottom } = useSafeAreaInsets();
   useEffect(() => {
+    clearExports();
     beforeSignOut.add(find.exit);
-    return () => { beforeSignOut.delete(find.exit); find.exit(); };
+    beforeSignOut.add(clearExports);
+    return () => { beforeSignOut.delete(find.exit); beforeSignOut.delete(clearExports); find.exit(); };
   }, [find]);
   useEffect(() => {
     if (!focused || !server) return;
@@ -86,7 +97,7 @@ export function Workspace({ start }: { start: "money" | "find" }) {
   }, [focused, server, find]);
 
   const context = unlinkContext(access);
-  const unlink = () => Alert.alert("Unlink Money?", "Unsaved Money changes will be lost. This iPhone will need the Florin owner’s approval again. Mail and Calendar stay paired.", [
+  const unlink = () => Alert.alert("Unlink Money?", "Unsaved Money changes will be lost. This iPhone will need approval again on the computer running Tern. Mail and Calendar stay paired.", [
     { text: "Cancel", style: "cancel" },
     { text: "Unlink", style: "destructive", onPress: async () => {
       if (context && await find.unlink(context) === false) Alert.alert("Couldn’t Confirm Unlink", "Try Unlink Money again when connected, or revoke this iPhone on the computer. Its approval may still be active.");
@@ -116,10 +127,10 @@ export function Workspace({ start }: { start: "money" | "find" }) {
       </Stack.Toolbar>
       <View style={{ flex: 1, backgroundColor: C.bg, paddingLeft: left, paddingRight: right, paddingBottom: screen.kind === "mail" ? bottom : 0, opacity: suspended ? 0 : 1 }}
         pointerEvents={suspended ? "none" : "auto"} accessibilityElementsHidden={suspended} onAccessibilityEscape={back}>
-        {!server ? <Empty icon="lock" title="Pair with Tern First" line="Use a pairing code from Tern’s Settings › Phone. Money also needs separate owner approval." /> : !active && !suspended ? null :
+        {!server ? <Empty icon="lock" title="Pair with Tern First" line="Use a pairing code from Tern’s Settings › Phone. Money also needs its own approval on the computer running Tern." /> : !active && !suspended ? null :
           screen.kind === "mail" ? <Reader standalone account={screen.account} thread={screen.thread} /> :
           screen.kind === "find" ? <Results find={find} /> :
-          access?.state === "linked" && focused ? <Surface key={access.context} context={access.context} find={find} open={screen.id} onBack={onBack} onFind={openFind} /> :
+          access?.state === "linked" && focused ? <Surface key={`${access.role}:${access.context}`} context={access.context} role={access.role} code={access.role === "ledger" ? access.code : undefined} find={find} open={screen.id} onBack={onBack} onFind={openFind} /> :
           <Closed access={access} retry={find.refresh} server={server} />}
       </View>
     </>
@@ -132,6 +143,7 @@ const styles = StyleSheet.create({
   match: { alignItems: "center", gap: 6, paddingHorizontal: 24 },
   label: { color: C.secondary, textAlign: "center", fontSize: 15 },
   code: { color: C.label, fontSize: 16, fontFamily: "Menlo", textAlign: "center" },
+  inline: { color: C.label, fontFamily: "Menlo" },
   retry: { backgroundColor: C.fill, borderRadius: 26, minHeight: 46, justifyContent: "center", paddingHorizontal: 22 },
   button: { color: C.tint, fontWeight: "600", fontSize: 17 },
 });

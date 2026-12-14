@@ -1,0 +1,260 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { generateKeyPairSync } from "node:crypto";
+import { mkdtempSync, renameSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { configPath, loadConfig, saveConfig } from "../money/src/server/config";
+import { createMcpToken, listActivity, updateSettings, useMcpToken } from "../money/src/server/data";
+import { closeDatabase } from "../money/src/server/db";
+import { CALLBACK_PATH } from "../money/src/server/enablebanking";
+import { clientOptions } from "../money/src/server/ibkr/sync";
+import { Links } from "../money/src/server/tern/links";
+import { createApp } from "../src/server/app";
+import { getDb, openDb } from "../src/server/db";
+import { newCode, pair, resetPairing } from "../src/server/devices";
+import { startMoneyCompatibility } from "../src/server/money-compat";
+import { openMoney } from "../src/server/money-engine";
+
+const app = createApp({ demo: false });
+const devices = new Map<string, string>();
+let closeEngine: (() => void) | undefined;
+
+const call = (token: string, path: string, body?: unknown) => app.request(`http://localhost/api/${path}`, {
+  method: body ? "POST" : "GET",
+  headers: { host: "localhost", authorization: `Bearer ${token}`, "user-agent": "Synthetic browser", "content-type": "application/json", "x-tern": "1" },
+  body: body && JSON.stringify(body),
+}, { requestIP: () => ({ address: "127.0.0.1" }) });
+
+async function owner(method: string, path: string, body?: unknown, name = "original") {
+  closeEngine ??= openMoney("<title>Money</title>");
+  if (!devices.has(name)) {
+    const { token } = pair(newCode().code, name, "127.0.0.1");
+    const { code } = await (await call(token, "money/status")).json();
+    const links = new Links();
+    try { expect(links.owner("owner", code, name)).toBe("linked"); } finally { links.close(); }
+    devices.set(name, token);
+  }
+  const token = devices.get(name)!;
+  const { context, role } = await (await call(token, "money/status")).json();
+  expect(role).toBe("owner");
+  const result = await call(token, "money/operation", { context, method, path, body });
+  if (!result.ok) throw new Error(`${method} ${path.split("?")[0]}: ${result.status}`);
+  return result.status === 204 ? undefined : result.json();
+}
+const banking = "/connections/enable-banking";
+const environment = ["HOME", "TERN_HOME", "FLORIN_HOME", "FLORIN_PORT", "FLORIN_ENABLE_BANKING_API", "FLORIN_IBKR_FLEX_URL", "FLORIN_SNAPTRADE_URL"];
+let previous: Record<string, string | undefined>;
+let home: string;
+let listener: ReturnType<typeof startMoneyCompatibility> | undefined;
+let provider: Bun.Server<undefined> | undefined;
+
+beforeEach(() => {
+  previous = Object.fromEntries(environment.map(key => [key, process.env[key]]));
+  home = mkdtempSync(join(tmpdir(), "money-compat-"));
+  process.env.HOME = home;
+  process.env.TERN_HOME = join(home, "tern");
+  process.env.FLORIN_HOME = join(home, "money");
+  delete process.env.FLORIN_PORT;
+  resetPairing();
+  openDb(":memory:");
+});
+
+afterEach(async () => {
+  await listener?.stop(true);
+  await provider?.stop(true);
+  provider = listener = undefined;
+  devices.clear();
+  closeEngine?.();
+  closeEngine = undefined;
+  getDb().close();
+  closeDatabase();
+  for (const [key, value] of Object.entries(previous)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  rmSync(home, { recursive: true, force: true });
+});
+
+async function availablePort() {
+  const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(null) });
+  const port = probe.port!;
+  await probe.stop(true);
+  return port;
+}
+
+function moveHome(name: string) {
+  closeEngine?.();
+  closeEngine = undefined;
+  closeDatabase();
+  const destination = join(home, name);
+  renameSync(process.env.FLORIN_HOME!, destination);
+  process.env.FLORIN_HOME = destination;
+}
+
+test("the old URL and token still speak finance-only streamable HTTP after a restart", async () => {
+  const port = await availablePort();
+  saveConfig({ ...loadConfig(), port });
+  const { token, id } = createMcpToken("person", "Budget bot");
+  moveHome("adopted");
+  listener = startMoneyCompatibility();
+  const address = `http://127.0.0.1:${port}`;
+  const url = new URL("/mcp", address);
+  const headers = { authorization: `Bearer ${token}` };
+  for (const path of ["threads", "calendar", "money/status", "search"]) {
+    expect((await call(token, path)).status).toBe(401);
+  }
+  for (const path of ["/", "/api/money/status", "/api/mcp-tokens", "/api/search", "/api/calendar", "/api/threads"]) {
+    expect((await fetch(address + path, { headers })).status).toBe(404);
+  }
+  for (const authorization of ["", "Bearer synthetic-device-token"]) {
+    expect((await fetch(url, { method: "POST", headers: { authorization, cookie: "florin_session=test" } })).status).toBe(401);
+  }
+  expect((await fetch(url, { headers })).status).toBe(405);
+  const client = new Client({ name: "synthetic", version: "1" });
+  await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers } }));
+  const { tools } = await client.listTools();
+  expect(tools.map(tool => tool.name).sort()).toEqual(`
+    add_transactions apply_rules cover_overspending create_subscription delete_account delete_category delete_payees
+    delete_rules delete_transactions dismiss_subscription_suggestion get_activity get_budget_month get_dashboard_report
+    get_exchange_rates get_investments get_report get_subscriptions ibkr_pull ibkr_status import_schwab_files
+    import_transactions link_transfers list_accounts list_bank_links list_categories list_payees list_rules merge_payees
+    move_money overview rename_payee save_account save_category save_category_group save_rules search_transactions
+    set_budget set_monthly_goal set_payee_category suggest_transfers sync_banks sync_snaptrade update_subscription update_transactions
+  `.trim().split(/\s+/));
+  const save = await client.callTool({ name: "save_account", arguments: { name: "Cash", type: "cash" } });
+  expect(save.isError).not.toBe(true);
+  expect(listActivity({ actor: "mcp:Budget bot" }).total).toBe(1);
+  const tokens = await owner("GET", "/mcp-tokens");
+  expect(tokens).toMatchObject({ url: url.href, items: [{ id, lastUsedAt: expect.any(String) }] });
+  expect(JSON.stringify(tokens)).not.toContain(token);
+  await owner("DELETE", `/mcp-tokens/${id}`);
+  expect((await fetch(url, { method: "POST", headers })).status).toBe(401);
+  await client.close();
+  const created = await owner("POST", "/mcp-tokens", { name: "New client" }) as { token: string };
+  await listener.stop(true);
+  listener = undefined;
+  moveHome("money");
+  expect(useMcpToken(token)).toBeNull();
+  expect(useMcpToken(created.token)?.name).toBe("New client");
+});
+
+test("bank callback only stages the code; the initiating owner can finish once and sync the adopted mapping", async () => {
+  process.env.FLORIN_PORT = String(await availablePort());
+  listener = startMoneyCompatibility();
+  expect(listener.port).toBe(Number(process.env.FLORIN_PORT));
+  const callback = new URL(CALLBACK_PATH, listener.url);
+  const publicUrl = "https://finance.example.test";
+  updateSettings("person", { publicUrl });
+  expect(await owner("GET", "/mcp-tokens")).toMatchObject({ url: `${publicUrl}/mcp` });
+  const bank = { name: "Test bank", country: "FI" };
+  let state = "", redirect = "", sessions = 0, pulls = 0;
+  const psu: (string | null)[] = [];
+  provider = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
+    switch (new URL(req.url).pathname) {
+      case "/application": return Response.json({ name: "Test", active: true, redirect_urls: [publicUrl + CALLBACK_PATH] });
+      case "/aspsps": return Response.json({ aspsps: [bank] });
+      case "/auth": {
+        const auth = await req.json() as { state: string; redirect_url: string };
+        state = auth.state;
+        redirect = auth.redirect_url;
+        return Response.json({ url: "https://bank.example.test/consent" });
+      }
+      case "/sessions":
+        sessions++;
+        return Response.json({ session_id: "synthetic-session", aspsp: bank, access: { valid_until: "2099-01-01" },
+          accounts: [{ uid: "sample", identification_hash: "stable", currency: "EUR", product: "Checking" }] });
+      case "/accounts/sample/transactions":
+        pulls++;
+        psu.push(req.headers.get("psu-user-agent"));
+        return Response.json({ transactions: [] });
+      case "/accounts/sample/balances":
+        return Response.json({ balances: [{ balance_type: "ITBD", balance_amount: { amount: "25", currency: "EUR" } }] });
+      default: return new Response(null, { status: 404 });
+    }
+  } });
+  process.env.FLORIN_ENABLE_BANKING_API = provider.url.origin;
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs8", format: "pem" } });
+  const status = await owner("PUT", `${banking}/credentials`, { appId: "synthetic", privateKey });
+  expect(status).toMatchObject({ application: { redirectRegistered: true }, privateKey: { set: true } });
+  expect(JSON.stringify(status)).not.toContain("BEGIN PRIVATE KEY");
+  const { flow } = await owner("POST", `${banking}/links`, { bank: bank.name, country: bank.country }) as { flow: string };
+  expect(redirect).toBe(publicUrl + CALLBACK_PATH);
+  const result = `${banking}/result?flow=${flow}`;
+  expect(await owner("GET", result)).toEqual({});
+  expect((await fetch(`${callback}?code=fake&state=unknown`)).status).toBe(400);
+  const returned = `${callback}?code=fake&state=${state}`;
+  expect((await fetch(returned)).status).toBe(200);
+  expect((await fetch(returned)).status).toBe(400);
+  expect(await owner("GET", result, undefined, "replacement")).toHaveProperty("linkError");
+  expect(sessions).toBe(0);
+  const [first, second] = await Promise.all([owner("GET", result), owner("GET", result)]);
+  expect(first).toEqual({ link: 1 });
+  expect(second).toEqual(first);
+  expect(sessions).toBe(1);
+  const mapped = await owner("POST", `${banking}/links/1/accounts`, { accounts: [{ bankAccountId: 1, accountId: "new" }] });
+  expect(mapped).toMatchObject({ error: null });
+  expect(psu).toEqual(["Synthetic browser"]);
+  await listener.stop(true);
+  moveHome("adopted");
+  listener = startMoneyCompatibility();
+  expect(await owner("GET", `${banking}/links`)).toMatchObject([{ accounts: [{ accountId: 1, bankBalance: 2500 }] }]);
+  await Promise.all([owner("POST", `${banking}/links/1/sync`), owner("POST", `${banking}/sync`)]);
+  expect(pulls).toBe(2);
+  await owner("POST", "/jobs/enable-banking/run");
+  expect(pulls).toBe(2);
+  const renewal = await owner("POST", `${banking}/links/1/renew`) as { flow: string };
+  expect((await fetch(`${callback}?error=access_denied&state=${state}`)).status).toBe(200);
+  expect(await owner("GET", `${banking}/result?flow=${renewal.flow}`)).toMatchObject({ linkError: expect.stringContaining("cancelled") });
+  expect(sessions).toBe(1);
+  expect(await owner("GET", `${banking}/links`)).toMatchObject([{ accounts: [{ accountId: 1 }] }]);
+});
+
+test("broker credentials and due times survive restart; manual and scheduled pulls share the job", async () => {
+  let snapPulls = 0, flexPulls = 0;
+  provider = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(req) {
+    switch (new URL(req.url).pathname) {
+      case "/SendRequest":
+        flexPulls++;
+        return new Response("<FlexStatementResponse><Status>Success</Status><ReferenceCode>123</ReferenceCode></FlexStatementResponse>");
+      case "/GetStatement": return new Response(`<FlexQueryResponse><FlexStatements>
+        <FlexStatement accountId="USAMPLE" fromDate="20251201" toDate="20251231">
+          <AccountInformation currency="USD"/><EquitySummaryInBase>
+          <EquitySummaryByReportDateInBase reportDate="20251231" total="100.00"/>
+          </EquitySummaryInBase></FlexStatement></FlexStatements></FlexQueryResponse>`);
+      case "/accounts/all": return Response.json({ results: [{ id: "sample", kind: "investment", connection_id: "broker", net_value: { currency: "USD" } }] });
+      case "/authorizations": return Response.json([{ id: "broker", brokerage: { name: "Test broker" } }]);
+      case "/accounts/sample/balances/v2":
+        snapPulls++;
+        return Response.json({ net_value: { amount: "20", currency: "USD" }, cash: [], data_freshness: { as_of: "2025-12-31T12:00:00Z" } });
+      case "/accounts/sample/positions/all": return Response.json({ results: [] });
+      case "/accounts/sample/transactions": return Response.json({ data: [], pagination: { total: 0 } });
+      default: return new Response(null, { status: 404 });
+    }
+  } });
+  process.env.FLORIN_IBKR_FLEX_URL = process.env.FLORIN_SNAPTRADE_URL = provider.url.origin;
+  const savedSleep = clientOptions.sleep;
+  clientOptions.sleep = async () => {};
+  const ibkr = await owner("PUT", "/connections/ibkr", { token: "1234567890123456", queryId: "1234" })
+    .finally(() => { clientOptions.sleep = savedSleep; });
+  expect(ibkr).toMatchObject({ configured: true, lastError: null });
+  const snap = await owner("PUT", "/connections/snaptrade", {
+    clientId: "synthetic", consumerKey: "synthetic-consumer-key", snaptradeAccountId: "sample", accountId: null,
+  });
+  expect(snap).toMatchObject({ configured: true, lastError: null, accounts: [{ lastError: null }] });
+  expect(statSync(configPath()).mode & 0o777).toBe(0o600);
+  const jobs = await owner("GET", "/jobs") as { name: string; nextDueAt: string | null }[];
+  expect(jobs.map(job => job.name).sort()).toEqual(["ecb", "enable-banking", "ibkr", "snaptrade"]);
+  expect(jobs.find(job => job.name === "snaptrade")?.nextDueAt).toBeTruthy();
+  moveHome("adopted");
+  expect(await owner("GET", "/jobs")).toEqual(jobs);
+  expect(await owner("GET", "/connections/ibkr")).toEqual(ibkr);
+  expect(await owner("GET", "/connections/snaptrade")).toEqual(snap);
+  await owner("POST", "/jobs/ibkr/run");
+  expect(flexPulls).toBe(1);
+  await Promise.all([owner("POST", "/jobs/snaptrade/run"), owner("POST", "/connections/snaptrade/sync")]);
+  expect(snapPulls).toBe(2);
+  await expect(owner("POST", "/jobs/update/run")).rejects.toThrow();
+  await expect(owner("GET", "/calendar")).rejects.toThrow();
+}, 10_000);

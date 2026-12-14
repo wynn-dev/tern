@@ -394,3 +394,29 @@ test("offline drops the embedded surface immediately and offers Retry without re
   await click("Try again");
   expect(mounted).toBe(true);
 });
+
+test("approval names only Tern's own commands, and an owner upgrade ends the ledger grant first", async () => {
+  await setup({ state: "unlinked", code: "ab1234567890" });
+  await click("Money");
+  expect(document.body.innerText).toContain("tern money approve ab1234567890");
+  expect(document.body.innerText).toContain("tern money owner ab1234567890");
+  expect(document.body.innerText).not.toMatch(/florin/i);
+  access = linked;
+  await click("Check again");
+  expect(mounted).toBe(true);
+  access = { ...linked, role: "owner" };
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  await visibility(true);
+  await visibility(false);
+  expect(mounted).toBe(false);
+  expect(document.body.innerText).toContain("Money access ended");
+});
+
+test("a Money that couldn't start points to tern money status and keeps Mail working", async () => {
+  await setup({ state: "unavailable", reason: "adoption" });
+  await click("Money");
+  expect(document.body.innerText).toContain("Money needs attention");
+  expect(document.body.innerText).toContain("tern money status");
+  expect(document.querySelector("textarea")?.value).toBe("keep my draft");
+  expect(opened).toEqual([]);
+});

@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 import { spawnSync } from "node:child_process";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, rmSync } from "node:fs";
 import { platform } from "node:os";
+import { join } from "node:path";
 
 import { parseArgs } from "node:util";
 import pkg from "../../package.json";
@@ -38,6 +39,12 @@ ${c.bold("Usage")}
   tern start | stop | restart
   tern logs [-f]          show (or follow) the service log
   tern password [--off]   require a password for the web UI (or stop requiring one)
+  tern money status       check Money storage and adoption
+  tern money init | adopt | rollback
+                          with Tern stopped: start empty, take over Florin, or return it
+  tern money list | approve CODE [name] | owner CODE [name] | revoke CODE
+                          manage per-client ledger or full owner access
+  tern money token NAME   create a finance-only MCP token (printed once)
   tern config [key] [value]
                           show or change settings (port, host, publicUrl, ai.enabled, ai.classifyModel,
                           ai.baseUrl, ai.apiKey, ai.keyHeader, ...)
@@ -63,6 +70,8 @@ async function main() {
   });
 
   switch (cmd) {
+    case "money":
+      return (await import("./money")).moneyCommand(rest);
     case "serve": {
       const { serve } = await import("../server/index");
       await serve({ demo: !!values.demo, port: values.port ? Number(values.port) : undefined, host: values.host as string | undefined });
@@ -102,6 +111,10 @@ async function main() {
     case "doctor":
       return doctor();
     case "uninstall": {
+      if (values.purge && existsSync(dataDir()) && readdirSync(dataDir()).some(name =>
+        name === "money-adoption.json" || name === "money" || name.startsWith("money-backup-"))) {
+        fail("Refusing to purge Money data or its recovery files. Use `tern uninstall` without --purge.");
+      }
       service.uninstall();
       ok("service removed");
       if (values.purge) {

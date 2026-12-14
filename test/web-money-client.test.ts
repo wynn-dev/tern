@@ -1,6 +1,6 @@
-import { readyPort, startMessage } from "../src/web/money/frame";
+import { ownerMessage, readyPort, startMessage } from "../src/web/money/frame";
 import { afterEach, expect, test } from "bun:test";
-import { executeOperation, application, searchLocal, searchMoney, status, unavailable, unlink, validHit } from "../src/web/money/client";
+import { executeOperation, exportLedger, application, searchLocal, searchMoney, status, unavailable, unlink, validHit } from "../src/web/money/client";
 
 const real = globalThis.fetch;
 const signal = new AbortController().signal;
@@ -97,13 +97,83 @@ test("the app is a same-origin POST accepting inert text only", async () => {
 });
 
 
-test("only the public matching code can be shown at approval, never content from a linked status", async () => {
+test("only a well-formed code is kept: at approval, and for a ledger client to name its owner command", async () => {
   respond({ state: "unlinked", code: "ab1234567890", context: "ignored" });
   expect(await status(signal)).toEqual({ state: "unlinked", code: "ab1234567890" });
   respond({ state: "revoked", code: "invalid!" });
   expect(await status(signal)).toEqual({ state: "revoked" });
   respond({ ...linked, code: "ab1234567890" });
-  expect(await status(signal)).toEqual(linked);
+  expect(await status(signal)).toEqual({ ...linked, role: "ledger", code: "ab1234567890" });
+  respond({ ...linked, code: "AB1234567890" });
+  expect(await status(signal)).toEqual({ ...linked, role: "ledger" });
+  respond({ ...linked, role: "owner", code: "ab1234567890" });
+  expect(await status(signal)).toEqual({ ...linked, role: "owner" });
+});
+
+test("only an exact owner role is owner; anything else is a ledger client", async () => {
+  respond({ ...linked, role: "owner" });
+  expect(await status(signal)).toEqual({ ...linked, role: "owner" });
+  for (const role of ["Owner", "admin", true, 1, ["owner"], undefined]) {
+    respond({ ...linked, role, owner: true });
+    expect(await status(signal)).toEqual({ ...linked, role: "ledger" });
+  }
+});
+
+test("a Money that failed to start says so, without any context or code", async () => {
+  respond({ state: "unavailable", reason: "adoption", unlinkContext: "opaque", code: "ab1234567890" });
+  expect(await status(signal)).toEqual({ state: "unavailable", reason: "adoption" });
+  respond({ state: "unavailable", reason: "other" });
+  expect(await status(signal)).toEqual(unavailable);
+});
+
+test("the start message names a role only for an owner", () => {
+  expect(startMessage(undefined, "ledger")).toEqual({ type: "start" });
+  expect(startMessage(undefined, "owner")).toEqual({ type: "start", role: "owner" });
+  expect(startMessage(7, "owner")).toEqual({ type: "start", role: "owner", open: 7 });
+  expect(startMessage(undefined, "ledger", "baa1cf4984ca")).toEqual({ type: "start", code: "baa1cf4984ca" });
+  expect(startMessage(7, "owner", "baa1cf4984ca")).toEqual({ type: "start", role: "owner", open: 7 });
+  expect(startMessage(undefined, "ledger", "<b>x</b>")).toEqual({ type: "start" });
+});
+
+test("only an owner's frame may leave for an https page or ask for an export", () => {
+  const external = { type: "external", url: "https://bank.example/authorize?state=1" };
+  expect(ownerMessage(external, "owner")).toEqual({ type: "external", url: new URL(external.url) });
+  expect(ownerMessage(external, "ledger")).toBeNull();
+  for (const url of ["http://bank.example/", "https://user:pw@bank.example/", "https://localhost/", "javascript:alert(1)", "data:text/html,x", `https://bank.example/${"a".repeat(4096)}`, 7]) {
+    expect(ownerMessage({ type: "external", url }, "owner")).toBeNull();
+  }
+  expect(ownerMessage({ ...external, target: "_self" }, "owner")).toBeNull();
+  for (const kind of ["transactions", "database"]) {
+    expect(ownerMessage({ type: "export", kind }, "owner")).toEqual({ type: "export", kind });
+    expect(ownerMessage({ type: "export", kind }, "ledger")).toBeNull();
+  }
+  for (const message of [{ type: "export", kind: "mail" }, { type: "export" }, { type: "export", kind: "database", path: "/" }, { type: "start" }, null, "export"]) {
+    expect(ownerMessage(message, "owner")).toBeNull();
+  }
+});
+
+test("an owner export is a Tern POST saved under Tern's name only for the expected type", async () => {
+  const saved: { href: string; download: string }[] = [];
+  const g = globalThis as Record<string, unknown>;
+  const old = { document: g.document, URL: globalThis.URL };
+  g.document = { createElement: () => { const a = { href: "", download: "", click: () => saved.push({ href: a.href, download: a.download }), remove() {} }; return a; }, body: { appendChild() {} } };
+  Object.assign(URL, { createObjectURL: () => "blob:synthetic", revokeObjectURL: () => {} });
+  try {
+    const calls: { path: string; options: RequestInit }[] = [];
+    Object.assign(globalThis, { fetch: async (path: string, options: RequestInit) => { calls.push({ path, options }); return new Response("date,amount\n", { headers: { "content-type": "text/csv; charset=utf-8" } }); } });
+    await exportLedger(linked.context, "transactions", signal);
+    expect(calls[0]).toMatchObject({ path: "/api/money/export", options: { method: "POST", cache: "no-store", redirect: "error" } });
+    expect(JSON.parse(String(calls[0].options.body))).toEqual({ context: linked.context, kind: "transactions" });
+    expect(saved).toHaveLength(1);
+    expect(saved[0].download).toMatch(/^money-transactions-\d{4}-\d{2}-\d{2}\.csv$/);
+    Object.assign(globalThis, { fetch: async () => new Response("<html>", { headers: { "content-type": "text/html" } }) });
+    await expect(exportLedger(linked.context, "database", signal)).rejects.toThrow("Unavailable");
+    Object.assign(globalThis, { fetch: async () => Response.json({ error: "owner only" }, { status: 403 }) });
+    await expect(exportLedger(linked.context, "transactions", signal)).rejects.toThrow("Unavailable");
+    expect(saved).toHaveLength(1);
+  } finally {
+    g.document = old.document;
+  }
 });
 
 test("memo operation uses only the Tern POST, never retries a write and keeps deleted distinct from offline", async () => {

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { operation } from "./operation";
-import { access, transport } from "./transport";
+import { access, exportName, transport } from "./transport";
 
 const server = "http://127.0.0.1:17420";
 const linked = { state: "linked" as const, context: "synthetic-grant" };
@@ -9,7 +9,8 @@ const op = { type: "request", id: 3, method: "PATCH", path: "/transactions/91", 
 test("only a public matching code can be shown; never accept it as approval", () => {
   expect(access({ state: "unlinked", code: "aabbcc112233" })).toEqual({ state: "unlinked", code: "aabbcc112233" });
   expect(access({ state: "unlinked", code: "anything else" })).toEqual({ state: "unlinked" });
-  expect(access({ ...linked, code: "aabbcc112233" })).toEqual(linked);
+  expect(access({ ...linked, code: "aabbcc112233" })).toEqual({ ...linked, role: "ledger", code: "aabbcc112233" });
+  expect(access({ state: "linked", code: "aabbcc112233" })).toEqual({ state: "unavailable" });
 });
 
 test("only bounded operations; no URLs, navigation, credentials, sync, settings writes or token targets", () => {
@@ -54,4 +55,61 @@ test("each operation separately checks access; 204, 404, rejection and change of
   await expect(send()).rejects.toThrow();
   expect(calls.filter(v => v.endsWith("/status"))).toHaveLength(4);
   expect(calls.filter(v => v.endsWith("/operation"))).toHaveLength(3);
+});
+
+test("only an exact owner role is owner; a failed Money start is told apart", () => {
+  expect(access({ ...linked, role: "owner" })).toEqual({ ...linked, role: "owner" });
+  for (const role of ["Owner", true, ["owner"], undefined]) expect(access({ ...linked, role })).toEqual({ ...linked, role: "ledger" });
+  expect(access({ state: "unavailable", reason: "adoption", unlinkContext: "x" })).toEqual({ state: "unavailable", reason: "adoption" });
+});
+
+test("a ledger client keeps only its own well-formed code; an owner none", () => {
+  expect(access({ ...linked, code: "baa1cf4984ca" })).toEqual({ ...linked, role: "ledger", code: "baa1cf4984ca" });
+  expect(access({ ...linked, code: "BAA1CF4984CA" })).toEqual({ ...linked, role: "ledger" });
+  expect(access({ ...linked, role: "owner", code: "baa1cf4984ca" })).toEqual({ ...linked, role: "owner" });
+});
+
+test("owner routes and large bodies pass only for an owner; never Florin's sign-in, password or updater", () => {
+  const allowed = [["GET", "/settings"], ["PATCH", "/settings"], ["POST", "/setup/categories"], ["DELETE", "/mcp-tokens/3"], ["POST", "/jobs/fx-rates/run"],
+    ["POST", "/rules/apply"], ["POST", "/accounts/4/import"], ["POST", "/connections/enable-banking/start"], ["DELETE", "/connections/enable-banking/links/12"],
+    ["GET", "/connections/enable-banking/result?flow=abc123"], ["POST", "/connections/snaptrade/sync"]];
+  for (const [method, path] of allowed) {
+    expect(operation({ method, path }, "owner")).not.toBeNull();
+    if (path !== "/settings") expect(operation({ method, path })).toBeNull();
+  }
+  for (const [method, path] of [["POST", "/auth/login"], ["PUT", "/settings/password"], ["POST", "/update"], ["GET", "/export/database"], ["POST", "/connections/ibkr/result?flow=1"],
+    ["GET", "/connections/enable-banking/result?flow=1&flow=2"], ["GET", "/connections/other"], ["GET", "/connections/ibkr/a/b/c/d"]]) {
+    expect(operation({ method, path }, "owner")).toBeNull();
+  }
+  const big = { method: "POST", path: "/accounts/4/import", body: { csv: "x".repeat(1024 * 1024) } };
+  expect(operation(big, "owner")).not.toBeNull();
+  expect(operation({ ...big, path: "/transactions" })).toBeNull();
+  expect(operation({ ...big, body: { csv: "x".repeat(32 * 1024 * 1024) } }, "owner")).toBeNull();
+});
+
+test("an owner operation needs the grant still linked as owner; export is the owner's alone and typed", async () => {
+  let current: object = { ...linked, role: "owner" };
+  let content = "text/csv; charset=utf-8";
+  const sent: unknown[] = [];
+  const api = transport(server, async (url, init) => {
+    if (url.endsWith("/status")) return Response.json(current);
+    sent.push(JSON.parse(String(init.body)));
+    if (url.endsWith("/export")) return new Response("date,amount\n", { headers: { "content-type": content } });
+    return Response.json({ ok: true });
+  }, () => {}, "synthetic-device");
+  const signal = new AbortController().signal;
+  expect(await api.operation(linked.context, { type: "request", id: 1, method: "PATCH", path: "/settings", body: { currency: "EUR" } }, signal)).toEqual({ status: 200, body: { ok: true } });
+  expect(new TextDecoder().decode(await api.export(linked.context, "transactions", signal))).toBe("date,amount\n");
+  expect(sent.at(-1)).toEqual({ context: linked.context, kind: "transactions" });
+  content = "text/html";
+  await expect(api.export(linked.context, "transactions", signal)).rejects.toThrow();
+  content = "application/vnd.sqlite3";
+  await expect(api.export(linked.context, "mail" as never, signal)).rejects.toThrow();
+  current = { ...linked, role: "ledger" };
+  const before = sent.length;
+  expect((await api.operation(linked.context, { type: "request", id: 2, method: "PATCH", path: "/settings", body: {} }, signal)).status).toBe(400);
+  await expect(api.export(linked.context, "database", signal)).rejects.toThrow();
+  expect(sent).toHaveLength(before);
+  expect(exportName("database", new Date("2026-12-14T10:00:00Z"))).toBe("money-2026-12-14.db");
+  expect(exportName("transactions", new Date("2026-12-14T10:00:00Z"))).toBe("money-transactions-2026-12-14.csv");
 });

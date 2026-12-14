@@ -1,4 +1,4 @@
-export type Operation = { method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; path: string; body?: unknown };
+export type Operation = { method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; path: string; body?: unknown; ownerOnly?: true };
 export type OperationResult = { status: 200 | 201 | 204 | 400 | 404 | 409 | 422; data: unknown };
 
 const routes = {
@@ -17,8 +17,24 @@ const routes = {
   DELETE: new Set(["/transactions", "/transactions/:id", "/accounts/:id", "/categories/:id", "/category-groups/:id", "/payees/:id"]),
 };
 
+const ownerRoutes = {
+  GET: new Set(["/setup", "/jobs", "/fx/status", "/mcp-tokens", "/connections/enable-banking", "/connections/enable-banking/banks",
+    "/connections/enable-banking/links", "/connections/enable-banking/result", "/connections/ibkr", "/connections/snaptrade"]),
+  POST: new Set(["/setup/categories", "/rules", "/rules/test", "/rules/apply", "/accounts/:id/import", "/accounts/:id/import-preview",
+    "/accounts/:id/schwab", "/mcp-tokens", "/fx/refresh", "/jobs/ecb/run", "/jobs/enable-banking/run", "/jobs/snaptrade/run", "/jobs/ibkr/run",
+    "/connections/enable-banking/links", "/connections/enable-banking/links/:id/renew", "/connections/enable-banking/links/:id/accounts",
+    "/connections/enable-banking/links/:id/sync", "/connections/enable-banking/sync", "/connections/ibkr/pull", "/connections/snaptrade/accounts",
+    "/connections/snaptrade/sync"]),
+  PUT: new Set(["/connections/enable-banking/credentials", "/connections/enable-banking/interval", "/connections/ibkr", "/connections/snaptrade"]),
+  PATCH: new Set(["/settings", "/connections/snaptrade"]),
+  DELETE: new Set(["/rules/:id", "/mcp-tokens/:id", "/connections/enable-banking/links/:id", "/connections/ibkr",
+    "/connections/snaptrade", "/connections/snaptrade/accounts/:id"]),
+};
+
 const reportFields = ["from", "to", "accounts", "all", "step"];
 const fields: Record<string, string[]> = {
+  "GET /connections/enable-banking/banks": ["country"],
+  "GET /connections/enable-banking/result": ["flow"],
   "GET /transactions": ["transactionId", "accountId", "accountIds", "categoryId", "categoryIds", "change", "payeeId", "scope",
     "uncategorized", "status", "from", "to", "search", "limit", "offset"],
   "GET /activity": ["source", "kind", "from", "to", "before", "entry", "limit"],
@@ -72,7 +88,8 @@ export function parseOperation(input: unknown): { context: string; operation: Op
     return part;
   }).join("/");
   const verb = method as Operation["method"];
-  if (!routes[verb].has(normalized)) return null;
+  const ownerOnly = ownerRoutes[verb].has(normalized);
+  if (!ownerOnly && !routes[verb].has(normalized)) return null;
   if (query !== undefined) {
     const allowed = fields[`${verb} ${normalized}`];
     const params = new URLSearchParams(query);
@@ -85,20 +102,21 @@ export function parseOperation(input: unknown): { context: string; operation: Op
   }
   if (method === "PATCH" && normalized === "/transactions/:id" && !transactionEdit(body)) return null;
   if (body !== undefined) {
-    if (method === "GET" || !body || typeof body !== "object" || !ledgerBody(body)) return null;
+    if (method === "GET" || !body || typeof body !== "object" || (!ownerOnly && !ledgerBody(body))) return null;
     if (Array.isArray(body) && (method !== "POST" || route !== "/transactions" ||
       !body.every(row => row && typeof row === "object" && !Array.isArray(row)))) return null;
   }
-  return { context, operation: { method: verb, path: `/api${path}`, body } };
+  return { context, operation: { method: verb, path: `/api${path}`, body, ...(ownerOnly && { ownerOnly: true }) } };
 }
 
-export function operationResult(operation: Operation, status: unknown, data: unknown): OperationResult {
+export function operationResult(operation: Operation, status: unknown, data: unknown, role: "ledger" | "owner"): OperationResult {
+  if (operation.ownerOnly && role === "owner" && status === 400) return { status, data };
   if (status === 400 || status === 404 || status === 409 || status === 422) {
     return { status, data: { error: status === 404 ? "Not found" : "Operation refused" } };
   }
   if (status === 204 && data === null) return { status, data };
   if ((status !== 200 && status !== 201) || data === undefined) throw new Error("Unavailable");
-  if (operation.path === "/api/settings") {
+  if (operation.path === "/api/settings" && role !== "owner") {
     const { currency, locale, timeZone } = data as Record<string, unknown>;
     if (![currency, locale, timeZone].every(x => typeof x === "string")) throw new Error("Unavailable");
     return { status, data: { currency, locale, timeZone } };

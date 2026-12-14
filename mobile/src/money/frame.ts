@@ -9,8 +9,12 @@ export function requestSequence() {
   };
 }
 
-export function wrapper(bundle: string, open?: number) {
+import type { Role } from "./operation";
+import type { ExportKind } from "./transport";
+
+export function wrapper(bundle: string, open?: number, role: Role = "ledger", code?: string) {
   if (open !== undefined && (!Number.isSafeInteger(open) || open < 1)) throw new Error("Invalid selection");
+  const listed = role === "ledger" && typeof code === "string" && /^[a-f0-9]{12}$/.test(code) ? code : undefined;
   const source = JSON.stringify(bundle).replaceAll("<", "\\u003c");
   return `<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -53,12 +57,42 @@ window.addEventListener('load', () => {
       else port.postMessage(message);
     };
     send({type:'ready'});
-    port.postMessage(${JSON.stringify({ type: "start", open })});
+    port.postMessage(${JSON.stringify({ type: "start", ...(role === "owner" && { role }), ...(listed && { code: listed }), open })});
   });
   frame.srcdoc = ${source};
   document.body.appendChild(frame);
 }, {once:true});
 </script>`;
+}
+
+/**
+ * Where an owner's Money may send the person: a bank's or broker's own page,
+ * over https, with no credentials in the address. Tern asks first.
+ */
+export function externalPage(value: unknown) {
+  if (typeof value !== "string" || value.length > 4096) return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" || url.username || url.password || !url.hostname.includes(".")) return null;
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+/** Tern's own messages from an owner's Money: leave for a bank, or export. */
+export function ownerMessage(data: unknown, role: Role) {
+  if (role !== "owner" || !data || typeof data !== "object") return null;
+  const message = data as Record<string, unknown>;
+  const keys = Object.keys(message).sort().join();
+  if (message.type === "external" && keys === "type,url") {
+    const url = externalPage(message.url);
+    return url && { type: "external", url } as const;
+  }
+  if (message.type === "export" && keys === "kind,type" && (message.kind === "transactions" || message.kind === "database")) {
+    return { type: "export", kind: message.kind as ExportKind } as const;
+  }
+  return null;
 }
 
 export function deliver(value: object) {

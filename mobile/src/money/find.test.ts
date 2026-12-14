@@ -339,3 +339,14 @@ test("ledger dates stay on their local calendar day and retain the year for olde
   expect(transactionDay("2026-12-14", now)).toBe(new Date(2026, 11, 14).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }));
   expect(transactionDay("2025-12-12", now)).toContain("2025");
 });
+
+test("a change of role on the same grant ends Money access until it reopens", async () => {
+  const { find, state, status } = fixture();
+  await find.resume();
+  await find.open(hit.id);
+  expect(state().access).toEqual({ state: "linked", context: linked.context, role: "ledger" });
+  status({ ...linked, role: "owner" });
+  await find.refresh();
+  expect(state().access).toEqual({ state: "linked", context: linked.context, role: "owner" });
+  expect(state().screen.kind).not.toBe("money");
+});

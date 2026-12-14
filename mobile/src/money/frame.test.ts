@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { runInNewContext } from "node:vm";
-import { deliver, localDocument, requestSequence, wrapper } from "./frame";
+import { deliver, localDocument, ownerMessage, requestSequence, wrapper } from "./frame";
+import { clearExports, shareExport, type ExportIO } from "./export";
 import { transport } from "./transport";
 
 test("isolated local document: a single ready port, exact item, Back, no markup or globals from the child", () => {
@@ -119,4 +120,57 @@ test("bundle only via context-bound POST to Tern, as inert no-store text", async
   await expect(api.app("context", ctl.signal)).rejects.toThrow();
   ctl.abort();
   await expect(api.app("context", ctl.signal)).rejects.toThrow();
+});
+
+test("the start message names a role only for an owner", () => {
+  expect(wrapper("<p>x</p>", 7, "owner")).toContain(JSON.stringify({ type: "start", role: "owner", open: 7 }));
+  expect(wrapper("<p>x</p>", undefined, "ledger")).toContain(JSON.stringify({ type: "start" }));
+  expect(wrapper("<p>x</p>", 7, "ledger", "baa1cf4984ca")).toContain(JSON.stringify({ type: "start", code: "baa1cf4984ca", open: 7 }));
+  expect(wrapper("<p>x</p>", undefined, "owner", "baa1cf4984ca")).toContain(JSON.stringify({ type: "start", role: "owner" }));
+  expect(wrapper("<p>x</p>", undefined, "ledger", "</script><b>")).toContain(JSON.stringify({ type: "start" }));
+});
+
+test("only an owner's frame may leave for an https page or ask for an export", () => {
+  const external = { type: "external", url: "https://bank.example/authorize?state=1" };
+  expect(ownerMessage(external, "owner")).toEqual({ type: "external", url: new URL(external.url) });
+  expect(ownerMessage(external, "ledger")).toBeNull();
+  for (const url of ["http://bank.example/", "https://u:p@bank.example/", "https://localhost/", "javascript:alert(1)", 7]) expect(ownerMessage({ type: "external", url }, "owner")).toBeNull();
+  expect(ownerMessage({ type: "export", kind: "database" }, "owner")).toEqual({ type: "export", kind: "database" });
+  for (const message of [{ type: "export", kind: "mail" }, { type: "export", kind: "database", path: "/" }, { ...external, target: "_self" }]) expect(ownerMessage(message, "owner")).toBeNull();
+  expect(ownerMessage({ type: "export", kind: "database" }, "ledger")).toBeNull();
+});
+
+function fakeIO(share: () => Promise<unknown> = async () => {}) {
+  const log: string[] = [];
+  let present = false;
+  const io: ExportIO = {
+    folder: () => ({ get exists() { return present; }, delete() { present = false; log.push("delete"); }, create() { present = true; log.push("create"); } }),
+    file: name => ({ uri: `file:///cache/money-export/${name}`, exists: present, delete() {}, async write(bytes) { log.push(`write ${name} ${bytes.length}`); } }),
+    share: async uri => { log.push(`share ${uri}`); return share(); },
+    say: text => log.push(`say ${text}`),
+    fail: text => log.push(`fail ${text}`),
+  };
+  return { io, log, present: () => present };
+}
+
+test("an export lives in the app's cache only while the share sheet is open, shared or not", async () => {
+  for (const outcome of [async () => {}, async () => { throw new Error("dismissed"); }]) {
+    const { io, log, present } = fakeIO(outcome);
+    await shareExport(async () => new Uint8Array([1, 2, 3]), "database", new AbortController().signal, io);
+    expect(log.some(l => /^write money-\d{4}-\d{2}-\d{2}\.db 3$/.test(l))).toBe(true);
+    expect(log.findIndex(l => l.startsWith("share"))).toBeLessThan(log.lastIndexOf("delete"));
+    expect(present()).toBe(false);
+  }
+  const failed = fakeIO();
+  await shareExport(async () => { throw new Error("403"); }, "transactions", new AbortController().signal, failed.io);
+  expect(failed.log.some(l => l.startsWith("fail"))).toBe(true);
+  expect(failed.log.some(l => l.startsWith("share") || l.startsWith("write"))).toBe(false);
+  const closed = fakeIO();
+  const ctl = new AbortController();
+  await shareExport(async () => { ctl.abort(); return new Uint8Array(1); }, "transactions", ctl.signal, closed.io);
+  expect(closed.log.some(l => l.startsWith("share") || l.startsWith("fail"))).toBe(false);
+  const left = fakeIO();
+  left.io.folder().create({ intermediates: true, idempotent: true });
+  clearExports(left.io);
+  expect(left.present()).toBe(false);
 });

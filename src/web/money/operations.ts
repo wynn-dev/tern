@@ -6,9 +6,18 @@ const allowed = {
   DELETE: /^\/(?:transactions(?:\/[1-9]\d*)?|(?:accounts|categories|category-groups|payees)\/[1-9]\d*)$/,
 };
 
+// What only a client Tern approved as owner (`tern money owner CODE`) may ask
+// for: preferences, first-run setup, assistants, jobs, rules, imports and bank
+// or broker connections. Tern's server checks the role again for each call;
+// this only keeps a Money frame from asking for more than its role allows.
+// Florin's own sign-in, password and updater are Tern's now and never pass.
+const ownerRoutes = /^\/(?:settings|setup(?:\/categories)?|mcp-tokens(?:\/[1-9]\d*)?|jobs(?:\/[a-z0-9-]{1,64}\/run)?|fx\/(?:status|refresh)|rules(?:\/(?:[1-9]\d*|test|apply))?|accounts\/[1-9]\d*\/(?:import|import-preview|schwab)|connections\/(?:enable-banking|ibkr|snaptrade)(?:\/[a-z0-9-]{1,64}){0,3})$/;
+export type Role = "owner" | "ledger";
+const limits = { ledger: 64 * 1024, owner: 32 * 1024 * 1024 };
+
 export type Operation = { method: keyof typeof allowed; path: string; body?: unknown };
 type Request = Operation & { type: "request"; id: number };
-export type Execute = (context: string, operation: Operation, signal: AbortSignal) => Promise<{ status: number; body?: unknown }>;
+export type Execute = (context: string, operation: Operation, signal: AbortSignal, role?: Role) => Promise<{ status: number; body?: unknown }>;
 
 const transactionFields = new Set([
   "transactionId", "accountId", "accountIds", "categoryId", "categoryIds", "change", "payeeId", "scope",
@@ -28,14 +37,25 @@ function transactionQuery(query: string) {
   return true;
 }
 
-export function validRequest(data: unknown): data is Request {
+function ownerQuery(query: string) {
+  const params = new URLSearchParams(query);
+  if (!params.size || params.size > 16) return false;
+  for (const [key, value] of params) {
+    if (!/^[A-Za-z]{1,32}$/.test(key) || params.getAll(key).length !== 1 || value.includes("\0")) return false;
+  }
+  return true;
+}
+
+export function validRequest(data: unknown, role: Role = "ledger"): data is Request {
   if (!data || typeof data !== "object" || Object.keys(data).some((key) => !["type", "id", "method", "path", "body"].includes(key))) return false;
   const { type, id, method, path, body } = data as Request;
   if (type !== "request" || !Number.isSafeInteger(id) || id < 1 || typeof method !== "string" || !Object.hasOwn(allowed, method)) return false;
   if (typeof path !== "string" || path.length > 4096 || /[\s\\#\x00-\x1f]/.test(path)) return false;
   const [route, query, extra] = path.split("?");
-  if (extra !== undefined || !allowed[method].test(route)) return false;
-  if (query !== undefined) {
+  if (extra !== undefined) return false;
+  if (!allowed[method].test(route)) {
+    if (role !== "owner" || !ownerRoutes.test(route) || (query !== undefined && (method !== "GET" || !ownerQuery(query)))) return false;
+  } else if (query !== undefined) {
     if (method === "DELETE" && /^\/(?:categories|category-groups)\//.test(route)) {
       const params = new URLSearchParams(query);
       if (params.size !== 1 || !positiveId(params.get("transferTo") ?? "")) return false;
@@ -44,24 +64,24 @@ export function validRequest(data: unknown): data is Request {
   if (body === undefined) return true;
   if (method === "GET") return false;
   try {
-    return new TextEncoder().encode(JSON.stringify(body)).length <= 64 * 1024;
+    return new TextEncoder().encode(JSON.stringify(body)).length <= limits[role];
   } catch {
     return false;
   }
 }
 
 export function operationHandler(context: string, signal: AbortSignal, check: () => Promise<boolean>, execute: Execute,
-  respond: (message: object) => void, fail: () => void) {
+  respond: (message: object) => void, fail: () => void, role: Role = "ledger") {
   let latest = 0, pending = 0;
   return async (data: unknown) => {
     if (signal.aborted) return;
-    if (!validRequest(data) || data.id <= latest || pending >= 32) return fail();
+    if (!validRequest(data, role) || data.id <= latest || pending >= 32) return fail();
     const { id, method, path, body } = data;
     latest = id;
     pending++;
     try {
       if (!await check() || signal.aborted) return;
-      const result = await execute(context, { method, path, ...(body !== undefined && { body }) }, signal);
+      const result = await execute(context, { method, path, ...(body !== undefined && { body }) }, signal, role);
       if (signal.aborted || !await check() || signal.aborted) return;
       respond({ type: "response", id, status: result.status, ...(result.body !== undefined && { body: result.body }) });
     } catch {

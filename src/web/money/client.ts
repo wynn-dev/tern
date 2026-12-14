@@ -1,21 +1,24 @@
 import type { Thread } from "@/lib/api";
 import { clearMoney } from "./lifecycle";
-import type { Execute } from "./operations";
+import type { Execute, Role } from "./operations";
 import type { CalEvent } from "@/lib/calendar";
 
-export type Access = { state: "linked"; context: string } | { state: "unlinked" | "revoked"; code?: string } |
-  { state: "unavailable"; unlinkContext?: string; reason?: "transport" };
+export type Access = { state: "linked"; context: string; role: Role; code?: string } | { state: "unlinked" | "revoked"; code?: string } |
+  { state: "unavailable"; unlinkContext?: string; reason?: "transport" | "adoption" };
 export type Transaction = { kind: "transaction"; id: number; title: string; date: string; amount: number; currency: string };
 export type Scope = "mail" | "calendar" | "money";
 export type LocalHits = { mail?: Thread[]; calendar?: CalEvent[] };
 export const unavailable = { state: "unavailable" } as const;
 
-async function send(path: string, signal: AbortSignal, body?: object) {
+// An owner's sync, import or export can take minutes; Tern allows them ten.
+const ownerWait = 10 * 60_000 + 10_000;
+
+async function send(path: string, signal: AbortSignal, body?: object, wait = 5000) {
   const res = await fetch(path, {
     method: body ? "POST" : "GET", body: body && JSON.stringify(body),
     headers: { "X-Tern": "1", ...(body && { "Content-Type": "application/json" }) },
     mode: "same-origin", credentials: "same-origin", cache: "no-store", redirect: "error", referrerPolicy: "no-referrer",
-    signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(wait)]),
   });
   if (!signal.aborted && res.status === 401) clearMoney();
   return res;
@@ -29,13 +32,18 @@ async function request(path: string, signal: AbortSignal, body?: object) {
 }
 
 function access(value: Partial<Access> | null): Access {
-  if (value?.state === "linked" && typeof value.context === "string" && value.context.trim()) return { state: "linked", context: value.context };
+  if (value?.state === "linked" && typeof value.context === "string" && value.context.trim()) {
+    if (value.role === "owner") return { state: "linked", context: value.context, role: "owner" };
+    // A ledger client's code in `tern money list`, so Money can name the exact `tern money owner` command.
+    const code = typeof value.code === "string" && /^[a-f0-9]{12}$/.test(value.code) ? value.code : undefined;
+    return { state: "linked", context: value.context, role: "ledger", ...(code && { code }) };
+  }
   if (value?.state === "unlinked" || value?.state === "revoked") {
     const code = typeof value.code === "string" && /^[a-f0-9]{12}$/.test(value.code) ? value.code : undefined;
     return { state: value.state, ...(code && { code }) };
   }
   if (value?.state === "unavailable") {
-    if (value.reason === "transport") return { state: "unavailable", reason: "transport" };
+    if (value.reason === "transport" || value.reason === "adoption") return { state: "unavailable", reason: value.reason };
     if (typeof value.unlinkContext === "string" && value.unlinkContext.trim()) {
       return { state: "unavailable", unlinkContext: value.unlinkContext };
     }
@@ -83,11 +91,30 @@ export async function application(context: string, signal: AbortSignal) {
   return html;
 }
 
-export const executeOperation: Execute = async (context, { method, path, body }, signal) => {
-  const res = await send("/api/money/operation", signal, { context, method, path, body });
+export const executeOperation: Execute = async (context, { method, path, body }, signal, role) => {
+  const res = await send("/api/money/operation", signal, { context, method, path, body }, role === "owner" ? ownerWait : 5000);
   if (res.status === 204) return { status: 204 };
   if (![200, 201, 400, 404, 409, 422].includes(res.status) || !/^application\/json(?:;|$)/i.test(res.headers.get("content-type") ?? "")) {
     throw new Error("Unavailable");
   }
   return { status: res.status, body: await res.json() };
 };
+
+export type ExportKind = "transactions" | "database";
+const exportTypes = { transactions: /^text\/csv(?:;|$)/i, database: /^application\/(?:vnd\.sqlite3|x-sqlite3|octet-stream)(?:;|$)/i };
+
+/** An owner's whole-ledger export, saved by the browser under Tern's own name for it. */
+export async function exportLedger(context: string, kind: ExportKind, signal: AbortSignal) {
+  const res = await send("/api/money/export", signal, { context, kind }, ownerWait);
+  if (res.status !== 200 || !exportTypes[kind].test(res.headers.get("content-type") ?? "")) throw new Error("Unavailable");
+  const blob = await res.blob();
+  const date = new Date().toISOString().slice(0, 10);
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = kind === "database" ? `money-${date}.db` : `money-transactions-${date}.csv`;
+  link.rel = "noopener";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+}
