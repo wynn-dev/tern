@@ -20,6 +20,16 @@ import { Sidebar } from "@/components/sidebar";
 import { controls, shell, useNarrow, type MoneyShell } from "./shell";
 
 export type MoneySurface = ComponentType<FrameProps>;
+
+// Where an Escape began, read before any dialog closes on it: by the time it bubbles up,
+// a dialog that closed has taken its target out of the page, and with it the dialog around it.
+const LAYERS = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
+const layered = new WeakSet<Event>();
+if (typeof window !== "undefined") window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && e.target instanceof Element && e.target.closest(LAYERS)) layered.add(e);
+}, true);
+/** Whether this Escape is for a dialog or menu over Money (Settings, the narrow menu), not Money. */
+const overLayer = (e: Event) => layered.has(e) || (e.target instanceof Element && !!e.target.closest(LAYERS));
 type Target = { id: number; context: string };
 type Layer = { find: boolean; money: boolean; target?: Target; revision?: number };
 
@@ -146,9 +156,7 @@ export function Workspace({ enabled, children, surface = MoneyFrame }: { enabled
     const shield = (e: KeyboardEvent) => {
       if (!layer) return;
       e.stopPropagation();
-      // Escape in a dialog or menu over Money (Settings, the narrow menu) closes that, not Money
-      const layered = e.target instanceof Element && e.target.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]');
-      if (e.key === "Escape" && !layer.find && !pending && !layered) back();
+      if (e.key === "Escape" && !layer.find && !pending && !overLayer(e)) back();
     };
     document.addEventListener("keydown", shield);
     window.addEventListener("keydown", key, true);
@@ -314,8 +322,7 @@ function Overlay({ layer, account, setLayer, leave, goBack, navigation, find, se
       {layer.money && <div ref={root} className="fixed inset-0 z-40 flex bg-background"
         onKeyDown={(e) => {
           e.stopPropagation();
-          const layered = e.target instanceof Element && e.target.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]');
-          if (e.key === "Escape" && !layer.find && !layered) goBack();
+          if (e.key === "Escape" && !layer.find && !overLayer(e.nativeEvent)) goBack();
         }}>
         <shell.Provider value={moneyShell}>
           {narrow ? <Sheet.Root open={menu} onOpenChange={setMenu}>

@@ -525,3 +525,23 @@ test("a narrow window folds Tern's sidebar into a drawer with the same places", 
     g.matchMedia = media;
   }
 });
+
+test("Escape that closes Tern's Settings over Money leaves Money where it is", async () => {
+  await setup();
+  await click("Money");
+  // as a dialog does: it closes on Escape before the key reaches Money, taking its target out of the page
+  const dialog = document.createElement("div");
+  dialog.setAttribute("role", "dialog");
+  const button = document.createElement("button");
+  dialog.append(button);
+  document.body.append(dialog);
+  const close = (e: KeyboardEvent) => { if (e.key === "Escape") button.remove(); };
+  document.addEventListener("keydown", close, true);
+  try {
+    await act(async () => { button.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  } finally {
+    document.removeEventListener("keydown", close, true);
+  }
+  expect(mounted).toBe(true);
+  expect(location.pathname).toBe("/money");
+});
