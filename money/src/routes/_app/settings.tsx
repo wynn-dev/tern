@@ -11,7 +11,7 @@ import {
   LedgerGeneralSettings,
   LedgerRulesSettings,
 } from "@/embedded/settings"
-import { canManage } from "@/lib/platform"
+import { canManage, hostShell } from "@/lib/platform"
 
 const SECTIONS = [
   { value: "general", label: "General" },
@@ -34,25 +34,36 @@ export const Route = createFileRoute("/_app/settings")({
 function SettingsPage() {
   const { section = "general" } = Route.useSearch()
   const navigate = useNavigate({ from: Route.fullPath })
+  // In Tern the sidebar nests the sections under Settings, so the page is
+  // just the chosen one, titled by it. On its own Money switches them here.
+  const inTern = hostShell()
   return (
     <Page
-      title="Settings"
+      title={
+        inTern ? SECTIONS.find((s) => s.value === section)!.label : "Settings"
+      }
       width="narrow"
       actions={
-        <Tabs
-          value={section}
-          onValueChange={(v) =>
-            void navigate({ search: { section: v as Section }, replace: true })
-          }
-        >
-          <TabsList aria-label="Settings section" className={switchList}>
-            {SECTIONS.map((s) => (
-              <TabsTrigger key={s.value} value={s.value} className={switchItem}>
-                {s.label}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
+        !inTern && (
+          <Tabs
+            value={section}
+            onValueChange={(v) =>
+              void navigate({ search: { section: v as Section }, replace: true })
+            }
+          >
+            <TabsList aria-label="Settings section" className={switchList}>
+              {SECTIONS.map((s) => (
+                <TabsTrigger
+                  key={s.value}
+                  value={s.value}
+                  className={switchItem}
+                >
+                  {s.label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
+        )
       }
     >
       <div className="min-w-0">
