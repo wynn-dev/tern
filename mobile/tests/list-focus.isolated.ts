@@ -38,6 +38,7 @@ const focused: string[] = [];
 mock.module("../src/components/ThreadRow", () => ({ ThreadRow: N, focusRow: (k: string) => focused.push(k) }));
 mock.module("../src/components/listGestures", () => ({ useListGestures: () => ({ toTop: N, reveal: N }) }));
 mock.module("../src/components/EmptyState", () => ({ Empty: N }));
+mock.module("../src/components/ZeroUnread", () => ({ ZeroUnread: N }));
 mock.module("react-native-gesture-handler", () => ({ FlatList: N, GestureDetector: N, RefreshControl: N }));
 mock.module("react-native-reanimated", () => ({ default: { View: N } }));
 mock.module("../src/lib/keyboard", () => ({ useKeyboardPadding: () => ({}) }));
