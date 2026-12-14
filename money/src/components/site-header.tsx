@@ -28,7 +28,7 @@ export function SiteHeader({
   return (
     <header className="flex shrink-0 items-end gap-3 pt-4 pb-3 md:pt-8 md:pb-4 md:in-[.host-shell]:h-14 md:in-[.host-shell]:items-center md:in-[.host-shell]:py-0">
       {/* Inside Tern's shell, Mail's header: a 56px bar, the dateline beside the title as Mail's "10 unread". */}
-      <div className="flex min-h-8 min-w-0 flex-1 flex-col justify-end gap-1 md:in-[.host-shell]:flex-row md:in-[.host-shell]:justify-start md:in-[.host-shell]:items-baseline md:in-[.host-shell]:gap-2">
+      <div className="flex min-h-8 min-w-0 flex-1 flex-col justify-end gap-1 md:in-[.host-shell]:min-h-0 md:in-[.host-shell]:flex-row md:in-[.host-shell]:justify-start md:in-[.host-shell]:items-baseline md:in-[.host-shell]:gap-2">
         {parent && !hostBack() && (
           <Link
             to={parent.to}
@@ -37,7 +37,7 @@ export function SiteHeader({
             ‹ {parent.label}
           </Link>
         )}
-        <h1 className="truncate text-headline">{title}</h1>
+        <h1 className="truncate text-headline md:in-[.host-shell]:leading-[1.5]!">{title}</h1>
         {dateline && (
           <div className="truncate text-[13px] text-muted-foreground md:in-[.host-shell]:text-[12px]">
             {dateline}
