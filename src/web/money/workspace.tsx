@@ -205,6 +205,14 @@ function Overlay({ layer, account, setLayer, leave, goBack, navigation, find, se
   const [place, setPlace] = useState<Place | null>(null);
   const narrow = useNarrow();
   const [menu, setMenu] = useState(false);
+  // the drawer hands the keyboard back: to Money after choosing a place, else to its button
+  const chose = useRef(false);
+  const drawer = useRef<HTMLDivElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const choose = () => {
+    chose.current = menu;
+    setMenu(false);
+  };
   useLayoutEffect(() => {
     const visibility = () => flushSync(() => setVisit((previous) => previous + 1));
     document.addEventListener("visibilitychange", visibility);
@@ -264,7 +272,7 @@ function Overlay({ layer, account, setLayer, leave, goBack, navigation, find, se
   const linked = access?.state === "linked" && !paused;
   // every way out of a place asks first about an unsaved edit, and folds the narrow menu
   const away = (action: () => void) => {
-    setMenu(false);
+    choose();
     guard(action);
   };
   const moneyShell: MoneyShell = {
@@ -272,7 +280,7 @@ function Overlay({ layer, account, setLayer, leave, goBack, navigation, find, se
     linked,
     page: linked ? (place?.page ?? null) : null,
     go: (to) => {
-      setMenu(false);
+      choose();
       if (!linked) return showMoney();
       // Only the open report or part of Settings is surely where Money is already;
       // a section's row also leaves whatever is open inside it.
@@ -305,7 +313,21 @@ function Overlay({ layer, account, setLayer, leave, goBack, navigation, find, se
           {narrow ? <Sheet.Root open={menu} onOpenChange={setMenu}>
             <Sheet.Portal>
               <Sheet.Overlay className="fixed inset-0 z-50 bg-black/30 duration-150 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0" />
-              <Sheet.Content aria-describedby={undefined} className="fixed inset-y-0 left-0 z-50 flex w-[min(280px,85vw)] bg-sidebar shadow-2xl outline-none duration-200 ease-(--ease-snap) data-[state=closed]:animate-out data-[state=closed]:slide-out-to-left data-[state=open]:animate-in data-[state=open]:slide-in-from-left">
+              <Sheet.Content ref={drawer} aria-describedby={undefined}
+                onOpenAutoFocus={(e) => {
+                  e.preventDefault();
+                  const rows = drawer.current;
+                  (rows?.querySelector<HTMLElement>('[aria-current="page"]') ?? rows?.querySelector<HTMLElement>("nav button, aside button:not(:disabled)"))?.focus();
+                }}
+                onCloseAutoFocus={(e) => {
+                  e.preventDefault();
+                  const into = chose.current;
+                  chose.current = false;
+                  // a question about unsaved changes keeps the keyboard
+                  if (document.activeElement?.closest('[role="dialog"], [role="alertdialog"]')) return;
+                  (into ? root.current?.querySelector<HTMLElement>('section[aria-label="Money"]') : opener.current)?.focus();
+                }}
+                className="fixed inset-y-0 left-0 z-50 flex w-[min(280px,85vw)] bg-sidebar shadow-2xl outline-none duration-200 ease-(--ease-snap) data-[state=closed]:animate-out data-[state=closed]:slide-out-to-left data-[state=open]:animate-in data-[state=open]:slide-in-from-left">
                 <Sheet.Title className="sr-only">Tern</Sheet.Title>
                 <Sidebar className="w-full" />
               </Sheet.Content>
@@ -314,7 +336,7 @@ function Overlay({ layer, account, setLayer, leave, goBack, navigation, find, se
         </shell.Provider>
         <section aria-label="Money" tabIndex={-1} className="flex min-w-0 flex-1 flex-col outline-none">
           {narrow && <div className="flex h-12 shrink-0 items-center gap-1 border-b px-2">
-            <IconButton label="Show Tern’s sidebar" data-money-menu aria-expanded={menu} onClick={() => setMenu(true)}><PanelLeftIcon /></IconButton>
+            <IconButton ref={opener} label="Show Tern’s sidebar" data-money-menu aria-expanded={menu} onClick={() => setMenu(true)}><PanelLeftIcon /></IconButton>
             <span className="flex items-center gap-1.5 pl-1 text-[13.5px] font-medium"><WalletIcon className="size-[15px]" /> Money</span>
             <IconButton label="Find" className="ml-auto" onClick={find}><SearchIcon /></IconButton>
           </div>}

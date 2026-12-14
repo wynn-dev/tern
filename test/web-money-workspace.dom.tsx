@@ -497,13 +497,23 @@ test("a narrow window folds Tern's sidebar into a drawer with the same places", 
     expect(document.querySelector("aside")).toBeNull();
     const menu = document.querySelector<HTMLButtonElement>('[aria-label="Show Tern’s sidebar"]')!;
     expect(menu.getAttribute("aria-expanded")).toBe("false");
+    const sent: string[] = [];
+    await act(async () => place({ section: "/budget", page: null, go: (to) => void sent.push(to) }));
     await act(async () => menu.click());
     expect(document.querySelector('[role="dialog"] aside')).not.toBeNull();
-    const sent: string[] = [];
-    await act(async () => place({ section: "/", page: null, go: (to) => void sent.push(to) }));
+    // the keyboard lands where Money is, and goes back to the button when nothing is chosen
+    expect(document.activeElement).toBe(row("Budget")!);
+    await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    expect(document.querySelector('[role="dialog"] aside')).toBeNull();
+    expect(document.activeElement).toBe(menu);
+    expect(mounted).toBe(true);
+    await act(async () => menu.click());
     await act(async () => row("Accounts")!.click());
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
     expect(sent).toEqual(["/accounts"]);
     expect(document.querySelector('[role="dialog"] aside')).toBeNull();
+    expect(document.activeElement).toBe(document.querySelector('section[aria-label="Money"]'));
   } finally {
     g.matchMedia = media;
   }
