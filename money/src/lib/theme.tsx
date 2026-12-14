@@ -9,7 +9,16 @@ let frameTheme: Theme = "system"
 /** Runs before first paint (inlined in <head>) so the page never flashes the wrong theme. */
 export const themeScript = `(function(){try{var t=localStorage.getItem("${KEY}")||"system";var d=t==="dark"||(t==="system"&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.classList.toggle("dark",d)}catch(e){}})()`
 
+/** Inside Tern's shell, Tern's light or dark; Money's own choice and the OS's don't apply. */
+let hostTheme: "light" | "dark" | undefined
+
+export function applyHostTheme(value: "light" | "dark") {
+  hostTheme = value
+  document.documentElement.classList.toggle("dark", value === "dark")
+}
+
 function apply(theme: Theme) {
+  if (hostTheme) return
   const dark =
     theme === "dark" ||
     (theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches)

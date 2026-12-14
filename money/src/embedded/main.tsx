@@ -28,21 +28,25 @@ import { Route as transactions } from "@/routes/_app/transactions"
 import { Route as settings } from "@/routes/_app/settings"
 import { queries } from "@/lib/api"
 import { setLocale, setTimeZone } from "@/lib/format"
-import { launch } from "./transport"
+import { applyHostTheme } from "@/lib/theme"
+import { hostShell, launch } from "./transport"
 import { reportNavigation } from "./navigation"
 import { EmbeddedSetup } from "./setup"
 import "./styles.css"
 
 function Money() {
   usePageShortcuts()
+  // Inside Tern's shell, Tern's sidebar or the iPhone's menu holds Money's
+  // places; Money draws only the page.
+  const shell = hostShell()
   return (
     <TooltipProvider>
       <div className="flex min-h-svh flex-col">
-        <Masthead />
+        {!shell && <Masthead />}
         <main className="flex min-w-0 flex-1 flex-col">
           <Outlet />
         </main>
-        <BottomBar />
+        {!shell && <BottomBar />}
       </div>
       <BankReturns />
       <Toaster
@@ -125,12 +129,18 @@ export function embeddedRouter(
   })
 }
 
-const channel = launch(async (path) => {
+const channel = launch(async (path, _role, _code, host) => {
+  const root = document.documentElement
+  root.classList.toggle("host-shell", host.shell)
+  root.classList.toggle("host-phone", host.back)
+  if (host.theme) applyHostTheme(host.theme)
+  else root.classList.toggle("dark", matchMedia("(prefers-color-scheme: dark)").matches)
   const history = createMemoryHistory({ initialEntries: [path] })
   history.subscribe(
     reportNavigation(
       (message) => channel?.send(message),
-      () => history.canGoBack()
+      () => history.canGoBack(),
+      () => history.location.pathname
     )
   )
   const queryClient = new QueryClient({
@@ -184,10 +194,6 @@ const channel = launch(async (path) => {
     true
   )
   const stopFind = onOpenPalette(() => channel?.send({ type: "find" }))
-  document.documentElement.classList.toggle(
-    "dark",
-    matchMedia("(prefers-color-scheme: dark)").matches
-  )
   const view = createRoot(document.getElementById("root")!, {
     onUncaughtError: () => channel?.fail(),
   })
@@ -205,7 +211,18 @@ const channel = launch(async (path) => {
     },
     { once: true }
   )
-  return () => {
-    if (history.canGoBack()) history.back()
+  return {
+    back: () => {
+      if (history.canGoBack()) history.back()
+    },
+    // The host asked first if an edit would be lost. Its own place again
+    // from a page inside it (Accounts from an account) goes up to it.
+    go: (to) => {
+      if (history.location.pathname !== to || history.location.search)
+        history.push(to)
+    },
+    theme: (value) => {
+      if (host.shell) applyHostTheme(value)
+    },
   }
 })

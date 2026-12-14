@@ -41,7 +41,7 @@ const insets = `
   :is(input, textarea, select, [contenteditable]:not([contenteditable="false"])) { font-size: max(16px, 1em); }
 }
 @media (max-width: 767px) {
-  :root { --money-toast: calc(4.25rem + var(--money-bottom)); }
+  :root:not(.host-shell) { --money-toast: calc(4.25rem + var(--money-bottom)); }
 }
 [data-slot="sheet-content"], [data-slot="drawer-content"]:has(#t-notes) { padding-bottom: var(--money-bottom); }
 `;
