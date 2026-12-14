@@ -43,10 +43,10 @@ function access(value: Partial<Access> | null): Access {
     return { state: value.state, ...(code && { code }) };
   }
   if (value?.state === "unavailable") {
-    if (value.reason === "transport" || value.reason === "adoption") return { state: "unavailable", reason: value.reason };
-    if (typeof value.unlinkContext === "string" && value.unlinkContext.trim()) {
-      return { state: "unavailable", unlinkContext: value.unlinkContext };
-    }
+    if (value.reason === "transport") return { state: "unavailable", reason: "transport" };
+    const { reason, unlinkContext } = value;
+    return { state: "unavailable", ...(reason === "adoption" && { reason }),
+      ...(typeof unlinkContext === "string" && unlinkContext.trim() && { unlinkContext }) };
   }
   return unavailable;
 }

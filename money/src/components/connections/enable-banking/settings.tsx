@@ -18,6 +18,7 @@ import type {
   SyncHours,
 } from "@/shared/enablebanking"
 import { formatDate } from "@/lib/format"
+import { useCopy } from "@/components/settings/mcp"
 import { LinkedRow, RowMenu, Synced } from "@/components/connections/linked-row"
 import { SectionError, SkeletonRows } from "@/components/states"
 import { Aside, SettingsRow, SettingsSection } from "@/components/settings/row"
@@ -100,10 +101,7 @@ function Banks({ status: s }: { status: EnableBankingStatus }) {
   })
   const app = s.application
   const keysSet = s.appId.set && s.privateKey.set
-  const copyRedirect = () =>
-    void navigator.clipboard
-      .writeText(s.redirectUrl)
-      .then(() => toast("Copied the redirect URL"))
+  const [, copy] = useCopy("Copied the redirect URL")
 
   return (
     <SettingsSection
@@ -150,7 +148,7 @@ function Banks({ status: s }: { status: EnableBankingStatus }) {
             >
               {s.privateKey.set ? "Replace private key…" : "Add private key…"}
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={copyRedirect}>
+            <DropdownMenuItem onSelect={() => copy(s.redirectUrl)}>
               Copy redirect URL
             </DropdownMenuItem>
             {s.privateKey.setAt && (

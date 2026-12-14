@@ -119,8 +119,10 @@ test("only an exact owner role is owner; anything else is a ledger client", asyn
   }
 });
 
-test("a Money that failed to start says so, without any context or code", async () => {
+test("a failed Money start retains only the offline unlink marker", async () => {
   respond({ state: "unavailable", reason: "adoption", unlinkContext: "opaque", code: "ab1234567890" });
+  expect(await status(signal)).toEqual({ state: "unavailable", reason: "adoption", unlinkContext: "opaque" });
+  respond({ state: "unavailable", reason: "adoption", unlinkContext: "  " });
   expect(await status(signal)).toEqual({ state: "unavailable", reason: "adoption" });
   respond({ state: "unavailable", reason: "other" });
   expect(await status(signal)).toEqual(unavailable);

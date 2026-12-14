@@ -343,6 +343,24 @@ export function useSaveTransaction() {
   })
 }
 
+export async function undoImport(change: number) {
+  const ids: number[] = []
+  for (let total = Infinity; ids.length < total;) {
+    const page = await api<TransactionPage>(
+      `/transactions${qs({ change, limit: PAGE_SIZE, offset: ids.length })}`
+    )
+    if (!page.items.length) break
+    ids.push(...page.items.map((row) => row.id))
+    total = page.total
+  }
+  for (let offset = 0; offset < ids.length; offset += PAGE_SIZE) {
+    await api<void>("/transactions", {
+      method: "DELETE",
+      body: { ids: ids.slice(offset, offset + PAGE_SIZE) },
+    })
+  }
+}
+
 export function previewCsv(
   accountId: number,
   csv: string,
