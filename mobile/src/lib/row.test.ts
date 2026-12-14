@@ -175,6 +175,26 @@ test("a cancelled touch never runs what a swipe would on letting go; a lifted on
   expect(did).toEqual(["back", "back", "archive", "archive"]);
 });
 
+// A second swipe on a row resting open, its touch unheard by the watcher: it reused the first swipe's letting go, so a
+// cancel still deleted the draft; and after a cancelled first swipe, a real second full swipe did nothing.
+test("a drag whose touch wasn't heard down never runs on an earlier touch's letting go", () => {
+  const r = swipeRelease();
+  const did: string[] = [];
+  const settle = () => r.settle(() => did.push("deleteDraft"), () => did.push("back"));
+  r.began();
+  r.ended(false); // the first swipe, let go: it opened the row
+  r.dragged(); // a second drag, no touch heard
+  settle();
+  expect(did).toEqual(["back"]);
+  r.began();
+  r.ended(true); // a cancelled swipe
+  r.began(); // then a real one, heard
+  r.dragged();
+  settle();
+  r.ended(false);
+  expect(did).toEqual(["back", "deleteDraft"]);
+});
+
 // From the trailing buttons open, a drag back right past Read's line popped and ticked Read, though letting go only shuts.
 test("only a drag from shut can run Read: one from the trailing buttons open can only shut the row", () => {
   expect(leadingRuns("shut")).toBe(true);

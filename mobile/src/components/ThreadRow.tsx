@@ -296,7 +296,8 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, accoun
   const leadingLive = useSharedValue(true);
   // A pan iOS cancels (a call, Control Center, the long-press menu taking the touch) isn't a letting go, but the swipe
   // settles it as one and says it will open. What that would run waits for this pan, alongside the swipe's, to say how
-  // the touch ended: let go, it runs; cancelled, it doesn't, and Read's side shuts.
+  // the touch ended: let go, it runs; cancelled, it doesn't, and Read's side shuts. It wraps the whole swipe, not the
+  // row inside it, which an open swipe stops from taking touches.
   const [release] = useState(swipeRelease);
   const touch = usePanGesture({
     runOnJS: true,
@@ -441,81 +442,83 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, accoun
   );
 
   return (
-    <Swipeable
-      ref={ref}
-      enabled={!picking}
-      // the row follows the finger, as in Mail, so a full swipe is a swipe across, not further than the screen; past
-      // its buttons it gives a little, and let go it settles on a spring from the finger's own speed
-      friction={1}
-      overshootFriction={OVERSHOOT_FRICTION}
-      animationOptions={SETTLE}
-      leftThreshold={LEFT_THRESHOLD}
-      rightThreshold={50}
-      simultaneousWith={touch}
-      onSwipeableOpenStartDrag={() => {
-        leadingLive.value = leadingRuns("shut");
-        setHeld(now.current);
-      }}
-      onSwipeableCloseStartDrag={(dir) => {
-        leadingLive.value = leadingRuns(dir);
-      }}
-      onSwipeableClose={() => {
-        swiped.closed(self);
-        setHeld(null);
-      }}
-      onSwipeableWillOpen={(dir) => {
-        swiped.opened(self);
-        if (dir === "left" && armed.current) {
-          const action = draft ? "deleteDraft" : face.inbox ? "archive" : "inbox";
-          // cancelled, it settles with its buttons open, as letting go short of the line does
-          return release.settle(() => void leave(action), () => {});
-        }
-        // a swipe to the right (the row moving right, opening the left action) toggles read at once, as in Mail;
-        // the library names the direction the row moves, not the side that opens
-        if (dir === "right" && !draft) {
-          const action = face.unread ? "read" : "unread";
-          release.settle(() => run(action), shut);
-        }
-      }}
-      // a draft is yours: there's nothing to mark read
-      renderLeftActions={draft ? undefined : (progress, tr) =>
-        touched ? (
-          <LeadingAction
-            a={{ icon: face.unread ? "envelope.open.fill" : "envelope.badge.fill", label: face.unread ? "Read" : "Unread", color: C.blue, onPress: () => run(face.unread ? "read" : "unread") }}
-            progress={progress}
-            translation={tr}
-            rowHeight={rowHeight}
-            labelled={labelled}
-            live={leadingLive}
-          />
-        ) : <View style={{ width: LEFT }} />
-      }
-      renderRightActions={(_, tr) => {
-        translation.current = tr;
-        if (!touched) return <View style={{ width: draft ? DRAFT : RIGHT }} />;
-        const buttons: Trailing[] = draft
-          ? [{ icon: "trash.fill", label: "Delete", color: C.red, leave: () => leave("deleteDraft") }]
-          : [
-              { icon: face.starred ? "star.slash.fill" : "star.fill", label: face.starred ? "Unstar" : "Star", color: C.orange, onPress: () => run(face.starred ? "unstar" : "star") },
-              { icon: "trash.fill", label: "Trash", color: C.red, leave: () => leave("trash") },
-              face.inbox
-                ? { icon: "archivebox.fill", label: "Archive", color: C.purple, leave: () => leave("archive") }
-                : { icon: "tray.and.arrow.down.fill", label: "Inbox", color: C.purple, leave: () => leave("inbox") },
-            ];
-        return <TrailingActions buttons={buttons} translation={tr} rowWidth={rowWidth} rowHeight={rowHeight} labelled={labelled} onArm={onArm} />;
-      }}
-    >
-      {/* a draft opens in the composer: it has no thread to preview or answer */}
-      <GestureDetector gesture={touch}>
-        <View collapsable={false}>
+    <GestureDetector gesture={touch}>
+      <View collapsable={false}>
+        <Swipeable
+          ref={ref}
+          enabled={!picking}
+          // the row follows the finger, as in Mail, so a full swipe is a swipe across, not further than the screen; past
+          // its buttons it gives a little, and let go it settles on a spring from the finger's own speed
+          friction={1}
+          overshootFriction={OVERSHOOT_FRICTION}
+          animationOptions={SETTLE}
+          leftThreshold={LEFT_THRESHOLD}
+          rightThreshold={50}
+          simultaneousWith={touch}
+          onSwipeableOpenStartDrag={() => {
+            release.dragged();
+            leadingLive.value = leadingRuns("shut");
+            setHeld(now.current);
+          }}
+          onSwipeableCloseStartDrag={(dir) => {
+            release.dragged();
+            leadingLive.value = leadingRuns(dir);
+          }}
+          onSwipeableClose={() => {
+            swiped.closed(self);
+            setHeld(null);
+          }}
+          onSwipeableWillOpen={(dir) => {
+            swiped.opened(self);
+            if (dir === "left" && armed.current) {
+              const action = draft ? "deleteDraft" : face.inbox ? "archive" : "inbox";
+              // cancelled, it settles with its buttons open, as letting go short of the line does
+              return release.settle(() => void leave(action), () => {});
+            }
+            // a swipe to the right (the row moving right, opening the left action) toggles read at once, as in Mail;
+            // the library names the direction the row moves, not the side that opens
+            if (dir === "right" && !draft) {
+              const action = face.unread ? "read" : "unread";
+              release.settle(() => run(action), shut);
+            }
+          }}
+          // a draft is yours: there's nothing to mark read
+          renderLeftActions={draft ? undefined : (progress, tr) =>
+            touched ? (
+              <LeadingAction
+                a={{ icon: face.unread ? "envelope.open.fill" : "envelope.badge.fill", label: face.unread ? "Read" : "Unread", color: C.blue, onPress: () => run(face.unread ? "read" : "unread") }}
+                progress={progress}
+                translation={tr}
+                rowHeight={rowHeight}
+                labelled={labelled}
+                live={leadingLive}
+              />
+            ) : <View style={{ width: LEFT }} />
+          }
+          renderRightActions={(_, tr) => {
+            translation.current = tr;
+            if (!touched) return <View style={{ width: draft ? DRAFT : RIGHT }} />;
+            const buttons: Trailing[] = draft
+              ? [{ icon: "trash.fill", label: "Delete", color: C.red, leave: () => leave("deleteDraft") }]
+              : [
+                  { icon: face.starred ? "star.slash.fill" : "star.fill", label: face.starred ? "Unstar" : "Star", color: C.orange, onPress: () => run(face.starred ? "unstar" : "star") },
+                  { icon: "trash.fill", label: "Trash", color: C.red, leave: () => leave("trash") },
+                  face.inbox
+                    ? { icon: "archivebox.fill", label: "Archive", color: C.purple, leave: () => leave("archive") }
+                    : { icon: "tray.and.arrow.down.fill", label: "Inbox", color: C.purple, leave: () => leave("inbox") },
+                ];
+            return <TrailingActions buttons={buttons} translation={tr} rowWidth={rowWidth} rowHeight={rowHeight} labelled={labelled} onArm={onArm} />;
+          }}
+        >
+          {/* a draft opens in the composer: it has no thread to preview or answer */}
           {picking || draft ? row : (
             <RowMenu thread={t} mine={mine} onOpen={onPress}>
               {row}
             </RowMenu>
           )}
-        </View>
-      </GestureDetector>
-    </Swipeable>
+        </Swipeable>
+      </View>
+    </GestureDetector>
   );
 }
 

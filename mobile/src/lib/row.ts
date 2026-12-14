@@ -148,21 +148,30 @@ export function rowExit() {
 /**
  * A swipe's letting go, told apart from a touch iOS cancels (a call, Control Center, the long-press menu taking it):
  * the swipe settles both alike and says it will open, so what that would run waits for the touch's own end. Let go, it
- * runs; cancelled, it doesn't. Whichever is heard first, the other is waited for; a new touch starts afresh.
+ * runs; cancelled, it doesn't. Whichever is heard first, the other is waited for; a new touch starts afresh. A drag
+ * that starts with no touch heard down (the watcher missed it) never borrows an earlier touch's letting go: it counts
+ * as cancelled, so it settles without running anything.
  */
 export function swipeRelease() {
+  let down = false;
   let ended: "released" | "cancelled" | null = null;
   let pending: { go: () => void; back: () => void } | null = null;
   return {
     began() {
+      down = true;
       ended = null;
       pending = null;
     },
     ended(cancelled: boolean) {
+      down = false;
       ended = cancelled ? "cancelled" : "released";
       const p = pending;
       pending = null;
       if (p) (cancelled ? p.back : p.go)();
+    },
+    /** A swipe's drag starting: the touch it belongs to should be down by now. */
+    dragged() {
+      if (!down) ended = "cancelled";
     },
     /** What letting go runs (go), or does instead when the touch was cancelled (back). */
     settle(go: () => void, back: () => void) {
