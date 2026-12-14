@@ -65,16 +65,35 @@ test("hosted on the phone, Money opens in Tern's theme with Tern's shell, before
   expect(hosted("<p>x</p>", "light")).toBe('<html class="host-shell host-phone"><p>x</p>');
 });
 
-function start(html: string) {
+function start(html: string, visualViewport?: object) {
   const messages: unknown[] = [];
-  const frame = { srcdoc: "", contentWindow: {}, style: {}, setAttribute() {}, remove() {} };
+  const frame = { srcdoc: "", contentWindow: {}, style: {} as Record<string, string>, setAttribute() {}, remove() {} };
   const handlers: Record<string, (event?: unknown) => void> = {};
-  const window = { addEventListener(name: string, cb: () => void) { handlers[name] = cb; }, ReactNativeWebView: { postMessage() {} } };
+  const window: Record<string, unknown> = { addEventListener(name: string, cb: () => void) { handlers[name] = cb; }, ReactNativeWebView: { postMessage() {} }, visualViewport };
   runInNewContext(html.split("<body><script>")[1].split("</script>")[0], { window, document: { createElement: () => frame, body: { appendChild() {} } }, crypto });
   handlers.load();
   handlers.message({ data: { type: "florin:ready" }, source: frame.contentWindow, origin: "null", ports: [{ postMessage: (m: unknown) => messages.push(m) }] });
-  return { messages, srcdoc: frame.srcdoc };
+  return { messages, srcdoc: frame.srcdoc, frame, window };
 }
+
+test("once the keyboard has gone, Money takes the whole page, whatever a viewport measured mid-fold still says", () => {
+  const listeners: Record<string, () => void> = {};
+  // a fold dismissed the keyboard, and the viewport still measures what it left
+  const viewport = { scale: 1, height: 300, offsetTop: 0, addEventListener(name: string, cb: () => void) { listeners[name] = cb; } };
+  const page = start(wrapper("<p>x</p>", undefined, "ledger", undefined, "light"), viewport);
+  const tell = page.window.ternMoney as (message: object) => void;
+  expect(page.frame.style.height).toBe("300px");
+  tell({ type: "viewport", keyboard: false });
+  expect(page.frame.style).toMatchObject({ height: "100%", top: "0px" });
+  listeners.resize();
+  expect(page.frame.style.height).toBe("100%");
+  // with the keyboard up, Money fits above it again
+  viewport.height = 420;
+  tell({ type: "viewport", keyboard: true });
+  expect(page.frame.style.height).toBe("420px");
+  // the wrapper keeps it: Money never sees a message it doesn't know
+  expect(page.messages).toEqual([{ type: "start", shell: "host", back: "host", theme: "light" }]);
+});
 
 test("the phone asks Money for the host's shell, Back and theme; without a theme, Money starts as it always has", () => {
   const bundle = "<!doctype html><html><body></body></html>";

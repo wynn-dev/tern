@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import * as WebBrowser from "expo-web-browser";
-import { ActivityIndicator, Alert, StyleSheet, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, Alert, Keyboard, StyleSheet, useWindowDimensions, View } from "react-native";
 import { KeyboardController } from "react-native-keyboard-controller";
 import { WebView } from "react-native-webview";
 import { C } from "@/components/theme";
@@ -47,7 +47,17 @@ export function Surface({ find, context, role, code, open, onBack, onFind, schem
   useEffect(() => {
     if (previousWidth.current !== width) void KeyboardController.dismiss();
     previousWidth.current = width;
+    // a fold with no keyboard up still resizes Money: it measures again, from the whole page
+    if (!Keyboard.isVisible()) web.current?.injectJavaScript(deliver({ type: "viewport", keyboard: false }));
   }, [width]);
+  // Money's page measures what the keyboard leaves of it as the keyboard moves, and a fold that dismisses it mid-way
+  // can leave it measuring the keyboard still there; Tern knows, and says so once it has settled
+  useEffect(() => {
+    const tell = (keyboard: boolean) => () => web.current?.injectJavaScript(deliver({ type: "viewport", keyboard }));
+    const shown = Keyboard.addListener("keyboardDidShow", tell(true));
+    const hidden = Keyboard.addListener("keyboardDidHide", tell(false));
+    return () => { shown.remove(); hidden.remove(); };
+  }, []);
   const [source, setSource] = useState<{ html: string }>();
   const [ready, setReady] = useState(false);
   const listener = useRef<((raw: string) => void) | null>(null);

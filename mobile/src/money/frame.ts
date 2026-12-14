@@ -53,9 +53,14 @@ window.addEventListener('load', () => {
   frame.referrerPolicy = 'no-referrer';
   frame.title = 'Money';
   const viewport = window.visualViewport;
+  // Tern says when iOS's keyboard shows or hides: with none, Money takes the whole page, whatever a viewport measured
+  // mid-fold still says
+  let keyboard = null;
+  let resize = () => {};
   if (viewport) {
     frame.style.position = 'fixed';
-    const resize = () => {
+    resize = () => {
+      if (keyboard === false) { frame.style.height = '100%'; frame.style.top = '0px'; return; }
       if (viewport.scale !== 1 || viewport.height <= 0) return;
       frame.style.height = viewport.height + 'px';
       frame.style.top = viewport.offsetTop + 'px';
@@ -77,6 +82,7 @@ window.addEventListener('load', () => {
     window.ternMoney = message => {
       if (message.type === 'close') close();
       else if (message.type === 'suspend') frame.inert = message.value;
+      else if (message.type === 'viewport') { keyboard = message.keyboard === true; resize(); }
       else port.postMessage(message);
     };
     send({type:'ready'});
