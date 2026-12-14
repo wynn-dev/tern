@@ -9,8 +9,8 @@ import { addMonths, today } from "@/server/data/validate"
 
 useTempHome()
 
-const month = addMonths(today().slice(0, 7), -1)
-const start = addMonths(month, -2) + "-05"
+let month: string
+let start: string
 let checking = 0
 let broker = 0
 
@@ -23,6 +23,8 @@ function categoryId(name: string): number {
 }
 
 beforeAll(() => {
+  month = addMonths(today().slice(0, 7), -1)
+  start = addMonths(month, -2) + "-05"
   checking = data.createAccount("person", {
     name: "Day to day",
     type: "checking",
