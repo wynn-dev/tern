@@ -27,7 +27,7 @@ export function SiteHeader({
   const pathname = useRouterState({ select: (s) => s.location.pathname })
   return (
     <header className="flex shrink-0 items-end gap-3 pt-4 pb-3 md:pt-8 md:pb-4">
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
+      <div className="flex min-h-8 min-w-0 flex-1 flex-col justify-end gap-1">
         {parent && !hostBack() && (
           <Link
             to={parent.to}
