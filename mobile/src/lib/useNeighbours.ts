@@ -3,7 +3,7 @@ import { useEffect, useMemo } from "react";
 import { AccessibilityInfo } from "react-native";
 import { queryClient, threadsKey, useThread, useThreads } from "./client";
 import { subjectOf } from "./format";
-import { neighbours, type Page } from "./lists";
+import { neighbours, traversalRows, type Page } from "./lists";
 import { stillListed } from "./mailboxes";
 import { threadKey, type Thread } from "./types";
 import { useShallow } from "zustand/react/shallow";
@@ -59,6 +59,9 @@ export function useNeighbours(sel: Selected | null) {
     // `open` isn't read here, but its loading puts the thread in by date when the order doesn't have it
     [where, account, thread, list.data, open],
   );
+  const scope = threadsKey(where).join("\u0000");
+  const rows = useMemo(() => account && thread ? traversalRows(list.data, open, account, thread,
+    where.order?.list === scope ? where.order.rows : null, kept(where.view)) : [], [account, thread, list.data, open, where.order, where.view, scope]);
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = list;
   useEffect(() => {
     if (n.last && hasNextPage && !isFetchingNextPage) void fetchNextPage();
@@ -78,6 +81,7 @@ export function useNeighbours(sel: Selected | null) {
     AccessibilityInfo.announceForAccessibility(subjectOf(t.subject));
   };
   return {
+    rows, scope, more: hasNextPage,
     hasPrev: !!n.prev,
     hasNext: !!n.next,
     up: () => go("up"),

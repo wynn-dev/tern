@@ -5,8 +5,7 @@ import { ActivityIndicator, LayoutAnimation, Pressable, StyleSheet, Text, useWin
 import { FlatList, GestureDetector, RefreshControl } from "react-native-gesture-handler";
 import Animated from "react-native-reanimated";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
-import { api, queryClient, threadsKey, useAccounts, useThreads, useToast } from "@/lib/client";
-import { sizeClass } from "@/lib/layout";
+import { api, threadsKey, useAccounts, useThread, useThreads, useToast } from "@/lib/client";
 import { listWaiting, useConnection, WAIT_SAID_MS } from "@/lib/connection";
 import { useKeyboardPadding } from "@/lib/keyboard";
 import { useSession } from "@/lib/session";
@@ -26,12 +25,6 @@ import { useListGestures } from "./listGestures";
 import { focusRow, ThreadRow } from "./ThreadRow";
 import { C } from "./theme";
 
-/** The open thread as the reader has it, if it belongs in this mailbox read or not (Unread lists it while it's open). */
-function openThread(sel: { account: string; thread: string }, view: string): Thread | null {
-  const t = queryClient.getQueryData<{ thread: Thread }>(["thread", sel.account, sel.thread])?.thread;
-  return t && stillListed(view, t, false) ? t : null;
-}
-
 /** After the gap closes (`collapse`) and VoiceOver has said what was done (UndoPill's "Archived"). */
 const FOCUS_AFTER_MS = 600;
 
@@ -41,16 +34,17 @@ const collapse = () => LayoutAnimation.configureNext(LayoutAnimation.create(200,
  * The unified list: every account's threads in one, newest first, with each account's colour when they're mixed.
  * In Unread, the thread you opened stays listed while it's open and collapses out once you move on.
  */
-export const ThreadList = memo(function ThreadList({ onOpen }: { onOpen: (t: Thread) => void }) {
+type ListProps = { onOpen: (t: Thread) => void; aboveKeyboard: boolean; writing: boolean };
+export const ThreadList = memo(function ThreadList(props: ListProps) {
   // the list's own safe area: what of it the header above and the bars below cover, as the list's scroll view sees it
   return (
     <SafeAreaProvider style={styles.fill}>
-      <List onOpen={onOpen} />
+      <List {...props} />
     </SafeAreaProvider>
   );
 });
 
-function List({ onOpen }: { onOpen: (t: Thread) => void }) {
+function List({ onOpen, aboveKeyboard, writing }: ListProps) {
   const q = useThreads();
   const accounts = useAccounts();
   const { selected, account, view, unreadOnly, query, picked } = useUi(useShallow((s) => ({ selected: s.selected, account: s.account, view: s.view, unreadOnly: s.unreadOnly, query: s.query, picked: s.picked })));
@@ -60,6 +54,8 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
 
   // the open thread, held so the Unread view keeps showing it after it's read
   const unreadList = view === "inbox" && unreadOnly && !query;
+  const current = unreadList ? selected : null;
+  const latest = useThread(current?.account, current?.thread).data?.thread;
   const held = useRef<Thread | null>(null);
   const rows = useMemo(() => {
     const all = q.data?.pages.flatMap((p) => p.threads) ?? [];
@@ -72,11 +68,13 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
       return list;
     }
     // in Unread, the open thread stays listed: the one you read here, or one opened again (an Undo) that's read
-    held.current = heldOpen(unreadList, sel, held.current, () => openThread(selected!, view));
-    return withOpen(list, held.current);
-  }, [q.data, selected, unreadList, view]);
+    held.current = heldOpen(unreadList, sel, held.current, () => latest && stillListed(view, latest, false) ? latest : null);
+    return withOpen(list, held.current, latest);
+  }, [q.data, selected, unreadList, view, latest]);
 
-  const gestures = useListGestures(rows);
+  const selKey = selected ? `${selected.account}:${selected.thread}` : null;
+  const scope = threadsKey({ view, account, unreadOnly, query }).join("\u0000");
+  const gestures = useListGestures(rows, selKey, scope);
 
   // a row the actions rotor archived or deleted: VoiceOver goes on to the row in its place once the gap has closed
   // (lib/rowFocus), rather than back to the top of the screen
@@ -94,7 +92,7 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
   }, [rows]);
   useEffect(() => () => clearTimeout(focusing.current), []);
 
-  const shown: Shown = { list: threadsKey({ view, account, unreadOnly, query }).join("\u0000"), loaded: !!q.data, pages: q.data?.pages.length ?? 0, count: rows.length };
+  const shown: Shown = { list: scope, loaded: !!q.data, pages: q.data?.pages.length ?? 0, count: rows.length };
   const was = useRef(shown);
   // configured in the render that changes the rows, so it's set before React commits them: from an effect (after the
   // commit) it raced the native mount, and an archive's rows below jumped up in a frame instead of closing the gap
@@ -157,9 +155,7 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
     }
   }, [q, accounts]);
 
-  const selKey = selected ? `${selected.account}:${selected.thread}` : null;
-  const { width, fontScale } = useWindowDimensions();
-  const pushes = sizeClass(width) === "compact";
+  const { fontScale } = useWindowDimensions();
   // back after a night away, yesterday's mail says "Yesterday", not the time it came
   const today = useToday();
   const renderItem = useCallback(
@@ -176,7 +172,6 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
           me={me}
           place={place?.text}
           placeIcon={place?.icon}
-          pushes={pushes}
           fontScale={fontScale}
           onPress={onOpen}
           lines={lines}
@@ -188,7 +183,7 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
         />
       );
     },
-    [selKey, colors, me, places, pushes, fontScale, onOpen, lines, mine, picking, picked, today, terms],
+    [selKey, colors, me, places, fontScale, onOpen, lines, mine, picking, picked, today, terms],
   );
 
   // the open thread stays in view as it changes from outside the list: an archive opening the next, the reader's
@@ -256,7 +251,7 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
         requireToFail={gestures.pick}
         onScroll={gestures.onScroll}
         // a row's swipe buttons go once the list moves, as in Mail
-        onScrollBeginDrag={swiped.closeOpen}
+        onScrollBeginDrag={() => { gestures.releaseAnchor(); swiped.closeOpen(); }}
         onContentSizeChange={gestures.onContentSizeChange}
         // the gestures' jumps are bounded by the list's real ends, under the bars (see useListGestures)
         scrollToOverflowEnabled
@@ -265,8 +260,8 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
         keyExtractor={threadKey}
         renderItem={renderItem}
         contentInsetAdjustmentBehavior="automatic"
+        keyboardShouldPersistTaps={writing ? "handled" : "never"}
         keyboardDismissMode="on-drag"
-        ItemSeparatorComponent={Separator}
         showsVerticalScrollIndicator={rows.length > 0}
         onEndReachedThreshold={0.6}
         // a page that failed waits for Try Again, rather than asking again each time the end comes into view
@@ -310,24 +305,20 @@ function List({ onOpen }: { onOpen: (t: Thread) => void }) {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
         initialNumToRender={14}
         windowSize={11}
-        style={{ backgroundColor: C.bg }}
+        style={{ backgroundColor: C.bg, marginBottom: insets.bottom }}
       />
       </View>
       </GestureDetector>
       {/* a search's keyboard covers the bottom, with the search field just above it (about as tall as the bars): the list
           runs to the screen's foot, so the keyboard's whole height on top of the bottom inset */}
-      <Animated.View style={[styles.over, { top: insets.top, bottom: insets.bottom }, keyboardRoom]}>
+      <Animated.View style={[styles.over, { top: insets.top, bottom: insets.bottom }, !aboveKeyboard && keyboardRoom]}>
         {rows.length === 0 ? emptyMessage() : null}
       </Animated.View>
     </View>
   );
 }
 
-// picking, the rows' text moves over for the circles, and the lines between them with it
-const Separator = () => <View style={[styles.sep, useUi((s) => !!s.picked) && { marginLeft: 28 + 36 }]} />;
-
 const styles = StyleSheet.create({
-  sep: { height: StyleSheet.hairlineWidth, backgroundColor: C.separator, marginLeft: 28 },
   fill: { flex: 1 },
   // touches go through to the list, so a pull still refreshes
   over: { position: "absolute", left: 0, right: 0, pointerEvents: "none" },

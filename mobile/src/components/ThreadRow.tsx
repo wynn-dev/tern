@@ -32,8 +32,6 @@ type Props = {
   /** Where a search result lives (Inbox, Archived, a label) and its icon: only a search through all mail shows it. */
   place?: string;
   placeIcon?: SFSymbol;
-  /** Does opening it push a screen (folded)? Then the row ends in a chevron, as in Mail; beside the reader it doesn't. */
-  pushes: boolean;
   /** The text size setting's scale, to keep the unread dot level with the sender's name at every size. */
   fontScale: number;
   onPress: (t: Thread) => void;
@@ -52,7 +50,7 @@ type Props = {
 
 /** The sender line's height at the default text size (17 pt San Francisco), which the unread dot centres on. */
 const FIRST_LINE = 20.3;
-const DOT = 10;
+const DOT = 8;
 /** Select's circle, as Mail's, centred on the sender line like the dot. */
 const CHECK = 22;
 
@@ -216,7 +214,7 @@ function Marked({ text, terms }: { text: string; terms?: readonly string[] }) {
   return marked(text, terms).map((r, i) => (r.hit ? <Text key={i} style={styles.hit}>{r.text}</Text> : r.text));
 }
 
-function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, accountShape, me, place, placeIcon, pushes, fontScale, onPress, lines, mine, picking, picked, today, terms }: Props) {
+function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, accountShape, me, place, placeIcon, fontScale, onPress, lines, mine, picking, picked, today, terms }: Props) {
   const ref = useRef<SwipeableMethods>(null);
   // the row as the list's one-open-row knows it: the same one for the row's life, so it can forget it as it goes
   const [self] = useState(() => ({ close: () => ref.current?.close() }));
@@ -228,6 +226,8 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, accoun
   // a draft's row is about the draft, not whether the conversation's been read
   const marked = unread && !draft;
   const stacked = stacksDate(fontScale);
+  const others = t.participants.filter((p) => !mine.some((m) => m.toLowerCase() === p.email.toLowerCase()));
+  const people = participantsLine(others.length ? { participants: others } : t, me);
   const shut = () => {
     swiped.closed(self);
     ref.current?.close();
@@ -301,11 +301,11 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, accoun
         width.current = e.nativeEvent.layout.width;
         rowWidth.value = width.current;
       }}
-      style={({ pressed }) => [styles.row, lines === 0 && styles.rowDense, (selected || pressed || picked) && { backgroundColor: C.selected }]}
+      style={({ pressed }) => [styles.row, lines === 0 && styles.rowDense, (selected || pressed || picked) && styles.selected]}
       accessibilityRole="button"
       accessibilityLabel={rowLabel(t, { me, account: accountColor ? accountEmail : undefined, place, now: new Date(today), terms })}
       // picking, VoiceOver says whether it's picked, and a double tap picks it, as Mail's Select does
-      accessibilityState={picking ? { selected: picked } : undefined}
+      accessibilityState={{ selected: picking ? picked : selected }}
       accessibilityHint={picking ? (picked ? "Double tap to deselect" : "Double tap to select") : undefined}
       accessibilityActions={picking ? undefined : actions}
       onAccessibilityAction={(e) => {
@@ -322,37 +322,31 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, accoun
         </View>
       ) : null}
       <View style={[styles.gutter, { paddingTop: Math.max(0, Math.round(FIRST_LINE * fontScale - DOT)) / 2 }]}>
-        {marked ? <View style={[styles.dot, { backgroundColor: C.blue }]} /> : null}
+        {marked ? <View style={[styles.dot, { backgroundColor: C.label }]} /> : null}
         {t.starred ? <SymbolView name="star.fill" size={11} tintColor={C.orange} style={{ marginTop: marked ? 6 : 0 }} /> : null}
       </View>
       <View style={styles.body}>
         <View style={styles.top}>
-          <Text style={[styles.from, marked && styles.fromUnread]} numberOfLines={stacked ? 2 : 1}>
-            {draft ? (
-              // a draft reads as Gmail's do: who it's going to, under its marker
-              <>
-                <Text style={{ color: C.red }}>Draft</Text>
-                <Text style={styles.to}> to </Text>
-                {draftTo(draft)}
-              </>
-            ) : (
-              <Marked text={participantsLine(t, me)} terms={terms} />
-            )}
-            {t.count > 1 ? <Text style={styles.count}>{`  ${t.count}`}</Text> : null}
+          <Text style={styles.subject} numberOfLines={stacked ? 2 : 1}>
+            <Marked text={subjectOf(t.subject)} terms={terms} />
           </Text>
           {stacked ? null : <Meta t={t} accountColor={accountColor} accountShape={accountShape} today={today} />}
-          {pushes && !picking ? <SymbolView name="chevron.right" size={11} weight="semibold" tintColor={C.tertiary} style={{ marginLeft: 5 }} /> : null}
         </View>
-        {/* at the largest text sizes the date has a line of its own, so the sender's name isn't cut to a few letters */}
+        {/* at the largest text sizes the date has a line of its own, so the subject isn't cut to a few letters */}
         {stacked ? (
           <View style={styles.top}>
             <Meta t={t} accountColor={accountColor} accountShape={accountShape} today={today} />
           </View>
         ) : null}
-        {/* regular whether read or not, as in Mail: the dot and the sender's weight say unread, and a search's words,
-            heavier, still stand out against it */}
-        <Text style={styles.subject} numberOfLines={1}>
-          <Marked text={subjectOf(t.subject)} terms={terms} />
+        <Text style={styles.from} numberOfLines={stacked ? 2 : 1}>
+          {draft ? (
+            <>
+              <Text style={{ color: C.red }}>Draft</Text>
+              <Text style={styles.to}> to </Text>
+              {draftTo(draft)}
+            </>
+          ) : <Marked text={people} terms={terms} />}
+          {t.count > 1 ? <Text style={styles.count}>{`  ${t.count}`}</Text> : null}
         </Text>
         {/* pinched all the way in, the list is sender and subject alone, as Mail's with no preview lines */}
         {lines ? (
@@ -421,7 +415,7 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, accoun
 function Meta({ t, accountColor, accountShape, today }: { t: Thread; accountColor: string | null; accountShape?: Shape; today: number }) {
   return (
     <>
-      {accountColor ? <AccountDot color={accountColor} shape={accountShape ?? "circle"} size={8} style={styles.account} /> : null}
+      {accountColor ? <AccountDot color={accountColor} shape={accountShape ?? "circle"} size={6} style={styles.account} /> : null}
       {t.has_attachments ? <SymbolView name="paperclip" size={12} tintColor={C.secondary} style={{ marginRight: 4 }} /> : null}
       <Text style={styles.date}>{listDate(t.draft?.date ?? t.last_date, new Date(today))}</Text>
     </>
@@ -438,18 +432,18 @@ const styles = StyleSheet.create({
   dot: { width: DOT, height: DOT, borderRadius: DOT / 2 },
   body: { flex: 1, minWidth: 0 },
   top: { flexDirection: "row", alignItems: "center", marginBottom: 1 },
-  from: { flex: 1, fontSize: 17, fontWeight: "500", color: C.label, letterSpacing: -0.4 },
-  fromUnread: { fontWeight: "600" },
+  from: { fontSize: 15, fontWeight: "400", color: C.label, letterSpacing: -0.2 },
+  selected: { backgroundColor: C.selected, borderRadius: 12, borderCurve: "continuous" },
   to: { fontWeight: "400", color: C.secondary },
-  count: { fontSize: 15, fontWeight: "400", color: C.secondary },
+  count: { fontSize: 13, fontWeight: "400", color: C.secondary },
   account: { marginRight: 6 },
-  date: { fontSize: 15, color: C.secondary, fontVariant: ["tabular-nums"] },
-  subject: { fontSize: 15, color: C.label, letterSpacing: -0.2 },
-  snippet: { fontSize: 15, lineHeight: 20, color: C.secondary, letterSpacing: -0.2, marginTop: 1 },
+  date: { fontSize: 13, color: C.secondary, fontVariant: ["tabular-nums"] },
+  subject: { flex: 1, fontSize: 17, fontWeight: "600", color: C.label, letterSpacing: -0.4, marginRight: 6 },
+  snippet: { fontSize: 15, lineHeight: 19, color: C.secondary, letterSpacing: -0.2, marginTop: 1 },
   place: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 4 },
   placeText: { flexShrink: 1, fontSize: 13, color: C.secondary },
   // a search's words: the text's own colour, heavier, as Mail's results mark them
-  hit: { color: C.label, fontWeight: "600" },
+  hit: { color: C.label, fontWeight: "700" },
   action: { width: ACTION_W, height: "100%" },
   actionHit: { width: ACTION_W, flex: 1, alignItems: "center", justifyContent: "center", gap: 4 },
   actionText: { color: "white", fontSize: 13, fontWeight: "500" },

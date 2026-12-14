@@ -1,7 +1,7 @@
 import { WorkspaceButton } from "@/money/workspace";
 import { useQuery } from "@tanstack/react-query";
 import {
-  Loader2Icon, MonitorIcon, MoonIcon, PenSquareIcon, PlusIcon, SettingsIcon, SunIcon, AlertCircleIcon, HourglassIcon,
+  CalendarDaysIcon, InboxIcon, Loader2Icon, MonitorIcon, MoonIcon, PenSquareIcon, PlusIcon, SettingsIcon, SunIcon, AlertCircleIcon, HourglassIcon,
 } from "lucide-react";
 import { useMemo } from "react";
 import { motion } from "motion/react";
@@ -19,7 +19,6 @@ import { UpdateNotice } from "./update";
 import { Tooltip } from "./ui/tooltip";
 
 const NAV = [
-  { view: "inbox", label: "Inbox", kbd: "G I" },
   { view: "needs-reply", label: "Needs reply", kbd: "G R" },
   { view: "starred", label: "Starred", kbd: "G S" },
   { view: "sent", label: "Sent", kbd: "G T" },
@@ -36,21 +35,23 @@ const THEME: Record<ThemePref, { label: string; icon: typeof SunIcon }> = {
 };
 
 function Item({
-  active, onClick, children, count, layoutId = "nav-active",
-}: { active: boolean; onClick: () => void; children: React.ReactNode; count?: number; layoutId?: string }) {
+  active, onClick, children, count, filter = false,
+}: { active: boolean; onClick: () => void; children: React.ReactNode; count?: number; filter?: boolean }) {
   return (
     <button
       onClick={onClick}
+      aria-current={!filter && active ? "page" : undefined}
+      aria-pressed={filter ? active : undefined}
       className={cn(
-        "group relative flex h-7 w-full items-center gap-2 rounded-md px-2 text-[13px] transition-colors duration-75 outline-none focus-visible:ring-2 focus-visible:ring-brand",
-        active ? "text-foreground" : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+        "group relative flex h-[30px] w-full items-center gap-2 rounded-md px-2 text-[13.5px] transition-colors duration-75 outline-none focus-visible:ring-2 focus-visible:ring-brand",
+        active ? "font-medium text-foreground" : "text-foreground/80 hover:bg-accent/60 hover:text-foreground",
       )}
     >
-      {active && (
-        <motion.span layoutId={layoutId} className="absolute inset-0 rounded-md bg-selected" transition={{ type: "spring", duration: 0.25, bounce: 0.1 }} />
+      {active && !filter && (
+        <motion.span layoutId="nav-active" className="pointer-events-none absolute inset-0 rounded-md bg-selected" transition={{ type: "spring", duration: 0.25, bounce: 0.1 }} />
       )}
       <span className="relative flex min-w-0 flex-1 items-center gap-2 [&_svg]:size-[15px] [&_svg]:shrink-0">{children}</span>
-      {!!count && <span className="relative font-mono text-[11px] tabular-nums text-muted-foreground">{count}</span>}
+      {!!count && <span className="relative text-[12px] tabular-nums text-muted-foreground">{count}</span>}
     </button>
   );
 }
@@ -72,40 +73,42 @@ export function Sidebar() {
   );
 
   return (
-    <aside className="flex w-[232px] shrink-0 flex-col border-r bg-sidebar">
-      <div className="flex h-12 items-center justify-between px-3">
+    <aside className="flex w-(--nav-width) shrink-0 flex-col bg-sidebar">
+      <div className="flex h-14 shrink-0 items-center justify-between px-4">
         <div className="flex items-center gap-2 pl-1">
-          <svg viewBox="0 0 32 32" className="size-5">
+          <svg viewBox="0 0 32 32" className="size-6">
             <rect width="32" height="32" rx="8" className="fill-foreground" />
             <path d="M6 20c4-1 7-4 10-9 2 4 5 7 10 8-5 0-8 1-10 5-2-3-5-4-10-4z" className="fill-background" />
           </svg>
-          <span className="text-[14px] font-semibold tracking-tight">Tern</span>
+          <span className="text-[18px] font-semibold tracking-tight">Tern</span>
         </div>
         <IconButton label="New message" kbd="C" onClick={() => openCompose()}>
           <PenSquareIcon />
         </IconButton>
       </div>
 
-      <nav className="scroll-thin flex-1 space-y-5 overflow-y-auto px-2 pt-1 pb-3">
+      <nav className="scroll-thin flex-1 space-y-4 overflow-y-auto px-2 pt-1 pb-3">
         <div className="space-y-px">
           <WorkspaceButton action="find" />
+          <Item active={view === "inbox"} onClick={() => setView("inbox")} count={scoped.inboxUnread}>
+            <InboxIcon /> Inbox
+          </Item>
+          <Item active={calendar} onClick={() => setView("calendar")}>
+            <CalendarDaysIcon /> Calendar
+          </Item>
+          <WorkspaceButton action="money" />
+        </div>
+        <div className="space-y-px">
           {NAV.map((n) => (
             <Item
               key={n.view}
               active={view === n.view}
               onClick={() => setView(n.view)}
-              count={n.view === "inbox" ? scoped.inboxUnread : n.view === "needs-reply" ? scoped.needsReply : n.view === "drafts" ? scoped.drafts : undefined}
+              count={n.view === "needs-reply" ? scoped.needsReply : n.view === "drafts" ? scoped.drafts : undefined}
             >
               {n.label}
             </Item>
           ))}
-        </div>
-
-        <div className="space-y-px">
-          <Item active={calendar} onClick={() => setView("calendar")}>
-            Calendar
-          </Item>
-          <WorkspaceButton action="money" />
         </div>
 
         {calendar && (
@@ -116,17 +119,6 @@ export function Sidebar() {
         )}
 
         {/* mail's own sections step aside for the calendars */}
-        <div hidden={calendar}>
-          <div className="mb-1 px-2 text-[11px] font-medium text-muted-foreground">Smart views</div>
-          <div className="space-y-px">
-            {Object.entries(CATEGORY).map(([key, c]) => (
-              <Item key={key} active={view === `category:${key}`} onClick={() => setView(`category:${key}`)} count={scoped.categories[key]}>
-                {c.label}
-              </Item>
-            ))}
-          </div>
-        </div>
-
         {!!labels.length && (
           <div hidden={calendar}>
             <div className="mb-1 px-2 text-[11px] font-medium text-muted-foreground">Labels</div>
@@ -150,7 +142,7 @@ export function Sidebar() {
             </Tooltip>
           </div>
           <div className="space-y-px">
-            <Item active={account === null} layoutId="acct-active" onClick={() => setView(view, null)}>
+            <Item active={account === null} filter onClick={() => setView(view, null)}>
               <span className="flex size-[15px] items-center justify-center">
                 <span className="grid grid-cols-2 gap-[2px]">
                   {accounts.slice(0, 4).map((a) => (
@@ -164,7 +156,7 @@ export function Sidebar() {
               <Item
                 key={a.id}
                 active={account === a.id}
-                layoutId="acct-active"
+                filter
                 onClick={() => setView(view, a.id)}
                 count={counts?.accounts[a.id]?.inboxUnread}
               >
@@ -192,10 +184,20 @@ export function Sidebar() {
             ))}
           </div>
         </div>
+        <details hidden={calendar} open={view.startsWith("category:") || undefined}>
+          <summary className="mb-1 cursor-pointer px-2 text-[12px] font-medium text-muted-foreground hover:text-foreground">Smart views</summary>
+          <div className="space-y-px">
+            {Object.entries(CATEGORY).map(([key, c]) => (
+              <Item key={key} active={view === `category:${key}`} onClick={() => setView(`category:${key}`)} count={scoped.categories[key]}>
+                {c.label}
+              </Item>
+            ))}
+          </div>
+        </details>
       </nav>
 
       <UpdateNotice />
-      <div className="flex items-center gap-1 border-t px-2 py-2">
+      <div className="flex items-center gap-1 px-3 py-2">
         <IconButton label="Settings" kbd="," onClick={() => set({ settingsOpen: true })}>
           <SettingsIcon />
         </IconButton>
@@ -203,11 +205,9 @@ export function Sidebar() {
           <ThemeIcon />
         </IconButton>
         <div className="flex-1" />
-        <Tooltip
+        {ai?.enabled && <Tooltip
           label={
-            !ai?.enabled
-              ? "AI is off"
-              : !ai.claudePath
+            !ai.claudePath
                 ? "Install Claude Code to turn on AI"
                 : (ai.lastError ?? (ai.mode === "endpoint" ? `Claude Code via your endpoint: ${ai.endpoint}` : `Claude Code on your Claude login: ${ai.claudePath}`))
           }
@@ -217,7 +217,7 @@ export function Sidebar() {
             <span
               className={cn(
                 "size-1.5 rounded-full",
-                !ai?.enabled || !ai?.claudePath
+                !ai.claudePath
                   ? "bg-muted-foreground/40"
                   : ai.lastErrorCode === "rate_limited"
                     ? "bg-amber-500"
@@ -229,7 +229,7 @@ export function Sidebar() {
             />
             {ai?.busy ? "Sorting…" : "AI"}
           </div>
-        </Tooltip>
+        </Tooltip>}
       </div>
     </aside>
   );

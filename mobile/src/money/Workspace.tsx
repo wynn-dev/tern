@@ -117,7 +117,7 @@ export function Workspace({ start }: { start: "money" | "find" }) {
       <View style={{ flex: 1, backgroundColor: C.bg, paddingLeft: left, paddingRight: right, paddingBottom: screen.kind === "mail" ? bottom : 0, opacity: suspended ? 0 : 1 }}
         pointerEvents={suspended ? "none" : "auto"} accessibilityElementsHidden={suspended} onAccessibilityEscape={back}>
         {!server ? <Empty icon="lock" title="Pair with Tern First" line="Use a pairing code from Tern’s Settings › Phone. Money also needs separate owner approval." /> : !active && !suspended ? null :
-          screen.kind === "mail" ? <Reader account={screen.account} thread={screen.thread} /> :
+          screen.kind === "mail" ? <Reader standalone account={screen.account} thread={screen.thread} /> :
           screen.kind === "find" ? <Results find={find} /> :
           access?.state === "linked" && focused ? <Surface key={access.context} context={access.context} find={find} open={screen.id} onBack={onBack} onFind={openFind} /> :
           <Closed access={access} retry={find.refresh} server={server} />}

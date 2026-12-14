@@ -8,6 +8,8 @@ export type ReaderPlace = {
   opened: Set<string>;
   /** The reader's scroll offset, as last seen. */
   y: number;
+  manualReply: boolean;
+  followReply(carried: boolean): boolean;
   /** The earlier messages of a long thread, folded into one row until you open them. */
   unfolded: boolean;
   /** Takes in the thread's messages: ones new to this reader open if unread, and the newest stays open from now on. */
@@ -38,6 +40,11 @@ export function readerPlace(account: string, thread: string, now: () => number =
   p = {
     opened: new Set(),
     y: 0,
+    manualReply: false,
+    followReply(carried) {
+      if (!carried) this.manualReply = false;
+      return !this.manualReply;
+    },
     unfolded: false,
     see(messages) {
       for (const m of messages) {
@@ -68,6 +75,19 @@ export function readerPlace(account: string, thread: string, now: () => number =
 }
 
 export const isDraft = (m: { labels: string[] }) => m.labels.includes("DRAFT");
+
+export function messageControls(last: boolean, ownLatest: boolean, standalone: boolean) {
+  return { last, showActions: standalone || !last || ownLatest };
+}
+
+export function pendingDrafts(held: string[], queued: { server: string; draft: { id: string; account?: string; thread?: string } }[],
+  server: string, account: string, thread: string) {
+  const ids = new Set(held);
+  for (const item of queued) {
+    if (item.server === server && item.draft.account === account && item.draft.thread === thread) ids.add(item.draft.id);
+  }
+  return ids;
+}
 
 /**
  * A conversation while replies to it are held for Undo: Tern keeps each in Drafts till it goes, so their drafts (by
@@ -132,3 +152,23 @@ export const accessibilitySize = (fontScale: number) => fontScale > 1.4;
  * largest of them it broke into "Fro" and "m".
  */
 export const detailLabelWidth = (fontScale: number): number | null => (accessibilitySize(fontScale) ? null : Math.ceil(40 * Math.max(fontScale, 1)));
+
+/** If only part of the last turn fits, begin on the first line of the body instead of a clipped last paragraph.
+ * Small messages show in full. An earlier draft in the thread must not change the anchor. */
+export function replyAnchor(message: { y: number; height: number }, bodyTop: number, viewport: number) {
+  return message.y + (viewport >= message.height ? 0 : Math.max(0, bodyTop - 4));
+}
+
+
+/** At accessibility sizes, fit the initial plain-text reference to complete lines. Once the person scrolls,
+ * let the native scroller show any part of the message, including links, attachments and quoted history. */
+export const BODY_LINE = 24;
+export function referenceEdge(viewport: number, fontScale: number) {
+  const line = BODY_LINE * fontScale;
+  // replyAnchor leaves four points before the first line. Allow the last line's normal bottom leading
+  // to fall outside the viewport, but never its ink. Round down rather than showing half another line.
+  const available = viewport - 4;
+  if (fontScale <= 1.4 || available <= line) return 0;
+  const lines = Math.floor((available + 2 * fontScale) / line);
+  return Math.max(0, available - lines * line);
+}

@@ -217,3 +217,14 @@ test("Esc a moment after the last autosave still says Saved to Drafts and sends 
   expect(savedToast("e1")).toBeDefined();
   expect(calls.map((c) => c.key)).toEqual(["PUT /api/drafts/e1", "PUT /api/drafts/e1?now=1"]);
 });
+
+test("a save finishing over a newer composer does not offer a stale Open action", async () => {
+  write({ id: "earlier" });
+  s().putAwayCompose();
+  s().openCompose({ id: "later", accountId: "a" });
+  drafts.draftOpened(liveDraft()!);
+  await Bun.sleep(5);
+  expect(calls.map((c) => c.key)).toEqual(["PUT /api/drafts/earlier?now=1"]);
+  expect(savedToast("earlier")).toBeUndefined();
+  expect(liveDraft()?.id).toBe("later");
+});

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { keyboardHeight, keyboardLift, listColumnWidth, onSizeClassChange, pillBottom, searchAtFoot, readerPaneWidth, sheetSides, sizeClass, subjectClear } from "./layout";
+import { keyboardHeight, keyboardLift, listColumnWidth, onSizeClassChange, parkedRoom, pillBottom, replyBodyHeight, searchAtFoot, readerPaneWidth, sheetSides, sizeClass, subjectClear } from "./layout";
 
 test("size class follows the window's width, not the device", () => {
   expect(sizeClass(375)).toBe("compact");
@@ -116,4 +116,18 @@ test("the list and the reader pane keep above the keyboard by its height, not by
     expect([f, src.includes("<KeyboardAvoidingView")]).toEqual([f, false]);
     expect([f, src.includes("useKeyboardPadding()")]).toEqual([f, true]);
   }
+});
+
+test("search results never extend behind the parked reply, including while the keyboard moves", () => {
+  const bottom = pillBottom({ left: 0, right: 64 }, true);
+  expect(parkedRoom(0, bottom, 34, 306, true)).toBe(0);
+  expect(parkedRoom(48, bottom, 34, 306, true)).toBe(426);
+  expect(parkedRoom(64, bottom, 34, 140, true)).toBe(276);
+  expect(parkedRoom(48, bottom, 34, 306, false)).toBe(154);
+});
+
+test("the scrolling inline body has whole lines of space even at the largest Dynamic Type size", () => {
+  expect(replyBodyHeight(1)).toBe(5 * 22);
+  expect(replyBodyHeight(1.65)).toBe(3 * 37);
+  expect(replyBodyHeight(3.571)).toBe(79);
 });

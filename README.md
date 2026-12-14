@@ -100,6 +100,21 @@ Calendar keys: `←/→` weeks · `t` today · `w`/`a` week or agenda · `j/k` e
 
 Keyboard: `j/k` move · `enter` open · `e` archive · `#` trash · `s` star · `u` unread · `v` unread / all · `r` reply · `a` reply all · `f` forward · `c` compose · `⌘↵` send · `z` undo · `/` search · `g i` inbox · `g d` drafts · `⌘K` commands · `?` all shortcuts.
 
+### Find time in a reply
+
+Reply under the message, then choose **Find time** (`⌘;` on Mac, `Ctrl+;` elsewhere). On the computer the week takes the place of the mail list. On iPhone the time choices take the place of the keyboard. Your reply stays in view.
+
+Check which calendars are included before choosing a time. Tern checks your calendars, not the recipient’s. It inserts editable text with the UTC offset at the cursor or replaces the selected words. It doesn’t book an event or send anything. To take the time back out, use Undo in the editor or tap **Undo** beside the time on iPhone.
+
+<details>
+<summary>See an inline reply on the web and iPhone Duo (example data)</summary>
+
+![Thursday at 9:30 previewed beside the conversation and selected text](shots/reply-time.png)
+
+![Folded Duo showing time choices and unfolded Duo with the inbox beside the reply](shots/duo-reply.png)
+
+</details>
+
 ## Money and Find
 
 **Find** (`⌘⇧F` on Mac, `Ctrl+Shift+F` elsewhere) searches local mail outside Spam and Trash, shown calendars from 30 days ago to a year ahead, and transactions in Money. It shows up to ten matches per group. `/` still searches mail. Pick a transaction to open that exact entry, or open **Money** (`g m`) for the ledger. Edits go straight to Florin, not to a copy in Tern.

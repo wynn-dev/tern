@@ -34,6 +34,7 @@ function Probe({ open, deny, paused, navigation }: import("../src/web/money/fram
 const render = (enabled = true) => act(async () => {
   root.render(<Workspace enabled={enabled} surface={Probe}>
     <WorkspaceButton action="find" /><WorkspaceButton action="money" /><textarea defaultValue="keep my draft" />
+    <div contentEditable suppressContentEditableWarning tabIndex={0} className="composer-body">How about then?</div>
   </Workspace>);
 });
 async function setup(state: object = linked) {
@@ -75,6 +76,21 @@ test("no surface without an explicit valid grant; retry after approval, revoke, 
   await click("Back");
   expect(document.querySelector("textarea")).toBe(draft);
   expect(draft?.value).toBe("keep my draft");
+});
+
+test("a Find detour through Money restores the draft selection, not just focus", async () => {
+  await setup();
+  const editor = document.querySelector<HTMLElement>(".composer-body")!;
+  const selection = document.getSelection()!;
+  editor.focus();
+  selection.setBaseAndExtent(editor.firstChild!, 10, editor.firstChild!, 14);
+  await search();
+  selection.removeAllRanges();
+  await act(async () => document.querySelector<HTMLElement>("[cmdk-item]")!.click());
+  expect(opened).toEqual([hit.id]);
+  await click("Back");
+  expect(document.activeElement).toBe(editor);
+  expect(selection.toString()).toBe("then");
 });
 
 test("loss of Tern session, account change and page exit discard the provider", async () => {

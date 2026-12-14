@@ -71,7 +71,8 @@ g.fetch = async (url: string, init?: RequestInit) => {
   if (path === "/api/threads") {
     const unread = u.searchParams.get("unread") === "1";
     asked.push(unread ? "unread" : "all");
-    return json({ threads: server.filter((t) => t.in_inbox && (!unread || t.unread)), next: null });
+    const q = u.searchParams.get("q");
+    return json({ threads: server.filter((t) => t.in_inbox && (!unread || t.unread) && (!q || t.subject.includes(q))), next: null });
   }
   if (path === "/api/accounts") return json(accounts());
   if (path === "/api/stats") return json(stats);
@@ -280,4 +281,95 @@ test("the zero moment comes in when the list empties, however long the last thre
   } finally {
     Date.now = now;
   }
+});
+
+
+test("slash reveals a hidden index before focusing search and leaves a wide reader open", async () => {
+  await render();
+  await press("j");
+  const search = document.querySelector<HTMLInputElement>("#search")!;
+  await press("/");
+  expect(useStore.getState().selected).toBe("a:t0");
+  expect(document.activeElement).toBe(search);
+  search.blur();
+  const style = document.head.appendChild(document.createElement("style"));
+  style.textContent = ".mail-desk:has(main:not(.empty-reader)) .mail-index { visibility: hidden; }";
+  try {
+    expect(window.getComputedStyle(search).visibility).toBe("hidden");
+    await press("/");
+    expect(useStore.getState().selected).toBeNull();
+    expect(document.querySelector(".mail-desk:has(main:not(.empty-reader)) .mail-index")).toBeNull();
+    expect(document.activeElement).toBe(search);
+  } finally {
+    style.remove();
+  }
+});
+
+test("Enter before search settles opens the first actual match, never a placeholder; a row can be archived without opening", async () => {
+  await render();
+  const archive = document.querySelector<HTMLButtonElement>('[aria-label="Archive Thread 1"]')!;
+  await act(async () => archive.click());
+  await wait(20);
+  expect(useStore.getState().selected).toBeNull();
+  expect(server[1].in_inbox).toBe(0);
+  expect(server[1].unread).toBe(1);
+  const search = document.querySelector<HTMLInputElement>("#search")!;
+  await act(async () => {
+    search.focus();
+    Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!.call(search, "Thread 3");
+    search.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+  });
+  await act(async () => void search.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Enter", bubbles: true }) as unknown as Event));
+  await wait(50);
+  expect(useStore.getState().selected).toBe("a:t3");
+  expect(server[0].unread).toBe(1);
+});
+
+test("resuming a reply after searching and then selecting restores its original results and scroll", async () => {
+  useStore.setState({ query: "Thread", selected: "a:t1" });
+  await render();
+  await wait(50);
+  await press("r");
+  expect(useStore.getState().compose?.threadId).toBe("t1");
+  const scroller = list().querySelector<HTMLElement>(".scroll-thin")!;
+  scroller.scrollTop = 73;
+  const actions = useStore.getState();
+  await act(async () => actions.setQuery("Thread 3"));
+  await wait(50);
+  scroller.scrollTop = 0;
+  await act(async () => actions.select("a:t3"));
+  await act(async () => actions.minimizeCompose(false));
+  await wait(50);
+  expect(useStore.getState()).toMatchObject({ query: "Thread", selected: "a:t1" });
+  expect(rows()).toEqual(["a:t0", "a:t1", "a:t2", "a:t3"]);
+  expect(scroller.scrollTop).toBe(73);
+  await act(async () => actions.closeCompose());
+});
+
+test("autosaving a reply cannot reorder the open conversation or change where J goes", async () => {
+  useStore.setState({ inboxShows: { "": "all" } });
+  await render();
+  await wait(40);
+  await press("j");
+  await press("j");
+  await press("r");
+  expect(useStore.getState().compose?.threadId).toBe("t1");
+  expect(rows()).toEqual(["a:t0", "a:t1", "a:t2", "a:t3"]);
+  // The backend dates the thread from the newest message, including this draft.
+  server = [{ ...server[1], last_date: 5000, count: 2, labels: ["INBOX", "DRAFT"] }, server[0], ...server.slice(2)];
+  await act(() => qc.invalidateQueries({ queryKey: ["threads"] }));
+  await wait(50);
+  expect(rows()).toEqual(["a:t0", "a:t1", "a:t2", "a:t3"]);
+  const active = list().querySelector('[data-thread="a:t1"] .mail-person')!;
+  expect(active.textContent).toContain("Draft");
+  expect(active.textContent).not.toContain("2");
+  await act(async () => useStore.getState().select("a:t3"));
+  await act(async () => useStore.getState().select("a:t1"));
+  expect(rows()).toEqual(["a:t0", "a:t1", "a:t2", "a:t3"]);
+  await act(async () => useStore.getState().putAwayCompose());
+  await wait(20);
+  expect(rows()).toEqual(["a:t0", "a:t1", "a:t2", "a:t3"]);
+  await press("j");
+  expect(useStore.getState().selected).toBe("a:t2");
+  expect(rows()).toEqual(["a:t1", "a:t0", "a:t2", "a:t3"]);
 });

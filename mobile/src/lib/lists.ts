@@ -62,11 +62,12 @@ export function nextAfter(data: InfiniteData<Page> | undefined, account: string,
  * now, so the server leaves it out) until you move on. `open` is the thread to keep, or null; it goes back where the
  * server had it (listedAfter), so a thread sent the same moment as another keeps its row when you open it.
  */
-export function withOpen(rows: Thread[], open: Thread | null): Thread[] {
+export function withOpen(rows: Thread[], open: Thread | null, latest?: Thread): Thread[] {
   if (!open || rows.some((t) => isRow(t, open.account_id, open.thread_id))) return rows;
   const i = rows.findIndex((t) => listedAfter(t, open));
   const list = rows.slice();
-  list.splice(i < 0 ? list.length : i, 0, { ...open, unread: 0 });
+  const preview = latest && threadKey(latest) === threadKey(open) && latest.last_date > open.last_date && !latest.labels.includes("DRAFT") ? latest : open;
+  list.splice(i < 0 ? list.length : i, 0, { ...preview, unread: 0 });
   return list;
 }
 
@@ -204,6 +205,15 @@ export function neighbours(
   order: Thread[] | null = null,
   kept: (t: Thread) => boolean = () => true,
 ): { prev: Thread | null; next: Thread | null; last: boolean } {
+  const shown = traversalRows(data, open, account, thread, order, kept);
+  const i = shown.findIndex((t) => isRow(t, account, thread));
+  if (i < 0) return { prev: null, next: null, last: false };
+  return { prev: shown[i - 1] ?? null, next: shown[i + 1] ?? null, last: i === shown.length - 1 };
+}
+
+/** Scrubbing and ordinary chevrons must agree even as a read row falls out of the Unread query. */
+export function traversalRows(data: InfiniteData<Page> | undefined, open: Thread | null, account: string, thread: string,
+  order: Thread[] | null, kept: (t: Thread) => boolean) {
   const live = rowsOf(data);
   let rows = live;
   if (order && data) {
@@ -212,8 +222,13 @@ export function neighbours(
     const end = order.at(-1);
     rows = [...order.filter((t) => listed.has(threadKey(t)) || kept(t)), ...live.filter((t) => !had.has(threadKey(t)) && (!end || listedAfter(t, end)))];
   }
-  const shown = open && isRow(open, account, thread) ? withOpen(rows, open) : rows;
-  const i = shown.findIndex((t) => isRow(t, account, thread));
-  if (i < 0) return { prev: null, next: null, last: false };
-  return { prev: shown[i - 1] ?? null, next: shown[i + 1] ?? null, last: i === shown.length - 1 };
+  return open && isRow(open, account, thread) ? withOpen(rows, open) : rows;
+}
+
+/** Freeze the detents at finger-down, but never substitute a different row for one that has disappeared. */
+export function skimTarget(rows: Thread[], index: number, distance: number, live: Thread[]) {
+  if (index < 0 || index >= rows.length) return null;
+  const at = Math.max(0, Math.min(rows.length - 1, index - Math.round(distance / 34)));
+  const row = rows[at];
+  return live.find((t) => isRow(t, row.account_id, row.thread_id)) ?? null;
 }

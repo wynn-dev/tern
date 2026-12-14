@@ -19,8 +19,8 @@ export function EmailFrame({ html }: { html: string }) {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; ${img} style-src 'unsafe-inline' https:; font-src data: https:;">
 <base target="_blank">
 <style>
-  html,body{margin:0;padding:0;background:#fff;color:#18181b}
-  body{font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;padding:16px 18px;overflow-wrap:anywhere}
+  html,body{margin:0;padding:0;background:transparent;color:#18181b}
+  body{font:16px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;overflow-wrap:anywhere;display:flow-root}
   img{max-width:100%;height:auto}
   table{max-width:100%!important}
   blockquote{margin:0 0 0 .5em;padding-left:.8em;border-left:2px solid #e4e4e7;color:#52525b}
@@ -35,7 +35,7 @@ export function EmailFrame({ html }: { html: string }) {
     const onLoad = () => {
       const body = frame.contentDocument?.body;
       if (!body) return;
-      const measure = () => setHeight(Math.ceil(frame.contentDocument!.documentElement.scrollHeight));
+      const measure = () => setHeight(Math.max(body.scrollHeight, Math.ceil(body.getBoundingClientRect().height)));
       measure();
       obs = new ResizeObserver(measure);
       obs.observe(body);
@@ -48,7 +48,7 @@ export function EmailFrame({ html }: { html: string }) {
   }, [doc]);
 
   return (
-    <div className="overflow-hidden rounded-lg border bg-white">
+    <div className="overflow-hidden bg-background dark:bg-white">
       {remote && !images && (
         <button
           onClick={() => setImages(true)}

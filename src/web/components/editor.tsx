@@ -8,6 +8,8 @@ export const NO_FORMATS: Formats = { bold: false, italic: false, insertUnordered
 
 export type EditorHandle = {
   focus: (at?: "start" | "end") => void;
+  /** Keep an exact selection while another control has focus. No text means cancel. */
+  bookmark: () => (text?: string) => void;
   format: (f: Format) => void;
   /** The link the caret is in, if any, and the selection kept so a link can be set on it once its address is typed. */
   linkAt: () => { href: string; text: string; restore: () => void };
@@ -39,6 +41,21 @@ function endOfText(box: HTMLElement, r: Range) {
   r.collapse(false);
 }
 
+export function editorSelection(box: HTMLElement) {
+  const selection = document.getSelection();
+  const current = selection?.rangeCount ? selection.getRangeAt(0) : null;
+  if (!current || !box.contains(current.commonAncestorContainer)) return;
+  const range = current.cloneRange();
+  const backwards = !range.collapsed && selection!.anchorNode === range.endContainer && selection!.anchorOffset === range.endOffset;
+  return () => {
+    if (!box.isConnected || !box.contains(range.commonAncestorContainer)) return;
+    const target = document.getSelection();
+    if (backwards) target?.setBaseAndExtent(range.endContainer, range.endOffset, range.startContainer, range.startOffset);
+    else target?.setBaseAndExtent(range.startContainer, range.startOffset, range.endContainer, range.endOffset);
+    return range;
+  };
+}
+
 export const Editor = forwardRef<
   EditorHandle,
   {
@@ -52,6 +69,7 @@ export const Editor = forwardRef<
   }
 >(function Editor({ initialHtml, onChange, onFiles, onFormats, onLinkKey, placeholder }, ref) {
   const el = useRef<HTMLDivElement>(null);
+  const lastSelection = useRef<ReturnType<typeof editorSelection>>(undefined);
   const empty = useRef<HTMLSpanElement>(null);
 
   const report = (typed = true) => {
@@ -107,6 +125,32 @@ export const Editor = forwardRef<
       else endOfText(box, r);
       s.removeAllRanges();
       s.addRange(r);
+    },
+    bookmark: () => {
+      const box = el.current!;
+      const restore = editorSelection(box) ?? lastSelection.current;
+      return (text) => {
+        if (el.current !== box) return;
+        box.focus({ preventScroll: true });
+        const sel = getSelection();
+        if (!sel) return;
+        const range = restore ? restore() : document.createRange();
+        if (!range) return;
+        if (!restore) {
+          endOfText(box, range);
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
+        if (!text) return;
+        // Like paste: one native Undo, no rich HTML, keep the signature and surrounding formatting.
+        if (!exec("insertText", text)) {
+          range.deleteContents();
+          const node = document.createTextNode(text);
+          range.insertNode(node);
+          sel.collapse(node, text.length);
+        }
+        report();
+      };
     },
     format: (f) => {
       el.current?.focus();
@@ -219,7 +263,7 @@ export const Editor = forwardRef<
 
   return (
     <div className="relative">
-      <span ref={empty} aria-hidden className="pointer-events-none absolute top-3 left-4 text-[14px] leading-relaxed text-muted-foreground/70 select-none">
+      <span ref={empty} aria-hidden className="pointer-events-none absolute top-3 left-4 text-[15px] leading-relaxed text-muted-foreground/70 select-none">
         {placeholder}
       </span>
       <div
@@ -231,11 +275,12 @@ export const Editor = forwardRef<
         suppressContentEditableWarning
         spellCheck
         onInput={() => report()}
+        onBlur={(event) => { lastSelection.current = editorSelection(event.currentTarget) ?? lastSelection.current; }}
         onKeyDown={onKeyDown}
         onPaste={onPaste}
         // files dropped on the text are the composer's to attach, not the editor's to inline
         onDrop={(e) => e.dataTransfer.types.includes("Files") && e.preventDefault()}
-        className="composer-body min-h-28 px-4 py-3 text-[14px] leading-relaxed outline-none"
+        className="composer-body min-h-28 px-4 py-3 text-[15px] leading-relaxed outline-none"
       />
     </div>
   );

@@ -130,27 +130,34 @@ export function answerTitle(m: Pick<Message, "from_name" | "from_email" | "inter
   return { title: `${who} · ${messageDate(m.internal_date, now)}`, ...(message && { message }) };
 }
 
+/** Ordinary Reply and Reply All target the newest incoming turn, not a more recent note from any of my accounts. */
+export function replyTarget(messages: Message[], myEmails: string[]) {
+  const mine = new Set(myEmails.map((email) => email.toLowerCase()));
+  const sent = (m: Message) => !m.labels.includes("DRAFT");
+  return messages.findLast((m) => sent(m) && !m.labels.includes("SENT") && !mine.has(m.from_email.toLowerCase())) ?? messages.findLast(sent);
+}
+
 /**
  * Who a reply goes to: the last message's sender, or, replying to your own, its recipients. `all` adds everyone else
  * but you. Each keeps its name, as Mail's replies do, so the mail (and Drafts' row) says "Mom", not an address.
  */
 export function replyRecipients(messages: Message[], myEmails: string[], all: boolean): { to: string; cc: string } {
   const mine = new Set(myEmails.map((e) => e.toLowerCase()));
-  const last = [...messages].reverse().find((m) => !mine.has(m.from_email.toLowerCase())) ?? messages.at(-1);
+  const last = replyTarget(messages, myEmails);
   if (!last) return { to: "", cc: "" };
-  const fromMe = mine.has(last.from_email.toLowerCase());
-  const to = fromMe ? last.to : [{ name: last.from_name, email: last.from_email }];
-  const seen = new Set([...to.map((a) => a.email.toLowerCase()), ...mine]);
-  const cc: Address[] = [];
-  if (all) {
-    for (const a of [...last.to, ...last.cc]) {
-      const e = a.email.toLowerCase();
-      if (!seen.has(e)) {
-        seen.add(e);
-        cc.push(a);
-      }
-    }
-  }
+  const fromMe = last.labels.includes("SENT") || mine.has(last.from_email.toLowerCase());
+  // Address only visible recipients, once across To and Cc, excluding every sending identity. Never
+  // reconstruct addresses from the participants of the whole thread or from blind recipients.
+  const seen = new Set(mine);
+  if (fromMe) seen.add(last.from_email.toLowerCase());
+  const take = (a: Address) => {
+    const email = a.email.trim().toLowerCase();
+    if (!email || seen.has(email)) return false;
+    seen.add(email);
+    return true;
+  };
+  const to = (fromMe ? last.to : [{ name: last.from_name, email: last.from_email }]).filter(take);
+  const cc = all ? [...last.to, ...last.cc].filter(take) : [];
   return { to: to.map(formatRecipient).join(", "), cc: cc.map(formatRecipient).join(", ") };
 }
 

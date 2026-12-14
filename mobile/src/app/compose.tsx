@@ -5,27 +5,33 @@ import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import { SymbolView, type SFSymbol } from "expo-symbols";
 import { haptic } from "@/lib/haptics";
 import { createContext, forwardRef, use, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ActionSheetIOS, ActivityIndicator, Alert, Image, Keyboard, LayoutAnimation, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type LayoutChangeEvent, type ScrollViewInstance, type TextInputInstance, type ViewInstance } from "react-native";
+import { ActionSheetIOS, ActivityIndicator, Alert, Dimensions, Image, Keyboard, LayoutAnimation, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type LayoutChangeEvent, type ScrollViewInstance, type TextInputInstance, type ViewInstance } from "react-native";
 import Animated, { FadeIn, FadeOut, LinearTransition, useReducedMotion, useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 import { useSheetInsets } from "@/lib/useSheetInsets";
 import { copyAddress } from "@/components/address";
 import { C } from "@/components/theme";
+import { AccountDot } from "@/components/AccountDot";
+import { shapeOf } from "@/lib/accountMark";
+import { TimePicker } from "@/components/TimePicker";
+import { time } from "@/lib/calendar";
+import { editAroundTime, insertTime, suggestedDay } from "@/lib/availability";
 import { NoCamera, pickFiles, pickPhotos, takePhoto, upload, type Picked } from "@/lib/attach";
 import { api, beforeSignOut, useAccounts, useThread, useToast } from "@/lib/client";
 import {
   adding, answered, breakable, signedWith, signFrom, chipLine, dropLine, isAddress, moveEntry, otherLines, resting, continueList, nextPhoto, firstField, fitting, fromMailto, invalid, isDraft, leftNote, listAt, listOf, moved, newDraftId, noRecipients, oneLine, opening, parseAddress, pick, recipientsOf, resolve, withoutDropped, savedForm, scrollToShow, settle, shownAs, suggest, toggleList, typed, without,
   type ComposeDraft, type Contact, type Fields, type DraftFile, type ListKind, type Mode, type Recipients, type Selection,
 } from "@/lib/compose";
-import { discardDraft, isKept, isWaiting, openDraft, SAVE_MS, saveDraft, takeDraft } from "@/lib/drafts";
+import { discardDraft, isKept, isWaiting, openAgain, openDraft, SAVE_MS, saveDraft, takeDraft } from "@/lib/drafts";
 import { chipSheet } from "@/lib/address";
-import { attachmentKind, displayName, draftEdited, fileSize, originalHeading, withoutQuote } from "@/lib/format";
+import { attachmentKind, displayName, draftEdited, fileSize, originalHeading, replyTarget, withoutQuote } from "@/lib/format";
+import { REPLY_LINE, replyBodyHeight, sizeClass } from "@/lib/layout";
 import { useKeyboardHeight } from "@/lib/keyboard";
 import { keepOpenDraft } from "@/lib/kept";
 import { send as sendHeld } from "@/lib/outbox";
 import { useSession } from "@/lib/session";
 import type { Account, Message } from "@/lib/types";
 import { useUi } from "@/lib/ui";
-import { minimisesOnClose, useMinimised } from "@/lib/minimised";
+import { minimisesOnClose, useMinimised, type InlinePlace } from "@/lib/minimised";
 
 type Which = "to" | "cc" | "bcc";
 
@@ -456,14 +462,24 @@ function OpenDraft({ account, which }: { account: string; which: { messageId: st
   );
 }
 
-function Composer() {
+export type InlineReply = Partial<InlinePlace> & { account: string; thread: string; message: string; times: boolean; draft?: ComposeDraft };
+type Inline = InlineReply & { split?: boolean; close: () => void; onId: (id: string) => void; returnToMessage?: () => void };
+
+/** A second presentation of this composer, not a second draft. All editing, saving, sending and recovery below
+ * run exactly as they do in the sheet. Inline always answers the one message on which it was started. */
+export function Composer({ inline }: { inline?: Inline }) {
   const { left, right } = useSheetInsets();
   const { fontScale } = useWindowDimensions();
   const big = stacksFields(fontScale);
-  const p = useLocalSearchParams<{ mode?: Mode; account?: string; thread?: string; message?: string; restore?: string; mailto?: string }>();
+  type Params = { mode?: Mode; account?: string; thread?: string; message?: string; restore?: string; mailto?: string };
+  const params = useLocalSearchParams<Params>();
+  const p: Params = inline ? { ...inline, mode: "reply" } : params;
+  const [times, setTimes] = useState(inline?.times ?? false);
+  const [day, setDay] = useState<number | null>(inline?.day ?? null);
+  const [inserted, setInserted] = useState<ReturnType<typeof insertTime> | null>(inline?.inserted ?? null);
   // a draft opened again (from Drafts, after Undo, or a send Gmail refused) is as it was, reply or not
   // so is a mailto: link tapped in a message, as a new one addressed from it
-  const [restored] = useState<ComposeDraft | undefined>(() => takeDraft(p.restore) ?? (p.mailto ? { id: newDraftId(), mode: "new", from: null, ...fromMailto(p.mailto) } : undefined));
+  const [restored] = useState<ComposeDraft | undefined>(() => inline?.draft ?? takeDraft(p.restore) ?? (p.mailto ? { id: newDraftId(), mode: "new", from: null, ...fromMailto(p.mailto) } : undefined));
   // its id in Drafts, and what it carries beyond the fields (the message it answers, its files, Gmail's own body)
   const id = useRef(restored?.id ?? newDraftId());
   const [pinned] = useState(() => ({ quote: restored?.quote, forward: restored?.forward, original: restored?.original }));
@@ -486,11 +502,16 @@ function Composer() {
   // a reopened draft answers the message it did, even if the thread has moved on since; a reply begun on one message
   // of the thread (the reader's Reply on it) answers that one rather than the newest
   const at = pinned.quote ?? pinned.forward ?? (restored ? restored.pending?.at : p.message);
+  // Freeze the source when filling the addresses: a live arrival must not silently change the quote.
+  const [addressed, setAddressed] = useState<Message>();
   const original = useMemo(() => {
+    if (addressed) return addressed;
     const ms = source.data?.messages;
-    return ms && ((at && ms.find((m) => m.id === at && !isDraft(m))) || answered(ms));
-  }, [source.data, at]);
-  const contacts = useQuery({ queryKey: ["contacts"], queryFn: () => api.contacts(), staleTime: 5 * 60_000 });
+    if (!ms || mode === "new") return undefined;
+    if (at) return ms.find((m) => m.id === at && !isDraft(m));
+    return mode === "forward" ? answered(ms) : list.length ? replyTarget(ms, list.map((a) => a.email)) : undefined;
+  }, [addressed, source.data, at, list, mode]);
+  const contacts = useQuery({ queryKey: ["contacts"], enabled: !inline, queryFn: () => api.contacts(), staleTime: 5 * 60_000 });
 
   // a new message goes from the account the list is showing, if it's showing one
   const [from, setFrom] = useState<string | null>(() => restored?.from ?? srcAccount ?? useUi.getState().account ?? null);
@@ -522,11 +543,18 @@ function Composer() {
   const inSubject = useRef(false);
   const reveal = useRef(0);
   // where the cursor is in the body, and a place to put it after the body's changed for it (a list carried on)
-  const cursor = useRef<Selection>({ start: 0, end: 0 });
+  const cursor = useRef<Selection>(inline?.selection ?? { start: 0, end: 0 });
   // set once the new text is on screen: a controlled `selection` races it, and iOS's own cursor stays put
-  const place = useRef<Selection | null>(null);
+  const place = useRef<Selection | null>(inline?.selection ?? null);
   const [listHere, setListHere] = useState<ListKind | null>(null);
   const navigation = useNavigation();
+  const writing = useRef(false);
+  useEffect(() => navigation.addListener("focus", () => {
+    if (!writing.current || !bodyRef.current) return;
+    const { start, end } = cursor.current;
+    bodyRef.current.focus();
+    bodyRef.current.setSelection(start, end);
+  }), [navigation]);
   // set when the sheet may close (deleted or sent): what to do once the draft no longer holds it open
   const [leaving, setLeaving] = useState<null | (() => void)>(null);
   // a reopened draft is as it was saved, unless it was put away before what it answers had loaded
@@ -540,7 +568,7 @@ function Composer() {
   const [first] = useState(() => firstField(mode, restored));
 
   // a new message goes from the account the list shows, else the first; a reply or forward from the thread's own
-  const scoped = useMemo(() => list.find((a) => a.id === from)?.id ?? list[0]?.id ?? null, [from, list]);
+  const scoped = useMemo(() => list.find((a) => a.id === from)?.id ?? (mode === "new" ? list[0]?.id : from) ?? null, [from, list, mode]);
   useEffect(() => {
     if (scoped && scoped !== from) setFrom(scoped);
   }, [scoped, from]);
@@ -551,6 +579,7 @@ function Composer() {
     if (filled.current || mode === "new" || !source.data || !list.length) return;
     filled.current = true;
     const o = opening(mode, source.data.thread.subject, source.data.messages, list.map((a) => a.email), at);
+    setAddressed(o.original);
     // the signature may already be in the body, as it was put there: still not written by you
     if (!restored) start.current = { to: o.to, cc: o.cc, bcc: "", subject: o.subject, body: start.current.body };
     setTo((r) => ({ ...r, entries: adding(recipientsOf(o.to).entries, r.entries) }));
@@ -863,6 +892,7 @@ function Composer() {
   const latest = useRef<ComposeDraft>(null!);
   latest.current = draft();
   const form = savedForm(latest.current);
+  useEffect(() => inline?.onId(id.current), [inline?.onId, latest.current.id]);
   const saved = useRef<string | null>(restored && isKept(restored.id) ? savedForm(restored) : null);
   // in Drafts: a draft written and then cleared still asks before it goes, so it doesn't sit there empty
   const [inDrafts, setInDrafts] = useState(saved.current !== null);
@@ -941,16 +971,25 @@ function Composer() {
   usePreventRemove(attaching && !leaving, ({ data }) => askToClose(() => navigation.dispatch(data.action)));
   useEffect(() => leaving?.(), [leaving]);
 
+  // Folding swaps readers. Keep the caret and chosen day with the single minimised draft, never in the wire format.
+  const inlinePlace = useRef({ times, day, inserted, reference: inline?.reference, carry: true });
+  inlinePlace.current = { ...inlinePlace.current, times, day, inserted, reference: inline?.reference };
   // swiped down with something written: the sheet goes and the draft waits in a bar over the toolbar (as Mail's
   // does), saved to Drafts at once; a tap on the bar opens it again as it was
   useEffect(() => {
     const d = latest.current;
     useMinimised.getState().take(d.id);
     return () => {
+      const current = inlinePlace.current;
+      if (inline && inline.split !== undefined && current.reference && !holds.current && !done.current && !closedOnPurpose.current && current.carry &&
+        inline.split !== (sizeClass(Dimensions.get("window").width) === "regular")) {
+        useMinimised.setState({ empty: { account: inline.account, thread: inline.thread, message: inline.message,
+          reference: current.reference, day: current.day, times: current.times } });
+      }
       if (done.current || !minimisesOnClose({ closedOnPurpose: closedOnPurpose.current, holds: holds.current })) return;
       const now = latest.current;
       // every screen's bar shows it; the one you're back on takes VoiceOver to it (UndoPill)
-      useMinimised.getState().put(now);
+      useMinimised.getState().put(now, inline ? { ...inlinePlace.current, selection: cursor.current } : undefined);
       if (now.from) void saveDraft(now, true).catch(() => {});
     };
   }, []);
@@ -964,7 +1003,7 @@ function Composer() {
     done.current = true;
     try {
       await sendHeld(d);
-      setLeaving(() => () => router.back());
+      setLeaving(() => inline?.close ?? (() => router.back()));
     } catch (e) {
       done.current = false;
       setSending(false);
@@ -1036,6 +1075,91 @@ function Composer() {
       </>
     );
   };
+
+  if (inline) {
+    const putAway = () => {
+      if (sending) return;
+      inlinePlace.current.carry = false;
+      inline.close();
+    };
+    const showKeyboard = () => {
+      setTimes(false);
+      bodyRef.current?.focus();
+    };
+    const showTimes = () => {
+      writing.current = false;
+      bodyRef.current?.blur();
+      setTimes(true);
+    };
+    const undoTime = () => {
+      if (!inserted || inserted.text !== latest.current.body) return;
+      place.current = inserted.before.selection;
+      setBody(inserted.before.text);
+      setInserted(null);
+      showKeyboard();
+    };
+    const expand = () => {
+      if (sending) return;
+      // A handoff, not a dismissal. Flush typing newer than the last autosave before the sheet adopts the id.
+      closedOnPurpose.current = true;
+      if (dirty || inDrafts) {
+        const d = latest.current;
+        if (form !== saved.current) void saveDraft(d, true).catch(() => {});
+        openAgain(d);
+      } else router.push({ pathname: "/compose", params: { mode: "reply", account: inline.account, thread: inline.thread, message: inline.message } });
+      inline.close();
+    };
+    const toName = to.entries.length > 1 ? `${to.entries.length} recipients` : to.entries.length ? shownAs(to.entries[0], names) : "";
+    const sendable = canSend && dirty && !times && !!body.trim() && !!original && original.id === inline.message;
+    return (
+      <View style={dock.root} onAccessibilityEscape={putAway}>
+        <View style={dock.line}>
+          <Pressable onPress={inline.returnToMessage ?? expand} disabled={sending} style={dock.address} accessibilityRole="button"
+            accessibilityLabel={`To ${listOf(to)} from ${account?.email}. ${inline.returnToMessage ? "Show original conversation" : "Expand reply"}`}>
+            {inline.returnToMessage ? <SymbolView name="arrow.uturn.left" size={17} tintColor={C.label} /> : null}
+            {list.length > 1 && account ? <AccountDot color={account.color} shape={shapeOf(list, account.id)} size={8} /> : null}
+            <View style={{ flex: 1 }}>
+              <Text style={dock.to} numberOfLines={1} maxFontSizeMultiplier={1.6}>{toName ? `To ${toName}` : "Add recipient"}</Text>
+              {inline.returnToMessage ? <Text style={dock.from} numberOfLines={1} maxFontSizeMultiplier={1.4}>{subject}</Text> : null}
+              {list.length > 1 ? <Text style={dock.from} numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={1.4}>From {account?.email}</Text> : null}
+            </View>
+          </Pressable>
+          <BarButton icon="arrow.up.left.and.arrow.down.right" label="Expand reply" onPress={expand} />
+          <BarButton icon="chevron.down" label="Put reply away" onPress={putAway} />
+        </View>
+        <TextInput ref={bodyRef} accessibilityLabel="Reply" style={[dock.field, { maxHeight: replyBodyHeight(fontScale) }, big && dock.largeField]} editable={!sending} value={body} placeholder="Write a reply…" placeholderTextColor={C.secondary}
+          onChangeText={(text) => { setInserted((previous) => previous && editAroundTime(previous, text)); onBody(text); }}
+          onSelectionChange={({ nativeEvent }) => { if (writing.current) cursor.current = nativeEvent.selection; }}
+          multiline autoFocus={!inline.times} onFocus={() => { writing.current = true; setTimes(false); }}
+          onBlur={() => { if (navigation.isFocused()) writing.current = false; }} />
+        <View style={dock.line}>
+          <Pressable onPress={times ? showKeyboard : showTimes} disabled={sending} style={dock.time} accessibilityRole="button" accessibilityLabel={times ? "Keyboard" : "Find time"} accessibilityHint={times ? "Returns to your reply" : "Check your calendars and insert an available time"}>
+            <SymbolView name={times ? "keyboard" : "calendar"} size={18} tintColor={C.label} />
+            <Text style={dock.link} maxFontSizeMultiplier={1.5}>{times ? "Keyboard" : "Find time"}</Text>
+          </Pressable>
+          {inserted?.text === body && !times && !sending ? (
+            <Pressable onPress={undoTime} style={dock.undo} accessibilityRole="button" accessibilityLabel="Undo time insertion" accessibilityValue={{ text: time(inserted.slot) }}>
+              <SymbolView name="arrow.uturn.backward" size={16} tintColor={C.secondary} />
+              <Text style={dock.undoText} maxFontSizeMultiplier={1.5} numberOfLines={1}>{big ? "Undo" : `Undo ${time(inserted.slot)}`}</Text>
+            </Pressable>
+          ) : null}
+          <View style={{ flex: 1 }} />
+          {times ? null : sending ? <ActivityIndicator /> : (
+            <Pressable disabled={!sendable} accessibilityState={{ disabled: !sendable }} accessibilityRole="button" accessibilityLabel="Send reply" onPress={trySend} style={dock.send}>
+              <SymbolView name="arrow.up.circle.fill" size={34} tintColor={sendable ? C.label : C.tertiary} />
+            </Pressable>
+          )}
+        </View>
+        {times ? <TimePicker key={inline.account} sender={inline.account} day={day ?? suggestedDay(`${subject} ${withoutQuote(original?.text ?? "").body}`, Date.now())} onDay={setDay} onPick={(t) => {
+          const next = insertTime(latest.current.body, cursor.current, t);
+          place.current = next.selection;
+          setInserted(next);
+          setBody(next.text);
+          showKeyboard();
+        }} /> : null}
+      </View>
+    );
+  }
 
   const fromLabel = account?.email ?? "";
   // a forward's own files are in the list with any attached here, each with its ✕, as Mail's are: one not wanted
@@ -1317,4 +1441,19 @@ const styles = StyleSheet.create({
   originalMeta: { fontSize: 14, lineHeight: 19, color: C.secondary, marginBottom: 8 },
   quote: { borderLeftWidth: 2, borderLeftColor: C.separator, paddingLeft: 10 },
   originalText: { fontSize: 15, lineHeight: 21, color: C.secondary },
+});
+
+const dock = StyleSheet.create({
+  root: { backgroundColor: C.bg },
+  line: { flexDirection: "row", alignItems: "center", paddingLeft: 18, paddingRight: 8 },
+  address: { flex: 1, flexDirection: "row", alignItems: "center", gap: 7, minHeight: 44 },
+  to: { fontSize: 15, color: C.label, fontWeight: "600" },
+  from: { fontSize: 12, color: C.secondary },
+  field: { color: C.label, fontSize: 17, lineHeight: REPLY_LINE, minHeight: 44, paddingHorizontal: 18, paddingVertical: 0, marginVertical: 6 },
+  largeField: { marginTop: 16 },
+  time: { flexDirection: "row", gap: 7, alignItems: "center", minHeight: 44 },
+  undo: { flexDirection: "row", flexShrink: 1, alignItems: "center", minHeight: 44, marginLeft: 18, gap: 5 },
+  undoText: { flexShrink: 1, fontSize: 15, color: C.secondary, fontWeight: "500" },
+  link: { fontSize: 15, color: C.label, fontWeight: "600" },
+  send: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
 });

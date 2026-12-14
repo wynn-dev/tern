@@ -133,6 +133,11 @@ export function scheduleSave(d: ComposeDraft, edited: boolean) {
  * edited, so opening a draft and closing it leaves it as it was, in Gmail too.
  */
 export function draftOpened(d: ComposeDraft) {
+  // Don't cover the new message with the old one's confirmation. Never dismiss
+  // a failure or a discard's Undo, which can be the only way back to that draft.
+  for (const notice of toast.getToasts()) {
+    if ("title" in notice && notice.title === SAVED && String(notice.id).startsWith("draft-")) toast.dismiss(notice.id);
+  }
   // not in Drafts yet: the signature the editor put in as it opened isn't an edit either, so a save it set up waits
   // for one (a draft written for you still saves)
   if (!kept.has(d.id)) return scheduleSave(d, isDirty(useStore.getState().compose));
@@ -147,6 +152,11 @@ export function draftOpened(d: ComposeDraft) {
 export function unsavedEdits() {
   const d = liveDraft();
   return !!d && !away.has(d.id) && (timers.has(d.id) || queue.has(d.id) || status.get(d.id)?.state === "failed");
+}
+
+export function retryOpenDraft() {
+  const draft = liveDraft();
+  if (draft && status.get(draft.id)?.state === "failed" && !queue.has(draft.id)) void saveNow(draft);
 }
 
 /** It's being sent: no save is due any more (a send held for Undo keeps its draft till it goes). */
@@ -197,8 +207,13 @@ export function putAway(d: ComposeDraft, edited: boolean) {
   });
 }
 
-const savedToast = (d: ComposeDraft) =>
-  toast("Saved to Drafts", { id: `draft-${d.id}`, duration: 3000, action: { label: "Open", onClick: () => openAgain(d) } });
+const SAVED = "Saved to Drafts";
+function savedToast(d: ComposeDraft) {
+  // The save can finish after a different draft has already opened.
+  const current = useStore.getState().compose;
+  if (current && current.id !== d.id) return;
+  toast(SAVED, { id: `draft-${d.id}`, duration: 3000, action: { label: "Open", onClick: () => openAgain(d) } });
+}
 
 /** The bin: it's deleted, in Gmail too, and Undo brings it back as it was. */
 export function discard(d: ComposeDraft, edited: boolean) {

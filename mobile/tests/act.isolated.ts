@@ -294,13 +294,13 @@ test("offline: an archive stays done, says nothing went wrong, and reaches Tern 
   const archiving = act("a1", "t1", "archive");
   await tick(20);
   expect(listedNow()).toEqual(["t2", "t3"]);
-  expect(useToast.getState().text).toBe("Archived");
+  expect(useToast.getState().text).toBe("Archived: t1");
   expect(useConnection.getState().online).toBe(false);
   tern.back();
   await archiving;
   expect(tern.asked).toEqual(["t1/archive"]);
   expect(listedNow()).toEqual(["t2", "t3"]);
-  expect(useToast.getState().text).toBe("Archived");
+  expect(useToast.getState().text).toBe("Archived: t1");
   expect(files.get("waiting-actions.json")).toBeUndefined();
 });
 
@@ -375,4 +375,16 @@ test("an Undo that fails after its archive went through leaves the list as Tern 
   await new Promise((r) => setTimeout(r, 50));
   expect(listed()).toEqual(["t2", "t3"]);
   off();
+});
+
+
+test("archiving a preview names the mail, advances without reading, and Undo restores the preview", async () => {
+  window.width = 951;
+  useUi.getState().select({ account: "a1", thread: "t1", preview: true });
+  await act("a1", "t1", "archive");
+  expect(useToast.getState().text).toBe("Archived: t1");
+  expect(useUi.getState().selected).toEqual({ account: "a1", thread: "t2", preview: true });
+  useToast.getState().undo!();
+  await tick(0);
+  expect(useUi.getState().selected).toEqual({ account: "a1", thread: "t1", preview: true });
 });

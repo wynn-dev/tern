@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { DEFAULT_LINES, densityName, pinchPassed, pinchStep } from "./density";
-import { bulkOffer, clampScroll, doneMany, dragPick, edgeScroll, holding, inBatches, pickTitle, pinchHolds, revealScroll, rowAt, type Hold } from "./select";
+import { bulkOffer, clampScroll, doneMany, dragPick, edgeScroll, holding, inBatches, pickTitle, pinchHolds, refreshAnchor, revealScroll, rowAt, type Hold } from "./select";
 
 const frames = [
   { y: 40, height: 90 },
@@ -166,15 +166,26 @@ test("batches run a few at a time and count what failed", async () => {
 });
 
 test("a pinch steps the preview one line at a time, and stops at either end", () => {
-  expect(pinchStep(DEFAULT_LINES, 0.75)).toBe(1);
-  expect(pinchStep(DEFAULT_LINES, 1.3)).toBe(3);
-  expect(pinchStep(DEFAULT_LINES, 0.9)).toBe(2);
+  expect(pinchStep(DEFAULT_LINES, 0.75)).toBe(0);
+  expect(pinchStep(DEFAULT_LINES, 1.3)).toBe(2);
+  expect(pinchStep(DEFAULT_LINES, 0.9)).toBe(1);
   expect(pinchStep(0, 0.5)).toBe(0);
   expect(pinchStep(3, 2)).toBe(3);
   expect(pinchPassed(0.95)).toBe(false);
   expect(pinchPassed(1.3)).toBe(true);
   expect(densityName(0)).toBe("No preview");
   expect(densityName(1)).toBe("1 line of preview");
+});
+
+test("a live refresh keeps the visible selection still without dragging a scrolled-away thread back", () => {
+  const view = { top: 82, bottom: 620 };
+  const row = { y: 15360, height: 80 };
+  expect(refreshAnchor(row, 15070, view, 192, 157)).toBe(290);
+  expect(refreshAnchor(row, 15070, view, 192, 192)).toBeNull();
+  expect(refreshAnchor(row, 15070, view, 192, -1)).toBeNull();
+  expect(refreshAnchor(row, 15450, view, 192, 157)).toBeNull();
+  expect(refreshAnchor(row, 14000, view, 192, 157)).toBeNull();
+  expect(refreshAnchor({ y: 0, height: 80 }, -82, view, 0, 3)).toBeNull();
 });
 
 test("the open row comes into view as little as it takes, and a row already in view leaves the list where it is", () => {

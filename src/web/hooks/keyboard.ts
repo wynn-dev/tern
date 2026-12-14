@@ -1,6 +1,7 @@
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
-import { forwardDraft, replyDraft, sentMessages } from "@/components/reader";
+import { flushSync } from "react-dom";
+import { forwardDraft, replyDraft, replyTarget, sentMessages } from "@/components/reader";
 import { useVisibleThreads } from "@/components/thread-list";
 import { type Account, type Action, api, threadKey, type Message, type Thread } from "@/lib/api";
 import { unreadView, useStore } from "@/lib/store";
@@ -23,6 +24,7 @@ export const SHORTCUTS: [string, string][] = [
   ["V", "Inbox: unread only / all"],
   ["Z", "Undo"],
   ["R", "Reply"],
+  ["⌘ ; / Ctrl ;", "Draft: find time · arrows, Enter to insert"],
   ["A", "Reply all"],
   ["F", "Forward"],
   ["C", "New message"],
@@ -66,6 +68,7 @@ export function keyHandler(get: () => Ctx) {
   let pendingG = 0;
   return (e: KeyboardEvent) => {
     const s = useStore.getState();
+    if ((e.target as HTMLElement).closest('[role="menu"]')) return;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
       s.set({ paletteOpen: !s.paletteOpen });
@@ -139,9 +142,23 @@ export function keyHandler(get: () => Ctx) {
       const t = qc.getQueryData<{ thread: Thread; messages: Message[] }>(["thread", threadKey(current)]) ?? (await api.thread(current.account_id, current.thread_id));
       // nothing to reply to or forward: no messages, or only a draft
       const messages = sentMessages(t.messages);
-      if (messages.length) s.openCompose(draft({ thread: t.thread, messages }));
+      // A late fetch must not replace the draft or selection the user moved to.
+      if (!messages.length || useStore.getState().selected !== s.selected || useStore.getState().compose !== s.compose) return;
+      const next = draft({ thread: t.thread, messages });
+      if (next) s.openCompose(next);
     };
     const me = () => accounts?.find((a) => a.id === current?.account_id)?.email;
+
+    const reply = (all: boolean) => compose(({ thread, messages }) => {
+      const existing = s.compose?.mode === "reply" && s.compose.threadId === thread.thread_id && s.compose.accountId === thread.account_id
+        ? s.compose.quote : undefined;
+      // Focus on a folded message is not a request to change recipients. Only
+      // More → Reply to a message can override the default for this draft.
+      const sender = me();
+      if (!sender) return;
+      const target = replyTarget(messages, sender, existing);
+      if (target) return replyDraft(thread, [target], sender, all);
+    });
 
     const handlers: Record<string, () => void> = {
       j: () => move(1),
@@ -161,11 +178,16 @@ export function keyHandler(get: () => Ctx) {
       // a send still waiting comes back first; otherwise the last archive, delete or move
       z: () => void (undoLastSend() || undoLast()),
       v: () => s.view === "inbox" && !s.query && s.toggleInboxShows(),
-      r: () => void compose((t) => replyDraft(t.thread, t.messages, me(), false)),
-      a: () => void compose((t) => replyDraft(t.thread, t.messages, me(), true)),
+      r: () => void reply(false),
+      a: () => void reply(true),
       f: () => void compose((t) => forwardDraft(t.thread, t.messages.at(-1)!)),
       c: () => s.openCompose(),
-      "/": () => document.getElementById("search")?.focus(),
+      "/": () => {
+        const search = el.ownerDocument.getElementById("search");
+        if (!search) return;
+        if (s.selected && window.getComputedStyle(search).visibility === "hidden") flushSync(() => s.select(null));
+        search.focus();
+      },
       g: () => (pendingG = goAt = Date.now()),
       ",": () => s.set({ settingsOpen: true }),
       "?": () => s.set({ helpOpen: true }),

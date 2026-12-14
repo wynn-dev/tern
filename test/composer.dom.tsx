@@ -99,6 +99,7 @@ async function render(what: "composer" | "settings" = "composer") {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   qc.setQueryData(["accounts"], accounts);
   qc.setQueryData(["contacts"], []);
+  qc.setQueryData(["thread", "a:team"], { messages: [] });
   qc.setQueryData(["session"], { authed: true, passwordRequired: false, demo: false });
   qc.setQueryData(["ai-status"], { enabled: false, claudePath: null, busy: false, lastError: null, lastErrorCode: null, classified: 0 });
   qc.setQueryData(["settings"], { google: { configured: true, clientId: "x" }, redirectUri: "http://localhost/oauth/callback", ai: { enabled: false, classifyModel: "", writeModel: "" } });
@@ -135,6 +136,26 @@ async function attach() {
   Object.defineProperty(input, "files", { value: [new win.File(["abc"], "a.txt", { type: "text/plain" })], configurable: true });
   await act(async () => void input.dispatchEvent(new win.Event("change", { bubbles: true }) as unknown as Event));
 }
+
+test("Reply all on a minimized reply keeps its in-flight attachment and sends it once", async () => {
+  useStore.setState({ selected: "a:team" });
+  const actions = useStore.getState();
+  const reply = { mode: "reply" as const, accountId: "a", threadId: "team", quote: "m", subject: "Plan", to: "lee@example.test" };
+  actions.openCompose(reply);
+  await render();
+  await attach();
+  await act(async () => actions.minimizeCompose(true));
+  await act(async () => actions.openCompose({ ...reply, cc: "kim@example.test" }));
+  await act(async () => uploads[0].ok("done"));
+  await flush();
+  expect(uploads).toHaveLength(1);
+  expect(posted).toHaveLength(0);
+  await act(async () => sendButton().click());
+  await flush();
+  expect(posted).toHaveLength(1);
+  expect(posted[0]).toMatchObject({ cc: "kim@example.test", attachments: [{ upload: "done" }] });
+  await act(async () => useStore.setState({ selected: null }));
+});
 
 test("a file that fails to upload while Send waits on it leaves Send usable once the file is removed", async () => {
   await act(async () => useStore.getState().openCompose({ to: "bo@x.io", subject: "Hi" }));
@@ -398,4 +419,204 @@ test("Esc keeps an address still being typed in To, with the rest of the draft",
   const put = saves.filter((x) => (x.draft as { id?: string }).id === "esc1");
   expect(put).toHaveLength(1);
   expect(put[0].to).toBe("alice@x.io");
+});
+
+test("a lookup parks an inline reply, reconnect saves it and resume restores its search and selection", async () => {
+  const original = g.fetch;
+  try {
+    useStore.setState({ selected: "a:proofs", view: "all", query: "proofs" });
+    await act(async () => useStore.getState().openCompose({ mode: "reply", id: "north", accountId: "a", threadId: "proofs", to: "priya@example.test", html: "<div>Try Thursday?</div>" }));
+    await render();
+    const body = document.querySelector<HTMLElement>(".reply-dock .composer-body")!;
+    const text = body.firstElementChild!.firstChild!;
+    const selection = document.getSelection()!;
+    await act(async () => {
+      text.textContent = "Try Tuesday?";
+      body.dispatchEvent(new Event("input", { bubbles: true }));
+      selection.setBaseAndExtent(text, 4, text, 11);
+    });
+    g.fetch = async () => { throw new Error("offline"); };
+    await act(async () => { await drafts.saveNow(useStore.getState().compose!); });
+    expect(document.body.innerText).toContain("Not saved");
+    await act(async () => useStore.getState().setQuery("tra"));
+    await act(async () => useStore.getState().setQuery("travel"));
+    await act(async () => useStore.getState().select("a:other"));
+    expect(useStore.getState().composeMinimized).toBe(true);
+    const show = document.querySelector<HTMLElement>('[title="Show the draft"]')!;
+    await act(async () => void show.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true }) as unknown as Event));
+    expect(posted).toHaveLength(0);
+    selection.removeAllRanges();
+    g.fetch = original;
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(saves).toHaveLength(1);
+    expect(saves[0].text).toContain("Try Tuesday?");
+    await act(async () => useStore.getState().minimizeCompose(false));
+    expect(useStore.getState()).toMatchObject({ selected: "a:proofs", query: "proofs" });
+    expect(document.querySelector(".reply-dock .composer-body")).toBe(body);
+    expect(selection.toString()).toBe("Tuesday");
+    await act(async () => useStore.setState({ selected: "a:other", query: "" }));
+    await act(async () => useStore.getState().openCompose({ mode: "reply", accountId: "a", threadId: "other", to: "maya@example.test" }));
+    expect(useStore.getState()).toMatchObject({ selected: "a:other", query: "", compose: { threadId: "other" } });
+    expect(document.querySelector(".reply-dock:not([inert])")?.textContent).toContain("maya@example.test");
+    expect(posted).toHaveLength(0);
+  } finally {
+    g.fetch = original;
+    await act(async () => useStore.setState({ view: "inbox", query: "", selected: null }));
+  }
+});
+
+test("Find time cancels at the caret or inserts only editable text into this same reply, without sending or booking", async () => {
+  const original = g.fetch;
+  const calls: string[] = [];
+  let refreshing = false;
+  let conflict = false;
+  let hideSecondary = false;
+  let granted = true;
+  const refresh = Promise.withResolvers<void>();
+  g.fetch = async (url: string, init?: RequestInit) => {
+    const path = new URL(url, "http://localhost").pathname;
+    calls.push(`${init?.method} ${path}`);
+    if (path === "/api/accounts") return json({ accounts: [{ ...accounts.accounts[0], calendar: { granted, status: "idle" } }, { ...accounts.accounts[1], calendar: { granted: hideSecondary, status: "idle" } }] });
+    if (path === "/api/calendars") return json({ calendars: [
+      { kind: "primary", shown: 1, id: "my", account_id: "a", synced_at: Date.now() },
+      ...(hideSecondary ? [{ kind: "primary", shown: 0, id: "other", account_id: "b", synced_at: null }] : []),
+    ] });
+    if (path === "/api/calendar/events") {
+      if (refreshing) await refresh.promise;
+      if (conflict) return json({ events: [{ summary: "Private checkup", account_id: "a", calendar_id: "my", busy: 1, start: 10, end: Date.now() + 21 * 86400_000 }] });
+      return json({ events: [{ summary: "Private checkup", account_id: "a", calendar_id: "my", busy: 1, start: 10, end: 100 }] });
+    }
+    return (original as typeof fetch)(url, init);
+  };
+  try {
+    useStore.setState({ selected: "a:t" });
+    await act(async () => useStore.getState().openCompose({ mode: "reply", id: "coffee", accountId: "a", threadId: "t", to: "maya@example.test", subject: "Coffee?", html: "<div>How about then?</div><div><br></div><div data-signature>Sam</div>" }));
+    await render();
+    const editor = document.querySelector<HTMLElement>(".reply-dock [contenteditable]")!;
+    const text = editor.firstElementChild!.firstChild!;
+    const selection = document.getSelection()!;
+    const range = document.createRange();
+    range.setStart(text, 10);
+    range.setEnd(text, 14);
+    await act(async () => {
+      selection.removeAllRanges();
+      selection.addRange(range);
+    });
+    const open = async () => {
+      await act(async () => void editor.dispatchEvent(new win.KeyboardEvent("keydown", { key: ";", ctrlKey: true, bubbles: true, cancelable: true }) as unknown as Event));
+      await wait(35);
+      expect(document.querySelector(".time-sheet")?.textContent).not.toContain("Private checkup");
+      return document.querySelector<HTMLElement>('[role="grid"]')!;
+    };
+    const picker = await open();
+    const undo = new win.KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true });
+    picker.dispatchEvent(undo as unknown as Event);
+    expect(undo.defaultPrevented).toBe(true);
+    const scope = document.getElementById(picker.getAttribute("aria-describedby")!);
+    expect(scope?.textContent).toContain("Visible calendars you own only");
+    expect(scope?.textContent).toContain("Not checked: me2@x.io (mail only)");
+    expect(scope?.closest(".sr-only")).toBeNull();
+    expect(scope?.querySelector("p")?.textContent).toContain("me2@x.io");
+    await key(picker, "Escape");
+    await wait(35);
+    expect(document.activeElement).toBe(editor);
+    expect(selection.toString()).toBe("then");
+    refreshing = true;
+    const grid = await open();
+    // The same week's cached cells are visible, but none can be offered during revalidation.
+    expect(grid.querySelectorAll('[role="gridcell"]')).toHaveLength(126);
+    expect(grid.querySelector('[aria-disabled="false"]')).toBeNull();
+    await key(grid, "Enter");
+    expect(editor.firstElementChild?.textContent).toBe("How about then?");
+    refresh.resolve();
+    await wait(35);
+    const slot = grid.querySelector<HTMLElement>('[role="gridcell"][aria-disabled="false"]')!;
+    await act(async () => slot.click());
+    // A conflicting appointment arrived after the picker opened but before confirmation.
+    conflict = true;
+    await key(grid, "Enter");
+    await wait(35);
+    expect(editor.firstElementChild?.textContent).toBe("How about then?");
+    expect(document.querySelector(".time-sheet [role=status]")?.textContent).toContain("Busy");
+    expect(document.querySelector(".time-sheet")?.textContent).not.toContain("Private checkup");
+    conflict = false;
+    await key(grid, "PageDown");
+    await wait(35);
+    const preview = document.querySelector(".time-sheet [role=status]")!.textContent!;
+    expect(preview).toContain("UTC");
+    expect(document.querySelector(".offer-preview")?.textContent).toContain(preview);
+    expect(editor.textContent).not.toContain(preview);
+    // The slot still has no conflict, but the calendar scope changed during confirmation.
+    hideSecondary = true;
+    await key(grid, "Enter");
+    await wait(35);
+    expect(editor.firstElementChild?.textContent).toBe("How about then?");
+    expect(document.getElementById(grid.getAttribute("aria-describedby")!)?.querySelector("p")?.textContent).toContain("Not checked: me2@x.io (hidden)");
+    await key(grid, "Enter");
+    await wait(35);
+    expect(document.activeElement).toBe(editor);
+    expect(editor.firstElementChild?.textContent).toBe(`How about ${preview}?`);
+    expect(editor.querySelector("[data-signature]")?.textContent).toBe("Sam");
+    expect(useStore.getState().compose?.id).toBe("coffee");
+    expect(posted).toHaveLength(0);
+    granted = false;
+    const findTime = document.querySelector<HTMLButtonElement>('.compose-actions [aria-haspopup="dialog"]')!;
+    await act(async () => void findTime.dispatchEvent(new win.PointerEvent("pointermove", { pointerType: "mouse", bubbles: true }) as unknown as Event));
+    await wait(400);
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("Find time");
+    await open();
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBeUndefined();
+    const sheet = document.querySelector(".time-sheet")!;
+    expect(sheet.textContent).toContain("No calendar access for me@x.io");
+    expect(sheet.querySelector('[role="grid"], h3')).toBeNull();
+    expect(sheet.textContent).not.toContain("Insert time");
+    const calendar = [...sheet.querySelectorAll("button")].find((b) => b.textContent === "Open Calendar to allow access")!;
+    await act(async () => calendar.click());
+    expect(useStore.getState()).toMatchObject({ view: "calendar", composeMinimized: true, compose: { id: "coffee" } });
+    await act(async () => useStore.getState().minimizeCompose(false));
+    expect(useStore.getState()).toMatchObject({ view: "inbox", selected: "a:t" });
+    expect(editor.firstElementChild?.textContent).toBe(`How about ${preview}?`);
+    expect(calls.some((c) => c.includes("/connect"))).toBe(false);
+    expect(calls.filter((c) => c.includes("/api/calendar/events"))).toEqual(Array(6).fill("GET /api/calendar/events"));
+  } finally {
+    g.fetch = original;
+    await act(async () => useStore.setState({ view: "inbox", selected: null }));
+  }
+});
+
+
+test("inline Reply all opens compact and editing Cc keeps To, Bcc, body and subject intact", async () => {
+  useStore.setState({ selected: "a:group" });
+  await act(async () => useStore.getState().openCompose({
+    mode: "reply", id: "group-reply", accountId: "a", threadId: "group", subject: "Re: Agenda",
+    to: "priya@x.io", cc: "tomas@x.io, dana@x.io", bcc: "private@x.io", html: "<div>See you there.</div>",
+  }));
+  await render();
+  const dock = document.querySelector<HTMLElement>(".reply-dock")!;
+  const toggle = dock.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
+  const editor = dock.querySelector("[contenteditable]");
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(toggle.textContent).toContain("Reply all to");
+  expect(toggle.textContent).toContain("Bcc 1");
+  expect(toggle.textContent).not.toContain("private@x.io");
+  expect(toggle.title).not.toContain("private@x.io");
+  expect(dock.querySelector("label input")).toBeNull();
+  await act(async () => toggle.click());
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  await act(async () => dock.querySelector<HTMLButtonElement>('[aria-label="Remove tomas@x.io"]')!.click());
+  await act(async () => toggle.click());
+  expect(toggle.textContent).not.toContain("tomas@x.io");
+  expect(toggle.textContent).toContain("dana@x.io");
+  await act(async () => dock.querySelector<HTMLButtonElement>('[aria-label="Maximize"]')!.click());
+  expect(dock.querySelector<HTMLInputElement>("label input")?.value).toBe("Re: Agenda");
+  await act(async () => dock.querySelector<HTMLButtonElement>('[aria-label="Restore size"]')!.click());
+  expect(dock.querySelector("[contenteditable]")).toBe(editor);
+  expect(editor?.textContent).toBe("See you there.");
+  await act(async () => useStore.getState().putAwayCompose());
+  await wait(20);
+  expect(saves.find((x) => (x.draft as { id: string }).id === "group-reply")).toMatchObject({
+    to: "priya@x.io", cc: "dana@x.io", bcc: "private@x.io", subject: "Re: Agenda", text: "See you there.",
+  });
+  expect(posted).toHaveLength(0);
+  await act(async () => useStore.setState({ selected: null }));
 });

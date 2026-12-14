@@ -97,3 +97,16 @@ export const keyboardLift = (keyboard: number, insetBottom: number, focused: boo
   "worklet";
   return focused ? Math.max(0, keyboard - insetBottom) : 0;
 };
+
+/** Keep the list clear of a persistent draft bar, but don't move it when a transient Undo appears. */
+export const parkedRoom = (height: number, barBottom: number, inset: number, keyboard: number, focused: boolean) => {
+  "worklet";
+  return height ? height + 8 + barBottom + inset + keyboardLift(keyboard, inset, focused) : 0;
+};
+
+/** The inline body scrolls. Its window fits whole lines, not the top half of one under the address. */
+export const REPLY_LINE = 22;
+export const replyBodyHeight = (fontScale: number) => {
+  const line = Math.ceil(REPLY_LINE * fontScale);
+  return line * Math.max(1, Math.floor(112 / line));
+};

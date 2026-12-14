@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { accessibilitySize, detailLabelWidth, foldRange, inviteTitleLines, linesAt, newest, readerPlace, withoutHeldReply } from "./reader";
+import { accessibilitySize, detailLabelWidth, foldRange, inviteTitleLines, linesAt, messageControls, newest, pendingDrafts, readerPlace, referenceEdge, replyAnchor, withoutHeldReply } from "./reader";
 
 const msg = (id: string, unread = false) => ({ id, labels: unread ? ["INBOX", "UNREAD"] : ["INBOX"] });
 
@@ -35,6 +35,27 @@ test("a reader carries on where the last one was only across a fold, not when th
   now += 60_000;
   expect(p.carried()).toBe(false);
   expect(readerPlace("a", "t3")).toBe(p);
+});
+
+test("a manual scroll while writing survives the carried reply in either posture", () => {
+  const place = readerPlace("a", "review");
+  const leave = place.enter();
+  expect(place.followReply(place.carried())).toBe(true);
+  place.y = 428;
+  place.manualReply = true;
+  const folded = readerPlace("a", "review");
+  expect(folded.followReply(folded.carried())).toBe(false);
+  expect(folded.y).toBe(428);
+  leave();
+  expect(place.followReply(place.carried())).toBe(false);
+  expect(place.followReply(false)).toBe(true);
+});
+
+test("a standalone Find result keeps the message menu on the newest incoming turn", () => {
+  expect(messageControls(true, false, true)).toEqual({ last: true, showActions: true });
+  expect(messageControls(true, false, false).showActions).toBe(false);
+  expect(messageControls(true, true, false).showActions).toBe(true);
+  expect(messageControls(false, false, false).showActions).toBe(true);
 });
 
 test("a long thread folds the read messages between the first and the one before the first expanded", () => {
@@ -87,6 +108,14 @@ test("Details' labels widen with the text, and go over their values at the acces
   expect(detailLabelWidth(3.12)).toBeNull();
 });
 
+test("an offline reply in Outbox is no longer an editable draft in this conversation", () => {
+  const draft = { id: "queued", account: "work", thread: "one" };
+  const queued = [{ server: "local", draft }, { server: "other", draft: { ...draft, id: "other" } }];
+  expect([...pendingDrafts(["held"], queued, "local", "work", "one")]).toEqual(["held", "queued"]);
+  expect(pendingDrafts([], queued, "local", "home", "one").size).toBe(0);
+  expect(pendingDrafts([], queued, "local", "work", "two").size).toBe(0);
+});
+
 test("withoutHeldReply: a held reply's own draft is left out by its id, never a draft begun beside it", () => {
   const m = (id: string, at: number, draft?: string) => ({ id, internal_date: at, labels: draft ? ["DRAFT"] : ["INBOX"], draft_id: draft });
   const ids = (ms: { id: string }[]) => ms.map((x) => x.id);
@@ -120,4 +149,21 @@ test("withoutHeldReply: a Tern from before drafts carried ids (none has a draft_
   // this Tern's ids: a Gmail draft (null) beside a quick reply that never reached Drafts stays
   const gmail = [m("a", 1), { ...m("theirs", 2, true), draft_id: null }];
   expect(ids(withoutHeldReply(gmail, new Set(["quick"])))).toEqual(["a", "theirs"]);
+});
+
+test("reply keeps a whole short turn or the start of a tall body in view when the keyboard or type size changes", () => {
+  const turn = { y: 233, height: 325 };
+  expect(replyAnchor(turn, 80, 420)).toBe(233);
+  expect(replyAnchor(turn, 80, 333)).toBe(233);
+  expect(replyAnchor(turn, 80, 311)).toBe(309);
+  expect(replyAnchor(turn, 80, 140)).toBe(309);
+  expect(replyAnchor(turn, 0, 140)).toBe(233);
+});
+
+
+test("a short accessibility reference ends after complete lines instead of through the next baseline", () => {
+  expect(referenceEdge(160, 1)).toBe(0);
+  expect(referenceEdge(150, 3.57)).toBeCloseTo(150 - 4 - 24 * 3.57);
+  expect(referenceEdge(182, 3.57)).toBeCloseTo(182 - 4 - 48 * 3.57);
+  expect(referenceEdge(80, 3.57)).toBe(0);
 });
