@@ -9,7 +9,7 @@ import { join } from "node:path";
 import {
   acquireMoney, acquireMoneyClient, adoptMoney, initMoney, moneyStatus, rollbackMoney,
 } from "../src/server/money-adoption";
-import { openDatabase } from "../money/src/server/db";
+import { writeLedger } from "./fixtures/money/process";
 import { legacyLedger } from "./fixtures/money/legacy";
 
 const keys = ["HOME", "XDG_CONFIG_HOME", "TERN_HOME", "FLORIN_HOME", "FLORIN_PORT", "PATH"];
@@ -51,15 +51,15 @@ function fixture(home = original, historical = false) {
   writeFileSync(config(home), JSON.stringify(data), { mode: 0o600 });
   if (historical) legacyLedger(ledger(home));
   else {
-    const database = openDatabase(ledger(home)).$client;
-    database.exec(`
+    writeLedger(sandbox, home, `
       INSERT INTO accounts(id,name,type,currency,on_budget) VALUES (1,'Current','checking','EUR',1);
       INSERT INTO transactions(account_id,date,amount) VALUES (1,'2026-09-01',4200);
       INSERT INTO mcp_tokens(name,token_hash) VALUES ('Assistant','synthetic');
       INSERT INTO settings VALUES ('publicUrl','https://money.invalid');
     `);
-    database.close();
-    Bun.gc(true);
+    const seeded = new Database(ledger(home));
+    try { expect(seeded.query("PRAGMA wal_checkpoint(TRUNCATE)").get()).toMatchObject({ busy: 0 }); }
+    finally { seeded.close(); }
   }
   const links = new Database(clients(home));
   links.exec("CREATE TABLE links(client TEXT, state TEXT, grant TEXT); INSERT INTO links VALUES ('device','linked','ledger')");
@@ -138,10 +138,7 @@ test("adopt snapshots the original schema; rollback accepts both unstarted and r
   await adoptMoney();
   const lease = acquireMoney();
   try {
-    const client = openDatabase(ledger(lease.home)).$client;
-    client.exec("UPDATE transactions SET notes='after upgrade' WHERE id=1");
-    client.close();
-    Bun.gc(true);
+    writeLedger(sandbox, lease.home, "UPDATE transactions SET notes='after upgrade' WHERE id=1");
   } finally { lease.close(); }
   rollbackMoney();
   expect(first(original, "transactions")).toMatchObject({ notes: "after upgrade", pending_bank_date: null });
