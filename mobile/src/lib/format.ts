@@ -134,7 +134,7 @@ export function answerTitle(m: Pick<Message, "from_name" | "from_email" | "inter
 export function replyTarget(messages: Message[], myEmails: string[]) {
   const mine = new Set(myEmails.map((email) => email.toLowerCase()));
   const sent = (m: Message) => !m.labels.includes("DRAFT");
-  return messages.findLast((m) => sent(m) && !mine.has(m.from_email.toLowerCase())) ?? messages.findLast(sent);
+  return messages.findLast((m) => sent(m) && !m.labels.includes("SENT") && !mine.has(m.from_email.toLowerCase())) ?? messages.findLast(sent);
 }
 
 /**
@@ -145,10 +145,11 @@ export function replyRecipients(messages: Message[], myEmails: string[], all: bo
   const mine = new Set(myEmails.map((e) => e.toLowerCase()));
   const last = replyTarget(messages, myEmails);
   if (!last) return { to: "", cc: "" };
-  const fromMe = mine.has(last.from_email.toLowerCase());
+  const fromMe = last.labels.includes("SENT") || mine.has(last.from_email.toLowerCase());
   // Address only visible recipients, once across To and Cc, excluding every sending identity. Never
   // reconstruct addresses from the participants of the whole thread or from blind recipients.
   const seen = new Set(mine);
+  if (fromMe) seen.add(last.from_email.toLowerCase());
   const take = (a: Address) => {
     const email = a.email.trim().toLowerCase();
     if (!email || seen.has(email)) return false;

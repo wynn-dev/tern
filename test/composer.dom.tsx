@@ -99,6 +99,7 @@ async function render(what: "composer" | "settings" = "composer") {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   qc.setQueryData(["accounts"], accounts);
   qc.setQueryData(["contacts"], []);
+  qc.setQueryData(["thread", "a:team"], { messages: [] });
   qc.setQueryData(["session"], { authed: true, passwordRequired: false, demo: false });
   qc.setQueryData(["ai-status"], { enabled: false, claudePath: null, busy: false, lastError: null, lastErrorCode: null, classified: 0 });
   qc.setQueryData(["settings"], { google: { configured: true, clientId: "x" }, redirectUri: "http://localhost/oauth/callback", ai: { enabled: false, classifyModel: "", writeModel: "" } });
@@ -135,6 +136,26 @@ async function attach() {
   Object.defineProperty(input, "files", { value: [new win.File(["abc"], "a.txt", { type: "text/plain" })], configurable: true });
   await act(async () => void input.dispatchEvent(new win.Event("change", { bubbles: true }) as unknown as Event));
 }
+
+test("Reply all on a minimized reply keeps its in-flight attachment and sends it once", async () => {
+  useStore.setState({ selected: "a:team" });
+  const actions = useStore.getState();
+  const reply = { mode: "reply" as const, accountId: "a", threadId: "team", quote: "m", subject: "Plan", to: "lee@example.test" };
+  actions.openCompose(reply);
+  await render();
+  await attach();
+  await act(async () => actions.minimizeCompose(true));
+  await act(async () => actions.openCompose({ ...reply, cc: "kim@example.test" }));
+  await act(async () => uploads[0].ok("done"));
+  await flush();
+  expect(uploads).toHaveLength(1);
+  expect(posted).toHaveLength(0);
+  await act(async () => sendButton().click());
+  await flush();
+  expect(posted).toHaveLength(1);
+  expect(posted[0]).toMatchObject({ cc: "kim@example.test", attachments: [{ upload: "done" }] });
+  await act(async () => useStore.setState({ selected: null }));
+});
 
 test("a file that fails to upload while Send waits on it leaves Send usable once the file is removed", async () => {
   await act(async () => useStore.getState().openCompose({ to: "bo@x.io", subject: "Hi" }));
@@ -417,7 +438,9 @@ test("a lookup parks an inline reply, reconnect saves it and resume restores its
     g.fetch = async () => { throw new Error("offline"); };
     await act(async () => { await drafts.saveNow(useStore.getState().compose!); });
     expect(document.body.innerText).toContain("Not saved");
-    await act(async () => useStore.setState({ selected: "a:other", query: "" }));
+    await act(async () => useStore.getState().setQuery("tra"));
+    await act(async () => useStore.getState().setQuery("travel"));
+    await act(async () => useStore.getState().select("a:other"));
     expect(useStore.getState().composeMinimized).toBe(true);
     const show = document.querySelector<HTMLElement>('[title="Show the draft"]')!;
     await act(async () => void show.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true }) as unknown as Event));

@@ -1,5 +1,6 @@
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
+import { flushSync } from "react-dom";
 import { forwardDraft, replyDraft, replyTarget, sentMessages } from "@/components/reader";
 import { useVisibleThreads } from "@/components/thread-list";
 import { type Account, type Action, api, threadKey, type Message, type Thread } from "@/lib/api";
@@ -181,7 +182,12 @@ export function keyHandler(get: () => Ctx) {
       a: () => void reply(true),
       f: () => void compose((t) => forwardDraft(t.thread, t.messages.at(-1)!)),
       c: () => s.openCompose(),
-      "/": () => document.getElementById("search")?.focus(),
+      "/": () => {
+        const search = el.ownerDocument.getElementById("search");
+        if (!search) return;
+        if (s.selected && window.getComputedStyle(search).visibility === "hidden") flushSync(() => s.select(null));
+        search.focus();
+      },
       g: () => (pendingG = goAt = Date.now()),
       ",": () => s.set({ settingsOpen: true }),
       "?": () => s.set({ helpOpen: true }),

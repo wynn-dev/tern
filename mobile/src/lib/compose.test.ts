@@ -17,6 +17,15 @@ test("a reply, reply all or forward is about the last message that was sent, nev
   expect(answered([msg("d1", "me@x.dev", ["DRAFT"])])).toBeUndefined();
 });
 
+test("Reply recognises a sent alias even when only the primary address is connected", () => {
+  const incoming = msg("in", "lee@x.dev", ["INBOX"]);
+  const outgoing = msg("out", "alias@x.dev", ["SENT"], { to: [{ name: "", email: "lee@x.dev" }] });
+  for (const mode of ["reply", "replyAll"] as const) {
+    expect(opening(mode, "Plans", [incoming, outgoing], ["me@x.dev"])).toMatchObject({ to: "lee@x.dev", cc: "", original: { id: "in" } });
+    expect(opening(mode, "Plans", [outgoing], ["me@x.dev"])).toMatchObject({ to: "lee@x.dev", cc: "", original: { id: "out" } });
+  }
+});
+
 test("a reply or forward begun on an earlier message answers that one, not the newest", () => {
   const ms = [
     msg("m1", "ada@x.dev", ["INBOX"], { to: [{ name: "", email: "me@x.dev" }], cc: [{ name: "", email: "cy@x.dev" }] }),

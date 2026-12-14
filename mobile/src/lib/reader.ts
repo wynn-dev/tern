@@ -8,6 +8,8 @@ export type ReaderPlace = {
   opened: Set<string>;
   /** The reader's scroll offset, as last seen. */
   y: number;
+  manualReply: boolean;
+  followReply(carried: boolean): boolean;
   /** The earlier messages of a long thread, folded into one row until you open them. */
   unfolded: boolean;
   /** Takes in the thread's messages: ones new to this reader open if unread, and the newest stays open from now on. */
@@ -38,6 +40,11 @@ export function readerPlace(account: string, thread: string, now: () => number =
   p = {
     opened: new Set(),
     y: 0,
+    manualReply: false,
+    followReply(carried) {
+      if (!carried) this.manualReply = false;
+      return !this.manualReply;
+    },
     unfolded: false,
     see(messages) {
       for (const m of messages) {
@@ -68,6 +75,10 @@ export function readerPlace(account: string, thread: string, now: () => number =
 }
 
 export const isDraft = (m: { labels: string[] }) => m.labels.includes("DRAFT");
+
+export function messageControls(last: boolean, ownLatest: boolean, standalone: boolean) {
+  return { last, showActions: standalone || !last || ownLatest };
+}
 
 export function pendingDrafts(held: string[], queued: { server: string; draft: { id: string; account?: string; thread?: string } }[],
   server: string, account: string, thread: string) {

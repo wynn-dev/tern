@@ -85,6 +85,13 @@ export const editCompose = (d: ComposeDraft) => {
   if (live?.id === d.id) live = d;
 };
 
+const opens = new WeakMap<ComposeDraft, number>();
+let openedCount = 0;
+export const openKey = (draft: ComposeDraft) => {
+  if (!opens.has(draft)) opens.set(draft, ++openedCount);
+  return opens.get(draft)!;
+};
+
 export const draftFields = (d: ComposeDraft) =>
   [d.to, d.cc, d.bcc ?? "", d.subject, d.text, (d.files ?? []).map((f) => f.key).join(" ")].map((v) => v.trim()).join("\u0000");
 /** Edited since it was opened, or written by the AI: a Forward's copied message or a reply's prefilled To don't count. */
@@ -155,6 +162,7 @@ export const useStore = create<State>((set, get) => ({
           opened.accountId === cur.accountId && d.quote === cur.quote) {
           if (d.to === cur.to && (d.cc ?? "") === cur.cc) return { composeMinimized: false };
           const was = live!;
+          if (was.files?.some((file) => file.kind === "upload" && !file.upload && !file.error)) opens.set(opened, openKey(cur));
           live = { ...was, id: opened.id, to: opened.to, cc: opened.cc };
           leaving.moved(was, live);
           return { compose: opened, composeMinimized: false };

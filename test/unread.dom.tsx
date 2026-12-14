@@ -284,6 +284,27 @@ test("the zero moment comes in when the list empties, however long the last thre
 });
 
 
+test("slash reveals a hidden index before focusing search and leaves a wide reader open", async () => {
+  await render();
+  await press("j");
+  const search = document.querySelector<HTMLInputElement>("#search")!;
+  await press("/");
+  expect(useStore.getState().selected).toBe("a:t0");
+  expect(document.activeElement).toBe(search);
+  search.blur();
+  const style = document.head.appendChild(document.createElement("style"));
+  style.textContent = ".mail-desk:has(main:not(.empty-reader)) .mail-index { visibility: hidden; }";
+  try {
+    expect(window.getComputedStyle(search).visibility).toBe("hidden");
+    await press("/");
+    expect(useStore.getState().selected).toBeNull();
+    expect(document.querySelector(".mail-desk:has(main:not(.empty-reader)) .mail-index")).toBeNull();
+    expect(document.activeElement).toBe(search);
+  } finally {
+    style.remove();
+  }
+});
+
 test("Enter before search settles opens the first actual match, never a placeholder; a row can be archived without opening", async () => {
   await render();
   const archive = document.querySelector<HTMLButtonElement>('[aria-label="Archive Thread 1"]')!;
@@ -302,6 +323,27 @@ test("Enter before search settles opens the first actual match, never a placehol
   await wait(50);
   expect(useStore.getState().selected).toBe("a:t3");
   expect(server[0].unread).toBe(1);
+});
+
+test("resuming a reply after searching and then selecting restores its original results and scroll", async () => {
+  useStore.setState({ query: "Thread", selected: "a:t1" });
+  await render();
+  await wait(50);
+  await press("r");
+  expect(useStore.getState().compose?.threadId).toBe("t1");
+  const scroller = list().querySelector<HTMLElement>(".scroll-thin")!;
+  scroller.scrollTop = 73;
+  const actions = useStore.getState();
+  await act(async () => actions.setQuery("Thread 3"));
+  await wait(50);
+  scroller.scrollTop = 0;
+  await act(async () => actions.select("a:t3"));
+  await act(async () => actions.minimizeCompose(false));
+  await wait(50);
+  expect(useStore.getState()).toMatchObject({ query: "Thread", selected: "a:t1" });
+  expect(rows()).toEqual(["a:t0", "a:t1", "a:t2", "a:t3"]);
+  expect(scroller.scrollTop).toBe(73);
+  await act(async () => actions.closeCompose());
 });
 
 test("autosaving a reply cannot reorder the open conversation or change where J goes", async () => {

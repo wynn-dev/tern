@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { accessibilitySize, detailLabelWidth, foldRange, inviteTitleLines, linesAt, newest, pendingDrafts, readerPlace, referenceEdge, replyAnchor, withoutHeldReply } from "./reader";
+import { accessibilitySize, detailLabelWidth, foldRange, inviteTitleLines, linesAt, messageControls, newest, pendingDrafts, readerPlace, referenceEdge, replyAnchor, withoutHeldReply } from "./reader";
 
 const msg = (id: string, unread = false) => ({ id, labels: unread ? ["INBOX", "UNREAD"] : ["INBOX"] });
 
@@ -35,6 +35,27 @@ test("a reader carries on where the last one was only across a fold, not when th
   now += 60_000;
   expect(p.carried()).toBe(false);
   expect(readerPlace("a", "t3")).toBe(p);
+});
+
+test("a manual scroll while writing survives the carried reply in either posture", () => {
+  const place = readerPlace("a", "review");
+  const leave = place.enter();
+  expect(place.followReply(place.carried())).toBe(true);
+  place.y = 428;
+  place.manualReply = true;
+  const folded = readerPlace("a", "review");
+  expect(folded.followReply(folded.carried())).toBe(false);
+  expect(folded.y).toBe(428);
+  leave();
+  expect(place.followReply(place.carried())).toBe(false);
+  expect(place.followReply(false)).toBe(true);
+});
+
+test("a standalone Find result keeps the message menu on the newest incoming turn", () => {
+  expect(messageControls(true, false, true)).toEqual({ last: true, showActions: true });
+  expect(messageControls(true, false, false).showActions).toBe(false);
+  expect(messageControls(true, true, false).showActions).toBe(true);
+  expect(messageControls(false, false, false).showActions).toBe(true);
 });
 
 test("a long thread folds the read messages between the first and the one before the first expanded", () => {

@@ -11,7 +11,7 @@ import { addRecipients, bytes, draftInput, initialBody, linkHref, MAX_ATTACHMENT
 import { draftOpened, retryOpenDraft, scheduleSave, sending, unsavedEdits, useSaveState } from "@/lib/drafts";
 import type { Route } from "@/lib/route";
 import { sendDraft } from "@/lib/outbox";
-import { draftFields, editCompose, isDirty, liveDraft, useStore, type ComposeDraft, type DraftFile } from "@/lib/store";
+import { draftFields, editCompose, isDirty, liveDraft, openKey, useStore, type ComposeDraft, type DraftFile } from "@/lib/store";
 import { longDate } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
@@ -24,13 +24,6 @@ import { Tooltip } from "./ui/tooltip";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "./ui/dropdown-menu";
 
 /** A panel for each time a draft is opened: one brought back (an Undo, a refused send) as its last one animates away is new, not that one returning. */
-const opens = new WeakMap<ComposeDraft, number>();
-let opened = 0;
-const openKey = (d: ComposeDraft) => {
-  if (!opens.has(d)) opens.set(d, ++opened);
-  return opens.get(d)!;
-};
-
 export function Composer() {
   const draft = useStore((s) => s.compose);
   // the live draft, when it carries what you'd written over from the reply it replaced
@@ -88,6 +81,12 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
   }, [from?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const files = d.files ?? [];
   const pending = files.some((f) => f.kind === "upload" && !f.upload && !f.error);
+  useLayoutEffect(() => {
+    if (initial.id === d.id) return;
+    setWaiting(false);
+    setShown((shown) => ({ ...shown, cc: !!initial.cc }));
+    up({ id: initial.id, to: initial.to, cc: initial.cc });
+  }, [initial, d.id, up]);
   const taken = useMemo(
     () => new Set([d.to, d.cc, d.bcc ?? ""].flatMap((l) => recipients(l).filter((r) => r.valid).map((r) => r.email))),
     [d.to, d.cc, d.bcc],
@@ -126,8 +125,10 @@ function ComposerPanel({ initial }: { initial: ComposeDraft }) {
     if (d.mode !== "reply" || !d.threadId) return;
     const key = `${d.accountId}:${d.threadId}`;
     return useStore.subscribe((next, prev) => {
-      if (next.compose?.id !== d.id || prev.compose !== next.compose || prev.selected !== key || next.selected === key) return;
-      home.current = { view: prev.view, account: prev.account, selected: key, query: prev.query };
+      if (next.compose?.id !== d.id || prev.compose !== next.compose || prev.selected !== key) return;
+      if (next.selected === key && next.query === prev.query) return;
+      home.current ??= { view: prev.view, account: prev.account, selected: key, query: prev.query };
+      if (next.selected === key) return;
       bookmark.current ??= editor.current?.bookmark() ?? null;
       setOffering(false);
       if (!next.composeMinimized) minimize(true);

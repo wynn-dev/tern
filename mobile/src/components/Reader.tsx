@@ -15,7 +15,7 @@ import { listWaiting, useConnection } from "@/lib/connection";
 import { heldDraftsIn, useGoingInto, useOutbox } from "@/lib/outbox";
 import { useSession } from "@/lib/session";
 import { answerTitle, displayName, fullDate, linkify, listDate, messageDate, offersReplyAll, recipientsLine, replyTarget, subjectOf, textBlocks, textDirection, withoutQuote } from "@/lib/format";
-import { BODY_LINE, referenceEdge, detailLabelWidth, foldRange, isDraft, newest, pendingDrafts, readerPlace, replyAnchor, withoutHeldReply } from "@/lib/reader";
+import { BODY_LINE, referenceEdge, detailLabelWidth, foldRange, isDraft, messageControls, newest, pendingDrafts, readerPlace, replyAnchor, withoutHeldReply } from "@/lib/reader";
 import { arrivedBy } from "@/lib/useNeighbours";
 import { useToday } from "@/lib/useToday";
 import type { Address, Message, Thread } from "@/lib/types";
@@ -122,8 +122,8 @@ function answer(m: Message, mine: string[]) {
  * One message of the thread. Memoised, with a toggle that never changes: opening one message in a 60-message thread
  * re-renders that message, not the other 59 (each with its mail page).
  */
-const MessageView = memo(function MessageView({ m, open, onToggle, last, mine, measure, measureBody, ownLatest }: {
-  ownLatest: boolean;
+const MessageView = memo(function MessageView({ m, open, onToggle, last, mine, measure, measureBody, showActions }: {
+  showActions: boolean;
   measure?: (box: { y: number; height: number }) => void;
   measureBody?: (top: number) => void;
   m: Message; open: boolean; onToggle: (id: string) => void; last: boolean; mine: string[];
@@ -188,7 +188,7 @@ const MessageView = memo(function MessageView({ m, open, onToggle, last, mine, m
             </Pressable>
           ) : null}
         </View>
-        {open && (!last || ownLatest) ? (
+        {open && showActions ? (
           <Pressable
             onPress={() => answer(m, mine)}
             style={({ pressed }) => [styles.answer, pressed && { opacity: 0.4 }]}
@@ -282,7 +282,7 @@ export function Reader({ account, thread, split, standalone, onWriting }: Reader
   return (
     <>
       <Arriving key={id} id={id}>
-        <ThreadReader account={account} thread={thread} preview={preview || undefined} writing={!!reply}
+        <ThreadReader account={account} thread={thread} preview={preview || undefined} writing={!!reply} standalone={!!standalone}
           activeId={original ? activeId : undefined} answering={original ? reply.message : undefined} onBegin={setReply} />
       </Arriving>
       {reply ? (
@@ -315,8 +315,8 @@ function Arriving({ id, children }: { id: string; children: React.ReactNode }) {
   );
 }
 
-function ThreadReader({ account, thread, preview, writing, activeId, answering, onBegin }: Selected & {
-  writing: boolean; activeId?: string; answering?: string; onBegin: (reply: InlineReply) => void;
+function ThreadReader({ account, thread, preview, writing, standalone, activeId, answering, onBegin }: Selected & {
+  writing: boolean; standalone: boolean; activeId?: string; answering?: string; onBegin: (reply: InlineReply) => void;
 }) {
   const q = useThread(account, thread);
   // replies of yours on their way here, held for Undo: Tern keeps them in Drafts till they go, but they're no drafts to show
@@ -359,11 +359,12 @@ function ThreadReader({ account, thread, preview, writing, activeId, answering, 
     scroll.current?.scrollTo({ y, animated: false });
   }, [last, bodyTop, fontScale]);
   useLayoutEffect(() => {
-    revealReply.current = writing;
-    if (writing) restoring.current = null;
-  }, [writing]);
+    revealReply.current = writing && place.followReply(carried);
+    if (revealReply.current) restoring.current = null;
+  }, [writing, place, carried]);
   useLayoutEffect(alignTurn, [alignTurn, writing]);
   const begin = (message: string, times: boolean) => {
+    place.manualReply = false;
     restoring.current = null;
     revealReply.current = true;
     openPreview(account, thread);
@@ -469,7 +470,7 @@ function ThreadReader({ account, thread, preview, writing, activeId, answering, 
         scroll.current?.scrollTo({ y: Math.min(y, Math.max(0, h - viewport.current)), animated: false });
         if (h - viewport.current >= y) restoring.current = null;
       }}
-      onScrollBeginDrag={() => { restoring.current = null; revealReply.current = false; setTrim(null); }}
+      onScrollBeginDrag={() => { place.manualReply = writing; restoring.current = null; revealReply.current = false; setTrim(null); }}
     >
       {/* an Arabic or Hebrew subject reads from the right, as its body does */}
       <Text style={[styles.subject, textDirection(t.subject) === "rtl" && styles.rtl]} maxFontSizeMultiplier={TITLE_MAX} selectable accessibilityRole="header">
@@ -538,8 +539,7 @@ function ThreadReader({ account, thread, preview, writing, activeId, answering, 
             key={m.id}
             m={m}
             mine={mine}
-            last={i === top || i === answerIndex}
-            ownLatest={i === top && !!earlier}
+            {...messageControls(i === top || i === answerIndex, i === top && !!earlier, standalone)}
             measure={i === focus ? measureLast : undefined}
             measureBody={i === focus ? measureBody : undefined}
             open={isOpen(i)}

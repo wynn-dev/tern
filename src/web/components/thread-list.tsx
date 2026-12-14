@@ -95,7 +95,7 @@ export function useVisibleThreads() {
       return;
     }
     const row = reply && !q.isPlaceholderData && listed.find((t) => threadKey(t) === selected);
-    if (reply && row) {
+    if (reply && row && !savedPins.has(reply)) {
       const next = { scope, date: row.last_date };
       savedPins.set(reply, next);
       setPin(next);
@@ -222,12 +222,14 @@ export function ThreadList() {
     const list = parent.current;
     if (!reply || !list || isPlaceholderData || isLoading) return;
     const saved = listPlaces.get(reply);
-    if (saved?.scope === scope) list.scrollTop = saved.top;
+    if (saved && saved.scope !== scope) return;
+    if (saved) list.scrollTop = saved.top;
     return () => { listPlaces.set(reply, { scope, top: list.scrollTop }); };
   }, [reply, scope, isPlaceholderData, isLoading]);
   useEffect(() => {
+    if (reply && listPlaces.get(reply)?.scope === scope) return;
     if (selectedIndex >= 0) v.scrollToIndex(selectedIndex, { align: "auto" });
-  }, [selectedIndex, v]);
+  }, [selectedIndex, v, reply, scope]);
 
   // from the server's counts, so it agrees with the sidebar however many pages are loaded
   const unread = query ? undefined : viewUnread(view, scopedCounts(data?.counts, account));
