@@ -185,7 +185,7 @@ export function ActivityLog({
     <div className="flex flex-col">
       {days.map(({ day, count, items }) => (
         <section key={day} aria-label={formatDayHeading(day)}>
-          <h2 className="sticky top-0 z-10 flex items-baseline justify-between border-b border-foreground/80 bg-background pt-6 pb-1.5">
+          <h2 className="sticky top-0 z-10 flex items-baseline justify-between border-b border-rule bg-background pt-6 pb-1.5">
             <span className="text-title">{formatDayHeading(day)}</span>
             <span className="text-[13px] text-muted-foreground tabular-nums">
               {count} {count === 1 ? "entry" : "entries"}

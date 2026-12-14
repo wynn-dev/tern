@@ -73,7 +73,6 @@ export function SubscriptionsPage({
   return (
     <Page
       title="Subscriptions"
-      parent={{ label: "Home", to: "/" }}
       actions={
         <Button size="sm" onClick={() => onOpenChange("new")}>
           <PlusIcon />
@@ -153,7 +152,7 @@ function Content({
         </>
       ) : (
         <div className="flex flex-col gap-1 pt-2">
-          <p className="text-headline">Nothing tracked yet</p>
+          <p className="text-title">Nothing tracked yet</p>
           <p className="text-sm text-muted-foreground">
             {data.suggestions.length
               ? "Start with what Money found in your transactions, or add one."

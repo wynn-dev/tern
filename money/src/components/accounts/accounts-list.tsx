@@ -22,6 +22,7 @@ import {
 } from "@/components/states"
 import { Button } from "@/components/ui/button"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { switchItem, switchList } from "@/components/view-switch"
 
 export type Group = "type" | "budget" | "currency"
 
@@ -164,7 +165,7 @@ function Positions({
           <div
             className={cn(
               columns,
-              "-mb-3 flex flex-wrap justify-between border-b border-rule @2xl:grid"
+              "-mb-3 flex min-h-10 flex-wrap items-center justify-between border-b border-rule @2xl:grid"
             )}
           >
             <ToggleGroup
@@ -172,7 +173,7 @@ function Positions({
               value={group}
               onValueChange={(next) => next && onGroupChange(next as Group)}
               aria-label="Group accounts by"
-              className="gap-4"
+              className={cn(switchList, "self-center")}
             >
               {(
                 [
@@ -184,7 +185,7 @@ function Positions({
                 <ToggleGroupItem
                   key={key}
                   value={key}
-                  className="h-11 rounded-none border-b-2 border-transparent px-0 text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=on]:border-ink data-[state=on]:bg-transparent data-[state=on]:text-foreground"
+                  className={switchItem}
                 >
                   {label}
                 </ToggleGroupItem>

@@ -218,7 +218,7 @@ export function CategoryInspector({
       className={cn(
         "grid gap-x-10 gap-y-4 text-sm",
         !drawer &&
-          "scroll-mt-24 scroll-mb-24 border-b border-rule bg-ink/5 px-3 py-4 @2xl:grid-cols-2 @2xl:px-6 @2xl:py-5"
+          "scroll-mt-24 scroll-mb-24 border-b border-rule bg-selected/60 px-3 py-4 @2xl:grid-cols-2 @2xl:px-6 @2xl:py-5"
       )}
     >
       <div className="min-w-0 space-y-3">
