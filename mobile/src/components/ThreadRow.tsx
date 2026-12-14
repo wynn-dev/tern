@@ -1,6 +1,7 @@
 import { SymbolView, type SFSymbol } from "expo-symbols";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Pressable, StyleSheet, Text, View, type ColorValue, type ViewInstance } from "react-native";
+import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import Swipeable, { type SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 import Animated, { Easing, Extrapolation, interpolate, useAnimatedReaction, useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
@@ -10,7 +11,7 @@ import { haptic } from "@/lib/haptics";
 import { marked } from "@/lib/highlight";
 import { listDate, participantsLine, subjectOf } from "@/lib/format";
 import type { PreviewLines } from "@/lib/density";
-import { draftTo, fullSwipeAt, PILL, pillHeight, pillOffset, pillsRoom, pillWidth, preview, rowActions, rowExit, rowLabel, stacksDate, swiped } from "@/lib/row";
+import { draftTo, fullSwipeAt, PILL, pillHeight, pillOffset, pillsRoom, pillWidth, preview, rowActions, rowExit, rowLabel, stacksDate, swiped, swipeRelease, leadingRuns } from "@/lib/row";
 import { rotorActing } from "@/lib/rowFocus";
 import { threadKey, type Action, type Thread } from "@/lib/types";
 import { useUi } from "@/lib/ui";
@@ -152,21 +153,26 @@ function Pill({ a, side, i, n, translation, rowHeight, armed, cover, pop, labell
   );
 }
 
-/** Read or Unread, which a swipe to the right shows; letting go past its line runs it, and the row springs back. */
-function LeadingAction({ a, progress, translation, rowHeight, labelled }: {
+/**
+ * Read or Unread, which a swipe to the right shows; letting go past its line runs it, and the row springs back. A drag
+ * that began with the other side's buttons open can only shut the row: past the line on its way, the button doesn't
+ * pop or tick as if letting go would run it.
+ */
+function LeadingAction({ a, progress, translation, rowHeight, labelled, live }: {
   a: PillAction; progress: SharedValue<number>; translation: SharedValue<number>; rowHeight: SharedValue<number>; labelled: boolean;
+  live: SharedValue<boolean>;
 }) {
   const still = useSharedValue(0);
   const pop = useSharedValue(1);
   useAnimatedReaction(
-    () => translation.value >= LEFT_THRESHOLD,
+    () => live.value && translation.value >= LEFT_THRESHOLD,
     (past, was) => {
       if (was !== null && past && !was) popped(pop);
     },
   );
   return (
     <View style={{ width: LEFT }}>
-      <SwipeHaptic progress={progress} at={LEFT_THRESHOLD / LEFT} />
+      <SwipeHaptic progress={progress} at={LEFT_THRESHOLD / LEFT} live={live} />
       <Pill a={a} side="left" i={0} n={1} translation={translation} rowHeight={rowHeight} armed={still} cover pop={pop} labelled={labelled} />
     </View>
   );
@@ -285,6 +291,20 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, accoun
   now.current = live;
   const [held, setHeld] = useState<typeof live | null>(null);
   const face = held ?? live;
+  // Whether letting go can run Read or Unread: not on a drag that began with the trailing buttons open, which the
+  // swipe only ever shuts (or leaves open).
+  const leadingLive = useSharedValue(true);
+  // A pan iOS cancels (a call, Control Center, the long-press menu taking the touch) isn't a letting go, but the swipe
+  // settles it as one and says it will open. What that would run waits for this pan, alongside the swipe's, to say how
+  // the touch ended: let go, it runs; cancelled, it doesn't, and Read's side shuts.
+  const [release] = useState(swipeRelease);
+  const touch = usePanGesture({
+    runOnJS: true,
+    enabled: !picking,
+    activeOffsetX: [-10, 10],
+    onBegin: () => release.began(),
+    onFinalize: (e) => release.ended(e.canceled),
+  });
 
   // the full swipe: armed past the line, with a tick; done on letting go
   const rowWidth = useSharedValue(0);
@@ -431,17 +451,31 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, accoun
       animationOptions={SETTLE}
       leftThreshold={LEFT_THRESHOLD}
       rightThreshold={50}
-      onSwipeableOpenStartDrag={() => setHeld(now.current)}
+      simultaneousWith={touch}
+      onSwipeableOpenStartDrag={() => {
+        leadingLive.value = leadingRuns("shut");
+        setHeld(now.current);
+      }}
+      onSwipeableCloseStartDrag={(dir) => {
+        leadingLive.value = leadingRuns(dir);
+      }}
       onSwipeableClose={() => {
         swiped.closed(self);
         setHeld(null);
       }}
       onSwipeableWillOpen={(dir) => {
         swiped.opened(self);
-        if (dir === "left" && armed.current) return void leave(draft ? "deleteDraft" : face.inbox ? "archive" : "inbox");
+        if (dir === "left" && armed.current) {
+          const action = draft ? "deleteDraft" : face.inbox ? "archive" : "inbox";
+          // cancelled, it settles with its buttons open, as letting go short of the line does
+          return release.settle(() => void leave(action), () => {});
+        }
         // a swipe to the right (the row moving right, opening the left action) toggles read at once, as in Mail;
         // the library names the direction the row moves, not the side that opens
-        if (dir === "right" && !draft) run(face.unread ? "read" : "unread");
+        if (dir === "right" && !draft) {
+          const action = face.unread ? "read" : "unread";
+          release.settle(() => run(action), shut);
+        }
       }}
       // a draft is yours: there's nothing to mark read
       renderLeftActions={draft ? undefined : (progress, tr) =>
@@ -452,6 +486,7 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, accoun
             translation={tr}
             rowHeight={rowHeight}
             labelled={labelled}
+            live={leadingLive}
           />
         ) : <View style={{ width: LEFT }} />
       }
@@ -471,11 +506,15 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, accoun
       }}
     >
       {/* a draft opens in the composer: it has no thread to preview or answer */}
-      {picking || draft ? row : (
-        <RowMenu thread={t} mine={mine} onOpen={onPress}>
-          {row}
-        </RowMenu>
-      )}
+      <GestureDetector gesture={touch}>
+        <View collapsable={false}>
+          {picking || draft ? row : (
+            <RowMenu thread={t} mine={mine} onOpen={onPress}>
+              {row}
+            </RowMenu>
+          )}
+        </View>
+      </GestureDetector>
     </Swipeable>
   );
 }

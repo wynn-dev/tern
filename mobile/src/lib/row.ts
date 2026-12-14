@@ -145,6 +145,41 @@ export function rowExit() {
   };
 }
 
+/**
+ * A swipe's letting go, told apart from a touch iOS cancels (a call, Control Center, the long-press menu taking it):
+ * the swipe settles both alike and says it will open, so what that would run waits for the touch's own end. Let go, it
+ * runs; cancelled, it doesn't. Whichever is heard first, the other is waited for; a new touch starts afresh.
+ */
+export function swipeRelease() {
+  let ended: "released" | "cancelled" | null = null;
+  let pending: { go: () => void; back: () => void } | null = null;
+  return {
+    began() {
+      ended = null;
+      pending = null;
+    },
+    ended(cancelled: boolean) {
+      ended = cancelled ? "cancelled" : "released";
+      const p = pending;
+      pending = null;
+      if (p) (cancelled ? p.back : p.go)();
+    },
+    /** What letting go runs (go), or does instead when the touch was cancelled (back). */
+    settle(go: () => void, back: () => void) {
+      if (ended === "released") go();
+      else if (ended === "cancelled") back();
+      else pending = { go, back };
+    },
+  };
+}
+
+/**
+ * Whether letting go of a drag can run the leading action (Read or Unread), from where the drag began: from shut it
+ * can; from the trailing buttons open (the library's "right" for that drag) the swipe only ever shuts the row or
+ * leaves them open, so it can't.
+ */
+export const leadingRuns = (from: "shut" | "left" | "right") => from !== "right";
+
 export type RowA11yAction = { name: string; label: string; item: RowMenuItem };
 
 /** A draft's one action in Drafts (lib/draftRows): the draft goes, the conversation stays. */

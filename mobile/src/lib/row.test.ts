@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { listDate } from "./format";
-import { draftTo, fullSwipeAt, PILL, pillHeight, pillOffset, pillsRoom, pillWidth, preview, rowActions, rowLabel, stacksDate, swiped, rowExit } from "./row";
+import { draftTo, fullSwipeAt, PILL, pillHeight, pillOffset, pillsRoom, pillWidth, preview, rowActions, rowLabel, stacksDate, swiped, rowExit, swipeRelease, leadingRuns } from "./row";
 import type { Thread } from "./types";
 
 const now = new Date(2026, 11, 3, 15, 0);
@@ -144,4 +144,40 @@ test("a row going off the edge goes once: a second tap on its buttons, or on the
   expect(exit.going).toBe(true); // a tap on the row then doesn't open it
   exit.back(); // the list kept it (All Mail), and it slid back
   expect(exit.start()).toBe(true);
+});
+
+// A full swipe held past the tick, then cancelled by iOS (a call, Control Center): the swipe settled it as a letting go
+// and said it would open, and the row archived, or deleted a draft, without the finger ever lifting.
+test("a cancelled touch never runs what a swipe would on letting go; a lifted one does, whichever is heard first", () => {
+  const r = swipeRelease();
+  const did: string[] = [];
+  const settle = () => r.settle(() => did.push("archive"), () => did.push("back"));
+  r.began();
+  settle(); // the swipe says it will open before the touch's end is heard
+  r.ended(true);
+  expect(did).toEqual(["back"]);
+  r.began();
+  r.ended(true); // the cancel heard first
+  settle();
+  expect(did).toEqual(["back", "back"]);
+  r.began();
+  settle();
+  r.ended(false);
+  r.began();
+  r.ended(false);
+  settle();
+  expect(did).toEqual(["back", "back", "archive", "archive"]);
+  // a new touch forgets the last one's end, and what was waiting on it
+  r.began();
+  settle();
+  r.began();
+  r.ended(false);
+  expect(did).toEqual(["back", "back", "archive", "archive"]);
+});
+
+// From the trailing buttons open, a drag back right past Read's line popped and ticked Read, though letting go only shuts.
+test("only a drag from shut can run Read: one from the trailing buttons open can only shut the row", () => {
+  expect(leadingRuns("shut")).toBe(true);
+  expect(leadingRuns("right")).toBe(false); // the library's name for a drag that starts with the trailing buttons open
+  expect(leadingRuns("left")).toBe(true);
 });
