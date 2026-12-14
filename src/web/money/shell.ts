@@ -32,8 +32,8 @@ export type MoneyShell = {
 export const shell = createContext<MoneyShell | null>(null);
 export const useMoneyShell = () => useContext(shell);
 
-/** Below this, Tern's sidebar folds into a menu while Money is open. */
-export const NARROW = "(width < 768px)";
+/** Below this, where Mail folds its reader over its list, Tern’s sidebar folds into a drawer while Money is open, so Money keeps its own full width. */
+export const NARROW = "(width < 960px)";
 
 const query = () => (typeof matchMedia === "function" ? matchMedia(NARROW) : null);
 export function useNarrow() {
