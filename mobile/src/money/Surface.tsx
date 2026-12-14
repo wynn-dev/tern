@@ -8,7 +8,7 @@ import { shareExport } from "./export";
 import { exportIO } from "./share";
 import { deliver, localDocument, ownerMessage, requestSequence, wrapper, type Scheme } from "./frame";
 import type { Role } from "./operation";
-import { hostChannel, type Section } from "./sections";
+import { hostChannel, type Place, type Where } from "./sections";
 
 type Props = {
   find: ReturnType<typeof createFind>;
@@ -25,7 +25,7 @@ type Props = {
    * Where Money is, and how to go to another of its places, once Money says (an older Money never does, and keeps
    * its own navigation); null again when it closes.
    */
-  onSections: (sections: { section: Section; go: (to: Section) => void } | null) => void;
+  onSections: (sections: (Where & { go: (to: Place) => void }) | null) => void;
 };
 
 // An owner's import can carry a large file; a ledger client's edits stay small.
@@ -109,10 +109,10 @@ export function Surface({ find, context, role, code, open, onBack, onFind, schem
             find.editor(data);
             onBack(data.canGoBack === true ? () => send({ type: "back" }) : null);
             {
-              const section = host?.navigated(data.section, theme.current);
-              if (!host || !section) break;
+              const where = host?.navigated(data, theme.current);
+              if (!host || !where) break;
               retheme.current = host.theme;
-              onSections({ section, go: host.go });
+              onSections({ ...where, go: host.go });
             }
             break;
           case "find": onFind(); break;
