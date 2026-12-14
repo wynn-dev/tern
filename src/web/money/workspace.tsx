@@ -210,10 +210,10 @@ function Overlay({ layer, account, setLayer, leave, goBack, navigation, find, se
     document.addEventListener("visibilitychange", visibility);
     return () => document.removeEventListener("visibilitychange", visibility);
   }, []);
-  // arriving in Money, the keyboard lands on where you are in the sidebar (or its menu, when narrow)
+  // arriving in Money, the keyboard lands on Money itself: Tab goes in, Shift+Tab to Tern's sidebar
   useLayoutEffect(() => {
-    if (layer.money && !layer.find) root.current?.querySelector<HTMLElement>('[aria-current="page"], [data-money-menu]')?.focus();
-  }, [layer.money, layer.find, narrow]);
+    if (layer.money && !layer.find) root.current?.querySelector<HTMLElement>('section[aria-label="Money"]')?.focus();
+  }, [layer.money, layer.find]);
   useLayoutEffect(() => {
     if (blocked && layer.target) setLayer({ ...layer, target: undefined });
   }, [blocked, layer, setLayer]);
@@ -312,7 +312,7 @@ function Overlay({ layer, account, setLayer, leave, goBack, navigation, find, se
             </Sheet.Portal>
           </Sheet.Root> : <Sidebar />}
         </shell.Provider>
-        <section aria-label="Money" className="flex min-w-0 flex-1 flex-col">
+        <section aria-label="Money" tabIndex={-1} className="flex min-w-0 flex-1 flex-col outline-none">
           {narrow && <div className="flex h-12 shrink-0 items-center gap-1 border-b px-2">
             <IconButton label="Show Tern’s sidebar" data-money-menu aria-expanded={menu} onClick={() => setMenu(true)}><PanelLeftIcon /></IconButton>
             <span className="flex items-center gap-1.5 pl-1 text-[13.5px] font-medium"><WalletIcon className="size-[15px]" /> Money</span>
