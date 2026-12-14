@@ -235,7 +235,7 @@ export function tailnetRoute(net: Tailnet, local: Set<string>, target: string, p
   return Self.TailscaleIPs.includes(peer) || Object.values(Peer ?? {}).some(node => node.TailscaleIPs?.includes(peer));
 }
 
-export async function moneyTransport(req: Request, env: unknown, cfg: Config) {
+export async function moneyTransport(req: Request, env: unknown, cfg: Config, getTailnet = tailscaleStatus) {
   const peer = (env as BunServer | undefined)?.requestIP?.(req)?.address;
   const host = req.headers.get("host")?.toLowerCase();
   if (!peer || !host || req.headers.get("x-tern") !== "1") return false;
@@ -249,7 +249,9 @@ export async function moneyTransport(req: Request, env: unknown, cfg: Config) {
     if (origin && origin !== `https://${host}`) return false;
     const url = URL.parse(cfg.publicUrl ?? "");
     if (url) return url.protocol === "https:" && host === url.host;
-    return host.endsWith(".ts.net") && host === dnsName((await tailscaleStatus()).Self);
+    const serve = URL.parse(`https://${host}`);
+    if (!serve || serve.host !== host || serve.port === "0" || !serve.hostname.endsWith(".ts.net")) return false;
+    return serve.hostname === dnsName((await getTailnet()).Self);
   }
   const url = new URL(req.url);
   if (url.host !== host || (origin && origin !== url.origin)) return false;
@@ -258,7 +260,7 @@ export async function moneyTransport(req: Request, env: unknown, cfg: Config) {
   if (isLoopbackHost(target)) return LOOPBACK.test(peer);
   const ip = bare(peer);
   if (!isTailscale(ip) && !ip.startsWith("fd7a:115c:a1e0:")) return false;
-  return tailnetRoute(await tailscaleStatus(), ownAddresses(), target, ip);
+  return tailnetRoute(await getTailnet(), ownAddresses(), target, ip);
 }
 
 /**
