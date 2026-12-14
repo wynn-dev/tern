@@ -6,8 +6,9 @@ import { WebView } from "react-native-webview";
 import type { createFind } from "./find";
 import { shareExport } from "./export";
 import { exportIO } from "./share";
-import { deliver, localDocument, ownerMessage, requestSequence, wrapper } from "./frame";
+import { deliver, localDocument, ownerMessage, requestSequence, wrapper, type Scheme } from "./frame";
 import type { Role } from "./operation";
+import { hostChannel, type Place, type Where } from "./sections";
 
 type Props = {
   find: ReturnType<typeof createFind>;
@@ -18,6 +19,13 @@ type Props = {
   open?: number;
   onBack: (handler: (() => void) | null) => void;
   onFind: () => void;
+  /** Tern's resolved theme: Money opens in it and follows it. */
+  scheme: Scheme;
+  /**
+   * Where Money is, and how to go to another of its places, once Money says (an older Money never does, and keeps
+   * its own navigation); null again when it closes.
+   */
+  onSections: (sections: (Where & { go: (to: Place) => void }) | null) => void;
 };
 
 // An owner's import can carry a large file; a ledger client's edits stay small.
@@ -31,7 +39,7 @@ function leaveFor(url: URL) {
   ]);
 }
 
-export function Surface({ find, context, role, code, open, onBack, onFind }: Props) {
+export function Surface({ find, context, role, code, open, onBack, onFind, scheme, onSections }: Props) {
   const web = useRef<WebView<{}>>(null);
   const { width } = useWindowDimensions();
   const previousWidth = useRef(width);
@@ -43,6 +51,11 @@ export function Surface({ find, context, role, code, open, onBack, onFind }: Pro
   const [ready, setReady] = useState(false);
   const listener = useRef<((raw: string) => void) | null>(null);
   const fail = useRef<(() => void) | null>(null);
+  // the theme Money opens in, and a way to tell it of a change once it has said it can take one (`section`)
+  const theme = useRef(scheme);
+  theme.current = scheme;
+  const retheme = useRef<((value: Scheme) => void) | null>(null);
+  useEffect(() => retheme.current?.(scheme), [scheme]);
   useEffect(() => {
     const ctl = new AbortController();
     const { signal } = ctl;
@@ -53,6 +66,8 @@ export function Surface({ find, context, role, code, open, onBack, onFind }: Pro
       send({ type: "close" });
       ctl.abort();
       onBack(null);
+      onSections(null);
+      retheme.current = null;
       listener.current = null;
       fail.current = null;
     };
@@ -69,6 +84,7 @@ export function Surface({ find, context, role, code, open, onBack, onFind }: Pro
     });
     let tag: string | undefined;
     let connected = false;
+    let host: ReturnType<typeof hostChannel> | undefined;
     const acceptId = requestSequence();
     listener.current = async raw => {
       if (signal.aborted || raw.length > largest[role]) return;
@@ -92,6 +108,12 @@ export function Surface({ find, context, role, code, open, onBack, onFind }: Pro
           case "navigation":
             find.editor(data);
             onBack(data.canGoBack === true ? () => send({ type: "back" }) : null);
+            {
+              const where = host?.navigated(data, theme.current);
+              if (!host || !where) break;
+              retheme.current = host.theme;
+              onSections({ ...where, go: host.go });
+            }
             break;
           case "find": onFind(); break;
           case "error": error(); break;
@@ -106,10 +128,12 @@ export function Surface({ find, context, role, code, open, onBack, onFind }: Pro
       } catch { error(); }
     };
     void find.api.app(context, signal).then(html => {
-      if (!signal.aborted) setSource({ html: wrapper(html, open, role, code) });
+      if (signal.aborted) return;
+      host = hostChannel(send, theme.current);
+      setSource({ html: wrapper(html, open, role, code, host.scheme) });
     }).catch(error);
     return () => { unwatch(); close(); };
-  }, [find, context, role, code, open, onBack, onFind]);
+  }, [find, context, role, code, open, onBack, onFind, onSections]);
   return (
     <View style={styles.root}>
       {source ? <WebView ref={web} source={source} incognito sharedCookiesEnabled={false} cacheEnabled={false}
