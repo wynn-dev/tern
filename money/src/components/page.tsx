@@ -54,7 +54,13 @@ export function Page({
           parent={parent}
           actions={actions}
         />
-        <div className="flex flex-1 flex-col gap-10 pt-2 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:gap-12 md:pt-4 md:pb-16">
+        <div
+          className={cn(
+            "flex flex-1 flex-col gap-8 pt-2 md:gap-10 md:pt-4 md:pb-16",
+            // Clear of the phone's bottom bar; inside Tern's shell there is none.
+            "pb-[calc(5.5rem+env(safe-area-inset-bottom))] in-[.host-shell]:pb-[calc(4rem+env(safe-area-inset-bottom))]"
+          )}
+        >
           {children}
         </div>
       </div>

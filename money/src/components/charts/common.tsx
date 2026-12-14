@@ -137,7 +137,7 @@ export const axisProps = {
   axisLine: false,
   tickLine: false,
   tickMargin: 8,
-  fontSize: 12,
+  fontSize: 11,
 } as const
 
 /** The shared Y axis: compact money, tabular, no line. */
@@ -202,7 +202,7 @@ export function TooltipPanel({
   )
   const rows = extra?.(row) ?? []
   return (
-    <div className="grid min-w-40 gap-1.5 rounded-lg border border-border/50 bg-background px-2.5 py-2 text-xs shadow-xl">
+    <div className="grid min-w-40 gap-1.5 rounded-md border bg-popover px-2.5 py-2 text-xs text-popover-foreground shadow-md">
       {label !== undefined && (
         <div className="font-medium">{formatLabel(label)}</div>
       )}

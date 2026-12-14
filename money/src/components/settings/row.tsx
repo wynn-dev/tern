@@ -24,19 +24,19 @@ export function SettingsRow({
     <Field
       orientation="horizontal"
       className={cn(
-        "min-h-14 justify-between gap-4 border-b border-rule py-3 last:border-b-0 sm:gap-6",
+        "min-h-12 justify-between gap-4 border-b border-rule py-2 text-[13px] last:border-b-0 sm:gap-6",
         className
       )}
     >
       {htmlFor ? (
         <FieldLabel
           htmlFor={htmlFor}
-          className="shrink-0 font-medium whitespace-nowrap"
+          className="shrink-0 text-[13px] font-medium whitespace-nowrap"
         >
           {title}
         </FieldLabel>
       ) : (
-        <FieldTitle className="min-w-0 shrink-0 whitespace-nowrap">
+        <FieldTitle className="min-w-0 shrink-0 text-[13px] whitespace-nowrap">
           {title}
         </FieldTitle>
       )}
@@ -48,7 +48,7 @@ export function SettingsRow({
 }
 
 /**
- * A group of rows under a serif heading ("Banks", "Assistants"): the page's
+ * A group of rows under a heading ("Banks", "Assistants"): the page's
  * Section, so Settings reads like every other page. `id` keeps deep links.
  */
 export function SettingsSection({
@@ -82,6 +82,6 @@ export function SettingsSection({
 /** Muted text beside a control: a fixed value's reason, a disabled button's wait. */
 export function Aside({ children }: { children: ReactNode }) {
   return (
-    <span className="truncate text-sm text-muted-foreground">{children}</span>
+    <span className="truncate text-[13px] text-muted-foreground">{children}</span>
   )
 }

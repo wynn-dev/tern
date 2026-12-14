@@ -1,17 +1,34 @@
 import { expect, test, vi } from "bun:test"
 import { FormApi } from "@tanstack/react-form"
-import { connect, initialPath, startCode, startRole } from "@/embedded/bridge"
-import { reportNavigation, trackEditor } from "@/embedded/navigation"
+import {
+  connect,
+  initialPath,
+  startCode,
+  startHost,
+  startRole,
+} from "@/embedded/bridge"
+import {
+  discardEditor,
+  goBack,
+  pageOf,
+  reportNavigation,
+  sectionOf,
+  trackEditor,
+} from "@/embedded/navigation"
+
+const own = { shell: false, back: false }
 
 function fixture() {
   const back = vi.fn()
-  const mount = vi.fn(async (_path: string) => back)
+  const go = vi.fn()
+  const theme = vi.fn()
+  const mount = vi.fn(async (..._: unknown[]) => ({ back, go, theme }))
   const send = vi.fn()
   const port = { postMessage: send, close: vi.fn() } as unknown as MessagePort
   const client = connect(port, mount)
   const receive = (data: unknown) =>
     port.onmessage?.call(port, new MessageEvent("message", { data }))
-  return { client, mount, send, receive, back }
+  return { client, mount, send, receive, back, go, theme }
 }
 
 test("only a positive exact transaction id can enter memory navigation", async () => {
@@ -20,7 +37,12 @@ test("only a positive exact transaction id can enter memory navigation", async (
     expect(() => initialPath(id)).toThrow()
   const { mount, receive, back, send } = fixture()
   await receive({ type: "start", open: 59 })
-  expect(mount).toHaveBeenCalledWith("/transactions?open=59", "ledger", undefined)
+  expect(mount).toHaveBeenCalledWith(
+    "/transactions?open=59",
+    "ledger",
+    undefined,
+    own
+  )
   await receive({ type: "back" })
   expect(back).toHaveBeenCalledOnce()
   await receive({ type: "start", open: 60 })
@@ -36,7 +58,11 @@ test.each([59, null])(
       editorId ? { type: "start", open: editorId } : { type: "start" }
     )
     let canGoBack = false
-    const notify = reportNavigation(client.send, () => canGoBack)
+    const notify = reportNavigation(
+      client.send,
+      () => canGoBack,
+      () => ({ pathname: "/transactions", search: "" })
+    )
     const form = new FormApi({
       defaultValues: { notes: "", amount: null as number | null },
     })
@@ -55,6 +81,7 @@ test.each([59, null])(
       canGoBack: false,
       editorId: null,
       dirty: false,
+      section: "/transactions",
     }
     expect(send.mock.calls).toEqual([
       [initial],
@@ -79,7 +106,7 @@ test.each([59, null])(
 
 test("a consumed editor cannot clear or dirty its successor", () => {
   const send = vi.fn()
-  reportNavigation(send, () => false)
+  reportNavigation(send, () => false, () => ({ pathname: "/accounts/3" }))
   const old = new FormApi({ defaultValues: { amount: 10 } })
   const next = new FormApi({ defaultValues: { amount: 20 } })
   const unmount = [old.mount(), next.mount()]
@@ -93,6 +120,7 @@ test("a consumed editor cannot clear or dirty its successor", () => {
     canGoBack: false,
     editorId: 2,
     dirty: false,
+    section: "/accounts",
   })
   close()
   unmount.forEach((dispose) => dispose())
@@ -180,10 +208,10 @@ test("only Tern's exact owner role unlocks owner controls", async () => {
   expect(startRole({ role: "owner" })).toBe("owner")
   const owner = fixture()
   await owner.receive({ type: "start", role: "owner" })
-  expect(owner.mount).toHaveBeenCalledWith("/", "owner", undefined)
+  expect(owner.mount).toHaveBeenCalledWith("/", "owner", undefined, own)
   const ledger = fixture()
   await ledger.receive({ type: "start", role: "ledger" })
-  expect(ledger.mount).toHaveBeenCalledWith("/", "ledger", undefined)
+  expect(ledger.mount).toHaveBeenCalledWith("/", "ledger", undefined, own)
 })
 
 test("a ledger client learns only its own well-formed code; an owner none", async () => {
@@ -194,10 +222,10 @@ test("a ledger client learns only its own well-formed code; an owner none", asyn
     expect(startCode({ code })).toBeUndefined()
   const ledger = fixture()
   await ledger.receive({ type: "start", code: "baa1cf4984ca" })
-  expect(ledger.mount).toHaveBeenCalledWith("/", "ledger", "baa1cf4984ca")
+  expect(ledger.mount).toHaveBeenCalledWith("/", "ledger", "baa1cf4984ca", own)
   const owner = fixture()
   await owner.receive({ type: "start", role: "owner", code: "baa1cf4984ca" })
-  expect(owner.mount).toHaveBeenCalledWith("/", "owner", undefined)
+  expect(owner.mount).toHaveBeenCalledWith("/", "owner", undefined, own)
 })
 
 test("an owner's long sync waits for Tern; a ledger request still times out at 15 s", async () => {
@@ -231,4 +259,152 @@ test("an owner's long sync waits for Tern; a ledger request still times out at 1
   } finally {
     vi.useRealTimers()
   }
+})
+
+test("only Tern's exact shell words hand Money's navigation, Back and theme to it", () => {
+  expect(startHost({})).toEqual(own)
+  for (const shell of ["Host", "sidebar", true, 1, null, ["host"]])
+    expect(startHost({ shell, back: "host" })).toEqual(own)
+  expect(startHost({ shell: "host" })).toEqual({ shell: true, back: false })
+  // Back is the host's only when it draws the rest too.
+  expect(startHost({ back: "host" })).toEqual(own)
+  expect(startHost({ shell: "host", back: "host", theme: "dark" })).toEqual({
+    shell: true,
+    back: true,
+    theme: "dark",
+  })
+  for (const theme of ["Dark", "system", "", 1, null])
+    expect(startHost({ shell: "host", theme })).toEqual({
+      shell: true,
+      back: false,
+    })
+})
+
+test("each page reports its place; unknown and setup pages belong to Home", () => {
+  for (const [path, section] of [
+    ["/", "/"],
+    ["/transactions", "/transactions"],
+    ["/accounts/12", "/accounts"],
+    ["/budget/2026-12", "/budget"],
+    ["/reports/spending", "/reports"],
+    ["/subscriptions", "/subscriptions"],
+    ["/activity", "/activity"],
+    ["/settings", "/settings"],
+    ["/setup", "/"],
+    ["/accountsx", "/"],
+    ["", "/"],
+  ])
+    expect(sectionOf(path)).toBe(section)
+})
+
+test("a host goes only to Money's places, and never before start", async () => {
+  const early = fixture()
+  await early.receive({ type: "go", to: "/budget" })
+  expect(early.send.mock.calls).toEqual([[{ type: "error" }]])
+  expect(early.mount).not.toHaveBeenCalled()
+  const { receive, go, theme, send } = fixture()
+  await receive({ type: "start", shell: "host", theme: "light" })
+  for (const to of [
+    "/budget",
+    "/reports/spending",
+    "/settings?section=rules",
+    "/accounts/3",
+    "/reports/other",
+    "/settings?section=rules&x=1",
+    "https://example.test/",
+    "/setup",
+    1,
+    null,
+  ])
+    await receive({ type: "go", to })
+  for (const value of ["dark", "system", 0]) await receive({ type: "theme", value })
+  expect(go.mock.calls).toEqual([
+    ["/budget"],
+    ["/reports/spending"],
+    ["/settings?section=rules"],
+  ])
+  expect(theme.mock.calls).toEqual([["dark"]])
+  expect(send).not.toHaveBeenCalled()
+})
+
+test("a place or theme asked for while Money starts waits for it", async () => {
+  let finish = (_: unknown) => {}
+  const go = vi.fn()
+  const theme = vi.fn()
+  const port = { postMessage: vi.fn(), close: vi.fn() } as unknown as MessagePort
+  connect(
+    port,
+    () => new Promise((resolve) => (finish = resolve)) as never
+  )
+  const receive = (data: unknown) =>
+    port.onmessage?.call(port, new MessageEvent("message", { data }))
+  void receive({ type: "start", shell: "host" })
+  await receive({ type: "go", to: "/reports" })
+  await receive({ type: "go", to: "/budget" })
+  await receive({ type: "theme", value: "dark" })
+  expect(go).not.toHaveBeenCalled()
+  finish({ back: vi.fn(), go, theme })
+  await new Promise((resolve) => setTimeout(resolve))
+  expect(go.mock.calls).toEqual([["/budget"]])
+  expect(theme.mock.calls).toEqual([["dark"]])
+})
+
+test("reports and settings say which of their pages is open, for the host's nested rows", () => {
+  expect(pageOf({ pathname: "/reports/cash-flow", search: "?range=6m" })).toBe(
+    "/reports/cash-flow"
+  )
+  expect(pageOf({ pathname: "/settings" })).toBe("/settings?section=general")
+  expect(pageOf({ pathname: "/settings", search: "?section=payees" })).toBe(
+    "/settings?section=payees"
+  )
+  expect(pageOf({ pathname: "/settings", search: "?section=other" })).toBeNull()
+  expect(pageOf({ pathname: "/reports" })).toBeNull()
+  expect(pageOf({ pathname: "/budget" })).toBeNull()
+  const send = vi.fn()
+  reportNavigation(send, () => true, () => ({
+    pathname: "/settings",
+    search: "?section=rules",
+  }))
+  expect(send).toHaveBeenLastCalledWith({
+    type: "navigation",
+    canGoBack: true,
+    editorId: null,
+    dirty: false,
+    section: "/settings",
+    page: "/settings?section=rules",
+  })
+})
+
+test("a place the host sends after asking closes the open editor, even the place it is in", () => {
+  reportNavigation(vi.fn(), () => false, () => ({ pathname: "/transactions" }))
+  const form = new FormApi({ defaultValues: { memo: "" } })
+  const unmount = form.mount()
+  const closed = vi.fn()
+  const old = vi.fn()
+  const consumed = trackEditor(null, form.store, old)
+  consumed()
+  const stop = trackEditor(null, form.store, closed)
+  form.setFieldValue("memo", "unfinished")
+  discardEditor()
+  expect(closed).toHaveBeenCalledTimes(1)
+  expect(old).not.toHaveBeenCalled()
+  stop()
+  discardEditor()
+  expect(closed).toHaveBeenCalledTimes(1)
+  unmount()
+})
+
+test("Back the host sends after asking closes the open editor, even when the page behind is the same", () => {
+  reportNavigation(vi.fn(), () => true, () => ({ pathname: "/transactions" }))
+  const form = new FormApi({ defaultValues: { memo: "" } })
+  const unmount = form.mount()
+  const closed = vi.fn()
+  const stop = trackEditor(null, form.store, closed)
+  form.setFieldValue("memo", "unfinished")
+  const history = { canGoBack: () => true, back: vi.fn() }
+  goBack(history)
+  expect(closed).toHaveBeenCalledTimes(1)
+  expect(history.back).toHaveBeenCalledTimes(1)
+  stop()
+  unmount()
 })

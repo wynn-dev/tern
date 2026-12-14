@@ -1,0 +1,52 @@
+import { createContext, useContext, useSyncExternalStore } from "react";
+import type { Destination, Page, Section } from "./sections";
+
+/** Find and Money, for whatever opens them (the sidebar, Find's own results). */
+export type WorkspaceControls = {
+  find: () => void;
+  money: () => void;
+  /** Unlinks this browser from Money, when Money is open and linked. */
+  unlink?: () => void;
+  /** Runs what would close Money (removing the mail account it's open for) once an unsaved Money edit may go. */
+  guard?: (action: () => void) => void;
+};
+export const controls = createContext<WorkspaceControls | null>(null);
+export const useWorkspace = () => useContext(controls);
+
+/**
+ * Tern's sidebar while Money is open: Money's places where Mail's folders go,
+ * and the ways back to Mail and Calendar. Each one asks first when leaving
+ * would lose an unsaved Money edit.
+ */
+export type MoneyShell = {
+  /** Where Money is; null until Money says, or when it can't be sent elsewhere. */
+  section: Section | null;
+  /** Which report or part of Settings is open, for the rows nested under it. */
+  page: Page | null;
+  /** Whether Money is open and linked, so its places mean something. */
+  linked: boolean;
+  go: (to: Destination) => void;
+  mail: (view: string) => void;
+  compose: () => void;
+  /** Back to the draft that was open, when there is one. */
+  resume?: () => void;
+  /** Back through Money's own pages, as Escape goes, when it has been elsewhere. */
+  back?: () => void;
+};
+export const shell = createContext<MoneyShell | null>(null);
+export const useMoneyShell = () => useContext(shell);
+
+/** Below this, a phone-wide window, Tern’s sidebar folds into a drawer while Money is open. Wider, Money sits beside the sidebar as Mail does and lays itself out in what is left. */
+export const NARROW = "(width < 768px)";
+
+const query = () => (typeof matchMedia === "function" ? matchMedia(NARROW) : null);
+export function useNarrow() {
+  return useSyncExternalStore(
+    (changed) => {
+      const media = query();
+      media?.addEventListener("change", changed);
+      return () => media?.removeEventListener("change", changed);
+    },
+    () => query()?.matches ?? false,
+  );
+}

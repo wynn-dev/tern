@@ -1,5 +1,5 @@
 import { connect } from "./bridge"
-import type { Role } from "./bridge"
+import type { Host, Role } from "./bridge"
 
 export type ExportKind = "transactions" | "database"
 
@@ -8,6 +8,7 @@ export const embedded = true
 let channel: ReturnType<typeof connect>
 let role: Role = "ledger"
 let code: string | undefined
+let host: Host = { shell: false, back: false }
 export function request(url: string, init: RequestInit) {
   return channel.request(url, init)
 }
@@ -24,6 +25,16 @@ export function canManage() {
 /** This ledger client's code in `tern money list`, when Tern gave it. */
 export function clientCode() {
   return code
+}
+
+/** Tern draws Money's places (its sidebar, the iPhone's menu) and theme, so Money leaves them out. */
+export function hostShell() {
+  return host.shell
+}
+
+/** Tern draws Back too (the iPhone's toolbar), so pages leave out their way up. */
+export function hostBack() {
+  return host.back
 }
 
 /** Asks Tern to open a bank or broker page outside Money, after the person confirms. */
@@ -43,10 +54,11 @@ export function launch(mount: Parameters<typeof connect>[1]) {
   )
     return
   const { port1, port2 } = new MessageChannel()
-  channel = connect(port1, (path, granted, listed) => {
+  channel = connect(port1, (path, granted, listed, shell) => {
     role = granted
     code = listed
-    return mount(path, granted)
+    host = shell
+    return mount(path, granted, listed, shell)
   })
   window.addEventListener("pagehide", channel.close, { once: true })
   window.parent.postMessage({ type: "florin:ready" }, "*", [port2])

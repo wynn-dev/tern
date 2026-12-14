@@ -358,7 +358,7 @@ export function TransactionsTable({
           )}
         </div>
         {pinned && !selecting && (
-          <div className="flex items-center gap-1 border-b border-rule bg-ink/8 px-2 text-sm">
+          <div className="flex items-center gap-1 border-b border-rule bg-selected px-2 text-sm">
             <button
               type="button"
               className="flex min-h-12 min-w-0 flex-1 items-center gap-3 text-left"
@@ -698,8 +698,8 @@ function DesktopTable({
                   onOpen(t)
                 }}
                 className={cn(
-                  "group h-10 cursor-pointer hover:bg-muted/60 data-[selected=true]:bg-ink/8",
-                  linkedId === t.id && "bg-ink/10",
+                  "group h-10 cursor-pointer hover:bg-accent/60 data-[selected=true]:bg-selected",
+                  linkedId === t.id && "bg-selected",
                   first && "[&>td]:shadow-[inset_0_1px_0_var(--rule)]",
                   dimCategorised &&
                     t.categoryId !== null &&
@@ -1018,8 +1018,8 @@ function PhoneList({
                 aria-current={linkedId === t.id ? "true" : undefined}
                 className={cn(
                   "flex h-14 items-center gap-2 text-sm",
-                  linkedId === t.id && "bg-ink/10",
-                  selected.has(t.id) && "bg-ink/8",
+                  linkedId === t.id && "bg-selected",
+                  selected.has(t.id) && "bg-selected",
                   dimCategorised &&
                     t.categoryId !== null &&
                     "text-muted-foreground"

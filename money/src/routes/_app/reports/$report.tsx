@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button"
 import { EmptyState, SectionError, SkeletonChart } from "@/components/states"
 import type { ReportId, ReportSearch } from "@/components/reports/search"
 import { queries } from "@/lib/api"
+import { hostShell } from "@/lib/platform"
 import { cn } from "@/lib/utils"
 
 export const Route = createFileRoute("/_app/reports/$report")({
@@ -65,45 +66,53 @@ function Reports() {
         active.offsetLeft + (active.offsetWidth - nav.clientWidth) / 2
   }, [report])
 
+  // In Tern's shell the sidebar lists the reports under Reports, so the page
+  // is titled by its report and has no switcher of its own.
+  const shell = hostShell()
+  const name = REPORTS.find((r) => r.id === report)?.label
   return (
-    <Page title="Reports">
-      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-6 gap-y-3">
-        <nav
-          ref={strip}
-          aria-label="Reports"
-          className="relative flex w-full max-w-full [scrollbar-width:none] justify-between gap-2 overflow-x-auto text-sm whitespace-nowrap sm:w-auto sm:gap-5"
-        >
-          {REPORTS.map((r) => (
-            <Link
-              key={r.id}
-              to="/reports/$report"
-              params={{ report: r.id }}
-              search={
-                r.id === report
-                  ? search
-                  : { ...search, group: undefined, point: undefined }
-              }
-              aria-current={r.id === report ? "page" : undefined}
-              className={cn(
-                "inline-flex min-h-10 items-center border-b-2 outline-offset-[-2px]",
-                r.id === report
-                  ? "border-current font-medium"
-                  : "border-transparent text-muted-foreground hover:text-foreground"
-              )}
-            >
-              {r.id === "income-expenses" ? (
-                <>
-                  Income
-                  <span className="sr-only sm:not-sr-only">
-                    &nbsp;&amp; expenses
-                  </span>
-                </>
-              ) : (
-                r.label
-              )}
-            </Link>
-          ))}
-        </nav>
+    <Page title={shell && name ? name : "Reports"}>
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-6 gap-y-2">
+        {/* Which report, as Mail's Unread · All and Calendar's views: one
+            quiet segmented row, never a second tab strip under the header. */}
+        {!shell && (
+          <nav
+            ref={strip}
+            aria-label="Reports"
+            className="relative -mx-1 flex max-w-full [scrollbar-width:none] gap-0.5 overflow-x-auto px-1 py-0.5 text-[13px] whitespace-nowrap"
+          >
+            {REPORTS.map((r) => (
+              <Link
+                key={r.id}
+                to="/reports/$report"
+                params={{ report: r.id }}
+                search={
+                  r.id === report
+                    ? search
+                    : { ...search, group: undefined, point: undefined }
+                }
+                aria-current={r.id === report ? "page" : undefined}
+                className={cn(
+                  "inline-flex h-9 items-center rounded-md px-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 md:h-7 md:px-2",
+                  r.id === report
+                    ? "bg-accent font-medium text-foreground"
+                    : "text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+                )}
+              >
+                {r.id === "income-expenses" ? (
+                  <>
+                    Income
+                    <span className="sr-only sm:not-sr-only">
+                      &nbsp;&amp; expenses
+                    </span>
+                  </>
+                ) : (
+                  r.label
+                )}
+              </Link>
+            ))}
+          </nav>
+        )}
         <ReportFilters
           search={search}
           onChange={(next) => update({ ...next, group: undefined })}

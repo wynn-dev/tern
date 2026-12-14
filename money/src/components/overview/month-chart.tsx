@@ -50,18 +50,18 @@ export function MonthChart({
   return (
     <div
       className={cn(
-        "relative mt-8 mr-3 mb-10 h-36 text-[11px] text-muted-foreground tabular-nums select-none has-focus-visible:outline-2 has-focus-visible:outline-offset-8 has-focus-visible:outline-ring sm:h-48",
+        "relative mt-6 mr-3 mb-9 h-36 text-[11px] text-muted-foreground tabular-nums select-none has-focus-visible:outline-2 has-focus-visible:outline-offset-8 has-focus-visible:outline-ring sm:h-48",
         distinct ? "ml-[4.5rem]" : "ml-3"
       )}
     >
       {marks.map((value, i) => (
         <div
           key={value}
-          className="absolute w-full border-t border-rule"
+          className="absolute w-full border-t border-chart-grid"
           style={{ top: `${y(value)}%` }}
         >
           {distinct && (
-            <span className="absolute right-full -translate-y-1/2 pr-3 whitespace-nowrap">
+            <span className="absolute right-full -translate-y-1/2 pr-2.5 whitespace-nowrap">
               {labels[i]}
             </span>
           )}
@@ -79,15 +79,15 @@ export function MonthChart({
           <path
             d={path(previous)}
             stroke="var(--chart-muted)"
-            strokeWidth="1.75"
-            strokeDasharray="5 4"
+            strokeWidth="1.5"
+            strokeDasharray="4 3"
             vectorEffect="non-scaling-stroke"
           />
         )}
         <path
           d={path(current)}
           stroke="var(--chart-ink)"
-          strokeWidth="3"
+          strokeWidth="2"
           vectorEffect="non-scaling-stroke"
         />
       </svg>
@@ -98,7 +98,7 @@ export function MonthChart({
           key={i}
           style={{ left: `${x(i)}%` }}
           className={cn(
-            "absolute top-full mt-4 -translate-x-1/2",
+            "absolute top-full mt-3 -translate-x-1/2",
             i === index && "font-medium text-foreground"
           )}
         >
@@ -107,17 +107,17 @@ export function MonthChart({
       ))}
       <div
         aria-hidden
-        className="absolute -inset-y-2 border-l border-foreground/30"
+        className="absolute -inset-y-2 border-l border-foreground/25"
         style={{ left: `${x(index)}%` }}
       />
       {prior !== undefined && (
         <span
-          className="absolute size-2.5 -translate-1/2 rounded-full border-2 border-chart-muted bg-background"
+          className="absolute size-2 -translate-1/2 rounded-full border-[1.5px] border-chart-muted bg-background"
           style={{ left: `${x(index)}%`, top: `${y(prior)}%` }}
         />
       )}
       <span
-        className="absolute size-3.5 -translate-1/2 rounded-full border-2 border-background bg-chart-ink"
+        className="absolute size-3 -translate-1/2 rounded-full border-2 border-background bg-chart-ink"
         style={{ left: `${x(index)}%`, top: `${y(current[index])}%` }}
       />
       <input

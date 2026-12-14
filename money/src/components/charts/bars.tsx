@@ -113,6 +113,21 @@ export function Bars<T extends Row>({
     return seriesColor(series, index)
   }
 
+  // Three labels: the low, zero and the high when values cross zero, so the
+  // middle label is always the baseline and never an odd in-between amount.
+  const values = data.flatMap((row) =>
+    series.flatMap((s) =>
+      typeof row[s.key] === "number" ? [row[s.key] as number] : []
+    )
+  )
+  const low = Math.min(0, ...values)
+  const high = Math.max(0, ...values)
+  const ticks = values.every((v) => !v)
+    ? [0]
+    : low < 0 && high > 0
+      ? [low, 0, high]
+      : undefined
+
   const categoryKey: string = category
   return (
     <div className={cn("flex flex-col gap-3", className)}>
@@ -168,11 +183,7 @@ export function Bars<T extends Row>({
                 tickCount={3}
                 fontSize={11}
                 allowDecimals={false}
-                ticks={
-                  data.every((row) => series.every((s) => !row[s.key]))
-                    ? [0]
-                    : undefined
-                }
+                ticks={ticks}
                 domain={[
                   (min: number) => Math.min(0, min),
                   (max: number) => Math.max(0, max),
@@ -213,7 +224,7 @@ export function Bars<T extends Row>({
               key={s.key}
               dataKey={key(s)}
               fill={seriesColor(series, i)}
-              maxBarSize={ranked ? 14 : 24}
+              maxBarSize={ranked ? 14 : 18}
               radius={ranked ? [0, 2, 2, 0] : [2, 2, 0, 0]}
               isAnimationActive={false}
               onClick={

@@ -24,6 +24,7 @@ import {
   SkeletonRows,
 } from "@/components/states"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { switchItem, switchList } from "@/components/view-switch"
 
 export function AccountPage({ id }: { id: number }) {
   const account = useQuery(accountQueries.account(id))
@@ -239,12 +240,14 @@ function AccountDetail({
             }
             className="gap-4"
           >
-            <TabsList variant="line" className="h-10!">
-              <TabsTrigger value="holdings">
+            <TabsList aria-label="Show" className={switchList}>
+              <TabsTrigger value="holdings" className={switchItem}>
                 Holdings
                 {holdings.data?.length ? ` · ${holdings.data.length}` : ""}
               </TabsTrigger>
-              <TabsTrigger value="activity">Activity</TabsTrigger>
+              <TabsTrigger value="activity" className={switchItem}>
+                Activity
+              </TabsTrigger>
             </TabsList>
             <TabsContent value="holdings">
               <QueryState

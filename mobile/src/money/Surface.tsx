@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import * as WebBrowser from "expo-web-browser";
-import { ActivityIndicator, Alert, StyleSheet, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, Alert, Keyboard, StyleSheet, useWindowDimensions, View } from "react-native";
 import { KeyboardController } from "react-native-keyboard-controller";
 import { WebView } from "react-native-webview";
+import { C } from "@/components/theme";
 import type { createFind } from "./find";
 import { shareExport } from "./export";
 import { exportIO } from "./share";
-import { deliver, localDocument, ownerMessage, requestSequence, wrapper } from "./frame";
+import { deliver, localDocument, ownerMessage, requestSequence, wrapper, type Scheme } from "./frame";
 import type { Role } from "./operation";
+import { hostChannel, type Place, type Where } from "./sections";
 
 type Props = {
   find: ReturnType<typeof createFind>;
@@ -18,6 +20,13 @@ type Props = {
   open?: number;
   onBack: (handler: (() => void) | null) => void;
   onFind: () => void;
+  /** Tern's resolved theme: Money opens in it and follows it. */
+  scheme: Scheme;
+  /**
+   * Where Money is, and how to go to another of its places, once Money says (an older Money never does, and keeps
+   * its own navigation); null again when it closes.
+   */
+  onSections: (sections: (Where & { go: (to: Place) => void }) | null) => void;
 };
 
 // An owner's import can carry a large file; a ledger client's edits stay small.
@@ -31,18 +40,33 @@ function leaveFor(url: URL) {
   ]);
 }
 
-export function Surface({ find, context, role, code, open, onBack, onFind }: Props) {
+export function Surface({ find, context, role, code, open, onBack, onFind, scheme, onSections }: Props) {
   const web = useRef<WebView<{}>>(null);
   const { width } = useWindowDimensions();
   const previousWidth = useRef(width);
   useEffect(() => {
     if (previousWidth.current !== width) void KeyboardController.dismiss();
     previousWidth.current = width;
+    // a fold with no keyboard up still resizes Money: it measures again, from the whole page
+    if (!Keyboard.isVisible()) web.current?.injectJavaScript(deliver({ type: "viewport", keyboard: false }));
   }, [width]);
+  // Money's page measures what the keyboard leaves of it as the keyboard moves, and a fold that dismisses it mid-way
+  // can leave it measuring the keyboard still there; Tern knows, and says so once it has settled
+  useEffect(() => {
+    const tell = (keyboard: boolean) => () => web.current?.injectJavaScript(deliver({ type: "viewport", keyboard }));
+    const shown = Keyboard.addListener("keyboardDidShow", tell(true));
+    const hidden = Keyboard.addListener("keyboardDidHide", tell(false));
+    return () => { shown.remove(); hidden.remove(); };
+  }, []);
   const [source, setSource] = useState<{ html: string }>();
   const [ready, setReady] = useState(false);
   const listener = useRef<((raw: string) => void) | null>(null);
   const fail = useRef<(() => void) | null>(null);
+  // the theme Money opens in, and a way to tell it of a change once it has said it can take one (`section`)
+  const theme = useRef(scheme);
+  theme.current = scheme;
+  const retheme = useRef<((value: Scheme) => void) | null>(null);
+  useEffect(() => retheme.current?.(scheme), [scheme]);
   useEffect(() => {
     const ctl = new AbortController();
     const { signal } = ctl;
@@ -53,6 +77,8 @@ export function Surface({ find, context, role, code, open, onBack, onFind }: Pro
       send({ type: "close" });
       ctl.abort();
       onBack(null);
+      onSections(null);
+      retheme.current = null;
       listener.current = null;
       fail.current = null;
     };
@@ -69,6 +95,7 @@ export function Surface({ find, context, role, code, open, onBack, onFind }: Pro
     });
     let tag: string | undefined;
     let connected = false;
+    let host: ReturnType<typeof hostChannel> | undefined;
     const acceptId = requestSequence();
     listener.current = async raw => {
       if (signal.aborted || raw.length > largest[role]) return;
@@ -92,6 +119,12 @@ export function Surface({ find, context, role, code, open, onBack, onFind }: Pro
           case "navigation":
             find.editor(data);
             onBack(data.canGoBack === true ? () => send({ type: "back" }) : null);
+            {
+              const where = host?.navigated(data, theme.current);
+              if (!host || !where) break;
+              retheme.current = host.theme;
+              onSections({ ...where, go: host.go });
+            }
             break;
           case "find": onFind(); break;
           case "error": error(); break;
@@ -106,10 +139,12 @@ export function Surface({ find, context, role, code, open, onBack, onFind }: Pro
       } catch { error(); }
     };
     void find.api.app(context, signal).then(html => {
-      if (!signal.aborted) setSource({ html: wrapper(html, open, role, code) });
+      if (signal.aborted) return;
+      host = hostChannel(send, theme.current);
+      setSource({ html: wrapper(html, open, role, code, host.scheme) });
     }).catch(error);
     return () => { unwatch(); close(); };
-  }, [find, context, role, code, open, onBack, onFind]);
+  }, [find, context, role, code, open, onBack, onFind, onSections]);
   return (
     <View style={styles.root}>
       {source ? <WebView ref={web} source={source} incognito sharedCookiesEnabled={false} cacheEnabled={false}
@@ -118,9 +153,10 @@ export function Surface({ find, context, role, code, open, onBack, onFind }: Pro
         originWhitelist={["*"]} onShouldStartLoadWithRequest={r => localDocument(r.url)}
         onMessage={e => listener.current?.(e.nativeEvent.data)} onContentProcessDidTerminate={() => fail.current?.()}
         onError={() => fail.current?.()} onHttpError={() => fail.current?.()} renderError={() => <View />}
-        automaticallyAdjustContentInsets={false} contentInsetAdjustmentBehavior="never" style={styles.root} /> : null}
+        automaticallyAdjustContentInsets={false} contentInsetAdjustmentBehavior="never" style={styles.web} /> : null}
       {!ready ? <ActivityIndicator style={StyleSheet.absoluteFill} accessibilityLabel="Opening Money" /> : null}
     </View>
   );
 }
-const styles = StyleSheet.create({ root: { flex: 1 } });
+// the WebView's own ground is the screen's, so nothing white shows through in dark before Money paints
+const styles = StyleSheet.create({ root: { flex: 1 }, web: { flex: 1, backgroundColor: C.bg } });

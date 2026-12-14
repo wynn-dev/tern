@@ -7,7 +7,7 @@ import type { Access } from "./client";
 export function UnlinkButton({ confirm }: { confirm: () => void }) {
   return (
     <Dialog>
-      <DialogTrigger asChild><Button variant="ghost" size="sm">Unlink Money</Button></DialogTrigger>
+      <DialogTrigger asChild><Button variant="outline" size="sm">Unlink this browser…</Button></DialogTrigger>
       <DialogContent className="sm:max-w-sm" onKeyDown={(event) => event.stopPropagation()}>
         <DialogTitle>Unlink Money from this browser?</DialogTitle>
         <DialogDescription>Unsaved Money changes will be lost. Your ledger and other devices won’t change. Linking this browser again needs a new approval on the computer running Tern.</DialogDescription>

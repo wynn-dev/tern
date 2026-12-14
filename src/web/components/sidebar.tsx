@@ -1,9 +1,11 @@
-import { WorkspaceButton } from "@/money/workspace";
 import { useQuery } from "@tanstack/react-query";
 import {
-  CalendarDaysIcon, InboxIcon, Loader2Icon, MonitorIcon, MoonIcon, PenSquareIcon, PlusIcon, SettingsIcon, SunIcon, AlertCircleIcon, HourglassIcon,
+  CalendarDaysIcon, InboxIcon, Loader2Icon, MonitorIcon, MoonIcon, PenLineIcon, PenSquareIcon, PlusIcon, SearchIcon, SettingsIcon, SunIcon,
+  AlertCircleIcon, ArrowLeftIcon, HourglassIcon, WalletIcon,
 } from "lucide-react";
-import { useMemo } from "react";
+import { pagesOf, SECTIONS } from "@/money/sections";
+import { useMoneyShell, useWorkspace } from "@/money/shell";
+import { Fragment, useMemo } from "react";
 import { motion } from "motion/react";
 import { useAccounts } from "@/hooks/data";
 import { type ThemePref, nextPref, useTheme } from "@/hooks/theme";
@@ -34,17 +36,36 @@ const THEME: Record<ThemePref, { label: string; icon: typeof SunIcon }> = {
   dark: { label: "Dark theme", icon: MoonIcon },
 };
 
+/** Find and Money open over what you're writing: pressing them leaves the draft's caret where it is. */
+const keepDraftFocus = (event: React.MouseEvent) => {
+  if (document.activeElement?.matches(".composer-body")) event.preventDefault();
+};
+const FIND_KEYS = typeof navigator !== "undefined" && navigator.platform.includes("Mac") ? "⌘⇧F" : "Ctrl ⇧ F";
+
 function Item({
-  active, onClick, children, count, filter = false,
-}: { active: boolean; onClick: () => void; children: React.ReactNode; count?: number; filter?: boolean }) {
+  active, onClick, children, count, hint, filter = false, onMouseDown, disabled, open = false, nested = false,
+}: {
+  active: boolean; onClick: () => void; children: React.ReactNode; count?: number; filter?: boolean;
+  /** A parent whose nested page is the current one: bold, without the selection. */
+  open?: boolean;
+  /** One of a parent's pages, listed under it. */
+  nested?: boolean;
+  /** A shortcut, shown quietly while the row is hovered or focused. */
+  hint?: string; onMouseDown?: (event: React.MouseEvent) => void; disabled?: boolean;
+}) {
   return (
     <button
       onClick={onClick}
+      onMouseDown={onMouseDown}
+      disabled={disabled}
       aria-current={!filter && active ? "page" : undefined}
       aria-pressed={filter ? active : undefined}
       className={cn(
         "group relative flex h-[30px] w-full items-center gap-2 rounded-md px-2 text-[13.5px] transition-colors duration-75 outline-none focus-visible:ring-2 focus-visible:ring-brand",
-        active ? "font-medium text-foreground" : "text-foreground/80 hover:bg-accent/60 hover:text-foreground",
+        active || open ? "font-medium text-foreground" : "text-foreground/80 hover:bg-accent/60 hover:text-foreground",
+        open && "hover:bg-accent/60",
+        nested && "pl-5 text-[13px]",
+        "disabled:pointer-events-none disabled:opacity-50",
       )}
     >
       {active && !filter && (
@@ -52,12 +73,19 @@ function Item({
       )}
       <span className="relative flex min-w-0 flex-1 items-center gap-2 [&_svg]:size-[15px] [&_svg]:shrink-0">{children}</span>
       {!!count && <span className="relative text-[12px] tabular-nums text-muted-foreground">{count}</span>}
+      {hint && <kbd aria-hidden className="relative opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">{hint}</kbd>}
     </button>
   );
 }
 
-export function Sidebar() {
+/**
+ * Tern's sidebar, the same for Mail, Calendar and Money. With Money open, its
+ * places take the place of Mail's folders, and Mail's own sections step aside.
+ */
+export function Sidebar({ className }: { className?: string }) {
   const { view, account, setView, openCompose, set } = useStore();
+  const workspace = useWorkspace();
+  const money = useMoneyShell();
   const { data } = useAccounts();
   const { pref, cycle } = useTheme();
   const { data: ai } = useQuery({ queryKey: ["ai-status"], queryFn: api.aiStatus, refetchInterval: 15_000 });
@@ -65,7 +93,8 @@ export function Sidebar() {
   const counts = data?.counts;
   const scoped = scopedCounts(counts, account);
   const ThemeIcon = THEME[pref].icon;
-  const calendar = view === "calendar";
+  const calendar = !money && view === "calendar";
+  const mail = (next: string) => (money ? money.mail(next) : setView(next));
   // one entry per label name: a label that several accounts have is one view across them
   const labels = useMemo(
     () => [...new Set((data?.labels ?? []).filter((l) => !account || l.account_id === account).map((l) => l.name))],
@@ -73,7 +102,7 @@ export function Sidebar() {
   );
 
   return (
-    <aside className="flex w-(--nav-width) shrink-0 flex-col bg-sidebar">
+    <aside className={cn("flex w-(--nav-width) shrink-0 flex-col bg-sidebar", className)}>
       <div className="flex h-14 shrink-0 items-center justify-between px-4">
         <div className="flex items-center gap-2 pl-1">
           <svg viewBox="0 0 32 32" className="size-6">
@@ -82,23 +111,67 @@ export function Sidebar() {
           </svg>
           <span className="text-[18px] font-semibold tracking-tight">Tern</span>
         </div>
-        <IconButton label="New message" kbd="C" onClick={() => openCompose()}>
+        <IconButton label="New message" kbd={money ? undefined : "C"} onClick={() => (money ? money.compose() : openCompose())}>
           <PenSquareIcon />
         </IconButton>
       </div>
 
       <nav className="scroll-thin flex-1 space-y-4 overflow-y-auto px-2 pt-1 pb-3">
         <div className="space-y-px">
-          <WorkspaceButton action="find" />
-          <Item active={view === "inbox"} onClick={() => setView("inbox")} count={scoped.inboxUnread}>
+          {workspace && (
+            <Item active={false} onClick={workspace.find} onMouseDown={keepDraftFocus} hint={FIND_KEYS}>
+              <SearchIcon /> Find
+            </Item>
+          )}
+          <Item active={!money && view === "inbox"} onClick={() => mail("inbox")} count={scoped.inboxUnread}>
             <InboxIcon /> Inbox
           </Item>
-          <Item active={calendar} onClick={() => setView("calendar")}>
+          <Item active={calendar} onClick={() => mail("calendar")}>
             <CalendarDaysIcon /> Calendar
           </Item>
-          <WorkspaceButton action="money" />
+          {workspace && (
+            <Item
+              active={!!money && (money.section === "/" || !money.linked)}
+              onClick={() => (money ? money.go("/") : workspace.money())}
+              onMouseDown={keepDraftFocus}
+              hint={money ? undefined : "G M"}
+            >
+              <WalletIcon /> Money
+            </Item>
+          )}
         </div>
-        <div className="space-y-px">
+        {money ? (
+          // Money's places, where Mail's folders go; they wait until Money can be sent to one
+          money.linked && (
+            <div className="space-y-px">
+              {money.back && (
+                <Item active={false} onClick={money.back} hint="Esc">
+                  <ArrowLeftIcon /> Back
+                </Item>
+              )}
+              {SECTIONS.map((s) => {
+                const here = money.section === s.to;
+                const pages = here ? pagesOf(s.to) : [];
+                return (
+                  <Fragment key={s.to}>
+                    <Item active={here && !money.page} open={here && !!money.page} disabled={!money.section} onClick={() => money.go(s.to)}>
+                      {s.label}
+                    </Item>
+                    {pages.length > 0 && (
+                      <div role="group" aria-label={s.label} className="space-y-px">
+                        {pages.map((p) => (
+                          <Item key={p.to} nested active={money.page === p.to} onClick={() => money.go(p.to)}>
+                            {p.label}
+                          </Item>
+                        ))}
+                      </div>
+                    )}
+                  </Fragment>
+                );
+              })}
+            </div>
+          )
+        ) : <div className="space-y-px">
           {NAV.map((n) => (
             <Item
               key={n.view}
@@ -109,7 +182,15 @@ export function Sidebar() {
               {n.label}
             </Item>
           ))}
-        </div>
+        </div>}
+
+        {money?.resume && (
+          <div className="space-y-px">
+            <Item active={false} onClick={money.resume}>
+              <PenLineIcon /> Resume draft
+            </Item>
+          </div>
+        )}
 
         {calendar && (
           <div>
@@ -120,7 +201,7 @@ export function Sidebar() {
 
         {/* mail's own sections step aside for the calendars */}
         {!!labels.length && (
-          <div hidden={calendar}>
+          <div hidden={calendar || !!money}>
             <div className="mb-1 px-2 text-[11px] font-medium text-muted-foreground">Labels</div>
             <div className="space-y-px">
               {labels.map((name) => (
@@ -132,7 +213,7 @@ export function Sidebar() {
           </div>
         )}
 
-        <div hidden={calendar}>
+        <div hidden={calendar || !!money}>
           <div className="mb-1 flex items-center justify-between px-2 text-[11px] font-medium text-muted-foreground">
             Accounts
             <Tooltip label="Add a Gmail account">
@@ -184,7 +265,7 @@ export function Sidebar() {
             ))}
           </div>
         </div>
-        <details hidden={calendar} open={view.startsWith("category:") || undefined}>
+        <details hidden={calendar || !!money} open={view.startsWith("category:") || undefined}>
           <summary className="mb-1 cursor-pointer px-2 text-[12px] font-medium text-muted-foreground hover:text-foreground">Smart views</summary>
           <div className="space-y-px">
             {Object.entries(CATEGORY).map(([key, c]) => (

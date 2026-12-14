@@ -185,7 +185,7 @@ export function ActivityLog({
     <div className="flex flex-col">
       {days.map(({ day, count, items }) => (
         <section key={day} aria-label={formatDayHeading(day)}>
-          <h2 className="sticky top-0 z-10 flex items-baseline justify-between border-b border-foreground/80 bg-background pt-6 pb-1.5">
+          <h2 className="sticky top-0 z-10 flex items-baseline justify-between border-b border-rule bg-background pt-6 pb-1.5">
             <span className="text-title">{formatDayHeading(day)}</span>
             <span className="text-[13px] text-muted-foreground tabular-nums">
               {count} {count === 1 ? "entry" : "entries"}
@@ -247,7 +247,7 @@ const COLUMNS =
   "md:grid md:grid-cols-[3rem_9rem_minmax(0,1fr)_minmax(0,7.5rem)_1rem] md:gap-x-4"
 
 const ROW =
-  "group/row flex w-full items-start gap-3 py-2.5 text-left text-sm outline-none md:min-h-11 md:items-baseline md:py-3"
+  "group/row flex w-full items-start gap-3 py-2.5 text-left text-[13px] outline-none md:min-h-10 md:items-baseline md:py-2.5"
 
 /** The cells of one line of the log. */
 function LogLine({
@@ -401,7 +401,7 @@ export function ActivityRow({
         className={cn(
           ROW,
           COLUMNS,
-          "rounded-md hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring/50"
+          "rounded-md hover:bg-accent/60 focus-visible:ring-3 focus-visible:ring-ring/50"
         )}
       >
         {line}
@@ -454,7 +454,7 @@ function RunRow({ entries }: { entries: ActivityEntry[] }) {
         className={cn(
           ROW,
           COLUMNS,
-          "rounded-md hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring/50"
+          "rounded-md hover:bg-accent/60 focus-visible:ring-3 focus-visible:ring-ring/50"
         )}
       >
         <LogLine
@@ -491,7 +491,7 @@ function RunRow({ entries }: { entries: ActivityEntry[] }) {
 
 // The detail lines up under "what happened" on a wide screen.
 const DETAIL =
-  "flex flex-col gap-4 pt-1 pb-5 text-sm md:pl-[calc(3rem+9rem+2rem)] md:pr-8"
+  "flex flex-col gap-4 pt-1 pb-5 text-[13px] md:pl-[calc(3rem+9rem+2rem)] md:pr-8"
 
 /** What an entry did: the rows it touched with their exact changes, then its other lines. */
 function EntryDetail({ entry }: { entry: ActivityEntry }) {

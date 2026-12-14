@@ -205,7 +205,7 @@ export function PayeesSettings() {
       </QueryState>
       {selected.size > 0 && (
         <div className="fixed inset-x-0 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 flex justify-center px-4 md:bottom-6">
-          <div className="flex h-11 items-center gap-1 rounded-xl border bg-popover pr-1.5 pl-4 text-sm shadow-lg">
+          <div className="flex items-center gap-1 rounded-md border bg-popover p-1 pl-3 text-sm text-popover-foreground shadow-lg">
             <span className="mr-2 tabular-nums">{selected.size} selected</span>
             {selected.size >= 2 && (
               <Button size="sm" onClick={() => setMerging(true)}>

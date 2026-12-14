@@ -1,5 +1,6 @@
-import { ArrowLeftIcon, PenLineIcon, SearchIcon, WalletIcon } from "lucide-react";
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { ArrowLeftIcon, MenuIcon, SearchIcon, WalletIcon } from "lucide-react";
+import { Dialog as Sheet } from "radix-ui";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { editorSelection } from "@/components/editor";
@@ -10,15 +11,27 @@ import { useStore } from "@/lib/store";
 import { type Access, status, unavailable, unlink } from "./client";
 import { toast } from "@/lib/toast";
 import { clearMoney, onMoneyClear } from "./lifecycle";
-import { type FrameProps, MoneyFrame } from "./frame";
+import { type FrameProps, MoneyFrame, type Place } from "./frame";
 import { Find } from "./find";
-import { AccessPanel, UnlinkButton } from "./access";
+import { AccessPanel } from "./access";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { IconButton } from "@/components/ui/icon-button";
+import { Sidebar } from "@/components/sidebar";
+import { controls, shell, useNarrow, type MoneyShell } from "./shell";
 
 export type MoneySurface = ComponentType<FrameProps>;
+
+// Where an Escape began, read before any dialog closes on it: by the time it bubbles up,
+// a dialog that closed has taken its target out of the page, and with it the dialog around it.
+const LAYERS = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
+const layered = new WeakSet<Event>();
+if (typeof window !== "undefined") window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && e.target instanceof Element && e.target.closest(LAYERS)) layered.add(e);
+}, true);
+/** Whether this Escape is for a dialog or menu over Money (Settings, the narrow menu), not Money. */
+const overLayer = (e: Event) => layered.has(e) || (e.target instanceof Element && !!e.target.closest(LAYERS));
 type Target = { id: number; context: string };
 type Layer = { find: boolean; money: boolean; target?: Target; revision?: number };
-const controls = createContext<{ find: () => void; money: () => void } | null>(null);
 
 export function WorkspaceButton({ action }: { action: "find" | "money" }) {
   const actions = useContext(controls);
@@ -48,6 +61,8 @@ export function Workspace({ enabled, children, surface = MoneyFrame }: { enabled
     else toast("Money access changed. Check again before unlinking.");
   };
   const active = enabled && window.top === window;
+  // the link Settings can unlink: Money's, while it's open and its access is known
+  const [link, setLink] = useState<string | null>(null);
   const [editor, setEditor] = useState<{ id: number | null; dirty: boolean }>();
   const [pending, setPending] = useState<(() => void) | null>(null);
   const guard = useCallback((action: () => void) => {
@@ -141,7 +156,7 @@ export function Workspace({ enabled, children, surface = MoneyFrame }: { enabled
     const shield = (e: KeyboardEvent) => {
       if (!layer) return;
       e.stopPropagation();
-      if (e.key === "Escape" && !layer.find && !pending) back();
+      if (e.key === "Escape" && !layer.find && !pending && !overLayer(e)) back();
     };
     document.addEventListener("keydown", shield);
     window.addEventListener("keydown", key, true);
@@ -159,9 +174,9 @@ export function Workspace({ enabled, children, surface = MoneyFrame }: { enabled
     };
   }, [active, layer, find, money, leave, back, editor, guard, pending]);
   return (
-    <controls.Provider value={active ? { find, money } : null}>
+    <controls.Provider value={active ? { find, money, ...(layer?.money && { guard }), ...(link && { unlink: () => void disconnect(link) }) } : null}>
       <div className="h-full" inert={active && layer?.money}>{children}</div>
-      {active && layer && <Overlay key={layer.revision ?? 0} layer={layer} account={account} setLayer={setLayer} leave={leave} goBack={back} inside={!!internalBack} navigation={navigation} find={find} disconnect={disconnect} suspended={suspended} surface={surface} guard={guard} editorId={editor?.id} />}
+      {active && layer && <Overlay key={layer.revision ?? 0} layer={layer} account={account} setLayer={setLayer} leave={leave} goBack={back} inside={!!internalBack} navigation={navigation} find={find} setLink={setLink} suspended={suspended} surface={surface} guard={guard} editorId={editor?.id} />}
       {active && layer && pending && <Dialog open onOpenChange={() => setPending(null)}>
         <DialogContent className="sm:max-w-sm" onEscapeKeyDown={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
           <DialogTitle>Discard unsaved Money changes?</DialogTitle>
@@ -176,15 +191,14 @@ export function Workspace({ enabled, children, surface = MoneyFrame }: { enabled
   );
 }
 
-function Overlay({ layer, account, setLayer, leave, goBack, inside, navigation, find, disconnect, suspended, surface: Surface, guard, editorId }: {
-  guard: (action: () => void) => void; editorId?: number | null;
-  inside: boolean; navigation: FrameProps["navigation"]; find: () => void;
-  disconnect: (context: string) => void; suspended: boolean;
-  layer: Layer; account: string | null; setLayer: (layer: Layer) => void; leave: () => void; goBack: () => void; surface?: MoneySurface;
+function Overlay({ layer, account, setLayer, leave, goBack, inside, navigation, find, setLink, suspended, surface: Surface, guard, editorId }: {
+  guard: (action: () => void) => void; editorId?: number | null; inside: boolean;
+  navigation: FrameProps["navigation"]; find: () => void;
+  setLink: (context: string | null) => void; suspended: boolean;
+  layer: Layer; account: string | null; setLayer: (layer: Layer | null) => void; leave: () => void; goBack: () => void; surface?: MoneySurface;
 }) {
   const [access, setAccess] = useState<Access | null>(suspended ? unavailable : null);
-  const back = useRef<HTMLButtonElement>(null);
-  const calendar = useStore((s) => s.view === "calendar");
+  const root = useRef<HTMLDivElement>(null);
   const draft = useStore((s) => !!s.compose);
   const resume = () => {
     leave();
@@ -196,12 +210,34 @@ function Overlay({ layer, account, setLayer, leave, goBack, inside, navigation, 
   const [visit, setVisit] = useState(0);
   const [verified, setVerified] = useState(0);
   const paused = !blocked && (document.hidden || verified !== visit);
+  const [place, setPlace] = useState<Place | null>(null);
+  const narrow = useNarrow();
+  const [menu, setMenu] = useState(false);
+  // the drawer hands the keyboard back: to Money after choosing a place, else to its button
+  const chose = useRef<"money" | "elsewhere" | null>(null);
+  const drawer = useRef<HTMLDivElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const choose = () => {
+    if (menu) chose.current = "money";
+    setMenu(false);
+  };
+  // Find opened from the drawer takes the keyboard; the drawer gets out of its way
+  useEffect(() => {
+    if (!layer.find) return;
+    setMenu((open) => {
+      if (open) chose.current = "elsewhere";
+      return false;
+    });
+  }, [layer.find]);
   useLayoutEffect(() => {
     const visibility = () => flushSync(() => setVisit((previous) => previous + 1));
     document.addEventListener("visibilitychange", visibility);
     return () => document.removeEventListener("visibilitychange", visibility);
   }, []);
-  useLayoutEffect(() => { if (layer.money && !layer.find) back.current?.focus(); }, [layer.money, layer.find]);
+  // arriving in Money, the keyboard lands on Money itself: Tab goes in, Shift+Tab to Tern's sidebar
+  useLayoutEffect(() => {
+    if (layer.money && !layer.find) root.current?.querySelector<HTMLElement>('section[aria-label="Money"]')?.focus();
+  }, [layer.money, layer.find]);
   useLayoutEffect(() => {
     if (blocked && layer.target) setLayer({ ...layer, target: undefined });
   }, [blocked, layer, setLayer]);
@@ -240,26 +276,93 @@ function Overlay({ layer, account, setLayer, leave, goBack, inside, navigation, 
   }, [blocked, layer.target, visit]);
 
   const unlinkContext = access?.state === "linked" ? access.context : access?.state === "unavailable" ? access.unlinkContext : undefined;
+  const linkable = layer.money && unlinkContext && !paused ? unlinkContext : null;
+  useLayoutEffect(() => {
+    setLink(linkable);
+    return () => setLink(null);
+  }, [linkable, setLink]);
   const showMoney = () => {
     moneyNavigation.enter();
     setLayer({ money: true, find: false, revision: (layer.revision ?? 0) + 1 });
   };
+  const linked = access?.state === "linked" && !paused;
+  // every way out of a place asks first about an unsaved edit, and folds the narrow menu
+  const away = (action: () => void) => {
+    choose();
+    guard(action);
+  };
+  const moneyShell: MoneyShell = {
+    section: linked ? (place?.section ?? null) : null,
+    linked,
+    page: linked ? (place?.page ?? null) : null,
+    go: (to) => {
+      choose();
+      // While access is rechecked Money keeps its place and its edit: nothing to reopen yet
+      if (!linked) return paused ? undefined : showMoney();
+      // Only the open report or part of Settings is surely where Money is already;
+      // a section's row also leaves whatever is open inside it.
+      if (place && to !== place.page) guard(() => place.go(to));
+    },
+    mail: (view) => away(() => {
+      const state = useStore.getState();
+      if (state.view !== view) {
+        state.setView(view);
+        return leave();
+      }
+      setLayer(null);
+      moneyNavigation.exit(formatRoute(state), true);
+    }),
+    compose: () => away(() => {
+      leave();
+      useStore.getState().openCompose();
+    }),
+    resume: draft ? () => away(resume) : undefined,
+    // the narrow bar carries Back itself, beside the menu
+    back: linked && inside && !narrow ? () => { choose(); goBack(); } : undefined,
+  };
   return (
     <>
-      {layer.money && <section aria-label="Money" className="fixed inset-0 z-40 flex flex-col bg-background"
-        onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape" && !layer.find) goBack(); }}>
-        <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-b bg-sidebar px-3 py-1.5">
-          <Button ref={back} variant="ghost" size="sm" className="focus-visible:ring-1 focus-visible:ring-brand" onClick={goBack}><ArrowLeftIcon /> {inside ? "Back" : calendar ? "Back to Calendar" : "Back to Mail"}</Button>
-          <h1 className="flex items-center gap-2 border-l pl-4 text-sm font-semibold"><WalletIcon className="size-4" />Money</h1>
-          <div className="ml-auto flex items-center gap-2">
-            {draft && <Button variant="secondary" size="sm" onClick={() => guard(resume)}><PenLineIcon /> Resume draft</Button>}
-            <div><WorkspaceButton action="find" /></div>
-          </div>
-          {unlinkContext && !paused && <UnlinkButton key={unlinkContext} confirm={() => disconnect(unlinkContext)} />}
-        </header>
-        {access?.state === "linked" && Surface ? <Surface paused={paused} open={layer.target?.id} context={access.context} role={access.role} code={access.role === "ledger" ? access.code : undefined} deny={deny} find={find} navigation={navigation} /> :
-          <AccessPanel access={access} suspended={suspended} retry={showMoney} />}
-      </section>}
+      {layer.money && <div ref={root} className="fixed inset-0 z-40 flex bg-background"
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === "Escape" && !layer.find && !overLayer(e.nativeEvent)) goBack();
+        }}>
+        <shell.Provider value={moneyShell}>
+          {narrow ? <Sheet.Root open={menu} onOpenChange={setMenu}>
+            <Sheet.Portal>
+              <Sheet.Overlay className="fixed inset-0 z-50 bg-black/30 duration-150 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0" />
+              <Sheet.Content ref={drawer} aria-describedby={undefined}
+                onOpenAutoFocus={(e) => {
+                  e.preventDefault();
+                  const rows = drawer.current;
+                  (rows?.querySelector<HTMLElement>('[aria-current="page"]') ?? rows?.querySelector<HTMLElement>("nav button, aside button:not(:disabled)"))?.focus();
+                }}
+                onCloseAutoFocus={(e) => {
+                  e.preventDefault();
+                  const into = chose.current;
+                  chose.current = null;
+                  // Find, or a question about unsaved changes, keeps the keyboard
+                  if (into === "elsewhere" || document.activeElement?.closest('[role="dialog"], [role="alertdialog"]')) return;
+                  (into ? root.current?.querySelector<HTMLElement>('section[aria-label="Money"]') : opener.current)?.focus();
+                }}
+                className="fixed inset-y-0 left-0 z-50 flex w-[min(280px,85vw)] bg-sidebar shadow-2xl outline-none duration-200 ease-(--ease-snap) data-[state=closed]:animate-out data-[state=closed]:slide-out-to-left data-[state=open]:animate-in data-[state=open]:slide-in-from-left">
+                <Sheet.Title className="sr-only">Tern</Sheet.Title>
+                <Sidebar className="w-full" />
+              </Sheet.Content>
+            </Sheet.Portal>
+          </Sheet.Root> : <Sidebar />}
+        </shell.Provider>
+        <section aria-label="Money" tabIndex={-1} className="flex min-w-0 flex-1 flex-col outline-none">
+          {narrow && <div className="flex h-12 shrink-0 items-center gap-1 border-b px-2">
+            {linked && inside && <IconButton label="Back" kbd="Esc" onClick={goBack}><ArrowLeftIcon /></IconButton>}
+            <IconButton ref={opener} label="Menu" data-money-menu aria-expanded={menu} onClick={() => setMenu(true)}><MenuIcon /></IconButton>
+            <span className="flex items-center gap-1.5 pl-1 text-[13.5px] font-medium"><WalletIcon className="size-[15px]" /> Money</span>
+            <IconButton label="Find" className="ml-auto" onClick={find}><SearchIcon /></IconButton>
+          </div>}
+          {access?.state === "linked" && Surface ? <Surface paused={paused} open={layer.target?.id} context={access.context} role={access.role} code={access.role === "ledger" ? access.code : undefined} deny={deny} find={find} navigation={navigation} place={setPlace} /> :
+            <AccessPanel access={access} suspended={suspended} retry={showMoney} />}
+        </section>
+      </div>}
       {layer.find && !paused && <Find access={access} account={account} deny={deny} leave={select => guard(() => { leave(); select(); })} showMoney={showMoney}
         close={() => layer.money ? setLayer({ ...layer, find: false }) : leave()}
         open={(id, context) => {

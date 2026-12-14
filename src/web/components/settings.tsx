@@ -14,6 +14,8 @@ import { IconButton } from "./ui/icon-button";
 import { Input } from "./ui/input";
 import { PhoneSection } from "./phone";
 import { UpdateSection } from "./update";
+import { UnlinkButton } from "@/money/access";
+import { useWorkspace } from "@/money/shell";
 
 const MODELS = [
   { id: "claude-haiku-5-5", label: "Haiku 5.5 — fastest, lightest on your plan" },
@@ -156,6 +158,8 @@ function SettingsBody() {
 
       <AppearanceSection />
 
+      <MoneySection />
+
       <PhoneSection />
 
       <Section
@@ -232,6 +236,7 @@ function AccountRow({ account: a, onReconnect }: { account: Account; onReconnect
     },
     onError: (e) => toast.error(`Couldn't remove ${a.email}: ${e.message}`),
   });
+  const guard = useWorkspace()?.guard;
   const syncing = sync.isPending || a.status === "syncing";
   const [editing, setEditing] = useState(false);
   return (
@@ -263,7 +268,13 @@ function AccountRow({ account: a, onReconnect }: { account: Account; onReconnect
         <IconButton
           label={`Remove ${a.email}`}
           disabled={remove.isPending}
-          onClick={() => confirm(`Remove ${a.email} from Tern? Its mail is deleted from Tern only, never from Gmail.`) && remove.mutate()}
+          onClick={() => {
+            if (!confirm(`Remove ${a.email} from Tern? Its mail is deleted from Tern only, never from Gmail.`)) return;
+            // Money open for this account closes with it: an unsaved Money edit asks first
+            const run = () => remove.mutate();
+            if (guard && useStore.getState().account === a.id) guard(run);
+            else run();
+          }}
         >
           {remove.isPending ? <Loader2Icon className="!size-3.5 animate-spin" /> : <Trash2Icon className="!size-3.5" />}
         </IconButton>
@@ -318,6 +329,18 @@ function SignatureEditor({ account: a }: { account: Account }) {
         {saving ? "Saving…" : "Goes under new mail, replies and forwards from this account. Plain text."}
       </p>
     </div>
+  );
+}
+
+/** Unlinking this browser from Money, while Money is open in it and linked. */
+export function MoneySection() {
+  const { set } = useStore();
+  const unlink = useWorkspace()?.unlink;
+  if (!unlink) return null;
+  return (
+    <Section title="Money" hint="This browser opens your ledger with your Tern sign-in. Unlinking it leaves the ledger and your other devices as they are.">
+      <UnlinkButton confirm={() => { set({ settingsOpen: false }); unlink(); }} />
+    </Section>
   );
 }
 
