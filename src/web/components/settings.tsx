@@ -14,6 +14,8 @@ import { IconButton } from "./ui/icon-button";
 import { Input } from "./ui/input";
 import { PhoneSection } from "./phone";
 import { UpdateSection } from "./update";
+import { UnlinkButton } from "@/money/access";
+import { useWorkspace } from "@/money/shell";
 
 const MODELS = [
   { id: "claude-haiku-5-5", label: "Haiku 5.5 — fastest, lightest on your plan" },
@@ -155,6 +157,8 @@ function SettingsBody() {
       {!session?.demo && <GoogleSection settings={settings} />}
 
       <AppearanceSection />
+
+      <MoneySection />
 
       <PhoneSection />
 
@@ -318,6 +322,18 @@ function SignatureEditor({ account: a }: { account: Account }) {
         {saving ? "Saving…" : "Goes under new mail, replies and forwards from this account. Plain text."}
       </p>
     </div>
+  );
+}
+
+/** Unlinking this browser from Money, while Money is open in it and linked. */
+function MoneySection() {
+  const { set } = useStore();
+  const unlink = useWorkspace()?.unlink;
+  if (!unlink) return null;
+  return (
+    <Section title="Money" hint="This browser opens your ledger with your Tern sign-in. Unlinking it leaves the ledger and your other devices as they are.">
+      <UnlinkButton confirm={() => { set({ settingsOpen: false }); unlink(); }} />
+    </Section>
   );
 }
 

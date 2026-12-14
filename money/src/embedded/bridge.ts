@@ -1,4 +1,4 @@
-import { isSection, type Section } from "./navigation"
+import { isDestination, type Page, type Section } from "./navigation"
 
 export type Reply = {
   type: "response"
@@ -35,7 +35,7 @@ export type Host = { shell: boolean; back: boolean; theme?: Theme }
 /** What the host may do once Money is running. */
 export type Controls = {
   back: () => void
-  go: (to: Section) => void
+  go: (to: Section | Page) => void
   theme: (value: Theme) => void
 }
 
@@ -97,7 +97,7 @@ export function connect(
   // A host may ask for a place or a theme as soon as Money reports where it
   // is, which can be before Money has finished starting: the latest of each
   // waits for it.
-  let queued: { go?: Section; theme?: Theme } = {}
+  let queued: { go?: Section | Page; theme?: Theme } = {}
   const pending = new Map<number, (reply?: Reply) => void>()
   const send = (message: object) => {
     if (!closed) port.postMessage(message)
@@ -137,7 +137,7 @@ export function connect(
       controls?.back()
     } else if (started && data?.type === "go") {
       // An unknown place is ignored, not fatal: a newer Tern may list more.
-      if (!isSection(data.to)) return
+      if (!isDestination(data.to)) return
       if (controls) controls.go(data.to)
       else queued.go = data.to
     } else if (started && data?.type === "theme") {

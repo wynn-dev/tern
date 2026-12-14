@@ -30,7 +30,7 @@ import { queries } from "@/lib/api"
 import { setLocale, setTimeZone } from "@/lib/format"
 import { applyHostTheme } from "@/lib/theme"
 import { hostShell, launch } from "./transport"
-import { reportNavigation } from "./navigation"
+import { pageOf, reportNavigation } from "./navigation"
 import { EmbeddedSetup } from "./setup"
 import "./styles.css"
 
@@ -140,7 +140,7 @@ const channel = launch(async (path, _role, _code, host) => {
     reportNavigation(
       (message) => channel?.send(message),
       () => history.canGoBack(),
-      () => history.location.pathname
+      () => history.location
     )
   )
   const queryClient = new QueryClient({
@@ -218,8 +218,16 @@ const channel = launch(async (path, _role, _code, host) => {
     // The host asked first if an edit would be lost. Its own place again
     // from a page inside it (Accounts from an account) goes up to it.
     go: (to) => {
-      if (history.location.pathname !== to || history.location.search)
-        history.push(to)
+      const here = history.location
+      if (to === `${here.pathname}${here.search}` || to === pageOf(here)) return
+      // Another report keeps the period and accounts chosen for this one.
+      const keep = new URLSearchParams(here.search)
+      const reports =
+        here.pathname.startsWith("/reports/") && to.startsWith("/reports/")
+      const search = reports
+        ? [...keep].filter(([key]) => ["range", "from", "to", "accounts"].includes(key))
+        : []
+      history.push(search.length ? `${to}?${new URLSearchParams(search)}` : to)
     },
     theme: (value) => {
       if (host.shell) applyHostTheme(value)

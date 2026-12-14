@@ -8,6 +8,7 @@ import {
   startRole,
 } from "@/embedded/bridge"
 import {
+  pageOf,
   reportNavigation,
   sectionOf,
   trackEditor,
@@ -58,7 +59,7 @@ test.each([59, null])(
     const notify = reportNavigation(
       client.send,
       () => canGoBack,
-      () => "/transactions"
+      () => ({ pathname: "/transactions", search: "" })
     )
     const form = new FormApi({
       defaultValues: { notes: "", amount: null as number | null },
@@ -103,7 +104,7 @@ test.each([59, null])(
 
 test("a consumed editor cannot clear or dirty its successor", () => {
   const send = vi.fn()
-  reportNavigation(send, () => false, () => "/accounts/3")
+  reportNavigation(send, () => false, () => ({ pathname: "/accounts/3" }))
   const old = new FormApi({ defaultValues: { amount: 10 } })
   const next = new FormApi({ defaultValues: { amount: 20 } })
   const unmount = [old.mount(), next.mount()]
@@ -301,10 +302,25 @@ test("a host goes only to Money's places, and never before start", async () => {
   expect(early.mount).not.toHaveBeenCalled()
   const { receive, go, theme, send } = fixture()
   await receive({ type: "start", shell: "host", theme: "light" })
-  for (const to of ["/budget", "/accounts/3", "https://example.test/", "/setup", 1, null])
+  for (const to of [
+    "/budget",
+    "/reports/spending",
+    "/settings?section=rules",
+    "/accounts/3",
+    "/reports/other",
+    "/settings?section=rules&x=1",
+    "https://example.test/",
+    "/setup",
+    1,
+    null,
+  ])
     await receive({ type: "go", to })
   for (const value of ["dark", "system", 0]) await receive({ type: "theme", value })
-  expect(go.mock.calls).toEqual([["/budget"]])
+  expect(go.mock.calls).toEqual([
+    ["/budget"],
+    ["/reports/spending"],
+    ["/settings?section=rules"],
+  ])
   expect(theme.mock.calls).toEqual([["dark"]])
   expect(send).not.toHaveBeenCalled()
 })
@@ -329,4 +345,30 @@ test("a place or theme asked for while Money starts waits for it", async () => {
   await new Promise((resolve) => setTimeout(resolve))
   expect(go.mock.calls).toEqual([["/budget"]])
   expect(theme.mock.calls).toEqual([["dark"]])
+})
+
+test("reports and settings say which of their pages is open, for the host's nested rows", () => {
+  expect(pageOf({ pathname: "/reports/cash-flow", search: "?range=6m" })).toBe(
+    "/reports/cash-flow"
+  )
+  expect(pageOf({ pathname: "/settings" })).toBe("/settings?section=general")
+  expect(pageOf({ pathname: "/settings", search: "?section=payees" })).toBe(
+    "/settings?section=payees"
+  )
+  expect(pageOf({ pathname: "/settings", search: "?section=other" })).toBeNull()
+  expect(pageOf({ pathname: "/reports" })).toBeNull()
+  expect(pageOf({ pathname: "/budget" })).toBeNull()
+  const send = vi.fn()
+  reportNavigation(send, () => true, () => ({
+    pathname: "/settings",
+    search: "?section=rules",
+  }))
+  expect(send).toHaveBeenLastCalledWith({
+    type: "navigation",
+    canGoBack: true,
+    editorId: null,
+    dirty: false,
+    section: "/settings",
+    page: "/settings?section=rules",
+  })
 })

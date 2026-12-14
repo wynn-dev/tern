@@ -5,6 +5,11 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } fr
 import { toast } from "@/lib/toast";
 import { type Access, type ExportKind, application, executeOperation, exportLedger, status, unavailable } from "./client";
 import { operationHandler, type Role } from "./operations";
+import { type Destination, isPage, isSection, type Page, type Section } from "./sections";
+import { useTheme, type Theme } from "@/hooks/theme";
+
+/** Where Money is, and how Tern's sidebar takes it elsewhere: only once Money said it can. */
+export type Place = { section: Section; page: Page | null; go: (to: Destination) => void };
 
 export type FrameProps = {
   context: string;
@@ -15,6 +20,8 @@ export type FrameProps = {
   deny: (next: Access) => void;
   find: () => void;
   navigation: (back: (() => void) | null, editor?: { editorId?: number | null; dirty?: boolean }) => void;
+  /** Money's place for the sidebar; null while it starts, closes, or is a Money too old to be told where to go. */
+  place?: (place: Place | null) => void;
 };
 
 const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">`;
@@ -25,6 +32,29 @@ export function startMessage(open?: number, role: Role = "ledger", code?: string
   if (open === undefined) return start;
   if (!Number.isSafeInteger(open) || open < 1) throw new Error("Invalid transaction");
   return { ...start, open };
+}
+
+/**
+ * Tern draws Money's places in its sidebar and Money follows Tern's theme.
+ * A Money too old to know these words ignores them and keeps its own bar.
+ */
+export function shellStart(start: object, theme: Theme) {
+  return { ...start, shell: "host", theme } as const;
+}
+
+/** Money's page in Tern's theme from its first paint, before `start` arrives. */
+export function themedSource(html: string, theme: Theme) {
+  return html.replace(/<html( lang="[a-z-]+")?>/i, (_, lang = "") => `<html${lang} class="host-shell${theme === "dark" ? " dark" : ""}">`);
+}
+
+/** A Money that reports its place can be sent to another; an older one, never. */
+export function reportedSection(data: { section?: unknown }) {
+  return isSection(data.section) ? data.section : null;
+}
+
+/** Which of a section's pages is open (a report, a part of Settings), when Money says. */
+export function reportedPage(data: { page?: unknown }) {
+  return isPage(data.page) ? data.page : null;
 }
 
 /**
@@ -65,8 +95,16 @@ export function readyPort(event: MessageEvent, child: Window | null) {
   return event.ports[0];
 }
 
-export function MoneyFrame({ context, role = "ledger", code, open, deny, find, navigation, paused }: FrameProps) {
+export function MoneyFrame({ context, role = "ledger", code, open, deny, find, navigation, paused, place }: FrameProps) {
   const container = useRef<HTMLDivElement>(null);
+  const { theme } = useTheme();
+  const themed = useRef(theme);
+  themed.current = theme;
+  // Tern's theme changes live, without reopening Money, once Money has said it follows
+  const follow = useRef<((theme: Theme) => void) | null>(null);
+  useLayoutEffect(() => follow.current?.(theme), [theme]);
+  const placed = useRef(place);
+  placed.current = place;
   const [loading, setLoading] = useState(true);
   const [leaving, setLeaving] = useState<URL | null>(null);
   const hold = useRef<Promise<void> | null>(null);
@@ -98,6 +136,8 @@ export function MoneyFrame({ context, role = "ledger", code, open, deny, find, n
       port?.close();
       port = null;
       frame.remove();
+      follow.current = null;
+      placed.current?.(null);
       navigation(null);
       if (reason) deny(reason);
     }
@@ -128,6 +168,15 @@ export function MoneyFrame({ context, role = "ledger", code, open, deny, find, n
         if (data?.type === "find") return hold.current ? undefined : find();
         if (data?.type === "navigation" && typeof data.canGoBack === "boolean") {
           navigation(data.canGoBack ? () => port?.postMessage({ type: "back" }) : null, data);
+          const section = reportedSection(data);
+          if (section && !follow.current) {
+            let sent = themed.current;
+            follow.current = (next) => {
+              if (next !== sent) port?.postMessage({ type: "theme", value: (sent = next) });
+            };
+            follow.current(themed.current);
+          }
+          placed.current?.(section && { section, page: reportedPage(data), go: (to) => port?.postMessage({ type: "go", to }) });
           return;
         }
         if (data?.type === "request") return void handle(data);
@@ -144,7 +193,7 @@ export function MoneyFrame({ context, role = "ledger", code, open, deny, find, n
         }
         stop(unavailable);
       };
-      channel.postMessage(startMessage(open, role, code));
+      channel.postMessage(shellStart(startMessage(open, role, code), themed.current));
       clearTimeout(timeout);
       setLoading(false);
     };
@@ -155,7 +204,7 @@ export function MoneyFrame({ context, role = "ledger", code, open, deny, find, n
     };
     void application(context, signal).then((html) => {
       if (signal.aborted) return;
-      frame.srcdoc = `<!doctype html>${policy}${html}`;
+      frame.srcdoc = `<!doctype html>${policy}${themedSource(html, themed.current)}`;
       container.current?.appendChild(frame);
     }).catch(() => stop(unavailable));
     return () => {

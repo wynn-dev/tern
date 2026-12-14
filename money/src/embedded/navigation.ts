@@ -24,6 +24,40 @@ export type Section = (typeof SECTIONS)[number]
 export const isSection = (to: unknown): to is Section =>
   typeof to === "string" && (SECTIONS as readonly string[]).includes(to)
 
+/**
+ * The places inside a place that a host lists under it (Tern's sidebar nests
+ * them under Reports and Settings), so Money draws no strip of its own.
+ */
+export const PAGES = [
+  "/reports/net-worth",
+  "/reports/spending",
+  "/reports/income-expenses",
+  "/reports/cash-flow",
+  "/settings?section=general",
+  "/settings?section=connections",
+  "/settings?section=payees",
+  "/settings?section=rules",
+] as const
+export type Page = (typeof PAGES)[number]
+
+export const isPage = (to: unknown): to is Page =>
+  typeof to === "string" && (PAGES as readonly string[]).includes(to)
+
+/** Where a host may send Money: a place, or a page inside one. */
+export const isDestination = (to: unknown): to is Section | Page =>
+  isSection(to) || isPage(to)
+
+/** The page inside a place that `location` shows: Settings alone is General. */
+export function pageOf(location: { pathname: string; search?: string }) {
+  if (location.pathname === "/settings") {
+    const section =
+      new URLSearchParams(location.search).get("section") || "general"
+    const page = `/settings?section=${section}`
+    return isPage(page) ? page : null
+  }
+  return isPage(location.pathname) ? location.pathname : null
+}
+
 /** The place `pathname` belongs to: /accounts/12 is in Accounts; /setup and anything unknown, Home. */
 export function sectionOf(pathname: string): Section {
   const top = `/${pathname.split("/")[1] ?? ""}`
@@ -36,16 +70,20 @@ let notify: (() => void) | undefined
 export function reportNavigation(
   send: (message: object) => void,
   canGoBack: () => boolean,
-  pathname: () => string
+  location: () => { pathname: string; search?: string }
 ) {
-  notify = () =>
+  notify = () => {
+    const here = location()
+    const page = pageOf(here)
     send({
       type: "navigation",
       canGoBack: canGoBack(),
       editorId: active?.editorId ?? null,
       dirty: active?.dirty ?? false,
-      section: sectionOf(pathname()),
+      section: sectionOf(here.pathname),
+      ...(page && { page }),
     })
+  }
   notify()
   return notify
 }
