@@ -3,6 +3,7 @@ import * as WebBrowser from "expo-web-browser";
 import { ActivityIndicator, Alert, StyleSheet, useWindowDimensions, View } from "react-native";
 import { KeyboardController } from "react-native-keyboard-controller";
 import { WebView } from "react-native-webview";
+import { C } from "@/components/theme";
 import type { createFind } from "./find";
 import { shareExport } from "./export";
 import { exportIO } from "./share";
@@ -142,9 +143,10 @@ export function Surface({ find, context, role, code, open, onBack, onFind, schem
         originWhitelist={["*"]} onShouldStartLoadWithRequest={r => localDocument(r.url)}
         onMessage={e => listener.current?.(e.nativeEvent.data)} onContentProcessDidTerminate={() => fail.current?.()}
         onError={() => fail.current?.()} onHttpError={() => fail.current?.()} renderError={() => <View />}
-        automaticallyAdjustContentInsets={false} contentInsetAdjustmentBehavior="never" style={styles.root} /> : null}
+        automaticallyAdjustContentInsets={false} contentInsetAdjustmentBehavior="never" style={styles.web} /> : null}
       {!ready ? <ActivityIndicator style={StyleSheet.absoluteFill} accessibilityLabel="Opening Money" /> : null}
     </View>
   );
 }
-const styles = StyleSheet.create({ root: { flex: 1 } });
+// the WebView's own ground is the screen's, so nothing white shows through in dark before Money paints
+const styles = StyleSheet.create({ root: { flex: 1 }, web: { flex: 1, backgroundColor: C.bg } });

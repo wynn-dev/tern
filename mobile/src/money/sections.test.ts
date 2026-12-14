@@ -81,7 +81,8 @@ test("the phone asks Money for the host's shell, Back and theme; without a theme
   const dark = start(wrapper(bundle, 4, "owner", undefined, "dark"));
   expect(dark.messages).toEqual([{ type: "start", role: "owner", open: 4, shell: "host", back: "host", theme: "dark" }]);
   expect(dark.srcdoc).toBe('<!doctype html><html class="dark host-shell host-phone"><body></body></html>');
-  expect(wrapper(bundle, undefined, "ledger", undefined, "dark")).toContain("color-scheme:dark}html{background:#000}");
+  // beneath Money, the page follows the system, so a theme changed while Money is open leaves no strip of the old one
+  expect(wrapper(bundle, undefined, "ledger", undefined, "light")).toContain("html{background:#fff}@media (prefers-color-scheme:dark){html{background:#000}}");
   const plain = start(wrapper(bundle));
   expect(plain.messages).toEqual([{ type: "start" }]);
   expect(plain.srcdoc).toBe(bundle);

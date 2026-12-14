@@ -1,5 +1,5 @@
 import { SymbolView } from "expo-symbols";
-import { PlatformColor, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { C } from "@/components/theme";
 import { pagesOf, SECTIONS, type Place, type Where } from "./sections";
 
@@ -7,8 +7,8 @@ import { pagesOf, SECTIONS, type Place, type Where } from "./sections";
 export const sidebarWidth = (width: number, fontScale = 1) => Math.round(Math.min(300, Math.max(220, width * 0.26) * Math.min(fontScale, 1.3)));
 
 /**
- * Money's places down the side, unfolded, as an iPad app's sidebar: an SF Symbol and a word per row, the current one
- * filled. The open section lists its own pages (report types, Settings' parts) indented under it, as Tern's sidebar
+ * Money's places down the side, unfolded, as Mail's list sits beside its reader: an SF Symbol and a word per row, the
+ * current one filled. The open section lists its own pages (report types, Settings' parts) indented under it, as Tern's sidebar
  * does on the computer; its row is the way back out of them. Each row is a button VoiceOver reads with its state; the
  * column is Tern's, not Money's, so it stays put while Money loads a page.
  */
@@ -26,7 +26,7 @@ export function Sidebar({ where, bottom, onGo }: { where: Where; bottom: number;
             <View key={s.to}>
               <Pressable onPress={() => onGo(s.to)} accessibilityRole="button" accessibilityState={{ selected: on, expanded: pages.length ? true : undefined }}
                 accessibilityLabel={s.label} style={({ pressed }) => [styles.row, (on || pressed) && styles.on]}>
-                <SymbolView name={s.icon} size={20} weight={open ? "semibold" : "regular"} tintColor={C.tint} style={styles.icon} />
+                <SymbolView name={s.icon} size={20} weight={open ? "semibold" : "regular"} tintColor={C.label} style={styles.icon} />
                 <Text numberOfLines={1} style={[styles.label, open && styles.strong]}>{s.label}</Text>
               </Pressable>
               {pages.map(p => {
@@ -47,8 +47,8 @@ export function Sidebar({ where, bottom, onGo }: { where: Where; bottom: number;
 }
 
 const styles = StyleSheet.create({
-  // iOS sidebars' grey, which Money's own --sidebar matches on the phone
-  column: { backgroundColor: PlatformColor("secondarySystemBackground"), borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: C.separator },
+  // Tern's own column beside a pane, as Mail's list beside its reader: the screen's ground, a hairline between
+  column: { backgroundColor: C.bg, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: C.separator },
   row: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 44, marginHorizontal: 10, paddingHorizontal: 12, borderRadius: 10 },
   // under the section's word, past its symbol
   page: { paddingLeft: 48 },

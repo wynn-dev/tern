@@ -34,13 +34,15 @@ export function hosted(bundle: string, scheme: Scheme) {
 export function wrapper(bundle: string, open?: number, role: Role = "ledger", code?: string, scheme?: Scheme) {
   if (open !== undefined && (!Number.isSafeInteger(open) || open < 1)) throw new Error("Invalid selection");
   const listed = role === "ledger" && typeof code === "string" && /^[a-f0-9]{12}$/.test(code) ? code : undefined;
-  // Tern draws Money's navigation, Back and theme natively; without a scheme, Money draws its own as before
+  // Tern draws Money's navigation, Back and theme natively; without a scheme, Money draws its own as before. Under
+  // Money (as the keyboard shrinks it) the page is iOS's ground, following the system as Tern on the phone does, so a
+  // theme changed while Money is open leaves no strip of the old one
   const host = scheme === "light" || scheme === "dark" ? { shell: "host", back: "host", theme: scheme } : undefined;
   const source = JSON.stringify(host ? hosted(bundle, host.theme) : bundle).replaceAll("<", "\\u003c");
   return `<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; frame-src about:; form-action 'none'; base-uri 'none'">
-<style>html,body,iframe{border:0;margin:0;display:block;width:100%;height:100%;color-scheme:${host ? host.theme : "light dark"}}${host ? `html{background:${host.theme === "dark" ? "#000" : "#fff"}}` : ""}</style>
+<style>html,body,iframe{border:0;margin:0;display:block;width:100%;height:100%;color-scheme:light dark}${host ? "html{background:#fff}@media (prefers-color-scheme:dark){html{background:#000}}" : ""}</style>
 <body><script>
 window.addEventListener('load', () => {
   const tag = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
