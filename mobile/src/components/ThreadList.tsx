@@ -20,7 +20,9 @@ import { useShallow } from "zustand/react/shallow";
 import { useUi } from "@/lib/ui";
 import { useDensity } from "@/lib/useDensity";
 import { useToday } from "@/lib/useToday";
+import { zeroUnread } from "@/lib/zeroUnread";
 import { Empty } from "./EmptyState";
+import { ZeroUnread } from "./ZeroUnread";
 import { useListGestures } from "./listGestures";
 import { focusRow, ThreadRow } from "./ThreadRow";
 import { C } from "./theme";
@@ -232,7 +234,11 @@ function List({ onOpen, aboveKeyboard, writing }: ListProps) {
         </View>
       );
     if (query) return <Empty icon="magnifyingglass" title="No Results" line={`Nothing in ${mailboxTitle(searchScope(view))} matches “${query}”.`} />;
-    if (view === "inbox" && unreadOnly) return <Empty icon="checkmark.circle" title="Zero Unread" line="You've read everything in your inbox." tint={C.label} />;
+    if (view === "inbox" && unreadOnly) {
+      const zero = zeroUnread({ accounts: owned, account, offline: offlineShown, listedAt: q.dataUpdatedAt });
+      if (zero.kind === "checking") return null;
+      return zero.kind === "caught-up" ? <ZeroUnread /> : <Empty icon="envelope.open" title={zero.title} line={zero.line} />;
+    }
     if (view === "inbox") return <Empty icon="tray" title="Inbox Zero" line="Nothing left in your inbox." />;
     return <Empty {...emptyCopy(view)} />;
   };
