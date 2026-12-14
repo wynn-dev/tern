@@ -1,0 +1,198 @@
+{
+  "card-purchase": {
+    "entry_reference": "00000000-0000-4000-8000-000000000006",
+    "merchant_category_code": null,
+    "transaction_amount": { "currency": "EUR", "amount": "1.12" },
+    "creditor": {
+      "name": "Wallmart",
+      "postal_address": null,
+      "organisation_id": null,
+      "private_id": null,
+      "contact_details": null
+    },
+    "creditor_account": null,
+    "creditor_agent": null,
+    "debtor": null,
+    "debtor_account": {
+      "iban": null,
+      "other": {
+        "identification": "1234.0",
+        "scheme_name": "CPAN",
+        "issuer": null
+      }
+    },
+    "debtor_agent": null,
+    "bank_transaction_code": {
+      "description": "Korttiosto",
+      "code": null,
+      "sub_code": null
+    },
+    "credit_debit_indicator": "DBIT",
+    "status": "BOOK",
+    "booking_date": "2026-11-12",
+    "value_date": "2026-11-12",
+    "transaction_date": "2026-11-12",
+    "balance_after_transaction": null,
+    "reference_number": "678944335600",
+    "reference_number_schema": null,
+    "remittance_information": ["678944335600", "USD 9.39 Gotham City"],
+    "exchange_rate": {
+      "unit_currency": "USD",
+      "exchange_rate": "1.1729",
+      "rate_type": null,
+      "contract_identification": null,
+      "instructed_amount": { "currency": "USD", "amount": "9.39" }
+    },
+    "note": null,
+    "transaction_id": null
+  },
+  "atm": {
+    "entry_reference": "00000000-0000-4000-8000-000000000007",
+    "merchant_category_code": null,
+    "transaction_amount": { "currency": "EUR", "amount": "16.00" },
+    "creditor": {
+      "name": "ATM 2312",
+      "postal_address": null,
+      "organisation_id": null,
+      "private_id": null,
+      "contact_details": null
+    },
+    "creditor_account": null,
+    "creditor_agent": null,
+    "debtor": null,
+    "debtor_account": {
+      "iban": null,
+      "other": {
+        "identification": "1234",
+        "scheme_name": "CPAN",
+        "issuer": null
+      }
+    },
+    "debtor_agent": null,
+    "bank_transaction_code": {
+      "description": "Debet automaattiotto",
+      "code": null,
+      "sub_code": null
+    },
+    "credit_debit_indicator": "DBIT",
+    "status": "BOOK",
+    "booking_date": "2026-11-12",
+    "value_date": "2026-11-12",
+    "transaction_date": "2026-11-12",
+    "balance_after_transaction": null,
+    "reference_number": "101015553332",
+    "reference_number_schema": null,
+    "remittance_information": ["101015553332", "EUR 20.00 Vasa"],
+    "exchange_rate": null,
+    "note": null,
+    "transaction_id": null
+  },
+  "donation": {
+    "entry_reference": "00000000-0000-4000-8000-000000000009",
+    "merchant_category_code": null,
+    "transaction_amount": { "currency": "EUR", "amount": "14.25" },
+    "creditor": {
+      "name": "Helsinkimissio ry",
+      "postal_address": null,
+      "organisation_id": null,
+      "private_id": null,
+      "contact_details": null
+    },
+    "creditor_account": null,
+    "creditor_agent": null,
+    "debtor": null,
+    "debtor_account": null,
+    "debtor_agent": null,
+    "bank_transaction_code": {
+      "description": "Itsepalvelu",
+      "code": null,
+      "sub_code": null
+    },
+    "credit_debit_indicator": "DBIT",
+    "status": "BOOK",
+    "booking_date": "2026-10-29",
+    "value_date": "2026-10-29",
+    "transaction_date": "2026-10-29",
+    "balance_after_transaction": null,
+    "reference_number": "181120258878060000",
+    "reference_number_schema": null,
+    "remittance_information": ["181120258878060000", "18110005577211"],
+    "exchange_rate": null,
+    "note": null,
+    "transaction_id": null
+  },
+  "child-benefit": {
+    "entry_reference": "00000000-0000-4000-8000-000000000010",
+    "merchant_category_code": null,
+    "transaction_amount": { "currency": "EUR", "amount": "58.72" },
+    "creditor": null,
+    "creditor_account": null,
+    "creditor_agent": null,
+    "debtor": {
+      "name": "KELA/FPA",
+      "postal_address": null,
+      "organisation_id": null,
+      "private_id": null,
+      "contact_details": null
+    },
+    "debtor_account": null,
+    "debtor_agent": null,
+    "bank_transaction_code": {
+      "description": "Pano",
+      "code": null,
+      "sub_code": null
+    },
+    "credit_debit_indicator": "CRDT",
+    "status": "BOOK",
+    "booking_date": "2026-11-12",
+    "value_date": "2026-11-12",
+    "transaction_date": "2026-11-12",
+    "balance_after_transaction": null,
+    "reference_number": "LL4200K6790",
+    "reference_number_schema": null,
+    "remittance_information": ["LL4200K6790", "Lapsilisä"],
+    "exchange_rate": null,
+    "note": null,
+    "transaction_id": null
+  },
+  "s-pankki-card": {
+    "entry_reference": "00000000-0000-4000-8000-000000000011",
+    "merchant_category_code": null,
+    "transaction_amount": { "currency": "EUR", "amount": "40.00" },
+    "creditor": {
+      "name": "Amarillo",
+      "postal_address": null,
+      "organisation_id": null,
+      "private_id": null,
+      "contact_details": null
+    },
+    "creditor_account": null,
+    "creditor_agent": null,
+    "debtor": {
+      "name": null,
+      "postal_address": null,
+      "organisation_id": null,
+      "private_id": null,
+      "contact_details": null
+    },
+    "debtor_account": null,
+    "debtor_agent": null,
+    "bank_transaction_code": {
+      "description": null,
+      "code": "CCRD",
+      "sub_code": "POSD"
+    },
+    "credit_debit_indicator": "DBIT",
+    "status": "BOOK",
+    "booking_date": "2026-11-10",
+    "value_date": "2026-11-10",
+    "transaction_date": null,
+    "balance_after_transaction": null,
+    "reference_number": "17943489028957",
+    "reference_number_schema": null,
+    "remittance_information": ["17943489028957"],
+    "exchange_rate": null,
+    "note": null,
+    "transaction_id": null
+  }
+}
