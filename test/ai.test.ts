@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeAll, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,7 +7,7 @@ const dir = mkdtempSync(join(tmpdir(), "tern-ai-"));
 process.env.TERN_HOME = dir;
 const db = await import("../src/server/db");
 const { saveConfig, loadConfig } = await import("../src/server/config");
-const { AiError, aiStatus, classifyPending, claudeEnv, claudeOptions, explainAiError } = await import("../src/server/ai");
+const { AiError, aiStatus, classifyPending, claudeEnv, claudeOptions, explainAiError, LONG_PAUSE, retryAtFromText, setQueryForTests } = await import("../src/server/ai");
 const { seal } = await import("../src/server/crypto");
 const { createApp } = await import("../src/server/app");
 
@@ -298,4 +298,188 @@ test("Settings save an effort per model, refuse unknown ones, and \"\" puts it b
   expect(loadConfig().ai.classifyEffort).toBeUndefined();
   expect(loadConfig().ai.writeEffort).toBeUndefined();
   expect(readFileSync(join(dir, "config.json"), "utf8")).not.toContain("Effort");
+});
+
+// ---------- rate limits pause background sorting ----------
+
+// A scripted Claude Code, speaking the messages the real one sends through the Agent SDK. On a 429 it
+// reports each of its own retries as an `api_retry` (its wait, from the provider's retry-after), on a
+// Claude login a rejected `rate_limit_event` with when the limit resets, and ends on an error result
+// whose text has no time in it. Time is Bun's fake clock: nothing here sleeps.
+type Reply =
+  | "ok"
+  | { retryMs?: number; resetsAt?: number; text?: string; status?: number };
+const COOLING = "API Error: Request rejected (429) · All credentials for model claude-sonnet-5-5 are cooling down";
+type Call = { model?: string; prompt: string; aborted: () => boolean; read: number };
+
+function scriptClaude(replies: Reply[]) {
+  const calls: Call[] = [];
+  setQueryForTests((({ prompt, options }: { prompt: string; options: { model?: string; abortController?: AbortController } }) => {
+    const reply = replies.shift() ?? "ok";
+    const call: Call = { model: options.model, prompt, aborted: () => !!options.abortController?.signal.aborted, read: 0 };
+    calls.push(call);
+    const messages: unknown[] = [];
+    if (reply === "ok") {
+      const ids = [...prompt.matchAll(/<thread id="(t\d+)">/g)].map((m) => m[1]);
+      const output = prompt.startsWith("Triage")
+        ? { results: ids.map((id) => ({ id, category: "work", priority: 1, summary: "Sorted", needs_reply: false })) }
+        : { summary: "A summary", actions: [] };
+      messages.push({ type: "result", subtype: "success", is_error: false, result: "", structured_output: output });
+    } else {
+      // Claude Code would retry twice on your endpoint (CLAUDE_CODE_MAX_RETRIES=2) before giving up
+      if (reply.retryMs !== undefined)
+        for (let attempt = 1; attempt <= 2; attempt++)
+          messages.push({ type: "system", subtype: "api_retry", attempt, max_retries: 2, retry_delay_ms: reply.retryMs, error_status: 429, error: "rate_limit" });
+      if (reply.resetsAt !== undefined) messages.push({ type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: reply.resetsAt } });
+      messages.push({ type: "result", subtype: "success", is_error: true, api_error_status: reply.status ?? 429, result: reply.text ?? COOLING });
+    }
+    return (async function* () {
+      for (const m of messages) {
+        if (call.aborted()) return;
+        call.read++;
+        yield m;
+      }
+    })();
+  }) as unknown as Parameters<typeof setQueryForTests>[0]);
+  return calls;
+}
+
+const sortWith = (classifyModel: string) =>
+  saveConfig({ ...loadConfig(), ai: { ...loadConfig().ai, enabled: true, baseUrl: undefined, apiKey: undefined, classifyModel, claudePath: fakeClaude } });
+const pending = () => db.unclassifiedThreads(20).map((t) => t.thread_id);
+const quietly = <T>(fn: () => Promise<T>) => {
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  return fn().finally(() => log.mockRestore());
+};
+/** One sorting tick at `at`: what the sync loop does after each sync. */
+const tickAt = (at: number) => {
+  setSystemTime(new Date(at));
+  return quietly(async () => void (await classifyPending()));
+};
+
+afterEach(() => {
+  setQueryForTests();
+  setSystemTime();
+});
+
+test("a 429 with a retry time holds every sorting tick back until then, then sorts the mail that waited", async () => {
+  const T = Date.UTC(2030, 0, 7, 9, 0);
+  setSystemTime(new Date(T));
+  sortWith("claude-sonnet-5-5");
+  freshThread("rl1");
+  const calls = scriptClaude([{ retryMs: 5 * 60_000 }, "ok", "ok"]);
+
+  await tickAt(T);
+  expect(calls).toHaveLength(1);
+  // Claude Code was stopped at its first retry, not left to wait out the rest
+  expect(calls[0].aborted()).toBe(true);
+  expect(calls[0].read).toBe(1);
+  expect(aiStatus()).toMatchObject({ lastErrorCode: "rate_limited", sortPausedUntil: T + 5 * 60_000, busy: false });
+  expect(pending()).toEqual(["rl1"]);
+
+  // every 10 s tick for the next five minutes: Claude isn't asked, the thread stays queued
+  for (let at = T + 10_000; at < T + 5 * 60_000; at += 10_000) await tickAt(at);
+  expect(calls).toHaveLength(1);
+  expect(pending()).toEqual(["rl1"]);
+
+  // a summary on demand still runs meanwhile, and doesn't lift the pause
+  const res = await post("/api/ai/summarize", thread);
+  expect(res.status).toBe(200);
+  expect(calls).toHaveLength(2);
+  expect(aiStatus().sortPausedUntil).toBe(T + 5 * 60_000);
+
+  await tickAt(T + 5 * 60_000);
+  expect(calls).toHaveLength(3);
+  expect(pending()).toEqual([]);
+  expect(db.getThread("a", "rl1")?.thread.summary).toBe("Sorted");
+  expect(aiStatus()).toMatchObject({ lastError: null, lastErrorCode: null, sortPausedUntil: null });
+  // the configured model, Sonnet here, is what sorting asked for each time and is left as it was
+  expect(calls.filter((c) => c.prompt.startsWith("Triage")).map((c) => c.model)).toEqual(["claude-sonnet-5-5", "claude-sonnet-5-5"]);
+  expect(loadConfig().ai.classifyModel).toBe("claude-sonnet-5-5");
+});
+
+test("a limit that resets in hours pauses sorting, says so safely in the AI status, and recovers", async () => {
+  const T = Date.UTC(2030, 2, 4, 9, 0);
+  setSystemTime(new Date(T));
+  sortWith("claude-sonnet-5-5");
+  freshThread("rl2");
+  const resets = T + 5 * 3600_000;
+  // a Claude login: the reset comes as a rate_limit_event in epoch seconds, the error only as words
+  const replies: Reply[] = [{ resetsAt: resets / 1000, text: "You've hit your limit · resets 2pm (UTC)" }, "ok", "ok"];
+  const calls = scriptClaude(replies);
+
+  await tickAt(T);
+  expect(calls).toHaveLength(1);
+  const shown = (await (await app.request("/api/ai/status", { headers: { "x-tern": "1" } })).json()) as { lastError: string; lastErrorCode: string; sortPausedUntil: number };
+  expect(shown).toMatchObject({ lastErrorCode: "rate_limited", sortPausedUntil: resets });
+  expect(shown.lastError).toContain("paused sorting new mail");
+  expect(shown.lastError).not.toContain("hit your limit");
+
+  // a summary that works doesn't hide the pause or end it
+  expect((await post("/api/ai/summarize", thread)).status).toBe(200);
+  expect(calls).toHaveLength(2);
+  expect(aiStatus()).toMatchObject({ lastErrorCode: "rate_limited", sortPausedUntil: resets });
+
+  for (const at of [T + 60_000, T + 3600_000, resets - 10_000]) await tickAt(at);
+  expect(calls).toHaveLength(2);
+  expect(pending()).toEqual(["rl2"]);
+
+  await tickAt(resets);
+  expect(calls).toHaveLength(3);
+  expect(pending()).toEqual([]);
+  expect(aiStatus()).toMatchObject({ lastError: null, lastErrorCode: null, sortPausedUntil: null });
+});
+
+test("a 429 with no usable retry time backs off longer each time instead of asking every tick", async () => {
+  const T = Date.UTC(2030, 4, 6, 9, 0);
+  setSystemTime(new Date(T));
+  sortWith("claude-sonnet-5-5");
+  freshThread("rl3");
+  // no timing at all (the status alone says 429), a malformed one, then the plain cooling-down error
+  const replies: Reply[] = [
+    { text: "All credentials for model claude-sonnet-5-5 are cooling down" },
+    { retryMs: Number.NaN },
+    ...Array.from({ length: 5 }, () => ({})),
+  ];
+  const calls = scriptClaude(replies);
+
+  // an hour of 10 s ticks
+  for (let at = T; at < T + 3600_000; at += 10_000) await tickAt(at);
+  // asked at 0, 1, 3, 7, 15 and 31 minutes: the wait doubles from a minute
+  expect(calls).toHaveLength(6);
+  expect(calls[1].aborted()).toBe(true);
+  expect(aiStatus().lastErrorCode).toBe("rate_limited");
+  expect(aiStatus().sortPausedUntil).toBe(T + 63 * 60_000);
+  expect(pending()).toEqual(["rl3"]);
+
+  // the wait stops growing at an hour, which then shows in the status too
+  await tickAt(T + 63 * 60_000);
+  expect(calls).toHaveLength(7);
+  expect(aiStatus().sortPausedUntil).toBe(T + 123 * 60_000);
+  expect(aiStatus().lastError).toContain("paused sorting new mail");
+
+  // and once Claude answers, the mail that waited is sorted and the backoff starts over
+  replies.push("ok");
+  await tickAt(T + 123 * 60_000);
+  expect(pending()).toEqual([]);
+  expect(aiStatus().sortPausedUntil).toBeNull();
+  expect(LONG_PAUSE).toBe(3600_000);
+});
+
+test("retry times in an error's own words are read when there, and refused when they make no sense", () => {
+  const now = Date.UTC(2030, 6, 1, 12, 0);
+  expect(retryAtFromText("Claude AI usage limit reached|1909224000", now)).toBe(1909224000_000);
+  expect(retryAtFromText("429 Too Many Requests: retry after 120s", now)).toBe(now + 120_000);
+  expect(retryAtFromText('{"error":{"retry_after":30}}', now)).toBe(now + 30_000);
+  expect(retryAtFromText("Retry-After: 2 minutes", now)).toBe(now + 120_000);
+  expect(retryAtFromText(COOLING, now)).toBeUndefined();
+  expect(retryAtFromText("retry after soon", now)).toBeUndefined();
+  // a reset already gone, or a year away, isn't a time to wait for as is
+  expect(retryAtFromText("Claude AI usage limit reached|1700000000", now)).toBeUndefined();
+  expect(retryAtFromText("retry after 31536000 seconds", now)).toBe(now + 8 * 86_400_000);
+  setSystemTime(new Date(now));
+  const err = explainAiError(new Error("Claude AI usage limit reached|1909224000"));
+  expect(err.code).toBe("rate_limited");
+  expect(err.retryAt).toBe(1909224000_000);
+  expect(err.message).not.toContain("1909224000");
 });
