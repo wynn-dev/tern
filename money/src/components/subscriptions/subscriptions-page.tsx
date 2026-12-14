@@ -291,7 +291,7 @@ function List({
             <button
               type="button"
               onClick={() => onOpen(s)}
-              className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-6 border-b border-border/60 py-2.5 text-left text-sm transition-colors outline-none hover:bg-muted/40 focus-visible:bg-muted/60 md:grid-cols-[minmax(0,1fr)_5.5rem_4rem_6.5rem_6.5rem] md:py-2"
+              className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-6 border-b border-border/60 py-2.5 text-left text-sm transition-colors outline-none hover:bg-accent/60 focus-visible:bg-accent md:grid-cols-[minmax(0,1fr)_5.5rem_4rem_6.5rem_6.5rem] md:py-2"
             >
               <span className="flex min-w-0 flex-col">
                 <span className="truncate">{s.name}</span>
@@ -437,12 +437,12 @@ function SuggestionRow({
 }) {
   const varies = new Set(s.charges.map((c) => c.amount)).size > 1
   return (
-    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-1.5 border-b border-border/60 py-3 @lg:grid-cols-[minmax(0,1fr)_auto_auto]">
+    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-1 border-b border-rule py-2.5 @lg:grid-cols-[minmax(0,1fr)_auto_auto]">
       <span className="truncate text-sm font-medium">{s.name}</span>
       <Money cents={s.amount} currency={s.currency} className="text-sm" />
-      <div className="col-span-2 row-start-2 flex min-w-0 flex-col gap-1 text-xs text-muted-foreground @lg:col-span-1">
+      <div className="col-span-2 row-start-2 flex min-w-0 flex-wrap gap-x-1 text-xs text-muted-foreground @lg:col-span-1">
         <span className="truncate">
-          {CADENCE[s.cadence].label} · {s.accountName}
+          {CADENCE[s.cadence].label} · {s.accountName} ·
         </span>
         <span className="tabular-nums">
           Charged{" "}
