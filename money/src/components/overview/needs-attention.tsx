@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import { ArrowRightIcon } from "lucide-react"
+import { ArrowRightIcon, ChevronDownIcon } from "lucide-react"
+import { useId, useState } from "react"
+import type { ReactNode } from "react"
 import { toast } from "sonner"
 import { live } from "./live"
 import type { AttentionItem } from "@/shared/attention"
@@ -51,7 +53,11 @@ export function NeedsAttention({
     return null
   return (
     <section data-needs className="flex flex-col gap-1 text-sm">
-      <h2 className="mb-1 text-title">Needs you</h2>
+      {/* At lg it heads the side column: the same row height as Spent so
+          far's heading keeps both columns on one line. */}
+      <h2 className="mb-1 text-title lg:mb-0 lg:flex lg:min-h-9 lg:items-center">
+        Needs you
+      </h2>
       <QueryState
         query={query}
         skeleton={<Skeleton className="h-5 w-full" />}
@@ -169,13 +175,55 @@ function Dot() {
   )
 }
 
+// "Bank sync failed: the session has expired" reads as a short headline
+// and its reason; a reason that runs long stays one line in the narrow side
+// column, with the whole of it in the title.
+function split(text: string): [string, string | undefined] {
+  const at = text.indexOf(": ")
+  return at > 0 ? [text.slice(0, at), text.slice(at + 2)] : [text, undefined]
+}
+
+function Text({
+  head,
+  reason,
+  count,
+  open,
+}: {
+  head: ReactNode
+  reason?: string
+  count?: number
+  open?: boolean
+}) {
+  return (
+    <span className="flex min-w-0 flex-1 items-start gap-3">
+      <Dot />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="text-pretty">{head}</span>
+        {!!(reason || count) && (
+          <span
+            title={reason}
+            className={
+              open
+                ? "text-[13px] text-pretty text-muted-foreground"
+                : "text-[13px] text-pretty text-muted-foreground lg:truncate"
+            }
+          >
+            {!!count && (
+              <span className="tabular-nums">{count} connections · </span>
+            )}
+            {reason && reason[0].toUpperCase() + reason.slice(1)}
+          </span>
+        )}
+      </span>
+    </span>
+  )
+}
+
 function Row({ item }: { item: AttentionItem }) {
+  const [head, reason] = split(item.text)
   return (
     <li className="flex min-h-11 items-center gap-3 rounded-md px-2 py-1.5 md:min-h-10">
-      <span className="flex min-w-0 flex-1 items-start gap-3">
-        {item.who === "person" && <Dot />}
-        <span className="min-w-0 flex-1 text-pretty">{item.text}</span>
-      </span>
+      <Text head={head} reason={reason} />
       {"post" in item.action && !canManage() ? (
         <OwnerOnly />
       ) : (
@@ -193,6 +241,8 @@ function OwnerOnly() {
   )
 }
 
+// One line and one control for links failing the same way; each link's own
+// action is one step away, named, under the line.
 function Group({
   items,
   names,
@@ -201,27 +251,45 @@ function Group({
   names: { key: string; name: string }[]
 }) {
   const [first] = items
+  const [open, setOpen] = useState(false)
+  const list = useId()
   const restricted = "post" in first.action && !canManage()
+  const [head, reason] = split(first.text)
   const name = (item: AttentionItem, index: number) =>
     names.find((c) => c.key.replace(/^bank-/, "bank:") === item.id)?.name ??
     `Connection ${index + 1}`
   return (
     <li className="flex flex-col rounded-md px-2 py-1.5">
       <div className="flex min-h-8 items-center gap-3">
-        <span className="flex min-w-0 flex-1 items-start gap-3">
-          {first.who === "person" && <Dot />}
-          <span className="min-w-0 flex-1 text-pretty">
-            {first.text}
-            <span className="text-muted-foreground tabular-nums">
-              {" "}
-              · {items.length} connections
-            </span>
-          </span>
-        </span>
-        {restricted && <OwnerOnly />}
+        <Text open={open} reason={reason} count={items.length} head={head} />
+        {restricted ? (
+          <OwnerOnly />
+        ) : (
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-11 shrink-0 md:h-8"
+            aria-expanded={open}
+            aria-controls={list}
+            onClick={() => setOpen(!open)}
+          >
+            {first.action.label}
+            <ChevronDownIcon
+              className={
+                open
+                  ? "rotate-180 transition-transform"
+                  : "transition-transform"
+              }
+            />
+          </Button>
+        )}
       </div>
-      {!restricted && (
-        <ul className="mt-1 ml-[1.125rem] flex flex-col border-l border-rule">
+      {!restricted && open && (
+        <ul
+          id={list}
+          aria-label={`${head}, each connection`}
+          className="mt-1 ml-[1.125rem] flex flex-col border-l border-rule"
+        >
           {items.map((item, index) => (
             <li
               key={item.id}
