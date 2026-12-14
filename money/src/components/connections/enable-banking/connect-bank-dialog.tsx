@@ -464,7 +464,7 @@ function MapStep({
   // page never reloads) doesn't have it yet.
   const status = useQuery({ ...ebQueries.status(), refetchOnMount: "always" })
   const accounts = useQuery(queries.accounts())
-  const link = status.data?.links.find((l) => l.id === linkId)
+  const link = status.isError ? undefined : status.data?.links.find((l) => l.id === linkId)
   const rows = useMemo(
     () => link?.accounts.filter((a) => a.accountId === null) ?? [],
     [link]
@@ -483,7 +483,7 @@ function MapStep({
   if (
     status.isPending ||
     accounts.isPending ||
-    (!link && status.isFetching)
+    (!status.isFetchedAfterMount && status.isFetching)
   ) {
     return (
       <>

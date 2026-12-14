@@ -16,7 +16,7 @@ Object.assign(g, { window: win, document: win.document, navigator: win.navigator
 let answer: (path: string) => unknown = () => ({});
 await mock.module(`${import.meta.dir}/../money/src/lib/platform.ts`, () => ({
   embedded: true,
-  request: async (url: string) => Response.json(answer(url)),
+  request: async (url: string) => Response.json(await answer(url)),
   canManage: () => true,
   clientCode: () => undefined,
   openExternal: () => {},
@@ -108,15 +108,21 @@ test("a fresh consent maps accounts even while the cached status predates it", a
 });
 
 test("a renewal from the masthead on a page without a bank dialog still comes back", async () => {
+  const refreshed = Promise.withResolvers<ReturnType<typeof status>>();
   answer = (url) =>
-    url.endsWith("/connections/enable-banking") ? status([fresh])
+    url.endsWith("/connections/enable-banking") ? refreshed.promise
     : url.endsWith("/accounts") ? []
     : url.includes("/result?") ? { link: 7 }
     : {};
   // Budget, Transactions, Reports: only the layout's BankReturns is mounted.
   await mount(<BankReturns />);
+  client.setQueryData(ebQueries.status().queryKey, status([{ ...fresh, accounts: [] }]) as never);
+  client.setQueryData(["accounts"], []);
   expect(dialogs()).toHaveLength(0);
   await act(() => awaitBank("synthetic-renewal", 1));
+  await until(() => dialogs().length === 1);
+  expect(document.body.textContent).not.toContain("is linked already");
+  refreshed.resolve(status([fresh]));
   await until(() => document.body.textContent!.includes("Synthetic current"));
   expect(dialogs()).toHaveLength(1);
 });
