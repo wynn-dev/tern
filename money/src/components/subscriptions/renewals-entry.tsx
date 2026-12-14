@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router"
 import { renewalSummary, shortDate } from "./parts"
 import { live } from "@/components/overview/live"
 import { Money } from "@/components/money"
+import { MoreLink } from "@/components/page"
 import { QueryState } from "@/components/states"
 import { Skeleton } from "@/components/ui/skeleton"
 import { queries } from "@/lib/api"
@@ -30,12 +31,7 @@ export function RenewalsEntry() {
     <section className="flex flex-col gap-2">
       <div className="flex items-baseline justify-between">
         <h2 className="text-sm font-medium">Subscriptions</h2>
-        <Link
-          to="/subscriptions"
-          className="text-sm text-muted-foreground hover:text-foreground"
-        >
-          View all
-        </Link>
+        <MoreLink to="/subscriptions">View all</MoreLink>
       </div>
       <QueryState
         query={query}
