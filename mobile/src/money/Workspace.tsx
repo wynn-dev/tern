@@ -12,7 +12,7 @@ import { useSession } from "@/lib/session";
 import { useSizeClass } from "@/lib/useSizeClass";
 import { createFind } from "./find";
 import { moneyNotice, Results } from "./Results";
-import { pageOf, pagesOf, sectionOf, SECTIONS, sectionLabel, type Place, type Where } from "./sections";
+import { pagesOf, SECTIONS, sectionLabel, stays, type Place, type Where } from "./sections";
 import { Sidebar } from "./Sidebar";
 import { clearPhoneExports as clearExports } from "./share";
 import { Surface } from "./Surface";
@@ -121,12 +121,9 @@ export function Workspace({ start }: { start: "money" | "find" }) {
   const leave = (to: "/" | "/calendar") => find.navigate(() => router.dismissTo(to), confirmDiscard);
   const places = screen.kind === "money" && access?.state === "linked" && !suspended ? sections : null;
   // another place asks first about unsaved changes, as leaving does; Money's own Back history keeps the way back.
-  // The place you're in goes back to its start from a page inside it (an account, a month), else does nothing
+  // The place you're in, chosen again, goes back to its start and closes an open editor, as on the computer
   const go = (to: Place) => {
-    if (!places) return;
-    const section = sectionOf(to);
-    const target = section ? pageOf(section, null) ?? section : to;
-    if (target === (places.page ?? places.section) && !inside) return;
+    if (!places || stays(to, places)) return;
     find.navigate(() => places.go(to), confirmDiscard);
   };
   const pages = places ? pagesOf(places.section) : [];

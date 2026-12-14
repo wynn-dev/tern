@@ -66,6 +66,16 @@ export const sectionLabel = (section: Section) => SECTIONS.find(s => s.to === se
 export type Where = { section: Section; page: Page | null };
 
 /**
+ * Whether choosing `to` leaves Money as it is: only the report or Settings page already open.
+ * A section's own row still goes, after asking about an unsaved edit: from a page inside it
+ * (an account, a month) back to its start, and Money closes an editor open over it.
+ */
+export function stays(to: Place, where: Where): boolean {
+  const section = sectionOf(to);
+  return where.page !== null && (section ? pageOf(section, null) : to) === where.page;
+}
+
+/**
  * Tern's side of Money's places and theme, for one Money page that opened in `scheme`. Money that reported a
  * `section` takes `go` and `theme`; until then (and ever, for an older Money, which would fail on either) none is sent.
  */
