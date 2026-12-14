@@ -248,8 +248,8 @@ export function BudgetTable({
                       aria-selected={selected}
                       className={cn(
                         COLUMNS,
-                        "group/row min-h-12 border-b border-rule hover:bg-accent/50 @lg:min-h-10",
-                        selected && "bg-ink/5",
+                        "group/row min-h-12 border-b border-rule hover:bg-accent/60 @lg:min-h-10",
+                        selected && "bg-selected",
                         category.hidden && "text-muted-foreground"
                       )}
                     >

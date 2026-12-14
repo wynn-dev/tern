@@ -93,7 +93,7 @@ export function GeneralSettings() {
       </div>
     )
   return (
-    <div className="flex flex-col gap-10">
+    <div className="flex flex-col gap-8">
       <SettingsSection title="Money and time">
         <CurrencyRow settings={settings.data} />
         <ExchangeRatesRow />

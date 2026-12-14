@@ -63,14 +63,19 @@ export function StepCard({
 }) {
   return (
     <div className="flex flex-col gap-8">
-      <h1 className="text-headline text-balance">{title}</h1>
+      {/* Inside Tern the page already has its title: this is a part of it. */}
+      {embedded ? (
+        <h2 className="text-title text-balance">{title}</h2>
+      ) : (
+        <h1 className="text-headline text-balance">{title}</h1>
+      )}
       {children}
       <div className="flex justify-end gap-2">{footer}</div>
     </div>
   )
 }
 
-/** One optional part of step 2, under a small caps label. */
+/** One optional part of step 2, under a small label. */
 function Part({
   title,
   aside,
@@ -83,7 +88,11 @@ function Part({
   return (
     <section className="flex flex-col gap-2">
       <div className="flex items-baseline justify-between gap-4 border-b border-rule pb-2">
-        <h2 className="text-kicker">{title}</h2>
+        {embedded ? (
+          <h3 className="text-kicker">{title}</h3>
+        ) : (
+          <h2 className="text-kicker">{title}</h2>
+        )}
         {aside}
       </div>
       {children}
