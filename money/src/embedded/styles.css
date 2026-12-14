@@ -1,10 +1,13 @@
 @import "../styles.css" source("../");
 
-[data-slot="dialog-overlay"],
-[data-slot="alert-dialog-overlay"],
-[data-slot="sheet-overlay"],
-[data-slot="drawer-overlay"] {
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  background-color: rgb(0 0 0 / 0.2);
+/* Overlays dim as Tern's do (ui/dialog.tsx: black 30%, 2px blur); on a phone's
+   WebView the blur is skipped, as it costs frames there. */
+@media (any-pointer: coarse) {
+  [data-slot="dialog-overlay"],
+  [data-slot="alert-dialog-overlay"],
+  [data-slot="sheet-overlay"],
+  [data-slot="drawer-overlay"] {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
