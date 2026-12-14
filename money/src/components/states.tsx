@@ -62,7 +62,7 @@ export function SectionError({
     <div
       role="alert"
       className={cn(
-        "flex min-h-24 flex-wrap items-center justify-center gap-x-3 gap-y-2 text-sm text-muted-foreground",
+        "flex min-h-24 flex-wrap items-center justify-center gap-x-3 gap-y-2 text-[13px] text-muted-foreground",
         className
       )}
     >
