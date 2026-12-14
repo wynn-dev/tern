@@ -12,6 +12,7 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import { Toaster } from "@/components/ui/sonner"
 import { Masthead } from "@/components/masthead"
 import { BottomBar } from "@/components/bottom-bar"
+import { BankReturns } from "@/components/connections/enable-banking/connect-bank-dialog"
 import { onOpenPalette } from "@/lib/commands"
 import { usePageShortcuts } from "@/hooks/use-page-shortcuts"
 import { Route as home } from "@/routes/_app/index"
@@ -43,6 +44,7 @@ function Money() {
         </main>
         <BottomBar />
       </div>
+      <BankReturns />
       <Toaster
         position="bottom-center"
         offset={{ bottom: "var(--money-toast)" }}

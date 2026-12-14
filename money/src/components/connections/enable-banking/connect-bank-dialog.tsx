@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useLayoutEffect, useMemo, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ChevronsUpDownIcon } from "lucide-react"
 import { toast } from "sonner"
@@ -71,6 +71,10 @@ import { Spinner } from "@/components/ui/spinner"
 // mounted on that page picks it up: it opens itself for the first and last,
 // and confirms a renewal with a toast.
 let claimed = false
+// Dialogs mounted by pages. Inside Tern, BankReturns in the layout takes a
+// return only when the page has none, so the page's own dialog (already open
+// at the bank picker, or suggesting its account) keeps it.
+let pageDialogs = 0
 const RETURN_PARAMS = ["link", "linkError", "linked"]
 
 function clearReturnParams() {
@@ -95,7 +99,7 @@ function readReturn(): BankReturn | null {
   }
 }
 
-function useReturnFromBank() {
+function useReturnFromBank(fallback = false) {
   const queryClient = useQueryClient()
   const [back, setBack] = useState<{ linkId?: number; error?: string } | null>(
     null
@@ -106,8 +110,13 @@ function useReturnFromBank() {
       embedded ? onBankReturn(() => setArrivals((n) => n + 1)) : undefined,
     []
   )
+  useLayoutEffect(() => {
+    if (fallback) return
+    pageDialogs++
+    return () => void pageDialogs--
+  }, [fallback])
   useEffect(() => {
-    if (claimed) return
+    if (claimed || (fallback && pageDialogs > 0)) return
     const answer = readReturn()
     const { link, linked, linkError: error } = answer ?? {}
     if (!link && !linked && !error) return
@@ -136,7 +145,7 @@ function useReturnFromBank() {
     return () => {
       claimed = false
     }
-  }, [queryClient, arrivals])
+  }, [queryClient, arrivals, fallback])
   const clear = () => {
     clearReturnParams()
     setBack(null)
@@ -158,13 +167,16 @@ export function ConnectBankDialog({
   onOpenChange,
   accountId,
   linkId,
+  fallback,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   accountId?: number
   linkId?: number
+  /** BankReturns' own: takes a return only when no page dialog is mounted. */
+  fallback?: boolean
 }) {
-  const { back, clear } = useReturnFromBank()
+  const { back, clear } = useReturnFromBank(fallback)
   const shown = open || back !== null
   const mapping = back?.linkId ?? linkId
   const close = (next: boolean) => {
@@ -178,6 +190,7 @@ export function ConnectBankDialog({
         {shown &&
           (mapping !== undefined ? (
             <MapStep
+              key={mapping}
               linkId={mapping}
               accountId={accountId}
               onDone={() => close(false)}
@@ -188,6 +201,15 @@ export function ConnectBankDialog({
       </DialogContent>
     </Dialog>
   )
+}
+
+/**
+ * Inside Tern, the bank's return for a renewal started where no page dialog
+ * is mounted (the masthead's Renew on Budget, Transactions, Reports): accounts
+ * to map, the renewal's toast, or the error. Mounted once, in Money's layout.
+ */
+export function BankReturns() {
+  return <ConnectBankDialog open={false} onOpenChange={() => {}} fallback />
 }
 
 function countryName(code: string): string {
@@ -438,7 +460,9 @@ function MapStep({
   onDone: () => void
 }) {
   const queryClient = useQueryClient()
-  const status = useQuery(ebQueries.status())
+  // The bank just made this link: a status read before it (inside Tern, the
+  // page never reloads) doesn't have it yet.
+  const status = useQuery({ ...ebQueries.status(), refetchOnMount: "always" })
   const accounts = useQuery(queries.accounts())
   const link = status.data?.links.find((l) => l.id === linkId)
   const rows = useMemo(
@@ -456,7 +480,11 @@ function MapStep({
     },
   })
 
-  if (status.isPending || accounts.isPending) {
+  if (
+    status.isPending ||
+    accounts.isPending ||
+    (!link && status.isFetching)
+  ) {
     return (
       <>
         <DialogHeader>
@@ -475,7 +503,9 @@ function MapStep({
         <p className="text-sm text-muted-foreground">
           {link
             ? `Every ${link.bank} account is linked already.`
-            : "This bank link is gone. Connect the bank again."}
+            : status.error
+              ? status.error.message
+              : "This bank link is gone. Connect the bank again."}
         </p>
         <DialogFooter>
           <Button onClick={onDone}>Done</Button>

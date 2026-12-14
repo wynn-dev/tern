@@ -88,14 +88,28 @@ function report(answer: BankReturn) {
 }
 
 /**
- * Inside Tern the bank opens outside Money and comes back to Tern, which keeps
- * the outcome for this flow. Ask for it until it's there, for up to 15 minutes.
+ * How long Tern keeps a bank flow open: the server's PENDING_MS. Past it Tern
+ * answers "Start the bank link again"; the extra minute here is a backstop for
+ * a Tern that stops answering at all.
  */
-async function awaitBank(flow: string) {
+export const FLOW_MS = 30 * 60_000
+export const FLOW_EXPIRED =
+  "The bank didn't answer within 30 minutes. Start the bank link again."
+
+/**
+ * Inside Tern the bank opens outside Money and comes back to Tern, which keeps
+ * the outcome for this flow. Ask for it until it's there, as long as Tern
+ * keeps the flow, and say so when it runs out.
+ */
+export async function awaitBank(flow: string, interval = 2_000) {
   const run = ++watching
-  const until = Date.now() + 15 * 60_000
-  while (run === watching && Date.now() < until) {
-    await new Promise((resolve) => setTimeout(resolve, 2_000))
+  const until = Date.now() + FLOW_MS + 60_000
+  while (run === watching) {
+    if (Date.now() >= until) {
+      report({ linkError: FLOW_EXPIRED })
+      return
+    }
+    await new Promise((resolve) => setTimeout(resolve, interval))
     if (run !== watching) return
     let answer: BankReturn
     try {
