@@ -20,6 +20,8 @@ import { syncAccount, syncSoon } from "./sync";
 import { checkForUpdate, demoUpdateStatus, installUpdate, UpdateError, updateStatus } from "./update";
 import { appInfo, assetResponse, DEV_DIR, filesIn, loadUpdate, manifestResponse, type PhoneUpdate } from "./updates-phone";
 import { demoAttachment } from "./demo-mail";
+import { forgetMoney, type Subject } from "./money";
+import { registerSearch } from "./money-search";
 import { installedBin, serviceControl } from "../cli/service";
 
 /**
@@ -112,7 +114,9 @@ export function createApp(opts: AppOptions) {
    */
   const WRONG_HOST = "Tern answers at this address only with a password. Open it on the computer it runs on with `tern open`, or set a password with `tern password` and sign in.";
 
+  const privateApi = (path: string) => path === "/api/search" || path === "/api/money" || path.startsWith("/api/money/");
   app.use("/api/*", async (c, next) => {
+    if (privateApi(c.req.path)) c.header("Cache-Control", "private, no-store");
     if (c.req.method !== "GET" && c.req.header("x-tern") !== "1") return c.json({ error: "Missing X-Tern header" }, 403);
     if (c.req.path === "/api/login" || c.req.path === "/api/session") return next();
     if (c.req.path === "/api/pair") {
@@ -126,6 +130,39 @@ export function createApp(opts: AppOptions) {
     return next();
   });
 
+  const browser = (c: Context) => {
+    const value = verify(getCookie(c, "tern_money"));
+    return value?.startsWith("browser:") ? value as Subject : null;
+  };
+  registerSearch(app, opts.demo, (c) => {
+    const device = devices.get(c.req.raw);
+    if (device) return db.listDevices().some(item => item.id === device) ? `device:${device}` : null;
+    if (c.req.header("authorization") !== undefined) return null;
+    if (loadConfig().passwordHash) {
+      const sid = verify(getCookie(c, "tern_session"));
+      return sid && db.hasSession(sid) ? `session:${sid}` : null;
+    }
+    if (!isLocal(c.req.raw, c.env)) return null;
+    const existing = browser(c);
+    if (existing || c.req.path !== "/api/money/status") return existing;
+    const profile = `browser:${randomId(32)}` as const;
+    setCookie(c, "tern_money", sign(profile), { httpOnly: true, sameSite: "Strict", path: "/api", maxAge: 30 * 86400 });
+    return profile;
+  });
+
+  const clearLogin = (c: Context) => {
+    const profile = browser(c);
+    if (profile) {
+      forgetMoney(profile);
+      deleteCookie(c, "tern_money", { path: "/api" });
+    }
+    const sid = verify(getCookie(c, "tern_session"));
+    if (sid) {
+      db.deleteSession(sid);
+      forgetMoney(`session:${sid}`);
+    }
+  };
+
   app.get("/api/session", async (c) => c.json({ authed: (await access(c)) === "ok", passwordRequired: !!loadConfig().passwordHash, demo: opts.demo }));
 
   app.post("/api/login", async (c) => {
@@ -136,15 +173,21 @@ export function createApp(opts: AppOptions) {
       await Bun.sleep(400);
       return c.json({ error: "Wrong password" }, 401);
     }
+    clearLogin(c);
     const sid = randomId();
     db.createSession(sid);
-    setCookie(c, "tern_session", sign(sid), { httpOnly: true, sameSite: "Strict", path: "/", maxAge: 30 * 86400, secure: c.req.url.startsWith("https") });
+    const secure = c.req.url.startsWith("https") || c.req.header("x-forwarded-proto") === "https";
+    setCookie(c, "tern_session", sign(sid), { httpOnly: true, sameSite: "Strict", path: "/", maxAge: 30 * 86400, secure });
     return c.json({ ok: true });
   });
 
   app.post("/api/logout", (c) => {
-    const sid = verify(getCookie(c, "tern_session"));
-    if (sid) db.deleteSession(sid);
+    const device = devices.get(c.req.raw);
+    if (device) {
+      forgetMoney(`device:${device}`);
+      return c.json({ ok: true });
+    }
+    clearLogin(c);
     deleteCookie(c, "tern_session", { path: "/" });
     return c.json({ ok: true });
   });
@@ -185,6 +228,7 @@ export function createApp(opts: AppOptions) {
   });
   app.delete("/api/devices/:id", (c) => {
     if (!revoke(c.req.param("id"))) throw fail(404, "No such device");
+    forgetMoney(`device:${c.req.param("id")}`);
     return c.json({ ok: true });
   });
 
@@ -589,6 +633,7 @@ export function createApp(opts: AppOptions) {
   );
 
   app.onError((err, c) => {
+    if (privateApi(c.req.path)) return c.json({ error: "Unavailable" }, 503);
     if (err instanceof HTTPException) return c.json({ error: err.message }, err.status);
     if (err instanceof AiError) return c.json({ error: err.message, code: err.code }, err.httpStatus);
     if (err instanceof SendError) return c.json({ error: err.message }, 400);
@@ -613,6 +658,7 @@ export function createApp(opts: AppOptions) {
     return new Response(file, {
       headers: {
         "content-type": MIME[extname(served)] ?? "application/octet-stream",
+        ...(served === "/index.html" && { "content-security-policy": "frame-ancestors 'self'" }),
         "cache-control": served.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-cache",
       },
     });

@@ -38,6 +38,11 @@ mock.module("react-native", () => ({
 }));
 mock.module("expo-haptics", () => ({ notificationAsync: async () => {}, selectionAsync: async () => {}, impactAsync: async () => {}, NotificationFeedbackType: { Success: 0, Warning: 1, Error: 2 }, ImpactFeedbackStyle: { Light: 0, Medium: 1, Heavy: 2 } }));
 mock.module("expo-updates", () => ({ isEnabled: false }));
+const logouts: { url: string; init: RequestInit }[] = [];
+mock.module("expo/fetch", () => ({ fetch: async (url: string, init: RequestInit) => {
+  logouts.push({ url, init });
+  return Response.json({ ok: true });
+} }));
 const keychain = new Map<string, string>();
 mock.module("expo-secure-store", () => ({
   AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 0,
@@ -70,6 +75,7 @@ const keep = () => {
 };
 
 beforeEach(() => {
+  logouts.length = 0;
   disk.clear();
   keychain.clear();
   kept = 0;
@@ -92,6 +98,15 @@ test("switching to another Tern from a pairing link keeps the open draft too", a
   const d = takeKeptDraft(B);
   expect(d?.body).toBe("See you at 6");
   expect(d?.mode).toBe("new");
+  expect(logouts).toHaveLength(1);
+  expect(logouts[0]).toMatchObject({ url: `${A}/api/logout`, init: { method: "POST", redirect: "error", credentials: "omit", headers: { authorization: "Bearer tok-a" } } });
+});
+
+test("unpairing asks Tern to discard Money even when Money was never opened this launch", async () => {
+  await signOut();
+  expect(logouts).toHaveLength(1);
+  expect(logouts[0].url).toBe(`${A}/api/logout`);
+  expect(useSession.getState().pairing).toBeNull();
 });
 
 test("the pairing ends, the last Tern's addresses stay, so pairing with it again takes only a code", async () => {

@@ -1,3 +1,4 @@
+import { Workspace } from "./money/workspace";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2Icon } from "lucide-react";
 import { motion } from "motion/react";
@@ -31,7 +32,9 @@ export function App() {
   return (
     <>
       <div className="h-full" inert={expired}>
-        <Mail />
+        <Workspace enabled={session.authed}>
+          <Mail />
+        </Workspace>
       </div>
       {expired && <SignIn expired onDone={onSignedIn} />}
     </>

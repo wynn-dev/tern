@@ -7,6 +7,7 @@ import { parseArgs } from "node:util";
 import pkg from "../../package.json";
 import { dataDir, EFFORTS, type Effort, loadConfig, publicUrl, saveConfig, type Config } from "../server/config";
 import { seal } from "../server/crypto";
+import { openDb } from "../server/db";
 import { describeBuild, thisBuild } from "../server/build";
 import { dropBackup, finish, update, UpdateError } from "../server/update";
 import { binDir, installBinary, installedBin, logPath, service, serviceControl, writeUnit } from "./service";
@@ -192,14 +193,17 @@ async function setPassword(off: boolean) {
   const cfg = loadConfig();
   if (off) {
     delete cfg.passwordHash;
-    saveConfig(cfg);
-    return ok("password removed");
+  } else {
+    const pw = prompt("New password:");
+    if (!pw || pw.length < 8) fail("Use at least 8 characters.");
+    cfg.passwordHash = await Bun.password.hash(pw!);
   }
-  const pw = prompt("New password:");
-  if (!pw || pw.length < 8) fail("Use at least 8 characters.");
-  cfg.passwordHash = await Bun.password.hash(pw!);
-  saveConfig(cfg);
-  ok("password set");
+  const db = openDb();
+  db.transaction(() => {
+    db.exec("DELETE FROM sessions; UPDATE money_clients SET subject = NULL, context = NULL WHERE subject LIKE 'browser:%'");
+    saveConfig(cfg);
+  })();
+  ok(off ? "password removed" : "password set");
 }
 
 /** A public URL Tern can hand out (OAuth redirect, the phone's QR): it needs its scheme. */

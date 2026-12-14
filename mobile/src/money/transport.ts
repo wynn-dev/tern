@@ -1,0 +1,128 @@
+import { operation, type Reply } from "./operation";
+import { serverUrl } from "@/lib/pairing";
+import type { CalEvent, Thread } from "@/lib/types";
+
+export type Access =
+  | { state: "linked"; context: string }
+  | { state: "unlinked" | "revoked"; code?: string }
+  | { state: "unavailable"; unlinkContext?: string; reason?: "transport" };
+export type Transaction = { kind: "transaction"; id: number; title: string; date: string; amount: number; currency: string };
+export type Scope = "all" | "mail" | "calendar" | "money";
+export type Groups = { mail: Thread[]; calendar: CalEvent[]; money: Transaction[] };
+export type Request = (url: string, init: RequestInit) => Promise<Pick<Response, "ok" | "status" | "json"> & Partial<Pick<Response, "text" | "headers">>>;
+
+export function protectedServer(server: string) {
+  if (serverUrl(server) !== server) return false;
+  const { protocol, hostname } = new URL(server);
+  return protocol === "https:" || hostname === "localhost" || hostname === "[::1]" || hostname === "127.0.0.1" ||
+    /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+$/.test(hostname) || hostname.endsWith(".ts.net");
+}
+
+export function access(value: unknown): Access {
+  const a = value as Partial<Access> | null;
+  if (a?.state === "linked" && typeof a.context === "string" && a.context.trim()) return { state: "linked", context: a.context };
+  if (a?.state === "revoked" || a?.state === "unlinked") {
+    const code = typeof a.code === "string" && /^[a-f0-9]{12}$/.test(a.code) ? a.code : undefined;
+    return { state: a.state, ...(code && { code }) };
+  }
+  if (a?.state === "unavailable") {
+    if (a.reason === "transport") return { state: "unavailable", reason: "transport" };
+    if (typeof a.unlinkContext === "string" && a.unlinkContext.trim()) return { state: "unavailable", unlinkContext: a.unlinkContext };
+  }
+  return { state: "unavailable" };
+}
+
+export function unlinkContext(status?: Access) {
+  return status?.state === "linked" ? status.context : status?.state === "unavailable" ? status.unlinkContext : undefined;
+}
+
+export function transaction(t: Transaction) {
+  return t?.kind === "transaction" && Number.isSafeInteger(t.id) && t.id > 0 && typeof t.title === "string" &&
+    typeof t.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(t.date) && Number.isSafeInteger(t.amount) &&
+    typeof t.currency === "string" && /^[A-Z]{3}$/.test(t.currency);
+}
+
+export function transport(server: string, request: Request, refused: () => void, token: string | null, denied = new Set<string>()) {
+  const protectedAddress = protectedServer(server);
+  async function read(path: string, signal: AbortSignal, body?: object, money = true): Promise<unknown> {
+    if (serverUrl(server) !== server || (money && (!token || !protectedAddress)) || signal.aborted) throw new Error("Unavailable");
+    const ctl = new AbortController();
+    const stop = () => ctl.abort();
+    signal.addEventListener("abort", stop);
+    const timeout = setTimeout(stop, path === "/api/money/app" ? 12000 : 5000);
+    try {
+      const response = await request(server + path, {
+        method: body ? "POST" : "GET", credentials: "omit", redirect: "error", cache: "no-store", signal: ctl.signal,
+        headers: { "Cache-Control": "no-store, no-cache", "X-Tern": "1", ...(token && { authorization: `Bearer ${token}` }), ...(body && { "Content-Type": "application/json" }) },
+        body: body && JSON.stringify(body),
+      });
+      if (response.status === 401 && !ctl.signal.aborted) refused();
+      if (ctl.signal.aborted) throw new Error();
+      if (path === "/api/money/operation") {
+        if (![200, 201, 204, 400, 404, 409, 422].includes(response.status)) throw new Error();
+        const body = response.status === 204 ? undefined : await response.json();
+        if (ctl.signal.aborted) throw new Error();
+        return { status: response.status, body };
+      }
+      if (!response.ok) throw new Error();
+      const app = path === "/api/money/app";
+      if (app && (!/^text\/plain(?:;|$)/i.test(response.headers?.get("content-type") ?? "") ||
+          !response.headers?.get("cache-control")?.includes("no-store"))) throw new Error();
+      const data: unknown = app ? await response.text?.() : await response.json();
+      if (ctl.signal.aborted) throw new Error();
+      return data;
+    } catch {
+      throw new Error("Unavailable");
+    } finally {
+      clearTimeout(timeout);
+      signal.removeEventListener("abort", stop);
+    }
+  }
+  return {
+    async operation(context: string, input: unknown, signal: AbortSignal): Promise<Reply> {
+      const op = operation(input);
+      if (!op) return { status: 400, body: { error: "Unsupported operation" } };
+      const current = await this.status(signal);
+      if (current.state !== "linked" || current.context !== context) throw new Error("Unavailable");
+      const reply = await read("/api/money/operation", signal, { context, ...op });
+      if (denied.has(context)) throw new Error("Unavailable");
+      return reply as Reply;
+    },
+    async app(context: string, signal: AbortSignal) {
+      if (!token || !context || denied.has(context)) throw new Error("Unavailable");
+      const html = await read("/api/money/app", signal, { context });
+      if (typeof html !== "string" || !html || html.length > 8 * 1024 * 1024 || denied.has(context)) throw new Error("Unavailable");
+      return html;
+    },
+    async logout() {
+      if (token) await read("/api/logout", new AbortController().signal, {});
+    },
+    async unlink(context: string, signal: AbortSignal) {
+      if (!token || !context) throw new Error("Unavailable");
+      denied.add(context);
+      const answer = access(await read("/api/money/unlink", signal, { context }));
+      return answer.state === "unlinked";
+    },
+    async status(signal: AbortSignal): Promise<Access> {
+      if (!token) return { state: "unlinked" };
+      const status = access(await read("/api/money/status", signal));
+      return status.state === "linked" && denied.has(status.context) ? { state: "unavailable", unlinkContext: status.context } : status;
+    },
+    async search(scope: keyof Groups, text: string, signal: AbortSignal, context?: string) {
+      const q = text.trim();
+      if (!q || q.length > 200 || (scope === "money" && (!token || !context || denied.has(context)))) throw new Error("Invalid search");
+      const raw = await read("/api/search", signal, { q, scopes: [scope], ...(scope === "money" && { context }) }, scope === "money");
+      const result = raw as { mail?: Thread[]; calendar?: CalEvent[]; money?: { items?: Transaction[] } };
+      if (scope === "money") {
+        const status = access(result.money);
+        if (status.state !== "linked") return { status };
+        if (status.context !== context || denied.has(status.context)) return { status: { state: "revoked" } as const };
+        const items = result.money?.items;
+        if (!Array.isArray(items) || !items.every(transaction)) throw new Error("Unavailable");
+        return { money: items };
+      }
+      if (!Array.isArray(result[scope])) throw new Error("Unavailable");
+      return scope === "mail" ? { mail: result.mail! } : { calendar: result.calendar! };
+    },
+  };
+}

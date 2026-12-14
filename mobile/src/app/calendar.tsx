@@ -195,6 +195,12 @@ export default function CalendarScreen() {
           </Stack.Toolbar.Menu>
         </Stack.Toolbar.Menu>
         <Stack.Toolbar.Button hidden={!!none} icon="checklist" onPress={() => router.push("/calendars")} accessibilityLabel="Calendars" />
+        <Stack.Toolbar.Menu icon="square.grid.2x2" accessibilityLabel="Tern">
+          <Stack.Toolbar.MenuAction icon="envelope" onPress={() => router.back()}>Mail</Stack.Toolbar.MenuAction>
+          <Stack.Toolbar.MenuAction icon="calendar" isOn onPress={() => {}}>Calendar</Stack.Toolbar.MenuAction>
+          <Stack.Toolbar.MenuAction icon="creditcard" onPress={() => router.push("/money")}>Money</Stack.Toolbar.MenuAction>
+          <Stack.Toolbar.MenuAction icon="magnifyingglass" onPress={() => router.push("/find")}>Find</Stack.Toolbar.MenuAction>
+        </Stack.Toolbar.Menu>
       </Stack.Toolbar>
       {/* unfolded, the days step back and on either side of Today, in one pill as on iPad: up in the rail they sat
           under the back chevron, two "<" one above the other */}

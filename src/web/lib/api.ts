@@ -1,3 +1,4 @@
+import { clearMoney } from "@/money/lifecycle";
 export type Address = { name: string; email: string };
 export type Attachment = { id: string; filename: string; mimeType: string; size: number };
 export type Account = {
@@ -135,7 +136,10 @@ async function req<T>(method: string, path: string, body?: unknown, keepalive = 
 export const api = {
   session: () => req<Session>("GET", "/api/session").then((s) => (s.authed ? s : { ...s, expired: ended })),
   signIn: (pw: string) => req("POST", "/api/login", { password: pw }).then((r) => ((ended = false), r)),
-  signOut: () => req("POST", "/api/logout"),
+  signOut: () => {
+    clearMoney();
+    return req("POST", "/api/logout");
+  },
   accounts: () => req<AccountsResponse>("GET", "/api/accounts"),
   connect: () => req<{ url: string; redirectUri: string }>("POST", "/api/accounts/connect"),
   completeConnect: (url: string) => req<{ account: Account }>("POST", "/api/accounts/complete", { url }),

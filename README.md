@@ -6,6 +6,7 @@ A fast, quiet, self-hosted mail client for all your Gmail accounts at once, with
 - **Fast by design.** Mail syncs into a local SQLite database with full-text search, so the UI never waits on Google. Actions show up instantly and sync in the background. The list is virtualized, and threads are prefetched when you hover them.
 - **Your calendars too.** Every Google calendar of every account, including calendars you subscribe to by URL (Outlook, iCloud, …), ones people share with you, and holidays. You get a week and an agenda view, invites you can answer from the mail, and a quick way to add an event.
 - **Keyboard first.** `j`/`k`, `e` to archive, `r` to reply, `⌘K` for everything else. Built with Geist, shadcn/ui and motion.
+- **[Money and Find](#money-and-find).** Open your existing Florin ledger beside Mail and Calendar. Find a conversation, event or exact transaction without leaving your draft. Florin is optional.
 - **AI on your Claude subscription.** Claude sorts new mail into smart views (Important, Personal, Work, Finance, Travel, …), writes a one-line summary for each thread, flags the ones that need your reply, summarizes long threads and drafts replies in your voice. All of it runs through the Claude Agent SDK on your own Claude Code login, never through a pay-per-use API key unless you [point it at your own endpoint](#your-own-ai-endpoint).
 - **One binary.** `tern install` sets it up as a background service (launchd on macOS, systemd on Linux).
 
@@ -98,6 +99,36 @@ The calendar (`g c`) syncs every account's Google calendars into the same databa
 Calendar keys: `←/→` weeks · `t` today · `w`/`a` week or agenda · `j/k` events · `c` new event (`⌘↵` adds it) · `y/m/n` answer the open event or invite.
 
 Keyboard: `j/k` move · `enter` open · `e` archive · `#` trash · `s` star · `u` unread · `v` unread / all · `r` reply · `a` reply all · `f` forward · `c` compose · `⌘↵` send · `z` undo · `/` search · `g i` inbox · `g d` drafts · `⌘K` commands · `?` all shortcuts.
+
+## Money and Find
+
+**Find** (`⌘⇧F` on Mac, `Ctrl+Shift+F` elsewhere) searches local mail outside Spam and Trash, shown calendars from 30 days ago to a year ahead, and transactions in Money. It shows up to ten matches per group. `/` still searches mail. Pick a transaction to open that exact entry, or open **Money** (`g m`) for the ledger. Edits go straight to Florin, not to a copy in Tern.
+
+Find matches the title shown in each Money result. For example, try **Income** for an imported deposit, or **Transfer** for a transfer. Notes, raw bank text and account names aren't searched here. For the ledger's usual search and filters, open **Money → Transactions**.
+
+<details>
+<summary>See Find and Money on the web and iPhone Duo (example data)</summary>
+
+![Find showing results from Mail, Calendar and Money](shots/find.png)
+
+![The same transaction in Find on the folded phone and in the editor on the unfolded phone](shots/duo-money.png)
+
+</details>
+
+### Connect once on each browser or phone
+
+1. On the computer that runs Tern, update **Florin first** (`florin update`), using the same account and data folder as before. Keep Florin running. Update Tern (`tern update`), restart it if you run it in the foreground, and reload the site. On a paired iPhone, open Tern while connected, let the signed update download, then close and reopen it. If the app says its native version differs, update through TestFlight first.
+2. Open **Money** at your usual protected Tern address. On the computer, `tern open` works with the default localhost setup. For an iPhone, [pair with Tern](#reach-tern-from-your-phone) over Tailscale or HTTPS. Pairing alone never grants access to Money.
+3. In Terminal on the computer running Florin, run `florin tern list`. Match the 12-character code on **your** screen, then run `florin tern approve CODE Laptop`, replacing `CODE` with that code. `Laptop` is an optional label; use a different label for your phone. Approve only devices you trust to see **and edit** your finances. Pending codes expire after five minutes.
+4. Choose **Check again** in the browser or **Check Access** on iPhone. If the code expired, match and approve the new one. Repeat for the phone or another browser profile. After that, use your normal Tern sign-in or phone pairing. Restarting either app keeps the approval, but after a Florin restart reopen any interrupted view from Find. If a save was interrupted, check the entry before making another edit.
+
+**To disconnect**, choose **Unlink Money** on that client, or run `florin tern list` and `florin tern revoke CODE` on the computer. Revocation works even with Florin stopped. Unlinking through Tern while Florin is stopped blocks the old link locally and queues its removal. If Tern itself was unreachable, revoke on the computer. Signing out, resetting the Tern password, or ending a browser session requires new browser approval. Clearing browser data also loses your link; revoke the old one from the list. To remove a phone completely, unpair it under **Settings → Phone** on the computer, even if you already forgot it on the phone.
+
+### If Money is unavailable
+
+- Mail and Calendar work without Florin. Use current versions of both apps, running as the same OS user. Tern finds Florin at `~/.florin/tern/service.sock` (`FLORIN_HOME` for a custom home; set it for both processes). The home must belong to you and not be writable by others. The `tern` subdirectory is private (0700). Keep the socket path within 103 bytes. There's no extra port, shared password, or file to copy.
+- Use direct localhost, or the computer's Tailscale address or full MagicDNS name with `tailscale status` available to the Tern service. Plain HTTP over a LAN isn't supported for Money. For an HTTPS proxy, use `tern config publicUrl https://mail.example.com` with your actual address and `tern restart`. Forward to Tern on loopback only, preserve `Host`, set `X-Forwarded-Proto: https` and replace `X-Forwarded-For` with the client address. Use `tern password` for remote browsers. Don't log request bodies or cache API responses at the proxy.
+- Tern gets the isolated Money interface from the running, compatible Florin service and checks its SHA-256 before opening it. Find uses request bodies, not URLs or a stored search history. Florin gets only the Money part, never mail, calendars or Tern credentials. Manage providers, manual sync, imports, exports, rule changes and administrative settings in standalone Florin. Existing finance MCP clients stay connected to Florin; Tern doesn't expose mail, calendars or Find through MCP.
 
 ## Reach Tern from your phone
 

@@ -207,22 +207,58 @@ const isLoopbackHost = (h: string) => h === "localhost" || (isIP(h) !== 0 && LOO
 // Tailscale hands out 100.64.0.0/10
 const isTailscale = (ip: string) => /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ip);
 
-let magicDns: { name: string | null; at: number } = { name: null, at: 0 };
-/** This machine's Tailscale MagicDNS name, if the tailscale CLI is there to ask. */
-async function tailscaleName(): Promise<string | null> {
-  if (Date.now() - magicDns.at < 60_000) return magicDns.name;
-  let name: string | null = null;
+type TailNode = { DNSName?: string; TailscaleIPs?: string[] };
+type Tailnet = { Self?: TailNode; Peer?: Record<string, TailNode> };
+let tailnet: { data: Tailnet; at: number } = { data: {}, at: 0 };
+async function tailscaleStatus(): Promise<Tailnet> {
+  if (Date.now() - tailnet.at < 60_000) return tailnet.data;
+  let data: Tailnet = {};
   try {
     const p = Bun.spawn(["tailscale", "status", "--json"], { stdout: "pipe", stderr: "ignore" });
     const t = setTimeout(() => p.kill(), 1500);
     const out = await new Response(p.stdout).text();
     clearTimeout(t);
-    name = (JSON.parse(out)?.Self?.DNSName as string | undefined)?.replace(/\.$/, "") || null;
+    data = JSON.parse(out) ?? {};
   } catch {
     // no tailscale here
   }
-  magicDns = { name, at: Date.now() };
-  return name;
+  tailnet = { data, at: Date.now() };
+  return data;
+}
+
+const dnsName = (node?: TailNode) => node?.DNSName?.replace(/\.$/, "").toLowerCase();
+
+export function tailnetRoute(net: Tailnet, local: Set<string>, target: string, peer: string) {
+  const { Self, Peer } = net;
+  if (!Self?.TailscaleIPs?.some(address => local.has(address))) return false;
+  if (target !== dnsName(Self) && !(Self.TailscaleIPs.includes(target) && local.has(target))) return false;
+  return Self.TailscaleIPs.includes(peer) || Object.values(Peer ?? {}).some(node => node.TailscaleIPs?.includes(peer));
+}
+
+export async function moneyTransport(req: Request, env: unknown, cfg: Config) {
+  const peer = (env as BunServer | undefined)?.requestIP?.(req)?.address;
+  const host = req.headers.get("host")?.toLowerCase();
+  if (!peer || !host || req.headers.get("x-tern") !== "1") return false;
+  const origin = req.headers.get("origin");
+  const site = req.headers.get("sec-fetch-site");
+  if (site && site !== "same-origin") return false;
+  const forwarded = [...req.headers.keys()].some(key => key === "forwarded" || key === "x-real-ip" || key.startsWith("x-forwarded-"));
+  if (forwarded) {
+    if (!LOOPBACK.test(peer) || req.headers.get("x-forwarded-proto") !== "https" ||
+      (!cfg.passwordHash && !req.headers.has("authorization"))) return false;
+    if (origin && origin !== `https://${host}`) return false;
+    const url = URL.parse(cfg.publicUrl ?? "");
+    if (url) return url.protocol === "https:" && host === url.host;
+    return host.endsWith(".ts.net") && host === dnsName((await tailscaleStatus()).Self);
+  }
+  const url = new URL(req.url);
+  if (url.host !== host || (origin && origin !== url.origin)) return false;
+  const target = hostOf(req.url);
+  if (!target) return false;
+  if (isLoopbackHost(target)) return LOOPBACK.test(peer);
+  const ip = bare(peer);
+  if (!isTailscale(ip) && !ip.startsWith("fd7a:115c:a1e0:")) return false;
+  return tailnetRoute(await tailscaleStatus(), ownAddresses(), target, ip);
 }
 
 /**
@@ -240,7 +276,7 @@ export async function reachableUrls(cfg: Config): Promise<string[]> {
     ? Object.values(networkInterfaces()).flatMap((l) => l ?? []).filter((i) => i.family === "IPv4" && !i.internal).map((i) => i.address)
     : [hostname];
   ips.sort((a, b) => Number(isTailscale(b)) - Number(isTailscale(a)));
-  const name = ips.some(isTailscale) ? await tailscaleName() : null;
+  const name = ips.some(isTailscale) ? dnsName((await tailscaleStatus()).Self) : null;
   const hosts = [...(name ? [name] : []), ...ips];
   for (const h of hosts) {
     const u = `http://${h.includes(":") ? `[${h}]` : h}:${port}`;
