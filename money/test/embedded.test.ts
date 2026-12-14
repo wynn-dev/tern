@@ -9,6 +9,7 @@ import {
 } from "@/embedded/bridge"
 import {
   discardEditor,
+  goBack,
   pageOf,
   reportNavigation,
   sectionOf,
@@ -390,5 +391,20 @@ test("a place the host sends after asking closes the open editor, even the place
   stop()
   discardEditor()
   expect(closed).toHaveBeenCalledTimes(1)
+  unmount()
+})
+
+test("Back the host sends after asking closes the open editor, even when the page behind is the same", () => {
+  reportNavigation(vi.fn(), () => true, () => ({ pathname: "/transactions" }))
+  const form = new FormApi({ defaultValues: { memo: "" } })
+  const unmount = form.mount()
+  const closed = vi.fn()
+  const stop = trackEditor(null, form.store, closed)
+  form.setFieldValue("memo", "unfinished")
+  const history = { canGoBack: () => true, back: vi.fn() }
+  goBack(history)
+  expect(closed).toHaveBeenCalledTimes(1)
+  expect(history.back).toHaveBeenCalledTimes(1)
+  stop()
   unmount()
 })

@@ -121,3 +121,12 @@ export function trackEditor(
 export function discardEditor() {
   active?.close?.()
 }
+
+/**
+ * Back, once the host has asked: the editor goes too, since the page behind
+ * may be the same one (Transactions with its search) and keep it open.
+ */
+export function goBack(history: { canGoBack: () => boolean; back: () => void }) {
+  discardEditor()
+  if (history.canGoBack()) history.back()
+}

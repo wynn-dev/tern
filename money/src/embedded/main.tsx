@@ -30,7 +30,7 @@ import { queries } from "@/lib/api"
 import { setLocale, setTimeZone } from "@/lib/format"
 import { applyHostTheme } from "@/lib/theme"
 import { hostShell, launch } from "./transport"
-import { discardEditor, pageOf, reportNavigation } from "./navigation"
+import { discardEditor, goBack, pageOf, reportNavigation } from "./navigation"
 import { EmbeddedSetup } from "./setup"
 import "./styles.css"
 
@@ -212,9 +212,7 @@ const channel = launch(async (path, _role, _code, host) => {
     { once: true }
   )
   return {
-    back: () => {
-      if (history.canGoBack()) history.back()
-    },
+    back: () => goBack(history),
     // The host asked first if an edit would be lost, so the open editor
     // closes even where nothing moves. Its own place again
     // from a page inside it (Accounts from an account) goes up to it.
