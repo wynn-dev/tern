@@ -34,7 +34,7 @@ export function createFind(api: ReturnType<typeof transport>, start: "money" | "
   }
   function updateAccess(next: Access) {
     const old = get().access;
-    if (old?.state === "linked" && next.state === "linked" && old.context === next.context) return true;
+    if (old?.state === "linked" && next.state === "linked" && old.context === next.context && old.role === next.role) return true;
     if (old?.state === "linked" && next.state === "unavailable" && get().screen.kind !== "money" && get().scope !== "money") {
       interrupted = old.context;
       const { mail, calendar } = get().results;

@@ -1,0 +1,211 @@
+import { createRoot } from "react-dom/client"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import {
+  createMemoryHistory,
+  createRootRouteWithContext,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from "@tanstack/react-router"
+import { TooltipProvider } from "@/components/ui/tooltip"
+import { Toaster } from "@/components/ui/sonner"
+import { Masthead } from "@/components/masthead"
+import { BottomBar } from "@/components/bottom-bar"
+import { BankReturns } from "@/components/connections/enable-banking/connect-bank-dialog"
+import { onOpenPalette } from "@/lib/commands"
+import { usePageShortcuts } from "@/hooks/use-page-shortcuts"
+import { Route as home } from "@/routes/_app/index"
+import { Route as accounts } from "@/routes/_app/accounts/index"
+import { Route as account } from "@/routes/_app/accounts/$id"
+import { Route as budget } from "@/routes/_app/budget/index"
+import { Route as month } from "@/routes/_app/budget/$month"
+import { Route as reports } from "@/routes/_app/reports/index"
+import { Route as report } from "@/routes/_app/reports/$report"
+import { Route as subscriptions } from "@/routes/_app/subscriptions"
+import { Route as activity } from "@/routes/_app/activity"
+import { Route as transactions } from "@/routes/_app/transactions"
+import { Route as settings } from "@/routes/_app/settings"
+import { queries } from "@/lib/api"
+import { setLocale, setTimeZone } from "@/lib/format"
+import { launch } from "./transport"
+import { reportNavigation } from "./navigation"
+import { EmbeddedSetup } from "./setup"
+import "./styles.css"
+
+function Money() {
+  usePageShortcuts()
+  return (
+    <TooltipProvider>
+      <div className="flex min-h-svh flex-col">
+        <Masthead />
+        <main className="flex min-w-0 flex-1 flex-col">
+          <Outlet />
+        </main>
+        <BottomBar />
+      </div>
+      <BankReturns />
+      <Toaster
+        position="bottom-center"
+        offset={{ bottom: "var(--money-toast)" }}
+        mobileOffset={{ bottom: "var(--money-toast)" }}
+      />
+    </TooltipProvider>
+  )
+}
+
+// Like standalone florin's root: Settings › General changes the locale or
+// zone, then invalidates the router so every page renders with the new ones.
+const root = createRootRouteWithContext<{ queryClient: QueryClient }>()({
+  loader: async ({ context }) => {
+    const preferences = await context.queryClient.ensureQueryData(
+      queries.settings()
+    )
+    const locale = preferences.locale || "en-GB"
+    setLocale(locale)
+    // The zone of the computer running Tern unless one is set, as standalone
+    // florin used its server's; the browser's only if Tern doesn't say.
+    const timeZone =
+      preferences.timeZone ||
+      preferences.effectiveTimeZone ||
+      Intl.DateTimeFormat().resolvedOptions().timeZone
+    setTimeZone(timeZone)
+    return { locale, timeZone }
+  },
+  component: Preferences,
+})
+
+function Preferences() {
+  const { locale, timeZone } = root.useLoaderData()
+  return <Outlet key={`${locale} ${timeZone}`} />
+}
+export const app = createRoute({
+  getParentRoute: () => root,
+  id: "_app",
+  component: Money,
+})
+const pages = [
+  ["/", home],
+  ["/transactions", transactions],
+  ["/accounts/", accounts],
+  ["/accounts/$id", account],
+  ["/budget/", budget],
+  ["/budget/$month", month],
+  ["/reports/", reports],
+  ["/reports/$report", report],
+  ["/subscriptions", subscriptions],
+  ["/activity", activity],
+  ["/settings", settings],
+] as const
+const setup = createRoute({
+  getParentRoute: () => app,
+  path: "/setup",
+  component: EmbeddedSetup,
+})
+const routeTree = root.addChildren([
+  app.addChildren([
+    ...pages.map(([path, page]) => {
+      const options = { id: path, path, getParentRoute: () => app }
+      return page.update(options as never)
+    }),
+    setup,
+  ]),
+])
+
+export function embeddedRouter(
+  history: ReturnType<typeof createMemoryHistory>,
+  queryClient: QueryClient
+) {
+  return createRouter({
+    routeTree,
+    history,
+    context: { queryClient },
+    origin: "https://money.invalid",
+    scrollRestoration: false,
+  })
+}
+
+const channel = launch(async (path) => {
+  const history = createMemoryHistory({ initialEntries: [path] })
+  history.subscribe(
+    reportNavigation(
+      (message) => channel?.send(message),
+      () => history.canGoBack()
+    )
+  )
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: 30000 } },
+  })
+  await queryClient.ensureQueryData(queries.settings())
+  const router = embeddedRouter(history, queryClient)
+  for (const event of ["click", "auxclick"])
+    document.addEventListener(event, (e) => {
+      if (e.target instanceof Element && e.target.closest("a"))
+        e.preventDefault()
+    })
+  document.addEventListener("click", (event) => {
+    if (event.defaultPrevented || !(event.target instanceof Element)) return
+    const button = event.target.closest("button, input")
+    if (
+      !(
+        button instanceof HTMLButtonElement ||
+        button instanceof HTMLInputElement
+      ) ||
+      button.type !== "submit" ||
+      !button.form ||
+      button.disabled
+    )
+      return
+    event.preventDefault()
+    if (button.form.reportValidity()) {
+      button.form.dispatchEvent(
+        new SubmitEvent("submit", {
+          bubbles: true,
+          cancelable: true,
+          submitter: button,
+        })
+      )
+    }
+  })
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      const key = e.key.toLowerCase()
+      if (
+        (e.metaKey || e.ctrlKey) &&
+        !e.altKey &&
+        (key === "k" || (e.shiftKey && key === "f"))
+      ) {
+        e.preventDefault()
+        e.stopPropagation()
+        channel?.send({ type: "find" })
+      }
+    },
+    true
+  )
+  const stopFind = onOpenPalette(() => channel?.send({ type: "find" }))
+  document.documentElement.classList.toggle(
+    "dark",
+    matchMedia("(prefers-color-scheme: dark)").matches
+  )
+  const view = createRoot(document.getElementById("root")!, {
+    onUncaughtError: () => channel?.fail(),
+  })
+  view.render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>
+  )
+  window.addEventListener(
+    "pagehide",
+    () => {
+      stopFind()
+      view.unmount()
+      queryClient.clear()
+    },
+    { once: true }
+  )
+  return () => {
+    if (history.canGoBack()) history.back()
+  }
+})

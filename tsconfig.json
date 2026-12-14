@@ -12,7 +12,7 @@
     "allowImportingTsExtensions": true,
     "resolveJsonModule": true,
     "types": ["bun"],
-    "paths": { "@/*": ["./src/web/*"] }
+    "paths": { "@/shared/*": ["./money/src/shared/*"], "@/*": ["./src/web/*"] }
   },
-  "include": ["src", "scripts", "vite.config.ts"]
+  "include": ["src", "scripts", "vite.config.ts", "money/src/server"]
 }

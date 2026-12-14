@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["src/embedded/main.tsx", "src/embedded/routes.ts"],
+  "exclude": ["node_modules"],
+  "compilerOptions": {
+    "paths": {
+      "@/lib/platform": ["./src/embedded/transport.ts"],
+      "@/*": ["./src/*"]
+    }
+  }
+}

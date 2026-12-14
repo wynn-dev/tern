@@ -58,7 +58,7 @@ jobs:
           cd dist/release && sha256sum tern-* > checksums.txt && cat checksums.txt build.json
 
       - name: Smoke test
-        run: dist/release/tern-linux-x64 version | grep -F "${GITHUB_SHA:0:7}"
+        run: bun scripts/smoke.ts dist/release/tern-linux-x64
 
       - name: Publish edge
         run: |

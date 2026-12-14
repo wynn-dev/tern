@@ -222,6 +222,7 @@ function Overlay({ layer, account, setLayer, leave, goBack, inside, navigation, 
         if (old && old.state !== "linked") return old;
         const expected = layer.target?.context ?? old?.context;
         if (next.state === "linked" && expected && next.context !== expected) return { state: "revoked" };
+        if (next.state === "linked" && old?.state === "linked" && next.role !== old.role) return { state: "revoked" };
         return next;
       });
       if (next.state === "linked") timer = setTimeout(check, 3000);
@@ -256,7 +257,7 @@ function Overlay({ layer, account, setLayer, leave, goBack, inside, navigation, 
           </div>
           {unlinkContext && !paused && <UnlinkButton key={unlinkContext} confirm={() => disconnect(unlinkContext)} />}
         </header>
-        {access?.state === "linked" && Surface ? <Surface paused={paused} open={layer.target?.id} context={access.context} deny={deny} find={find} navigation={navigation} /> :
+        {access?.state === "linked" && Surface ? <Surface paused={paused} open={layer.target?.id} context={access.context} role={access.role} code={access.role === "ledger" ? access.code : undefined} deny={deny} find={find} navigation={navigation} /> :
           <AccessPanel access={access} suspended={suspended} retry={showMoney} />}
       </section>}
       {layer.find && !paused && <Find access={access} account={account} deny={deny} leave={select => guard(() => { leave(); select(); })} showMoney={showMoney}

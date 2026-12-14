@@ -1,19 +1,37 @@
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, StyleSheet, useWindowDimensions, View } from "react-native";
+import * as WebBrowser from "expo-web-browser";
+import { ActivityIndicator, Alert, StyleSheet, useWindowDimensions, View } from "react-native";
 import { KeyboardController } from "react-native-keyboard-controller";
 import { WebView } from "react-native-webview";
 import type { createFind } from "./find";
-import { deliver, localDocument, requestSequence, wrapper } from "./frame";
+import { shareExport } from "./export";
+import { exportIO } from "./share";
+import { deliver, localDocument, ownerMessage, requestSequence, wrapper } from "./frame";
+import type { Role } from "./operation";
 
 type Props = {
   find: ReturnType<typeof createFind>;
   context: string;
+  role: Role;
+  /** A ledger client's code in `tern money list`, for Money's owner instructions. */
+  code?: string;
   open?: number;
   onBack: (handler: (() => void) | null) => void;
   onFind: () => void;
 };
 
-export function Surface({ find, context, open, onBack, onFind }: Props) {
+// An owner's import can carry a large file; a ledger client's edits stay small.
+const largest = { ledger: 65536, owner: 33 * 1024 * 1024 };
+
+/** Asks before leaving for a bank's or broker's page, which opens over Tern; Money waits for the answer. */
+function leaveFor(url: URL) {
+  Alert.alert(`Continue to ${url.hostname}?`, "Your bank or broker opens over Tern. When it’s done, close it to come back to Money.", [
+    { text: "Cancel", style: "cancel" },
+    { text: "Continue", isPreferred: true, onPress: () => void WebBrowser.openBrowserAsync(url.href, { presentationStyle: WebBrowser.WebBrowserPresentationStyle.PAGE_SHEET }) },
+  ]);
+}
+
+export function Surface({ find, context, role, code, open, onBack, onFind }: Props) {
   const web = useRef<WebView<{}>>(null);
   const { width } = useWindowDimensions();
   const previousWidth = useRef(width);
@@ -53,7 +71,7 @@ export function Surface({ find, context, open, onBack, onFind }: Props) {
     let connected = false;
     const acceptId = requestSequence();
     listener.current = async raw => {
-      if (signal.aborted || raw.length > 65536) return;
+      if (signal.aborted || raw.length > largest[role]) return;
       try {
         const envelope = JSON.parse(raw);
         const data = envelope?.data;
@@ -67,6 +85,9 @@ export function Surface({ find, context, open, onBack, onFind }: Props) {
           return;
         }
         if (!connected) return;
+        const owner = ownerMessage(data, role);
+        if (owner?.type === "external") return leaveFor(owner.url);
+        if (owner?.type === "export") return void shareExport(() => find.api.export(context, owner.kind, signal), owner.kind, signal, exportIO);
         switch (data?.type) {
           case "navigation":
             find.editor(data);
@@ -85,10 +106,10 @@ export function Surface({ find, context, open, onBack, onFind }: Props) {
       } catch { error(); }
     };
     void find.api.app(context, signal).then(html => {
-      if (!signal.aborted) setSource({ html: wrapper(html, open) });
+      if (!signal.aborted) setSource({ html: wrapper(html, open, role, code) });
     }).catch(error);
     return () => { unwatch(); close(); };
-  }, [find, context, open, onBack, onFind]);
+  }, [find, context, role, code, open, onBack, onFind]);
   return (
     <View style={styles.root}>
       {source ? <WebView ref={web} source={source} incognito sharedCookiesEnabled={false} cacheEnabled={false}

@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../src/server/app";
@@ -8,44 +8,35 @@ import { randomId } from "../src/server/crypto";
 import { getDb, openDb } from "../src/server/db";
 import { seedDemo } from "../src/server/demo";
 import { newCode, pair, resetPairing, tailnetRoute } from "../src/server/devices";
-import { digest } from "../src/server/florin";
+import { attachMoney, digest, type Command } from "../src/server/florin";
 import { drainRevocations } from "../src/server/money";
 
 const root = mkdtempSync(join(tmpdir(), "money-"));
-const home = join(root, "florin");
-const directory = join(home, "tern");
-const unix = join(directory, "service.sock");
-const previous = { tern: process.env.TERN_HOME, florin: process.env.FLORIN_HOME };
+const previous = process.env.TERN_HOME;
 const html = "<!doctype html><title>Local ledger</title>";
 const item = { kind: "transaction", id: 64, title: "Planning workshop", amount: -4250, date: "2009-04-04", currency: "EUR" };
 const grants = new Map<string, string>();
 const calls: Record<string, any>[] = [];
-mkdirSync(directory, { recursive: true, mode: 0o700 });
 let intercept: (input: Record<string, any>) => Response | undefined | Promise<Response | undefined>;
-const service = Bun.serve({
-  unix,
-  async fetch(req) {
-    if (new URL(req.url).pathname !== "/tern/v1" || req.method !== "POST" || req.headers.get("content-type") !== "application/json" ||
-        ["authorization", "cookie", "origin", "x-forwarded-for"].some(name => req.headers.has(name))) return new Response(null, { status: 403 });
-    const input = await req.json() as Record<string, any>;
-    calls.push(input);
-    const override = await intercept(input);
-    if (override) return override;
-    const { client, op } = input;
-    if (op === "revoke") {
-      grants.delete(client);
-      return Response.json({ state: "revoked" });
-    }
-    const context = grants.get(client);
-    if (!context) return Response.json({ state: "unlinked", code: digest(client).slice(0, 12) });
-    const link = { state: "linked", context };
-    if (op === "status") return Response.json({ ...link, sha256: digest(html) });
-    if (context !== input.context) return Response.json({ state: "revoked" });
-    if (op === "asset") return Response.json({ ...link, html, sha256: digest(html) });
-    if (op === "search") return Response.json({ ...link, items: [{ ...item, private: true }] });
-    return Response.json({ ...link, status: 200, data: { id: item.id } });
-  },
-});
+let detach: () => void;
+async function dispatch(client: string, command: Command) {
+  const input = { client, ...command };
+  calls.push(input);
+  const override = await intercept(input);
+  if (override) return override.json() as Promise<Record<string, unknown>>;
+  if (command.op === "revoke") {
+    grants.delete(client);
+    return { state: "revoked" };
+  }
+  const context = grants.get(client);
+  if (!context) return { state: "unlinked", code: digest(client).slice(0, 12) };
+  const link = { state: "linked", context };
+  if (command.op === "status") return { ...link, sha256: digest(html) };
+  if (context !== command.context) return { state: "revoked" };
+  if (command.op === "asset") return { ...link, html, sha256: digest(html) };
+  if (command.op === "search") return { ...link, items: [{ ...item, private: true }] };
+  return { ...link, status: 200, data: { id: item.id } };
+}
 
 const app = createApp({ demo: false });
 const state = "/api/money/status";
@@ -75,7 +66,7 @@ const approve = async (headers: Headers) => {
 
 beforeEach(() => {
   process.env.TERN_HOME = join(root, "tern");
-  process.env.FLORIN_HOME = home;
+  detach = attachMoney(dispatch);
   saveConfig(defaults);
   resetPairing();
   openDb(":memory:");
@@ -85,12 +76,11 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await drainRevocations();
+  detach();
   getDb().close();
 });
 afterAll(() => {
-  service.stop(true);
-  if (previous.tern) process.env.TERN_HOME = previous.tern; else delete process.env.TERN_HOME;
-  if (previous.florin) process.env.FLORIN_HOME = previous.florin; else delete process.env.FLORIN_HOME;
+  if (previous) process.env.TERN_HOME = previous; else delete process.env.TERN_HOME;
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -182,7 +172,7 @@ test("the asset is inert, pinned to this view's digest, and never an arbitrary f
   expect((await asset()).status).toBe(503);
 });
 
-test("untrusted socket or redirect fails closed without disabling grouped local search", async () => {
+test("an unclaimed or failed Money engine does not disable grouped local search", async () => {
   seedDemo();
   const { headers } = phone();
   const { context } = await approve(headers);
@@ -199,15 +189,11 @@ test("untrusted socket or redirect fails closed without disabling grouped local 
   expect((await call("/api/search?q=bad", headers, input)).status).toBe(400);
   expect((await call("/api/search", headers, { q: "bad" })).status).toBe(400);
   const count = calls.length;
-  chmodSync(directory, 0o755);
+  detach();
   expect((await search()).state).toBe("unavailable");
-  chmodSync(directory, 0o700);
-  renameSync(unix, `${unix}.other`);
-  symlinkSync(`${unix}.other`, unix);
-  expect((await search()).state).toBe("unavailable");
-  renameSync(`${unix}.other`, unix);
   expect(calls).toHaveLength(count);
-  intercept = () => Response.redirect("http://localhost/tern/v1", 307);
+  detach = attachMoney(dispatch);
+  intercept = () => { throw new Error("offline"); };
   expect((await search()).state).toBe("unavailable");
   expect(calls).toHaveLength(count + 1);
 });
@@ -279,14 +265,14 @@ test("unlink, phone logout and desktop unpair discard the client offline and que
   const { headers, deviceId } = phone();
   for (const path of ["/api/money/unlink", "/api/logout", `/api/devices/${deviceId}`]) {
     const { context, client } = await approve(headers);
-    process.env.FLORIN_HOME = join(root, "absent");
-    expect(await status(headers)).toEqual({ state: "unavailable", unlinkContext: context });
+    detach();
+    expect(await status(headers)).toEqual({ state: "unavailable", reason: "adoption", unlinkContext: context });
     const desktop = path.startsWith("/api/devices/");
     const response = desktop ? await call(path, {}, undefined, "127.0.0.1", "DELETE") : await call(path, headers, { context });
     expect(response.status).toBe(200);
     await drainRevocations();
     expect(grants.has(client)).toBe(true);
-    process.env.FLORIN_HOME = home;
+    detach = attachMoney(dispatch);
     expect((await call(operation, headers, { ...patch, context })).status).toBe(desktop ? 401 : 403);
     expect((await call("/api/threads", headers)).status).toBe(desktop ? 401 : 200);
     await drainRevocations();

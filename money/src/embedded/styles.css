@@ -1,0 +1,10 @@
+@import "../styles.css" source("../");
+
+[data-slot="dialog-overlay"],
+[data-slot="alert-dialog-overlay"],
+[data-slot="sheet-overlay"],
+[data-slot="drawer-overlay"] {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background-color: rgb(0 0 0 / 0.2);
+}

@@ -3,7 +3,7 @@ import { loadConfig } from "./config";
 import { eventsBetween } from "./calendar-db";
 import { queryThreads } from "./db";
 import { moneyTransport } from "./devices";
-import { boundedJSON } from "./florin";
+import { boundedJSON, moneyReady } from "./florin";
 import { forgetMoney, money, type Subject } from "./money";
 import { parseOperation } from "./money-operations";
 
@@ -37,7 +37,8 @@ export function registerSearch(app: Hono, demo: boolean, subject: (c: Context) =
   app.get("/api/money/status", async (c) => {
     if (demo || new URL(c.req.url).search) return c.json({ state: "unavailable" });
     if (!await protectedAccess(c)) return c.json({ state: "unavailable", reason: "transport" });
-    return c.json(await money(subject(c), c.req.raw.signal));
+    const status = await money(subject(c), c.req.raw.signal);
+    return c.json(!moneyReady() ? { ...status, reason: "adoption" } : status);
   });
 
   app.on("POST", ["/api/money/app", "/api/money/unlink"], async (c) => {
@@ -59,12 +60,35 @@ export function registerSearch(app: Hono, demo: boolean, subject: (c: Context) =
     return c.text(result.html);
   });
 
+  app.post("/api/money/export", async (c) => {
+    if (!await protectedAccess(c)) return c.json({ state: "unavailable" }, 403);
+    if (!jsonOnly(c)) return c.json({ error: "Expected JSON only" }, 400);
+    const body = await boundedJSON(c.req.raw).catch(() => null);
+    if (!body || Object.keys(body).length !== 2 || typeof body.context !== "string" ||
+      (body.kind !== "transactions" && body.kind !== "database")) return c.json({ error: "Invalid export" }, 400);
+    const result = await money(subject(c), c.req.raw.signal, { op: "export", kind: body.kind }, body.context);
+    if (!("file" in result) || result.file === undefined) return c.json({ state: result.state }, result.state === "revoked" ? 409 : 403);
+    const csv = body.kind === "transactions";
+    const date = new Date().toISOString().slice(0, 10);
+    c.header("X-Content-Type-Options", "nosniff");
+    c.header("Content-Type", csv ? "text/csv; charset=utf-8" : "application/vnd.sqlite3");
+    c.header("Content-Disposition", `attachment; filename="${csv ? `money-transactions-${date}.csv` : `money-${date}.db`}"`);
+    return c.body(typeof result.file === "string" ? result.file : result.file.slice());
+  });
+
   app.post("/api/money/operation", async (c) => {
     if (!await protectedAccess(c)) return c.json({ state: "unavailable" }, 403);
     if (!jsonOnly(c)) return c.json({ error: "Expected JSON only" }, 400);
-    const input = parseOperation(await boundedJSON(c.req.raw).catch(() => null));
-    if (!input) return c.json({ error: "Unsupported operation" }, 400);
-    const result = await money(subject(c), c.req.raw.signal, { op: "request", ...input.operation }, input.context);
+    const json = await boundedJSON(c.req.raw, 32 * 1024 * 1024).catch(() => null);
+    const input = parseOperation(json);
+    if (!input || (!input.operation.ownerOnly && Buffer.byteLength(JSON.stringify(json)) > 65536)) return c.json({ error: "Unsupported operation" }, 400);
+    const headers = new Headers();
+    for (const key of ["user-agent", "accept-language", "x-forwarded-for", "x-real-ip"]) {
+      const value = c.req.header(key);
+      if (value) headers.set(key, value);
+    }
+    const request = input.operation.path.startsWith("/api/connections/enable-banking") ? new Request(c.req.url, { headers }) : undefined;
+    const result = await money(subject(c), c.req.raw.signal, { op: "request", ...input.operation, request }, input.context);
     if (!("reply" in result) || !result.reply) return c.json(result, result.state === "unavailable" ? 503 : 403);
     if (result.reply.status === 204) return c.body(null, 204);
     return c.json(result.reply.data, result.reply.status);

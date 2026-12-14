@@ -31,7 +31,7 @@ import { installedBin, serviceControl } from "../cli/service";
 export type AppOptions = { demo: boolean; assets?: Record<string, string>; phoneUpdate?: Record<string, string> };
 
 const MIME: Record<string, string> = {
-  ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
+  ".html": "text/html; charset=utf-8", ".txt": "text/plain; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
   ".woff2": "font/woff2", ".png": "image/png", ".ico": "image/x-icon", ".json": "application/json", ".webmanifest": "application/manifest+json",
 };
 

@@ -87,3 +87,32 @@ test("an exact transaction lookup is distinct from scoped ledger pages", () => {
     expect(accepts(query)).toBe(false);
   }
 });
+
+test("owner routes pass only for an owner, never Florin's own sign-in, password or updater", () => {
+  const owner = [["GET", "/settings"], ["PATCH", "/settings"], ["GET", "/setup"], ["POST", "/setup/categories"], ["GET", "/mcp-tokens"], ["POST", "/mcp-tokens"], ["DELETE", "/mcp-tokens/3"],
+    ["POST", "/jobs/fx-rates/run"], ["POST", "/fx/refresh"], ["POST", "/rules"], ["POST", "/rules/apply"], ["POST", "/accounts/4/import"], ["POST", "/accounts/4/schwab"],
+    ["POST", "/connections/enable-banking/start"], ["GET", "/connections/enable-banking/result?flow=abc123"], ["POST", "/connections/ibkr/sync"], ["GET", "/connections/snaptrade"]];
+  for (const [method, path] of owner) {
+    expect(validRequest({ ...request, method, path }, "owner")).toBe(true);
+    if (!(method === "GET" && path === "/settings")) expect(validRequest({ ...request, method, path })).toBe(false);
+  }
+  for (const [method, path] of [["POST", "/auth/login"], ["PUT", "/settings/password"], ["POST", "/update"], ["GET", "/export/database"], ["POST", "/jobs/../run"], ["GET", "/mail"],
+    ["POST", "/connections/enable-banking/result?flow=1"], ["GET", "/connections/enable-banking/result?flow=1&flow=2"], ["GET", "/connections/other"], ["GET", "/connections/ibkr/a/b/c/d"]]) {
+    expect(validRequest({ ...request, method, path }, "owner")).toBe(false);
+  }
+});
+
+test("an owner may send up to 32 MiB; a ledger client keeps 64 KiB", () => {
+  const big = { ...request, method: "POST", path: "/accounts/4/import", body: { csv: "x".repeat(1024 * 1024) } };
+  expect(validRequest(big, "owner")).toBe(true);
+  expect(validRequest({ ...big, path: "/transactions" })).toBe(false);
+  expect(validRequest({ ...big, body: { csv: "x".repeat(32 * 1024 * 1024) } }, "owner")).toBe(false);
+});
+
+test("the handler passes the frame's role to Tern", async () => {
+  const roles: unknown[] = [];
+  const handle = operationHandler("a", new AbortController().signal, async () => true, async (_c, _o, _s, role) => { roles.push(role); return { status: 200, body: {} }; },
+    () => {}, () => {}, "owner");
+  await handle({ ...request, path: "/settings", method: "PATCH", body: { currency: "EUR" } });
+  expect(roles).toEqual(["owner"]);
+});
