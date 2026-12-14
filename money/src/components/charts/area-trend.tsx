@@ -186,7 +186,7 @@ export function AreaTrend<T extends Row>({
                 type={curve}
                 stroke={seriesColor(series, i)}
                 strokeWidth={2}
-                strokeDasharray={i === 1 ? "5 4" : undefined}
+                strokeDasharray={i === 1 ? "4 3" : undefined}
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 fill={i === 0 && fill ? seriesColor(series, 0) : "none"}

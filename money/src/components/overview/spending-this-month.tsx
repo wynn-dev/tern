@@ -67,17 +67,17 @@ export function SpendingThisMonth({
       <Link
         to="/transactions"
         search={entries(from, to)}
-        className="mt-1 block w-fit max-w-full drill text-display"
+        className="mt-2 block w-fit max-w-full drill text-display"
         style={{
           fontSize:
             headline.length > 10
-              ? `min(3.5rem, ${150 / headline.length}cqi)`
+              ? `min(2.25rem, ${150 / headline.length}cqi)`
               : undefined,
         }}
       >
         <Money cents={spent} currency={currency} />
       </Link>
-      <div className="mt-1 flex min-h-6 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+      <div className="mt-1.5 flex min-h-6 flex-wrap items-center justify-between gap-x-3 gap-y-1">
         {compare && prior !== undefined ? (
           <>
             <Link
@@ -177,7 +177,7 @@ export function SpendingThisMonth({
           </Link>
         </div>
       )}
-      <div className="mt-4 border-t border-rule pt-5">
+      <div className="mt-6 border-t border-rule pt-5">
         {report.isPlaceholderData || preview !== null ? (
           <SkeletonRows rows={4} />
         ) : (
@@ -221,7 +221,7 @@ function Breakdown({
       </div>
       {rows.length ? (
         <div className="mt-2 tabular-nums">
-          <div className="hidden items-center justify-between py-2 text-kicker @md:flex">
+          <div className="hidden items-center justify-between pt-1 pb-2 text-kicker @md:flex">
             <span>Category · {currency}</span>
             {compare && (
               <span>
@@ -241,7 +241,7 @@ function Breakdown({
                   before ? previousTo : to,
                   categoryId ?? undefined
                 )}
-                className="group flex min-h-11 items-center gap-3 border-t border-rule py-2 hover:bg-muted/50 md:min-h-10"
+                className="group -mx-2 flex min-h-11 items-center gap-3 rounded-md px-2 py-2 hover:bg-muted/60 md:min-h-10"
               >
                 <span className="flex min-w-0 flex-1 flex-col @md:flex-row @md:items-center @md:justify-between @md:gap-3">
                   <span
@@ -281,7 +281,7 @@ function Breakdown({
                 {compare && (
                   <span aria-hidden className="hidden w-16 @md:block">
                     <span
-                      className="block h-[3px] bg-chart-ink"
+                      className="block h-0.5 rounded-full bg-chart-ink"
                       style={{
                         width: `${100 * Math.abs(change / rows[0].change)}%`,
                       }}

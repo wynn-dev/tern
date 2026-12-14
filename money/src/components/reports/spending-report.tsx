@@ -133,9 +133,9 @@ function Spending({
                 <ChevronRightIcon className="size-3.5 shrink-0" />
               )}
             </span>
-            <span aria-hidden className="relative my-1 block h-2">
+            <span aria-hidden className="relative my-1.5 block h-1.5">
               <span
-                className="absolute inset-y-0 bg-chart-ink"
+                className="absolute inset-y-0 rounded-[1px] bg-chart-ink"
                 style={{
                   left: position(Math.min(0, r.amount)),
                   width: `${(Math.abs(r.amount) * 100) / span}%`,
@@ -149,7 +149,7 @@ function Spending({
               )}
               {previous && (
                 <span
-                  className="absolute -inset-y-0.5 w-0.5 -translate-x-1/2 bg-foreground"
+                  className="absolute -inset-y-1 w-0.5 -translate-x-1/2 rounded-full bg-foreground ring-2 ring-background"
                   style={{ left: position(r.previous) }}
                 />
               )}
@@ -269,7 +269,7 @@ function Spending({
           <div className="space-y-2">
             <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-2 w-4 bg-chart-ink" />
+                <span className="h-1.5 w-4 rounded-[1px] bg-chart-ink" />
                 After refunds · no transfers
               </span>
               {previous && (

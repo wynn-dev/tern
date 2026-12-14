@@ -50,8 +50,8 @@ export function NeedsAttention({
   )
     return null
   return (
-    <section className="flex flex-col gap-2 border-b border-rule pb-5 text-sm">
-      <h2 className="text-title">Needs you</h2>
+    <section data-needs className="flex flex-col gap-1 text-sm">
+      <h2 className="mb-1 text-title">Needs you</h2>
       <QueryState
         query={query}
         skeleton={<Skeleton className="h-5 w-full" />}
@@ -59,10 +59,14 @@ export function NeedsAttention({
       >
         {() =>
           person?.length ? (
-            <ul className="-mx-2">
-              {person.map((item) => (
-                <Row key={item.id} item={item} />
-              ))}
+            <ul className="-mx-2 flex flex-col">
+              {groups(person).map((items) =>
+                items.length === 1 ? (
+                  <Row key={items[0].id} item={items[0]} />
+                ) : (
+                  <Group key={items[0].id} items={items} names={connections} />
+                )
+              )}
             </ul>
           ) : null
         }
@@ -78,7 +82,7 @@ export function NeedsAttention({
             <Link
               to="/transactions"
               search={{ uncategorized: true }}
-              className="-mx-2 flex min-h-11 items-center justify-between gap-2 rounded-md px-2 hover:bg-muted/60 md:min-h-10"
+              className="-mx-2 flex min-h-11 items-center justify-between gap-3 rounded-md px-2 hover:bg-muted/60 md:min-h-9"
             >
               <span>
                 {sums.length === 1 && sums[0].amount < 0 ? (
@@ -103,50 +107,133 @@ export function NeedsAttention({
           )
         }
       </QueryState>
-      {budget &&
-        over.slice(0, 3).map((c) => (
-          <Link
-            key={c.id}
-            to="/budget/$month"
-            params={{ month: budget.month }}
-            search={{ categoryId: c.id }}
-            className="-mx-2 flex min-h-11 items-center gap-2 rounded-md px-2 hover:bg-muted/60 md:min-h-10"
-          >
-            <span className="truncate">{c.name}</span>
-            <span className="shrink-0 text-negative">
-              over by <Money cents={-c.available} currency={currency} />
-            </span>
-            <span className="ml-auto text-[13px]">Cover</span>
-          </Link>
-        ))}
+      {budget && over.length > 0 && (
+        <ul className="-mx-2 flex flex-col">
+          {over.slice(0, 3).map((c) => (
+            <li key={c.id}>
+              <Link
+                to="/budget/$month"
+                params={{ month: budget.month }}
+                search={{ categoryId: c.id }}
+                className="group flex min-h-11 items-center gap-3 rounded-md px-2 hover:bg-muted/60 md:min-h-9"
+              >
+                <span className="min-w-0 flex-1 truncate">{c.name}</span>
+                <span className="shrink-0 tabular-nums">
+                  <span className="text-muted-foreground">over by </span>
+                  <Money
+                    cents={-c.available}
+                    currency={currency}
+                    className="text-negative"
+                  />
+                </span>
+                <span className="w-12 shrink-0 text-right text-[13px] font-medium text-muted-foreground group-hover:text-foreground">
+                  Cover
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
       {budget && over.length > 3 && (
         <Link
           to="/budget/$month"
           params={{ month: budget.month }}
           search={{ over: true }}
-          className="inline-flex min-h-11 items-center text-muted-foreground hover:text-foreground md:min-h-9"
+          className="inline-flex min-h-11 w-fit items-center gap-1 text-[13px] text-muted-foreground hover:text-foreground md:min-h-8"
         >
-          {over.length - 3} more over plan
+          {over.length - 3} more over plan{" "}
+          <ArrowRightIcon className="size-3.5" />
         </Link>
       )}
     </section>
   )
 }
 
+// Several links failing the same way read as one line with each link's own
+// action under it, not the same sentence repeated.
+function groups(items: AttentionItem[]): AttentionItem[][] {
+  const byKey = new Map<string, AttentionItem[]>()
+  for (const item of items) {
+    const key = `${item.text}\u0000${item.action.label}`
+    byKey.set(key, [...(byKey.get(key) ?? []), item])
+  }
+  return [...byKey.values()]
+}
+
+function Dot() {
+  return (
+    <span
+      aria-hidden
+      className="mt-[7px] size-1.5 shrink-0 rounded-full bg-negative"
+    />
+  )
+}
+
 function Row({ item }: { item: AttentionItem }) {
   return (
-    <li className="flex min-h-11 items-center gap-3 rounded-md px-2 py-1.5 text-sm md:min-h-10">
-      {item.who === "person" && (
-        <span
-          aria-hidden
-          className="size-1.5 shrink-0 rounded-full bg-negative"
-        />
-      )}
-      <span className="min-w-0 flex-1 text-pretty">{item.text}</span>
+    <li className="flex min-h-11 items-center gap-3 rounded-md px-2 py-1.5 md:min-h-10">
+      <span className="flex min-w-0 flex-1 items-start gap-3">
+        {item.who === "person" && <Dot />}
+        <span className="min-w-0 flex-1 text-pretty">{item.text}</span>
+      </span>
       {"post" in item.action && !canManage() ? (
-        <span className="text-muted-foreground">Owner only</span>
+        <OwnerOnly />
       ) : (
         <Action item={item} />
+      )}
+    </li>
+  )
+}
+
+function OwnerOnly() {
+  return (
+    <span className="shrink-0 text-[13px] text-muted-foreground">
+      Owner only
+    </span>
+  )
+}
+
+function Group({
+  items,
+  names,
+}: {
+  items: AttentionItem[]
+  names: { key: string; name: string }[]
+}) {
+  const [first] = items
+  const restricted = "post" in first.action && !canManage()
+  const name = (item: AttentionItem, index: number) =>
+    names.find((c) => c.key.replace(/^bank-/, "bank:") === item.id)?.name ??
+    `Connection ${index + 1}`
+  return (
+    <li className="flex flex-col rounded-md px-2 py-1.5">
+      <div className="flex min-h-8 items-center gap-3">
+        <span className="flex min-w-0 flex-1 items-start gap-3">
+          {first.who === "person" && <Dot />}
+          <span className="min-w-0 flex-1 text-pretty">
+            {first.text}
+            <span className="text-muted-foreground tabular-nums">
+              {" "}
+              · {items.length} connections
+            </span>
+          </span>
+        </span>
+        {restricted && <OwnerOnly />}
+      </div>
+      {!restricted && (
+        <ul className="mt-1 ml-[1.125rem] flex flex-col border-l border-rule">
+          {items.map((item, index) => (
+            <li
+              key={item.id}
+              className="flex min-h-11 items-center gap-3 pl-3 md:min-h-10"
+            >
+              <span className="min-w-0 flex-1 truncate text-[13px] text-muted-foreground">
+                {name(item, index)}
+              </span>
+              <Action item={item} />
+            </li>
+          ))}
+        </ul>
       )}
     </li>
   )
@@ -181,7 +268,7 @@ function Action({ item }: { item: AttentionItem }) {
       <Button
         variant="outline"
         size="sm"
-        className="h-11 shrink-0 md:h-9"
+        className="h-11 shrink-0 md:h-8"
         disabled={run.isPending}
         onClick={() => run.mutate(action.post)}
       >
@@ -193,7 +280,7 @@ function Action({ item }: { item: AttentionItem }) {
     <Button
       variant="outline"
       size="sm"
-      className="h-11 shrink-0 md:h-9"
+      className="h-11 shrink-0 md:h-8"
       asChild
     >
       <Link

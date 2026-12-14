@@ -43,7 +43,7 @@ export function ReportFilters({
   const [customOpen, setCustomOpen] = useState(false)
   const range = search.range ?? "12m"
   return (
-    <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">
+    <div className="flex w-full min-w-0 flex-wrap items-center gap-1 sm:w-auto">
       <Select
         value={range}
         onValueChange={(value: RangeId) => {
@@ -55,7 +55,7 @@ export function ReportFilters({
       >
         <SelectTrigger
           size="sm"
-          className="min-h-11 min-w-0 flex-1 border-transparent bg-transparent text-[13px] hover:bg-muted sm:min-h-0 sm:flex-auto dark:bg-transparent dark:hover:bg-muted"
+          className="min-h-11 min-w-0 flex-1 border-transparent bg-transparent text-[13px] shadow-none hover:bg-accent sm:min-h-0 sm:flex-auto dark:bg-transparent dark:hover:bg-accent"
           aria-label="Range"
         >
           <SelectValue />
@@ -115,7 +115,7 @@ function CustomRange({
         <Button
           variant="ghost"
           size="sm"
-          className="order-last min-h-11 w-full font-normal tabular-nums sm:order-none sm:min-h-0 sm:w-auto"
+          className="order-last min-h-11 w-full text-[13px] font-normal tabular-nums sm:order-none sm:min-h-0 sm:w-auto"
         >
           {from && to
             ? `${formatDate(from)} – ${formatDate(to)}`
@@ -172,7 +172,7 @@ function AccountsFilter({
         <Button
           variant="ghost"
           size="sm"
-          className="min-h-11 min-w-0 flex-1 font-normal sm:min-h-0 sm:max-w-52 sm:flex-auto"
+          className="min-h-11 min-w-0 flex-1 text-[13px] font-normal sm:min-h-0 sm:max-w-52 sm:flex-auto"
         >
           <span className="truncate">{label}</span>
           <ChevronDownIcon className="text-muted-foreground" />
