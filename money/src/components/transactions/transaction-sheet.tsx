@@ -233,8 +233,12 @@ function TransactionForm({
       }
     },
   })
+  // Tern closes it, once it has asked, when it sends Money to a place
+  const done = useRef(onDone)
+  done.current = onDone
   useLayoutEffect(() => {
-    if (embedded && open) return trackEditor(t?.id ?? null, form.store)
+    if (embedded && open)
+      return trackEditor(t?.id ?? null, form.store, () => done.current())
   }, [open, t?.id, form.store])
 
   return (

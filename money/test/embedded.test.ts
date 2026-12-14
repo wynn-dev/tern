@@ -8,6 +8,7 @@ import {
   startRole,
 } from "@/embedded/bridge"
 import {
+  discardEditor,
   pageOf,
   reportNavigation,
   sectionOf,
@@ -371,4 +372,23 @@ test("reports and settings say which of their pages is open, for the host's nest
     section: "/settings",
     page: "/settings?section=rules",
   })
+})
+
+test("a place the host sends after asking closes the open editor, even the place it is in", () => {
+  reportNavigation(vi.fn(), () => false, () => ({ pathname: "/transactions" }))
+  const form = new FormApi({ defaultValues: { memo: "" } })
+  const unmount = form.mount()
+  const closed = vi.fn()
+  const old = vi.fn()
+  const consumed = trackEditor(null, form.store, old)
+  consumed()
+  const stop = trackEditor(null, form.store, closed)
+  form.setFieldValue("memo", "unfinished")
+  discardEditor()
+  expect(closed).toHaveBeenCalledTimes(1)
+  expect(old).not.toHaveBeenCalled()
+  stop()
+  discardEditor()
+  expect(closed).toHaveBeenCalledTimes(1)
+  unmount()
 })

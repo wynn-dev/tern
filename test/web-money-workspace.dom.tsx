@@ -10,10 +10,10 @@ for (const k of Object.getOwnPropertyNames(win)) {
 Object.assign(g, { window: win, document: win.document, navigator: win.navigator, location: win.location, history: win.history, IS_REACT_ACT_ENVIRONMENT: true });
 const { act, useEffect } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
+const { QueryClient, QueryClientProvider, onlineManager } = await import("@tanstack/react-query");
 const { TooltipProvider } = await import("../src/web/components/ui/tooltip");
 const { Workspace, WorkspaceButton } = await import("../src/web/money/workspace");
-const { MoneySection } = await import("../src/web/components/settings");
+const { MoneySection, SettingsDialog } = await import("../src/web/components/settings");
 const { clearMoney } = await import("../src/web/money/lifecycle");
 const { useStore } = await import("../src/web/lib/store");
 const linked = { state: "linked", context: "synthetic-a" };
@@ -26,6 +26,8 @@ let opened: (number | undefined)[];
 let mounted: boolean;
 let revoke: () => void;
 let report: (metadata: { editorId?: number | null; dirty?: boolean }) => void;
+// as Money reports with somewhere of its own to go back to
+let navigate: (back: () => void, metadata: { editorId?: number | null; dirty?: boolean }) => void;
 let place: (where: import("../src/web/money/frame").Place | null) => void;
 function Probe({ open, deny, paused, navigation, place: placed }: import("../src/web/money/frame").FrameProps) {
   useEffect(() => {
@@ -34,6 +36,7 @@ function Probe({ open, deny, paused, navigation, place: placed }: import("../src
     mounted = true;
     revoke = () => deny({ state: "revoked" });
     report = metadata => navigation(null, metadata);
+    navigate = (back, metadata) => navigation(back, metadata);
     return () => { mounted = false; navigation(null); };
   }, []);
   return <input data-editor="" inert={paused} />;
@@ -42,7 +45,7 @@ const render = (enabled = true) => act(async () => {
   root.render(<QueryClientProvider client={queries}><TooltipProvider><Workspace enabled={enabled} surface={Probe}>
     <WorkspaceButton action="find" /><WorkspaceButton action="money" /><textarea defaultValue="keep my draft" />
     <div contentEditable suppressContentEditableWarning tabIndex={0} className="composer-body">How about then?</div>
-    <MoneySection />
+    <MoneySection /><SettingsDialog />
   </Workspace></TooltipProvider></QueryClientProvider>);
 });
 async function setup(state: object = linked) {
@@ -65,7 +68,8 @@ afterEach(async () => {
   document.body.replaceChildren();
   Reflect.deleteProperty(document, "hidden");
   history.replaceState(null, "", "/");
-  useStore.setState({ account: null });
+  useStore.setState({ account: null, settingsOpen: false });
+  queries.clear();
 });
 afterAll(() => void win.happyDOM.close());
 
@@ -430,7 +434,7 @@ test("a Money that couldn't start points to tern money status and keeps Mail wor
 });
 
 const sidebar = () => document.querySelector<HTMLElement>("aside")!;
-const row = (name: string) => [...sidebar().querySelectorAll("button")].find((b) => b.textContent.trim() === name);
+const row = (name: string) => [...sidebar().querySelectorAll("button")].find((b) => b.textContent.trim() === name || name === "Back" && b.textContent.trim().startsWith("Back"));
 
 test("Money's places sit in Tern's sidebar; leaving an unsaved edit for another place asks first", async () => {
   await setup();
@@ -544,4 +548,76 @@ test("Escape that closes Tern's Settings over Money leaves Money where it is", a
   }
   expect(mounted).toBe(true);
   expect(location.pathname).toBe("/money");
+});
+
+test("the Money row waits while access is rechecked; the edit stays and nothing reopens", async () => {
+  await setup();
+  await click("Money");
+  await act(async () => place({ section: "/transactions", page: null, go: () => {} }));
+  const editor = document.querySelector<HTMLInputElement>("[data-editor]")!;
+  editor.value = "unfinished memo";
+  await act(async () => report({ editorId: null, dirty: true }));
+  await visibility(true);
+  const check = delayRequest("/api/money/status");
+  await visibility(false);
+  await act(async () => row("Money")!.click());
+  expect(document.body.innerText).not.toContain("Discard");
+  await act(async () => check.release());
+  expect(opened).toHaveLength(1);
+  expect(mounted).toBe(true);
+  expect(document.querySelector<HTMLInputElement>("[data-editor]")?.value).toBe("unfinished memo");
+});
+
+test("removing the mail account Money is open for asks about an unsaved Money edit first", async () => {
+  const id = "synthetic-account";
+  const email = "someone@example.test";
+  // an earlier test went offline, which holds mutations back
+  onlineManager.setOnline(true);
+  await setup();
+  queries.setQueryData(["accounts"], { accounts: [{ id, email, color: "#888", status: "ok" }], counts: { accounts: { [id]: { inbox: 0, inboxUnread: 0, needsReply: 0, drafts: 0, categories: {} } }, categories: {} }, labels: [] });
+  await act(async () => useStore.setState({ account: id }));
+  await click("Money");
+  await act(async () => report({ editorId: null, dirty: true }));
+  const removed: string[] = [];
+  const base = fetch;
+  g.fetch = async (url: string, opts?: RequestInit) => {
+    if (opts?.method === "DELETE") return removed.push(url), Response.json({});
+    return base(url, opts);
+  };
+  const ask = g.confirm;
+  g.confirm = () => true;
+  try {
+    await act(async () => useStore.setState({ settingsOpen: true }));
+    const remove = () => act(async () => document.querySelector<HTMLButtonElement>(`[aria-label="Remove ${email}"]`)!.click());
+    await remove();
+    expect(document.body.innerText).toContain("Discard unsaved Money changes?");
+    await click("Keep editing");
+    expect(removed).toEqual([]);
+    expect(mounted).toBe(true);
+    expect(useStore.getState().account).toBe(id);
+    await remove();
+    await click("Discard changes");
+    await act(async () => new Promise((r) => setTimeout(r, 20)));
+    expect(removed).toEqual([`/api/accounts/${id}`]);
+    expect(useStore.getState().account).toBeNull();
+    expect(mounted).toBe(false);
+  } finally {
+    g.confirm = ask;
+  }
+});
+
+test("Back in Tern's sidebar goes back through Money's own pages, asking about an unsaved edit", async () => {
+  await setup();
+  await click("Money");
+  await act(async () => place({ section: "/reports", page: "/reports/spending", go: () => {} }));
+  expect(row("Back")).toBeUndefined();
+  let backs = 0;
+  await act(async () => navigate(() => void backs++, { editorId: null, dirty: true }));
+  await act(async () => row("Back")!.click());
+  await click("Keep editing");
+  expect(backs).toBe(0);
+  await act(async () => row("Back")!.click());
+  await click("Discard changes");
+  expect(backs).toBe(1);
+  expect(mounted).toBe(true);
 });

@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import {
   CalendarDaysIcon, InboxIcon, Loader2Icon, MonitorIcon, MoonIcon, PenLineIcon, PenSquareIcon, PlusIcon, SearchIcon, SettingsIcon, SunIcon,
-  AlertCircleIcon, HourglassIcon, WalletIcon,
+  AlertCircleIcon, ArrowLeftIcon, HourglassIcon, WalletIcon,
 } from "lucide-react";
 import { pagesOf, SECTIONS } from "@/money/sections";
 import { useMoneyShell, useWorkspace } from "@/money/shell";
@@ -144,6 +144,11 @@ export function Sidebar({ className }: { className?: string }) {
           // Money's places, where Mail's folders go; they wait until Money can be sent to one
           money.linked && (
             <div className="space-y-px">
+              {money.back && (
+                <Item active={false} onClick={money.back} hint="Esc">
+                  <ArrowLeftIcon /> Back
+                </Item>
+              )}
               {SECTIONS.map((s) => {
                 const here = money.section === s.to;
                 const pages = here ? pagesOf(s.to) : [];

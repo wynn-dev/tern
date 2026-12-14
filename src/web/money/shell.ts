@@ -7,6 +7,8 @@ export type WorkspaceControls = {
   money: () => void;
   /** Unlinks this browser from Money, when Money is open and linked. */
   unlink?: () => void;
+  /** Runs what would close Money (removing the mail account it's open for) once an unsaved Money edit may go. */
+  guard?: (action: () => void) => void;
 };
 export const controls = createContext<WorkspaceControls | null>(null);
 export const useWorkspace = () => useContext(controls);
@@ -28,6 +30,8 @@ export type MoneyShell = {
   compose: () => void;
   /** Back to the draft that was open, when there is one. */
   resume?: () => void;
+  /** Back through Money's own pages, as Escape goes, when it has been elsewhere. */
+  back?: () => void;
 };
 export const shell = createContext<MoneyShell | null>(null);
 export const useMoneyShell = () => useContext(shell);

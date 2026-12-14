@@ -1,4 +1,4 @@
-import { MenuIcon, SearchIcon, WalletIcon } from "lucide-react";
+import { ArrowLeftIcon, MenuIcon, SearchIcon, WalletIcon } from "lucide-react";
 import { Dialog as Sheet } from "radix-ui";
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { flushSync } from "react-dom";
@@ -174,9 +174,9 @@ export function Workspace({ enabled, children, surface = MoneyFrame }: { enabled
     };
   }, [active, layer, find, money, leave, back, editor, guard, pending]);
   return (
-    <controls.Provider value={active ? { find, money, ...(link && { unlink: () => void disconnect(link) }) } : null}>
+    <controls.Provider value={active ? { find, money, ...(layer?.money && { guard }), ...(link && { unlink: () => void disconnect(link) }) } : null}>
       <div className="h-full" inert={active && layer?.money}>{children}</div>
-      {active && layer && <Overlay key={layer.revision ?? 0} layer={layer} account={account} setLayer={setLayer} leave={leave} goBack={back} navigation={navigation} find={find} setLink={setLink} suspended={suspended} surface={surface} guard={guard} editorId={editor?.id} />}
+      {active && layer && <Overlay key={layer.revision ?? 0} layer={layer} account={account} setLayer={setLayer} leave={leave} goBack={back} inside={!!internalBack} navigation={navigation} find={find} setLink={setLink} suspended={suspended} surface={surface} guard={guard} editorId={editor?.id} />}
       {active && layer && pending && <Dialog open onOpenChange={() => setPending(null)}>
         <DialogContent className="sm:max-w-sm" onEscapeKeyDown={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
           <DialogTitle>Discard unsaved Money changes?</DialogTitle>
@@ -191,8 +191,8 @@ export function Workspace({ enabled, children, surface = MoneyFrame }: { enabled
   );
 }
 
-function Overlay({ layer, account, setLayer, leave, goBack, navigation, find, setLink, suspended, surface: Surface, guard, editorId }: {
-  guard: (action: () => void) => void; editorId?: number | null;
+function Overlay({ layer, account, setLayer, leave, goBack, inside, navigation, find, setLink, suspended, surface: Surface, guard, editorId }: {
+  guard: (action: () => void) => void; editorId?: number | null; inside: boolean;
   navigation: FrameProps["navigation"]; find: () => void;
   setLink: (context: string | null) => void; suspended: boolean;
   layer: Layer; account: string | null; setLayer: (layer: Layer | null) => void; leave: () => void; goBack: () => void; surface?: MoneySurface;
@@ -297,7 +297,8 @@ function Overlay({ layer, account, setLayer, leave, goBack, navigation, find, se
     page: linked ? (place?.page ?? null) : null,
     go: (to) => {
       choose();
-      if (!linked) return showMoney();
+      // While access is rechecked Money keeps its place and its edit: nothing to reopen yet
+      if (!linked) return paused ? undefined : showMoney();
       // Only the open report or part of Settings is surely where Money is already;
       // a section's row also leaves whatever is open inside it.
       if (place && to !== place.page) guard(() => place.go(to));
@@ -316,6 +317,8 @@ function Overlay({ layer, account, setLayer, leave, goBack, navigation, find, se
       useStore.getState().openCompose();
     }),
     resume: draft ? () => away(resume) : undefined,
+    // the narrow bar carries Back itself, beside the menu
+    back: linked && inside && !narrow ? () => { choose(); goBack(); } : undefined,
   };
   return (
     <>
@@ -351,6 +354,7 @@ function Overlay({ layer, account, setLayer, leave, goBack, navigation, find, se
         </shell.Provider>
         <section aria-label="Money" tabIndex={-1} className="flex min-w-0 flex-1 flex-col outline-none">
           {narrow && <div className="flex h-12 shrink-0 items-center gap-1 border-b px-2">
+            {linked && inside && <IconButton label="Back" kbd="Esc" onClick={goBack}><ArrowLeftIcon /></IconButton>}
             <IconButton ref={opener} label="Menu" data-money-menu aria-expanded={menu} onClick={() => setMenu(true)}><MenuIcon /></IconButton>
             <span className="flex items-center gap-1.5 pl-1 text-[13.5px] font-medium"><WalletIcon className="size-[15px]" /> Money</span>
             <IconButton label="Find" className="ml-auto" onClick={find}><SearchIcon /></IconButton>

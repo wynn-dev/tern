@@ -1,4 +1,8 @@
-type Editor = { editorId: number | null; dirty: boolean }
+type Editor = {
+  editorId: number | null
+  dirty: boolean
+  close?: () => void
+}
 type EditorStore = {
   state: { isDirty: boolean }
   subscribe: (changed: () => void) => { unsubscribe: () => void }
@@ -88,8 +92,12 @@ export function reportNavigation(
   return notify
 }
 
-export function trackEditor(editorId: number | null, store: EditorStore) {
-  const editor = { editorId, dirty: store.state.isDirty }
+export function trackEditor(
+  editorId: number | null,
+  store: EditorStore,
+  close?: () => void
+) {
+  const editor: Editor = { editorId, dirty: store.state.isDirty, close }
   active = editor
   notify?.()
   const subscription = store.subscribe(() => {
@@ -103,4 +111,13 @@ export function trackEditor(editorId: number | null, store: EditorStore) {
     active = undefined
     notify?.()
   }
+}
+
+/**
+ * Closes the open editor, its changes gone: the host has asked about them
+ * before sending Money anywhere, even to the place it is already showing,
+ * where nothing else would close it.
+ */
+export function discardEditor() {
+  active?.close?.()
 }

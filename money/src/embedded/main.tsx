@@ -30,7 +30,7 @@ import { queries } from "@/lib/api"
 import { setLocale, setTimeZone } from "@/lib/format"
 import { applyHostTheme } from "@/lib/theme"
 import { hostShell, launch } from "./transport"
-import { pageOf, reportNavigation } from "./navigation"
+import { discardEditor, pageOf, reportNavigation } from "./navigation"
 import { EmbeddedSetup } from "./setup"
 import "./styles.css"
 
@@ -215,9 +215,11 @@ const channel = launch(async (path, _role, _code, host) => {
     back: () => {
       if (history.canGoBack()) history.back()
     },
-    // The host asked first if an edit would be lost. Its own place again
+    // The host asked first if an edit would be lost, so the open editor
+    // closes even where nothing moves. Its own place again
     // from a page inside it (Accounts from an account) goes up to it.
     go: (to) => {
+      discardEditor()
       const here = history.location
       if (to === `${here.pathname}${here.search}` || to === pageOf(here)) return
       // Another report keeps the period and accounts chosen for this one.
