@@ -19,7 +19,7 @@ export function NetWorth({
 }) {
   const query = useQuery({ ...queries.netWorth({ step: "week" }), ...live })
   return (
-    <section className="space-y-2 border-t border-rule pt-5 text-sm">
+    <section className="space-y-2 text-sm">
       <div className="flex items-center justify-between">
         <h2 className="text-title">Net worth</h2>
         <Link
