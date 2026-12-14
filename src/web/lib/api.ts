@@ -73,6 +73,8 @@ export type AiPatch = Partial<Omit<Settings["ai"], "apiKeySet" | "classifyEffort
 export type AiStatus = {
   enabled: boolean; claudePath: string | null; mode: "login" | "endpoint"; endpoint: string | null; busy: boolean; lastError: string | null;
   lastErrorCode: "signed_out" | "missing" | "rate_limited" | "failed" | null; classified: number;
+  /** While a rate limit holds background sorting back: when it may run again (ms since epoch). */
+  sortPausedUntil: number | null;
 };
 /** A build of Tern: the main commit it was built from and when. See src/server/update.ts. */
 export type Build = { sha: string; time: string };
