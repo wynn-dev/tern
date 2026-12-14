@@ -60,7 +60,9 @@ test("each operation separately checks access; 204, 404, rejection and change of
 test("only an exact owner role is owner; a failed Money start is told apart", () => {
   expect(access({ ...linked, role: "owner" })).toEqual({ ...linked, role: "owner" });
   for (const role of ["Owner", true, ["owner"], undefined]) expect(access({ ...linked, role })).toEqual({ ...linked, role: "ledger" });
-  expect(access({ state: "unavailable", reason: "adoption", unlinkContext: "x" })).toEqual({ state: "unavailable", reason: "adoption" });
+  const offline = { state: "unavailable", reason: "adoption", unlinkContext: "saved" } as const;
+  expect(access(offline)).toEqual(offline);
+  expect(access({ ...offline, unlinkContext: " " })).toEqual({ state: "unavailable", reason: "adoption" });
 });
 
 test("a ledger client keeps only its own well-formed code; an owner none", () => {

@@ -76,7 +76,7 @@ export function mcpConfig(url: string, token: string): string {
   )
 }
 
-export function useCopy(): [boolean, (text: string) => void] {
+export function useCopy(message?: string): [boolean, (text: string) => void] {
   const [copied, setCopied] = useState(false)
   useEffect(() => {
     if (!copied) return
@@ -87,7 +87,10 @@ export function useCopy(): [boolean, (text: string) => void] {
     copied,
     (text) =>
       void copyText(text).then(
-        () => setCopied(true),
+        () => {
+          setCopied(true)
+          if (message) toast(message)
+        },
         () => toast.error("Couldn't copy. Select the text and copy it instead.")
       ),
   ]
@@ -97,7 +100,7 @@ export function useCopy(): [boolean, (text: string) => void] {
  * Copies text. The Clipboard API exists only on https and localhost, so a
  * florin reached over plain http on the network falls back to execCommand.
  */
-async function copyText(text: string): Promise<void> {
+export async function copyText(text: string): Promise<void> {
   try {
     await navigator.clipboard.writeText(text)
     return
@@ -109,11 +112,14 @@ async function copyText(text: string): Promise<void> {
   area.setAttribute("readonly", "")
   area.style.position = "fixed"
   area.style.opacity = "0"
-  document.body.appendChild(area)
-  area.select()
-  const ok = document.execCommand("copy")
-  area.remove()
-  if (!ok) throw new Error("copy failed")
+  const parent = document.activeElement?.closest('[role="dialog"]') ?? document.body
+  parent.appendChild(area)
+  try {
+    area.select()
+    if (!document.execCommand("copy")) throw new Error("copy failed")
+  } finally {
+    area.remove()
+  }
 }
 
 /** A read-only value with a copy button: an address, a token. */

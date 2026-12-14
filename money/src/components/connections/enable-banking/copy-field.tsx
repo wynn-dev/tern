@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useCopy } from "@/components/settings/mcp"
 import { CheckIcon, CopyIcon } from "lucide-react"
 import {
   InputGroup,
@@ -17,7 +17,7 @@ export function CopyField({
   id?: string
   className?: string
 }) {
-  const [copied, setCopied] = useState(false)
+  const [copied, copy] = useCopy()
   return (
     <InputGroup className={className}>
       <InputGroupInput
@@ -31,12 +31,7 @@ export function CopyField({
         <InputGroupButton
           size="icon-xs"
           aria-label="Copy"
-          onClick={() => {
-            void navigator.clipboard.writeText(value).then(() => {
-              setCopied(true)
-              setTimeout(() => setCopied(false), 1500)
-            })
-          }}
+          onClick={() => copy(value)}
         >
           {copied ? <CheckIcon /> : <CopyIcon />}
         </InputGroupButton>

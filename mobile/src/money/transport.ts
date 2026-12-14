@@ -32,8 +32,10 @@ export function access(value: unknown): Access {
     return { state: a.state, ...(code && { code }) };
   }
   if (a?.state === "unavailable") {
-    if (a.reason === "transport" || a.reason === "adoption") return { state: "unavailable", reason: a.reason };
-    if (typeof a.unlinkContext === "string" && a.unlinkContext.trim()) return { state: "unavailable", unlinkContext: a.unlinkContext };
+    if (a.reason === "transport") return { state: "unavailable", reason: "transport" };
+    const { reason, unlinkContext } = a;
+    return { state: "unavailable", ...(reason === "adoption" && { reason }),
+      ...(typeof unlinkContext === "string" && unlinkContext.trim() && { unlinkContext }) };
   }
   return { state: "unavailable" };
 }
