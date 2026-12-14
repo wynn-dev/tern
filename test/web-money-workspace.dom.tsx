@@ -514,6 +514,13 @@ test("a narrow window folds Tern's sidebar into a drawer with the same places", 
     expect(sent).toEqual(["/accounts"]);
     expect(document.querySelector('[role="dialog"] aside')).toBeNull();
     expect(document.activeElement).toBe(document.querySelector('section[aria-label="Money"]'));
+    // Find from the drawer closes it, and keeps the keyboard in Find
+    await act(async () => menu.click());
+    await act(async () => [...sidebar().querySelectorAll("button")].find((b) => b.textContent.trim().startsWith("Find"))!.click());
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    expect(document.querySelector('[role="dialog"] aside')).toBeNull();
+    expect(menu.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(document.querySelector("[cmdk-input]"));
   } finally {
     g.matchMedia = media;
   }

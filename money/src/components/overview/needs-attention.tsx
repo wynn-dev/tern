@@ -176,8 +176,8 @@ function Dot() {
 }
 
 // "Bank sync failed: the session has expired" reads as a short headline
-// and its reason; a reason that runs long stays one line in the narrow side
-// column, with the whole of it in the title.
+// and its reason under it, wrapping rather than cut: on touch, or for someone
+// who can't retry, the line itself is the only place the reason shows.
 function split(text: string): [string, string | undefined] {
   const at = text.indexOf(": ")
   return at > 0 ? [text.slice(0, at), text.slice(at + 2)] : [text, undefined]
@@ -187,12 +187,10 @@ function Text({
   head,
   reason,
   count,
-  open,
 }: {
   head: ReactNode
   reason?: string
   count?: number
-  open?: boolean
 }) {
   return (
     <span className="flex min-w-0 flex-1 items-start gap-3">
@@ -200,14 +198,7 @@ function Text({
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="text-pretty">{head}</span>
         {!!(reason || count) && (
-          <span
-            title={reason}
-            className={
-              open
-                ? "text-[13px] text-pretty text-muted-foreground"
-                : "text-[13px] text-pretty text-muted-foreground lg:truncate"
-            }
-          >
+          <span className="text-[13px] text-pretty text-muted-foreground">
             {!!count && (
               <span className="tabular-nums">{count} connections · </span>
             )}
@@ -261,7 +252,7 @@ function Group({
   return (
     <li className="flex flex-col rounded-md px-2 py-1.5">
       <div className="flex min-h-8 items-center gap-3">
-        <Text open={open} reason={reason} count={items.length} head={head} />
+        <Text reason={reason} count={items.length} head={head} />
         {restricted ? (
           <OwnerOnly />
         ) : (

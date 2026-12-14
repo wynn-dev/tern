@@ -21,6 +21,8 @@ await mock.module(`${import.meta.dir}/../money/src/lib/platform.ts`, () => ({
   clientCode: () => undefined,
   openExternal: () => {},
   download: () => {},
+  hostShell: () => true,
+  hostBack: () => false,
 }));
 
 const { act } = await import("react");

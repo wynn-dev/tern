@@ -206,13 +206,21 @@ function Overlay({ layer, account, setLayer, leave, goBack, navigation, find, se
   const narrow = useNarrow();
   const [menu, setMenu] = useState(false);
   // the drawer hands the keyboard back: to Money after choosing a place, else to its button
-  const chose = useRef(false);
+  const chose = useRef<"money" | "elsewhere" | null>(null);
   const drawer = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
   const choose = () => {
-    chose.current = menu;
+    if (menu) chose.current = "money";
     setMenu(false);
   };
+  // Find opened from the drawer takes the keyboard; the drawer gets out of its way
+  useEffect(() => {
+    if (!layer.find) return;
+    setMenu((open) => {
+      if (open) chose.current = "elsewhere";
+      return false;
+    });
+  }, [layer.find]);
   useLayoutEffect(() => {
     const visibility = () => flushSync(() => setVisit((previous) => previous + 1));
     document.addEventListener("visibilitychange", visibility);
@@ -322,9 +330,9 @@ function Overlay({ layer, account, setLayer, leave, goBack, navigation, find, se
                 onCloseAutoFocus={(e) => {
                   e.preventDefault();
                   const into = chose.current;
-                  chose.current = false;
-                  // a question about unsaved changes keeps the keyboard
-                  if (document.activeElement?.closest('[role="dialog"], [role="alertdialog"]')) return;
+                  chose.current = null;
+                  // Find, or a question about unsaved changes, keeps the keyboard
+                  if (into === "elsewhere" || document.activeElement?.closest('[role="dialog"], [role="alertdialog"]')) return;
                   (into ? root.current?.querySelector<HTMLElement>('section[aria-label="Money"]') : opener.current)?.focus();
                 }}
                 className="fixed inset-y-0 left-0 z-50 flex w-[min(280px,85vw)] bg-sidebar shadow-2xl outline-none duration-200 ease-(--ease-snap) data-[state=closed]:animate-out data-[state=closed]:slide-out-to-left data-[state=open]:animate-in data-[state=open]:slide-in-from-left">
