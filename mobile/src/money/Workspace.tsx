@@ -54,28 +54,36 @@ export function Workspace({ start }: { start: "money" | "find" }) {
   const find = useMemo(() => createFind(transport(server, fetch, () => {
     if (pairing === useSession.getState().pairing) void signOut();
   }, pairing?.token ?? null, denied), start), [server, pairing, start]);
-  const { screen, access, editor } = useStore(find.store);
+  const { screen, access, editor, suspended } = useStore(find.store);
   const focused = useIsFocused();
   const [active, setActive] = useState(AppState.currentState === "active");
   const { left, right, bottom } = useSafeAreaInsets();
   useEffect(() => {
-    const sub = AppState.addEventListener("change", state => {
-      if (state !== "active") find.exit();
-      setActive(state === "active");
-    });
     beforeSignOut.add(find.exit);
-    return () => { sub.remove(); beforeSignOut.delete(find.exit); find.exit(); };
+    return () => { beforeSignOut.delete(find.exit); find.exit(); };
   }, [find]);
   useEffect(() => {
-    if (!active || !focused || !server) return;
-    let stopped = false;
+    if (!focused || !server) return;
+    let visit = 0;
     let timer: ReturnType<typeof setTimeout>;
-    const next = () => {
-      if (!stopped) timer = setTimeout(() => void find.refresh().then(next), 3000);
+    const change = (state: string) => {
+      const current = ++visit;
+      clearTimeout(timer);
+      if (state !== "active") {
+        find.suspend();
+        setActive(false);
+        return;
+      }
+      setActive(true);
+      const next = () => {
+        if (current === visit) timer = setTimeout(() => void find.refresh().then(next), 3000);
+      };
+      void find.resume().then(next);
     };
-    void find.resume().then(next);
-    return () => { stopped = true; clearTimeout(timer); find.cover(); };
-  }, [active, focused, server, find]);
+    const sub = AppState.addEventListener("change", change);
+    change(AppState.currentState ?? "unknown");
+    return () => { visit++; sub.remove(); clearTimeout(timer); find.cover(); };
+  }, [focused, server, find]);
 
   const context = unlinkContext(access);
   const unlink = () => Alert.alert("Unlink Money?", "Unsaved Money changes will be lost. This iPhone will need the Florin owner’s approval again. Mail and Calendar stay paired.", [
@@ -88,7 +96,7 @@ export function Workspace({ start }: { start: "money" | "find" }) {
   const onBack = useCallback((handler: (() => void) | null) => setInside(() => handler), []);
   const detail = start === "find" && screen.kind !== "find";
   const guard = screen.kind === "money" && access?.state === "linked" && editor?.dirty !== false;
-  const customBack = detail || !!inside || guard;
+  const customBack = detail || !!inside || guard || !!suspended;
   const back = () => find.navigate(() => inside ? inside() : detail ? find.back() : router.back(), confirmDiscard);
   const openFind = useCallback(() => find.navigate(() => router.push("/find"), confirmDiscard), [find]);
   return (
@@ -100,14 +108,15 @@ export function Workspace({ start }: { start: "money" | "find" }) {
         <Stack.Toolbar.Button hidden={!customBack} icon="chevron.left" accessibilityLabel={inside ? "Back in Money" : detail ? "Back to Find" : "Back"} onPress={back}>{inside || !detail ? "Back" : "Find"}</Stack.Toolbar.Button>
       </Stack.Toolbar>
       <Stack.Toolbar placement="right">
-        <Stack.Toolbar.Menu hidden={screen.kind !== "money" || !context} icon="ellipsis" accessibilityLabel="Money options">
+        <Stack.Toolbar.Menu hidden={screen.kind !== "money" || !context || !!suspended} icon="ellipsis" accessibilityLabel="Money options">
           <Stack.Toolbar.MenuAction destructive icon="minus.circle" onPress={unlink}>Unlink Money</Stack.Toolbar.MenuAction>
         </Stack.Toolbar.Menu>
         <Stack.Toolbar.Button hidden={start !== "money"} icon="magnifyingglass" accessibilityLabel="Find" onPress={openFind} />
         <Stack.Toolbar.Button hidden={start !== "find" || detail} icon="creditcard" accessibilityLabel="Money" onPress={() => router.push("/money")} />
       </Stack.Toolbar>
-      <View style={{ flex: 1, backgroundColor: C.bg, paddingLeft: left, paddingRight: right, paddingBottom: screen.kind === "mail" ? bottom : 0 }} onAccessibilityEscape={back}>
-        {!server ? <Empty icon="lock" title="Pair with Tern First" line="Use a pairing code from Tern’s Settings › Phone. Money also needs separate owner approval." /> : !active ? null :
+      <View style={{ flex: 1, backgroundColor: C.bg, paddingLeft: left, paddingRight: right, paddingBottom: screen.kind === "mail" ? bottom : 0, opacity: suspended ? 0 : 1 }}
+        pointerEvents={suspended ? "none" : "auto"} accessibilityElementsHidden={suspended} onAccessibilityEscape={back}>
+        {!server ? <Empty icon="lock" title="Pair with Tern First" line="Use a pairing code from Tern’s Settings › Phone. Money also needs separate owner approval." /> : !active && !suspended ? null :
           screen.kind === "mail" ? <Reader account={screen.account} thread={screen.thread} /> :
           screen.kind === "find" ? <Results find={find} /> :
           access?.state === "linked" && focused ? <Surface key={access.context} context={access.context} find={find} open={screen.id} onBack={onBack} onFind={openFind} /> :

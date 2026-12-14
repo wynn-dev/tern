@@ -47,7 +47,11 @@ window.addEventListener('load', () => {
     port = event.ports[0];
     port.onmessage = ({data}) => send(data);
     port.onmessageerror = () => send({type:'error'});
-    window.ternMoney = message => message.type === 'close' ? close() : port.postMessage(message);
+    window.ternMoney = message => {
+      if (message.type === 'close') close();
+      else if (message.type === 'suspend') frame.inert = message.value;
+      else port.postMessage(message);
+    };
     send({type:'ready'});
     port.postMessage(${JSON.stringify({ type: "start", open })});
   });

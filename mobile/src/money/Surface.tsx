@@ -45,8 +45,9 @@ export function Surface({ find, context, open, onBack, onFind }: Props) {
     };
     const timer = setTimeout(error, 15000);
     fail.current = error;
-    const unwatch = find.store.subscribe(({ screen, access }) => {
+    const unwatch = find.store.subscribe(({ screen, access, suspended }, previous) => {
       if (screen.kind !== "money" || screen.id !== open || access?.state !== "linked" || access.context !== context) close();
+      else if (suspended !== previous.suspended) send({ type: "suspend", value: !!suspended });
     });
     let tag: string | undefined;
     let connected = false;
@@ -61,6 +62,7 @@ export function Surface({ find, context, open, onBack, onFind }: Props) {
         if (!connected && data?.type === "ready") {
           connected = true;
           clearTimeout(timer);
+          if (find.store.getState().suspended) send({ type: "suspend", value: true });
           setReady(true);
           return;
         }

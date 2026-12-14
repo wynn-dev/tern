@@ -41,6 +41,12 @@ test("isolated local document: a single ready port, exact item, Back, no markup 
   handlers.message(valid); handlers.message(valid);
   expect(messages).toEqual([{ type: "start", open: 71 }]);
   expect(native.map(v => JSON.parse(v).data.type)).toEqual(["wrapper", "ready"]);
+  for (const value of [true, false]) {
+    runInNewContext(deliver({ type: "suspend", value }), { window });
+    expect(frame).toMatchObject({ inert: value });
+    expect(removed || closed).toBe(false);
+    expect(messages).toHaveLength(1);
+  }
   runInNewContext(deliver({ type: "back" }), { window });
   expect(messages.at(-1)).toEqual({ type: "back" });
   runInNewContext(deliver({ type: "close" }), { window });

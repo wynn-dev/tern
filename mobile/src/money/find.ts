@@ -9,6 +9,7 @@ type State = {
   scope: Scope;
   access?: Access;
   editor?: { id: number | null; dirty: boolean };
+  suspended?: boolean;
   results: { [K in keyof Groups]?: Groups[K] | null };
 };
 
@@ -17,6 +18,7 @@ export function createFind(api: ReturnType<typeof transport>, start: "money" | "
   const store = createStore<State>(initial);
   const { getState: get, setState: set } = store;
   let check: AbortController | undefined;
+  let checking: Promise<boolean> | undefined;
   let query: AbortController | undefined;
   let unlinking: AbortController | undefined;
   let active = false;
@@ -53,13 +55,20 @@ export function createFind(api: ReturnType<typeof transport>, start: "money" | "
   }
   async function refresh() {
     if (!active || unlinking) return false;
-    check?.abort();
+    if (checking && !check?.signal.aborted) return checking;
     check = new AbortController();
     const { signal } = check;
+    checking = verify(signal).finally(() => {
+      if (check?.signal === signal) checking = undefined;
+    });
+    return checking;
+  }
+  async function verify(signal: AbortSignal) {
     const status = await api.status(signal).catch(() => ({ state: "unavailable" }) as const);
     if (signal.aborted) return false;
     const first = !get().access;
     const same = updateAccess(status);
+    if (same && get().suspended) set({ suspended: false });
     if (first && status.state === "linked" && get().text.trim()) input.submitted(get().text);
     return same;
   }
@@ -96,19 +105,20 @@ export function createFind(api: ReturnType<typeof transport>, start: "money" | "
   return {
     store, edit, refresh, api,
     editor({ editorId, dirty }: { editorId?: number | null; dirty?: boolean }) {
-      if (!active || get().screen.kind !== "money") return;
+      if ((!active && !get().suspended) || get().screen.kind !== "money") return;
       const valid = editorId === null || (typeof editorId === "number" && Number.isSafeInteger(editorId) && editorId > 0);
       set({ editor: valid && typeof dirty === "boolean" ? { id: editorId, dirty } : undefined });
     },
     navigate(leave: () => void, confirm: (discard: () => void) => void) {
+      if (get().suspended) return;
       const { screen, access, editor } = get();
       if (screen.kind !== "money" || access?.state !== "linked" || editor?.dirty === false) return leave();
       confirm(() => {
         const current = get();
-        if (active && current.screen === screen && current.access === access && current.editor === editor) leave();
+        if (active && !current.suspended && current.screen === screen && current.access === access && current.editor === editor) leave();
       });
     },
-    unavailable() { if (active) updateAccess({ state: "unavailable" }); },
+    unavailable() { if (active || get().suspended) updateAccess({ state: "unavailable" }); },
     scope(scope: Scope) {
       const current = get();
       edit(current.scope === "all" || current.scope === scope ? current.text : "", scope);
@@ -119,6 +129,14 @@ export function createFind(api: ReturnType<typeof transport>, start: "money" | "
       const covered = !!get().access;
       await refresh();
       if (active && covered && get().screen.kind === "find" && get().text) input.submitted(get().text);
+    },
+    suspend() {
+      active = false;
+      if (get().screen.kind !== "money" || get().access?.state !== "linked") return clear();
+      input.stop();
+      query?.abort();
+      check?.abort();
+      set({ suspended: true });
     },
     cover() {
       active = false;

@@ -148,6 +148,58 @@ test("one query, three scoped POSTs, context only on Money; native reader and Mo
   expect(d.state()).toEqual({ screen: { kind: "find" }, scope: "all", results: {}, text: "" });
 });
 
+test("a periodic check cannot cancel a transaction tap or open stale results", async () => {
+  for (const change of ["none", "query", "revoked"]) {
+    const { find, state, run, calls, status } = fixture();
+    await find.resume(); await run();
+    if (change === "revoked") status({ state: "revoked" });
+    const before = calls.length;
+    const tap = find.open(hit.id);
+    const poll = find.refresh();
+    if (change === "query") find.edit("");
+    await Promise.all([tap, poll]);
+    expect(state().screen).toEqual(change === "none" ? { kind: "money", id: hit.id } : { kind: "find" });
+    expect(calls.length - before).toBe(1);
+    find.exit();
+  }
+});
+
+test("temporary inactivity conceals the same editor until the latest check succeeds", async () => {
+  const { find, state, run } = fixture();
+  await find.resume(); await run(); await find.open(hit.id);
+  find.editor({ editorId: hit.id, dirty: true });
+  const { screen, editor } = state();
+  find.suspend();
+  expect(state().suspended).toBe(true);
+  const first = find.resume();
+  find.suspend();
+  await first;
+  expect(state().suspended).toBe(true);
+  const latest = find.resume();
+  expect(state().suspended).toBe(true);
+  await latest;
+  expect(state().suspended).toBeFalsy();
+  expect(state().screen).toBe(screen);
+  expect(state().editor).toBe(editor);
+});
+
+test("a suspended editor is destroyed on a failed check, changed grant, logout or route exit", async () => {
+  for (const change of ["unavailable", "revoked", "linked", "logout", "cover"]) {
+    const { find, state, run, status } = fixture();
+    await find.resume(); await run(); await find.open(hit.id);
+    find.editor({ editorId: hit.id, dirty: true });
+    find.suspend();
+    status({ state: change, context: "different" });
+    const resumed = find.resume();
+    if (change === "logout") find.exit();
+    if (change === "cover") find.cover();
+    await resumed;
+    expect(state().editor).toBeUndefined();
+    expect(state().screen.kind).toBe("find");
+    expect(state().text).toBe("");
+  }
+});
+
 test("Money-only text stays private even when the scope switches; no new search on owner replacement", async () => {
   const d = fixture(); await d.find.resume();
   d.find.scope("money"); await d.run();
