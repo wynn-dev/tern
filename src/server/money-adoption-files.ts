@@ -8,6 +8,7 @@ import { createConnection } from "node:net";
 import { homedir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { dataDir } from "./config";
+import { ledgerShape } from "../../money/src/server/db/ledger-upgrade";
 
 export const stat = (path: string) => lstatSync(path, { throwIfNoEntry: false });
 export const root = () => resolve(dataDir());
@@ -164,11 +165,8 @@ export function lockedLedger(ledger: string, links: string, action: () => void) 
       if ((database.query("PRAGMA quick_check").get() as { quick_check: string }).quick_check !== "ok")
         throw new Error("Money database integrity check failed. Keep the original data and check your backups.");
       try {
-        if (path === ledger) {
-          const last = database.query("SELECT name FROM __drizzle_migrations ORDER BY id DESC LIMIT 1").get() as { name: string };
-          if (last?.name !== "20261212215638_transaction_identity") throw new Error();
-          database.query("SELECT history_after FROM transactions LIMIT 0").all();
-        } else database.query("SELECT client, state, grant FROM links LIMIT 0").all();
+        if (path === ledger) ledgerShape(query => database.query(query).all());
+        else database.query("SELECT client, state, grant FROM links LIMIT 0").all();
       } catch { throw new Error(unsupported); }
     }
     for (const handle of handles) {

@@ -9,6 +9,7 @@ import * as schema from "./schema"
 import type { MigrationMeta } from "drizzle-orm/migrator"
 
 import { migrationFiles } from "./migrations"
+import { upgradeLedger } from "./ledger-upgrade"
 
 function migrations(): MigrationMeta[] {
   return Object.entries(migrationFiles)
@@ -61,14 +62,20 @@ export function openDatabase(path: string) {
       ? outer.transaction(run)
       : transaction(run, { behavior: "immediate", ...config })
   }
-  migrateSync(
-    migrations(),
-    (database as unknown as { session: Parameters<typeof migrateSync>[1] })
-      .session,
-    {}
-  )
-  addDefaultCategories(database)
-  return database
+  try {
+    database.transaction(() => upgradeLedger(database.$client))
+    migrateSync(
+      migrations(),
+      (database as unknown as { session: Parameters<typeof migrateSync>[1] })
+        .session,
+      {}
+    )
+    addDefaultCategories(database)
+    return database
+  } catch (error) {
+    database.$client.close()
+    throw error
+  }
 }
 
 /** The category opening balances are booked to, found by this key whatever its name. */
