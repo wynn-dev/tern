@@ -37,6 +37,7 @@ import { useSizeClass } from "@/lib/useSizeClass";
 import { useThreadActions } from "@/lib/useThreadActions";
 import { useShallow } from "zustand/react/shallow";
 import { useUi } from "@/lib/ui";
+import { usePlaces } from "@/components/PlaceButtons";
 
 /**
  * The mail screen. Folded (compact width) it's the list, and a thread is pushed on top. Unfolded (regular width)
@@ -47,6 +48,7 @@ export default function Mail() {
   const { left, right, bottom } = useSafeAreaInsets();
   const { sizeClass, width } = useSizeClass();
   const navigation = useNavigation();
+  const places = usePlaces("mail");
   const regular = sizeClass === "regular";
   const header = useHeaderHeight();
   // what Mail shows from the store, and the open thread only beside the list: opening one folded, or a pick, doesn't
@@ -227,7 +229,9 @@ export default function Mail() {
         <Stack.Toolbar.Button hidden={!picking} onPress={() => (allPicked ? useUi.getState().setPicked(new Set()) : useUi.getState().setPicked(new Set(allKeys())))}>
           {allPicked ? "Deselect All" : "Select All"}
         </Stack.Toolbar.Button>
-        <Stack.Toolbar.Menu hidden={picking} icon="tray.2" accessibilityLabel="Mailboxes">
+        {/* Mail, Calendar and Money first, where they are on Calendar and Money; the mailboxes after, a glass of their own */}
+        {places.buttons(picking)}
+        <Stack.Toolbar.Menu hidden={picking} separateBackground icon="tray.2" accessibilityLabel="Mailboxes">
           <Stack.Toolbar.Menu inline title="Mailboxes">
             {MAILBOXES.map((m) => (
               <Stack.Toolbar.MenuAction key={m.view} icon={m.icon} isOn={ui.view === m.view} subtitle={mailboxCount(m.view, accounts.data?.counts, ui.account)} onPress={() => ui.setView(m.view)}>
@@ -264,6 +268,8 @@ export default function Mail() {
               ))}
             </Stack.Toolbar.Menu>
           ) : null}
+          {/* Find, across Mail, Calendar and Money, two taps from the list as it was from Tern's old menu: Search below is Mail's own */}
+          <Stack.Toolbar.MenuAction icon="magnifyingglass" onPress={() => router.push("/find")}>Find</Stack.Toolbar.MenuAction>
           <Stack.Toolbar.MenuAction icon="gearshape" onPress={openSettings}>Settings</Stack.Toolbar.MenuAction>
         </Stack.Toolbar.Menu>
       </Stack.Toolbar>
@@ -272,9 +278,16 @@ export default function Mail() {
         <Stack.Toolbar.Button hidden={!picking} variant="done" onPress={endPicking}>
           Done
         </Stack.Toolbar.Button>
-        <Stack.Toolbar.Button hidden={!showActions || picking} icon={actions.inTrash ? "trash.slash" : "trash"} onPress={actions.trash} accessibilityLabel={actions.inTrash ? "Restore from Trash" : "Trash"} />
+        {/* the rail holds nine buttons: offline beside an open thread, Trash goes to the top of More so that the offline
+            button fits (else Search and New Message would drop into an overflow menu) */}
+        <Stack.Toolbar.Button hidden={!showActions || picking || !online} icon={actions.inTrash ? "trash.slash" : "trash"} onPress={actions.trash} accessibilityLabel={actions.inTrash ? "Restore from Trash" : "Trash"} />
         {/* The inline action is the visible reply. The full composer and other mail actions stay in More. */}
         <Stack.Toolbar.Menu hidden={!showActions || picking} icon="ellipsis" accessibilityLabel="More">
+          {!online ? (
+            <Stack.Toolbar.MenuAction icon={actions.inTrash ? "trash.slash" : "trash"} onPress={actions.trash}>
+              {actions.inTrash ? "Restore from Trash" : "Trash"}
+            </Stack.Toolbar.MenuAction>
+          ) : null}
           <Stack.Toolbar.MenuAction icon="arrowshape.turn.up.left" onPress={actions.reply}>Reply in Composer</Stack.Toolbar.MenuAction>
           {actions.canReplyAll ? (
             <Stack.Toolbar.MenuAction icon="arrowshape.turn.up.left.2" onPress={actions.replyAll}>Reply All</Stack.Toolbar.MenuAction>
@@ -292,15 +305,7 @@ export default function Mail() {
             <Stack.Toolbar.MenuAction icon="xmark.bin" destructive onPress={actions.spam}>Report Spam</Stack.Toolbar.MenuAction>
           )}
         </Stack.Toolbar.Menu>
-        <Stack.Toolbar.Menu hidden={picking} icon="square.grid.2x2" accessibilityLabel="Tern">
-          <Stack.Toolbar.MenuAction icon="envelope" isOn onPress={() => {}}>Mail</Stack.Toolbar.MenuAction>
-          <Stack.Toolbar.MenuAction icon="calendar" onPress={() => router.push("/calendar")}>Calendar</Stack.Toolbar.MenuAction>
-          <Stack.Toolbar.MenuAction icon="creditcard" onPress={() => router.push("/money")}>Money</Stack.Toolbar.MenuAction>
-          <Stack.Toolbar.MenuAction icon="magnifyingglass" onPress={() => router.push("/find")}>Find</Stack.Toolbar.MenuAction>
-        </Stack.Toolbar.Menu>
-        {/* the rail holds nine buttons: offline beside an open thread, the offline button takes Settings' place and its
-            alert leads there, as that's where to go when the computer is gone for good (else Search and New Message
-            would drop into an overflow menu) */}
+        {/* offline beside an open thread, its alert leads to Settings, as that's where to go when the computer is gone for good */}
         <Stack.Toolbar.Button
           hidden={online}
           icon="wifi.exclamationmark"
