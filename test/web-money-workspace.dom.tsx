@@ -598,6 +598,13 @@ test("a narrow Money bar goes to Mail or Calendar in one click, back where they 
     await act(async () => place({ section: "/settings", page: "/settings/general", go: (to) => void went.push(to) }));
     await act(async () => to("Money").click());
     expect(went).toEqual([]);
+    // Money's front page is the menu's first place, for when there's no Back to it
+    await act(async () => document.querySelector<HTMLButtonElement>('section[aria-label="Money"] [aria-label="Menu"]')!.click());
+    const home = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] aside nav button')].find((b) => b.textContent.trim() === "Home")!;
+    expect(home).toBeDefined();
+    await act(async () => home.click());
+    expect(went).toEqual(["/"]);
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
     await act(async () => document.querySelector<HTMLButtonElement>('section[aria-label="Money"] [aria-label="Back"]')!.click());
     expect(backs).toBe(1);
 

@@ -13,6 +13,7 @@ import { type ThemePref, nextPref, useTheme } from "@/hooks/theme";
 import { api } from "@/lib/api";
 import { scopedCounts } from "@/lib/counts";
 import { accountTrouble, CATCHING_UP } from "@/lib/format";
+import { backToMail } from "@/lib/mail-place";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { CATEGORY, Dot } from "./bits";
@@ -86,17 +87,6 @@ function Item({
  * nothing, so its thread or week stays put. From Money each asks first when leaving would lose an
  * unsaved Money edit, as the sidebar's rows do.
  */
-// Where Mail was last (its folder, account, thread and search), so coming back from Calendar,
-// or through Money from Calendar, lands there rather than in a fresh Inbox.
-let lastMail: Pick<ReturnType<typeof useStore.getState>, "view" | "account" | "selected" | "query"> | null = null;
-useStore.subscribe(({ view, account, selected, query }) => {
-  if (view !== "calendar") lastMail = { view, account, selected, query };
-});
-const backToMail = () => {
-  if (!lastMail) return useStore.getState().setView("inbox");
-  useStore.setState({ ...lastMail, cursor: 0 });
-};
-
 export function Destinations() {
   const money = useMoneyShell();
   const workspace = useWorkspace();
@@ -273,6 +263,12 @@ export function Sidebar({ className, drawer = false }: {
               {money.back && (
                 <Item active={false} onClick={money.back} hint="Esc">
                   <ArrowLeftIcon /> Back
+                </Item>
+              )}
+              {/* the bar's Money stays where you are; the drawer's Home goes to Money's front page */}
+              {drawer && (
+                <Item active={money.section === "/"} disabled={!money.section} onClick={() => money.go("/")}>
+                  Home
                 </Item>
               )}
               {SECTIONS.map((s) => {
