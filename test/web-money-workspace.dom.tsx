@@ -8,11 +8,12 @@ for (const k of Object.getOwnPropertyNames(win)) {
   try { g[k] = (win as unknown as Record<string, unknown>)[k]; } catch {}
 }
 Object.assign(g, { window: win, document: win.document, navigator: win.navigator, location: win.location, history: win.history, IS_REACT_ACT_ENVIRONMENT: true });
-const { act, useEffect } = await import("react");
+const { act, useEffect, useState } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { QueryClient, QueryClientProvider, onlineManager } = await import("@tanstack/react-query");
 const { TooltipProvider } = await import("../src/web/components/ui/tooltip");
 const { Workspace, WorkspaceButton } = await import("../src/web/money/workspace");
+const { NarrowBar, NarrowDrawer, Sidebar } = await import("../src/web/components/sidebar");
 const { MoneySection, SettingsDialog } = await import("../src/web/components/settings");
 const { PhoneSection } = await import("../src/web/components/phone");
 const { clearMoney } = await import("../src/web/money/lifecycle");
@@ -556,6 +557,68 @@ test("a narrow window folds Tern's sidebar into a drawer with the same places", 
   }
 });
 
+test("a narrow Money bar goes to Mail or Calendar in one click, back where they were, asking first about an unsaved edit", async () => {
+  const media = g.matchMedia;
+  g.matchMedia = (query: string) => ({ matches: query.includes("768"), addEventListener() {}, removeEventListener() {} });
+  const bar = () => document.querySelector<HTMLElement>('section[aria-label="Money"] nav[aria-label="Tern"]');
+  const to = (name: string) => [...bar()!.querySelectorAll("button")].find((b) => b.textContent.trim() === name)!;
+  // the Money button outside Money, as the sidebar's row is
+  const openMoney = () => act(async () => [...document.querySelectorAll("button")].find((b) => b.textContent.includes("G M"))!.click());
+  try {
+    useStore.setState({ view: "sent", selected: "acct-a:thread-1" });
+    await setup();
+    await openMoney();
+    expect(mounted).toBe(true);
+    // the three, labelled, in the bar Money already had; Money is where you are
+    expect([...bar()!.querySelectorAll("button")].map((b) => b.textContent.trim())).toEqual(["Mail", "Calendar", "Money"]);
+    expect(to("Money").getAttribute("aria-current")).toBe("page");
+    expect(to("Mail").getAttribute("aria-current")).toBeNull();
+    // the drawer keeps Money's own places, not a second Mail, Calendar and Money
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Menu"]')!.click());
+    const drawer = document.querySelector<HTMLElement>('[role="dialog"] aside')!;
+    const names = [...drawer.querySelectorAll("nav button")].map((b) => b.textContent.trim());
+    expect(names.some((n) => /^(Inbox|Calendar|Money)/.test(n))).toBe(false);
+    expect(names.some((n) => n.startsWith("Find"))).toBe(true);
+    await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+
+    // Mail: back to the folder and thread Money opened over
+    await act(async () => to("Mail").click());
+    expect(mounted).toBe(false);
+    expect(useStore.getState()).toMatchObject({ view: "sent", selected: "acct-a:thread-1" });
+
+    // Calendar, in one click, with an unsaved edit asked about first
+    await openMoney();
+    await act(async () => report({ editorId: 7, dirty: true }));
+    await act(async () => to("Calendar").click());
+    expect(document.body.innerText).toContain("Discard unsaved Money changes?");
+    await click("Keep editing");
+    expect(mounted).toBe(true);
+    expect(useStore.getState().view).toBe("sent");
+    await act(async () => to("Calendar").click());
+    await click("Discard");
+    expect(mounted).toBe(false);
+    expect(useStore.getState().view).toBe("calendar");
+    expect(location.pathname).toBe("/calendar");
+
+    // from Calendar, Mail is the inbox
+    await openMoney();
+    await act(async () => to("Mail").click());
+    expect(mounted).toBe(false);
+    expect(useStore.getState().view).toBe("inbox");
+  } finally {
+    g.matchMedia = media;
+    useStore.setState({ view: "inbox", selected: null });
+  }
+});
+
+test("a wide window keeps Mail, Calendar and Money in Tern's sidebar, with no second switcher", async () => {
+  await setup();
+  await click("Money");
+  expect(document.querySelector('nav[aria-label="Tern"]')).toBeNull();
+  for (const name of ["Inbox", "Calendar", "Money"]) expect(row(name)).toBeDefined();
+});
+
 test("Escape that closes Tern's Settings over Money leaves Money where it is", async () => {
   await setup();
   await click("Money");
@@ -646,4 +709,97 @@ test("Back in Tern's sidebar goes back through Money's own pages, asking about a
   await click("Discard changes");
   expect(backs).toBe(1);
   expect(mounted).toBe(true);
+});
+
+// Tern's one bar from Mail and Calendar, as app.tsx lays it out phone-wide: the bar, and the sidebar in its drawer
+function NarrowMail() {
+  const [menu, setMenu] = useState(false);
+  return (
+    <>
+      <NarrowBar menu={menu} onMenu={() => setMenu(true)} />
+      <NarrowDrawer open={menu} onOpenChange={setMenu}><Sidebar className="w-full" drawer /></NarrowDrawer>
+    </>
+  );
+}
+async function setupNarrow(widths: string[]) {
+  g.matchMedia = (query: string) => ({ matches: widths.some((w) => query.includes(w)), addEventListener() {}, removeEventListener() {} });
+  access = linked;
+  opened = [];
+  mounted = false;
+  g.fetch = async (path: string) => Response.json(path === "/api/money/status" ? access : {});
+  const el = document.createElement("div");
+  document.body.append(el);
+  root = createRoot(el);
+  await act(async () => root.render(<QueryClientProvider client={queries}><TooltipProvider><Workspace enabled surface={Probe}><NarrowMail /></Workspace></TooltipProvider></QueryClientProvider>));
+}
+const narrowBar = () => document.querySelector<HTMLElement>('nav[aria-label="Tern"]')!;
+const destination = (name: string) => [...narrowBar().querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent.trim()) === name)!;
+const here = () => narrowBar().querySelector('[aria-current="page"]')?.textContent.trim();
+const wideMedia = g.matchMedia;
+
+test("from Mail and Calendar the bar goes to each of the three in one click, and the one you're in keeps its place", async () => {
+  try {
+    useStore.setState({ view: "sent", selected: "acct-a:thread-1" });
+    await setupNarrow(["768"]);
+    expect([...narrowBar().querySelectorAll("button")].map((b) => b.textContent.trim())).toEqual(["Mail", "Calendar", "Money"]);
+    expect(here()).toBe("Mail");
+    // Mail, already here: the folder and the open thread stay
+    await act(async () => destination("Mail").click());
+    expect(useStore.getState()).toMatchObject({ view: "sent", selected: "acct-a:thread-1" });
+
+    await act(async () => destination("Calendar").click());
+    expect(useStore.getState().view).toBe("calendar");
+    expect(here()).toBe("Calendar");
+    await act(async () => destination("Mail").click());
+    expect(useStore.getState().view).toBe("inbox");
+    expect(here()).toBe("Mail");
+
+    await act(async () => destination("Money").click());
+    await act(async () => new Promise((r) => setTimeout(r, 30)));
+    expect(document.querySelector('section[aria-label="Money"]')).not.toBeNull();
+    expect(mounted).toBe(true);
+    // Money's own bar, in the same place, says where you are now
+    const moneyBar = document.querySelector('section[aria-label="Money"] nav[aria-label="Tern"]')!;
+    expect(moneyBar.querySelector('[aria-current="page"]')?.textContent.trim()).toBe("Money");
+  } finally {
+    g.matchMedia = wideMedia;
+    useStore.setState({ view: "inbox", selected: null });
+  }
+});
+
+test("the drawer holds the folders and Find, not a second Calendar and Money", async () => {
+  try {
+    await setupNarrow(["768"]);
+    const menu = document.querySelector<HTMLButtonElement>('[aria-label="Menu"]')!;
+    expect(menu.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => menu.click());
+    const rows = [...document.querySelectorAll('[role="dialog"] aside nav button')].map((b) => b.textContent.trim());
+    expect(rows.some((n) => n.startsWith("Find"))).toBe(true);
+    expect(rows.some((n) => n.startsWith("Inbox"))).toBe(true);
+    expect(rows.some((n) => n.startsWith("Sent"))).toBe(true);
+    expect(rows.some((n) => /^(Calendar|Money)/.test(n))).toBe(false);
+    // the keyboard lands on where you are
+    expect(document.activeElement?.textContent.trim().startsWith("Inbox")).toBe(true);
+  } finally {
+    g.matchMedia = wideMedia;
+    useStore.setState({ view: "inbox", selected: null });
+  }
+});
+
+test("below 360px the two you're not in keep their icons, named for a reader and by a tooltip", async () => {
+  try {
+    await setupNarrow(["768", "360"]);
+    expect(destination("Mail").textContent.trim()).toBe("Mail");
+    expect(destination("Mail").hasAttribute("aria-label")).toBe(false);
+    for (const name of ["Calendar", "Money"]) {
+      const button = destination(name);
+      expect(button.getAttribute("aria-label")).toBe(name);
+      expect(button.textContent.trim()).toBe("");
+      // a tooltip's trigger
+      expect(button.hasAttribute("data-state")).toBe(true);
+    }
+  } finally {
+    g.matchMedia = wideMedia;
+    useStore.setState({ view: "inbox", selected: null });
+  }
 });

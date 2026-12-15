@@ -321,3 +321,7 @@ kbd {
   .mail-desk > main, .reply-dock { grid-column-start: 2; grid-column-end: -1; }
   .time-docked { width: min(440px, 100vw); }
 }
+/* Phone-wide, the sidebar is a drawer under Tern's one bar (sidebar.tsx): the list and the letter take the width. */
+@media (width < 768px) {
+  .mail-desk { grid-template-columns: 0 minmax(0, 1fr) 0; }
+}

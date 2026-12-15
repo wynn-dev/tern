@@ -1,11 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import {
   CalendarDaysIcon, InboxIcon, Loader2Icon, MonitorIcon, MoonIcon, PenLineIcon, PenSquareIcon, PlusIcon, SearchIcon, SettingsIcon, SunIcon,
-  AlertCircleIcon, ArrowLeftIcon, HourglassIcon, WalletIcon,
+  AlertCircleIcon, ArrowLeftIcon, HourglassIcon, MenuIcon, WalletIcon,
 } from "lucide-react";
 import { pagesOf, SECTIONS } from "@/money/sections";
-import { useMoneyShell, useWorkspace } from "@/money/shell";
-import { Fragment, useMemo } from "react";
+import { COMPACT, useMedia, useMoneyShell, useWorkspace } from "@/money/shell";
+import { Dialog as Sheet } from "radix-ui";
+import { Fragment, useMemo, useRef } from "react";
 import { motion } from "motion/react";
 import { useAccounts } from "@/hooks/data";
 import { type ThemePref, nextPref, useTheme } from "@/hooks/theme";
@@ -79,10 +80,120 @@ function Item({
 }
 
 /**
+ * Mail, Calendar and Money side by side in the bar of a phone-wide window, where Tern's sidebar
+ * has folded into a drawer: one click to either of the others, no menu first, from any of the three.
+ * Mail goes back to the mail view (and thread) Calendar or Money opened over; the one you're in does
+ * nothing, so its thread or week stays put. From Money each asks first when leaving would lose an
+ * unsaved Money edit, as the sidebar's rows do. Below 360px the two you're not in keep only their
+ * icons, named by a tooltip and for a reader.
+ */
+export function Destinations() {
+  const money = useMoneyShell();
+  const workspace = useWorkspace();
+  const calendar = useStore((s) => s.view === "calendar");
+  const compact = useMedia(COMPACT);
+  const current = money ? "money" : calendar ? "calendar" : "mail";
+  const items = [
+    { id: "mail", label: "Mail", icon: InboxIcon, go: () => {
+      const { view, setView } = useStore.getState();
+      if (money) money.mail(view === "calendar" ? "inbox" : view);
+      else if (view === "calendar") setView("inbox");
+    } },
+    { id: "calendar", label: "Calendar", icon: CalendarDaysIcon, go: () => {
+      if (money) money.mail("calendar");
+      else if (!calendar) useStore.getState().setView("calendar");
+    } },
+    ...(money || workspace ? [{ id: "money", label: "Money", icon: WalletIcon, go: () => (money ? money.go("/") : workspace?.money()) }] : []),
+  ];
+  return (
+    <nav aria-label="Tern" className="flex min-w-0 items-center gap-0.5">
+      {items.map(({ id, label, icon: Icon, go }) => {
+        const here = id === current;
+        const alone = compact && !here;
+        const button = (
+          <button
+            key={id}
+            type="button"
+            onClick={go}
+            onMouseDown={id === "money" && !money ? keepDraftFocus : undefined}
+            aria-current={here ? "page" : undefined}
+            aria-label={alone ? label : undefined}
+            className={cn(
+              "relative flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-md text-[13.5px] outline-none transition-colors duration-75 focus-visible:ring-2 focus-visible:ring-brand [&_svg]:size-[15px] [&_svg]:shrink-0",
+              alone ? "w-9" : "px-2.5",
+              here ? "font-medium text-foreground" : "text-foreground/70 hover:bg-accent/60 hover:text-foreground",
+            )}
+          >
+            {here && <span aria-hidden className="pointer-events-none absolute inset-0 rounded-md bg-selected" />}
+            <Icon aria-hidden className="relative" />
+            {!alone && <span className="relative">{label}</span>}
+          </button>
+        );
+        return alone ? <Tooltip key={id} label={label}>{button}</Tooltip> : button;
+      })}
+    </nav>
+  );
+}
+
+/**
+ * The one bar of a phone-wide Tern, the same in Mail, Calendar and Money and in the same place:
+ * the drawer's button, the three destinations, and Find. Back, when Money has somewhere to go back to.
+ */
+export function NarrowBar({ menu, opener, onMenu, back }: {
+  menu: boolean;
+  opener?: React.Ref<HTMLButtonElement>;
+  onMenu: () => void;
+  back?: () => void;
+}) {
+  const workspace = useWorkspace();
+  return (
+    <div className="flex h-12 shrink-0 items-center gap-0.5 border-b bg-background px-1.5">
+      {back && <IconButton label="Back" kbd="Esc" className="size-9" onClick={back}><ArrowLeftIcon /></IconButton>}
+      <IconButton ref={opener} label="Menu" data-tern-menu aria-expanded={menu} className="size-9" onClick={onMenu}><MenuIcon /></IconButton>
+      <Destinations />
+      {workspace && <IconButton label="Find" className="ml-auto size-9" onMouseDown={keepDraftFocus} onClick={workspace.find}><SearchIcon /></IconButton>}
+    </div>
+  );
+}
+
+/** Tern's sidebar, slid in from the left over a phone-wide window. */
+export function NarrowDrawer({ open, onOpenChange, onCloseAutoFocus, children }: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onCloseAutoFocus?: (e: Event) => void;
+  children: React.ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  return (
+    <Sheet.Root open={open} onOpenChange={onOpenChange}>
+      <Sheet.Portal>
+        <Sheet.Overlay className="fixed inset-0 z-50 bg-black/30 duration-150 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0" />
+        <Sheet.Content ref={ref} aria-describedby={undefined}
+          // the keyboard lands on where you are, else the first row
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            const rows = ref.current;
+            (rows?.querySelector<HTMLElement>('nav [aria-current="page"]') ?? rows?.querySelector<HTMLElement>("nav button:not(:disabled)") ?? rows?.querySelector<HTMLElement>("button:not(:disabled)"))?.focus();
+          }}
+          onCloseAutoFocus={onCloseAutoFocus}
+          className="fixed inset-y-0 left-0 z-50 flex w-[min(280px,85vw)] bg-sidebar shadow-2xl outline-none duration-200 ease-(--ease-snap) data-[state=closed]:animate-out data-[state=closed]:slide-out-to-left data-[state=open]:animate-in data-[state=open]:slide-in-from-left">
+          <Sheet.Title className="sr-only">Tern</Sheet.Title>
+          {children}
+        </Sheet.Content>
+      </Sheet.Portal>
+    </Sheet.Root>
+  );
+}
+
+/**
  * Tern's sidebar, the same for Mail, Calendar and Money. With Money open, its
  * places take the place of Mail's folders, and Mail's own sections step aside.
  */
-export function Sidebar({ className }: { className?: string }) {
+export function Sidebar({ className, drawer = false }: {
+  className?: string;
+  /** In the narrow drawer, whose bar already holds Mail, Calendar and Money: only the places within the one you're in. */
+  drawer?: boolean;
+}) {
   const { view, account, setView, openCompose, set } = useStore();
   const workspace = useWorkspace();
   const money = useMoneyShell();
@@ -123,13 +234,18 @@ export function Sidebar({ className }: { className?: string }) {
               <SearchIcon /> Find
             </Item>
           )}
-          <Item active={!money && view === "inbox"} onClick={() => mail("inbox")} count={scoped.inboxUnread}>
-            <InboxIcon /> Inbox
-          </Item>
-          <Item active={calendar} onClick={() => mail("calendar")}>
-            <CalendarDaysIcon /> Calendar
-          </Item>
-          {workspace && (
+          {/* in the drawer, Inbox stays one of Mail's folders; Money's drawer has its places instead */}
+          {!(drawer && money) && (
+            <Item active={!money && view === "inbox"} onClick={() => mail("inbox")} count={scoped.inboxUnread}>
+              <InboxIcon /> Inbox
+            </Item>
+          )}
+          {!drawer && (
+            <Item active={calendar} onClick={() => mail("calendar")}>
+              <CalendarDaysIcon /> Calendar
+            </Item>
+          )}
+          {workspace && !drawer && (
             <Item
               active={!!money && (money.section === "/" || !money.linked)}
               onClick={() => (money ? money.go("/") : workspace.money())}

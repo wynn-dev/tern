@@ -39,14 +39,17 @@ export const useMoneyShell = () => useContext(shell);
 /** Below this, a phone-wide window, Tern’s sidebar folds into a drawer while Money is open. Wider, Money sits beside the sidebar as Mail does and lays itself out in what is left. */
 export const NARROW = "(width < 768px)";
 
-const query = () => (typeof matchMedia === "function" ? matchMedia(NARROW) : null);
-export function useNarrow() {
+/** Below this, the narrow Money bar's Mail and Calendar keep only their icons, named by a tooltip. */
+export const COMPACT = "(width < 360px)";
+
+export function useMedia(media: string) {
   return useSyncExternalStore(
     (changed) => {
-      const media = query();
-      media?.addEventListener("change", changed);
-      return () => media?.removeEventListener("change", changed);
+      const list = typeof matchMedia === "function" ? matchMedia(media) : null;
+      list?.addEventListener("change", changed);
+      return () => list?.removeEventListener("change", changed);
     },
-    () => query()?.matches ?? false,
+    () => (typeof matchMedia === "function" ? matchMedia(media).matches : false),
   );
 }
+export const useNarrow = () => useMedia(NARROW);
