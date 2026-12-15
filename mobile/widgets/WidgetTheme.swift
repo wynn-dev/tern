@@ -97,7 +97,8 @@ enum Say {
   /** "25 min", "1 hr, 20 min": the units smaller than the numbers when it's drawn large. */
   static func duration(minutes m: Int) -> AttributedString {
     let d = Duration.seconds(Int64(max(m, 1)) * 60)
-    return d.formatted(.units(allowed: m >= 60 ? [.hours, .minutes] : [.minutes], width: .abbreviated).attributed)
+    let units: Set<Duration.UnitsFormatStyle.Unit> = m >= 60 ? [.hours, .minutes] : [.minutes]
+    return d.formatted(.units(allowed: units, width: .abbreviated).attributed)
   }
 
   static func durationPlain(minutes m: Int) -> String { String(duration(minutes: m).characters) }

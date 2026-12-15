@@ -166,7 +166,7 @@ struct TernFrame<Face: View>: View {
     case .accessoryRectangular: .rectangular
     case .accessoryCircular: .circular
     case .accessoryInline: .inline
-    @unknown default: .small
+    default: .small
     }
   }
 

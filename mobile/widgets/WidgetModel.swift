@@ -234,7 +234,7 @@ struct WidgetDay: Equatable {
 
   /** What Next Up shows. */
   var focus: Focus {
-    guard let today else { return .unknown }
+    guard today != nil else { return .unknown }
     let going = remaining.filter { $0.start <= now }
     let next = remaining.first { $0.start > now }
     if let next, next.start.timeIntervalSince(now) <= Self.leadIn { return .next(next, tomorrow: false) }
