@@ -16,6 +16,9 @@ export function setLeaveGuard(next: LeaveGuard) {
   };
 }
 
+/** Is a screen holding edits to ask about? */
+export const guarded = () => !!guard;
+
 /** Run `go` (a navigation away from the screen in front) now, or once its guard lets it. */
 export function leaveThen(go: () => void) {
   if (guard) guard(go);
