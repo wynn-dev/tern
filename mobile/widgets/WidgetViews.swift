@@ -270,12 +270,18 @@ func tomorrowLine(_ day: WidgetDay) -> String? {
 
 struct NextUpSmall: View {
   var day: WidgetDay
+  /** Beside Today medium's list, which already names the day's all-day events. */
+  var besideList = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       switch day.focus {
       case .clear(let allDay):
-        RestScene(title: String(localized: "A clear day"), detail: allDay.first?.title ?? tomorrowLine(day))
+        // an all-day event isn't an empty day: say there's nothing timed, and name it once
+        RestScene(
+          title: allDay.isEmpty ? String(localized: "A clear day") : String(localized: "No timed events"),
+          detail: besideList ? tomorrowLine(day) : allDay.first?.title ?? tomorrowLine(day)
+        )
       case .done:
         RestScene(title: String(localized: "Nothing else today"), detail: tomorrowLine(day), sun: false)
       default:
@@ -339,7 +345,7 @@ struct TodayMedium: View {
     VStack(alignment: .leading, spacing: 0) {
       switch day.focus {
       case .done, .clear:
-        NextUpSmall(day: day)
+        NextUpSmall(day: day, besideList: listed)
       default:
         // the event in larger type than small's: medium has the height for it
         FocusBlock(day: day, size: 36, titleLines: 2, titleFont: .title3.weight(.semibold))
@@ -433,7 +439,8 @@ struct TodayLarge: View {
         if !day.allDayToday.isEmpty { rows(day.allDayToday, limit: 3).padding(.top, 16) }
         Spacer(minLength: 0)
         RestScene(
-          title: day.timedToday.isEmpty ? String(localized: "A clear day") : String(localized: "Nothing else today"),
+          title: !day.timedToday.isEmpty ? String(localized: "Nothing else today")
+            : day.allDayToday.isEmpty ? String(localized: "A clear day") : String(localized: "No timed events"),
           sun: day.timedToday.isEmpty,
           artHeight: 110
         )
@@ -451,6 +458,9 @@ struct TodayLarge: View {
             rows(later, limit: 4)
             rows(later, limit: 3)
             rows(later, limit: 2)
+            // at the largest type sizes, fewer still rather than running into the edges
+            rows(later, limit: 1)
+            Color.clear.frame(height: 0)
           }
           .layoutPriority(1)
         }
@@ -459,6 +469,8 @@ struct TodayLarge: View {
       footer.padding(.top, 8)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    // past this the date, ribbon, next event and footer alone outgrow the widget, whatever the rows
+    .dynamicTypeSize(...DynamicTypeSize.accessibility2)
   }
 
   /** Eyebrow, name and the one time left of the countdown. */
