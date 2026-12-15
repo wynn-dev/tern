@@ -202,8 +202,9 @@ struct NextUpFace: View {
 }
 
 /**
- * The Lock Screen's Next Up: when, and how long until, in big type; the name only when the widget's set to show it,
- * and even then hidden while the phone is locked.
+ * The Lock Screen's Next Up: the time in big type, phrased so it can't be misread ("In 25 min", "Next at 14:00",
+ * "25 min left"); the name only when the widget's set to show it, and even then hidden while the phone is locked.
+ * Each time appears once.
  */
 struct NextUpRectangular: View {
   var day: WidgetDay
@@ -214,38 +215,51 @@ struct NextUpRectangular: View {
       switch day.focus {
       case .unknown:
         Label("Tern", systemImage: "calendar").font(.headline)
-        Text("Open Tern to see your day").font(.caption).foregroundStyle(.secondary)
+        Text("Open Tern to see your day").foregroundStyle(.secondary)
       case .now(let e, let next):
-        Text(Say.counts(e.end, from: day.now) ? String(localized: "Now · \(Say.durationPlain(minutes: Say.minutes(from: day.now, to: e.end))) left") : String(localized: "Now · until \(Say.time(e.end, day.calendar))"))
-          .font(.headline)
-          .widgetAccentable()
-        if names { Text(e.title).privacySensitive() } else { Text("Until \(Say.time(e.end, day.calendar))") }
+        let end = Say.time(e.end, day.calendar)
+        if Say.counts(e.end, from: day.now) {
+          Text("\(Say.durationPlain(minutes: Say.minutes(from: day.now, to: e.end))) left").font(.headline).widgetAccentable()
+          if names { Text(e.title).privacySensitive() } else { Text("Now until \(end)") }
+        } else {
+          Text("Now until \(end)").font(.headline).widgetAccentable()
+          if names { Text(e.title).privacySensitive() }
+        }
         if let next { Text("Then \(Say.time(next.start, day.calendar))").foregroundStyle(.secondary) }
       case .next(let e, let tomorrow):
-        if tomorrow {
-          Text("Tomorrow \(Say.time(e.start, day.calendar))").font(.headline).widgetAccentable()
-        } else {
-          Text(Say.until(e.start, from: day.now, day.calendar).capitalizedFirst).font(.headline).widgetAccentable()
+        let at = Say.time(e.start, day.calendar)
+        let counting = !tomorrow && Say.counts(e.start, from: day.now)
+        Group {
+          if tomorrow {
+            Text("Tomorrow at \(at)")
+          } else if counting {
+            Text("In \(Say.durationPlain(minutes: Say.minutes(from: day.now, to: e.start)))")
+          } else {
+            Text("Next at \(at)")
+          }
         }
-        name(e)
-        Text(Say.span(e.start, e.end, day.calendar)).foregroundStyle(.secondary)
+        .font(.headline)
+        .widgetAccentable()
+        if names { Text(e.title).privacySensitive() }
+        if counting {
+          Text(Say.span(e.start, e.end, day.calendar)).foregroundStyle(.secondary)
+        } else if e.end > e.start {
+          Text("Until \(Say.time(e.end, day.calendar))").foregroundStyle(.secondary)
+        }
       case .done:
         Text("Nothing else today").font(.headline)
-        if let t = day.tomorrow?.first(where: { !$0.allDay }) { Text("Tomorrow \(Say.time(t.start, day.calendar))").foregroundStyle(.secondary) }
+        if let line = tomorrowLine(day) { Text(line).foregroundStyle(.secondary) }
       case .clear:
         Text("A clear day").font(.headline)
-        if let t = day.tomorrow?.first(where: { !$0.allDay }) { Text("Tomorrow \(Say.time(t.start, day.calendar))").foregroundStyle(.secondary) }
+        if let line = tomorrowLine(day) { Text(line).foregroundStyle(.secondary) }
       }
     }
     .font(.subheadline)
+    .monospacedDigit()
     .lineLimit(1)
     .minimumScaleFactor(0.8)
     .frame(maxWidth: .infinity, alignment: .leading)
     .accessibilityElement(children: .combine)
-  }
-
-  @ViewBuilder private func name(_ e: DayEvent) -> some View {
-    if names { Text(e.title).privacySensitive() }
   }
 }
 
@@ -254,13 +268,13 @@ struct NextUpCircular: View {
 
   var body: some View {
     switch day.focus {
-    case .next(let e, false) where Say.minutes(from: day.now, to: e.start) <= 60:
+    case .next(let e, false) where Say.counts(e.start, from: day.now):
       let m = Say.minutes(from: day.now, to: e.start)
       Gauge(value: Double(60 - m), in: 0...60) {
         Image(systemName: "calendar")
       } currentValueLabel: {
         VStack(spacing: -2) {
-          Text("\(m)").font(.system(.title3, design: .rounded).weight(.semibold)).monospacedDigit()
+          Text("\(m)").font(.title3.weight(.semibold)).monospacedDigit()
           Text("min").font(.system(size: 9, weight: .semibold))
         }
       }
@@ -273,7 +287,7 @@ struct NextUpCircular: View {
         Image(systemName: "calendar")
       } currentValueLabel: {
         VStack(spacing: -2) {
-          Text("\(Say.minutes(from: day.now, to: e.end))").font(.system(.title3, design: .rounded).weight(.semibold)).monospacedDigit()
+          Text("\(Say.minutes(from: day.now, to: e.end))").font(.title3.weight(.semibold)).monospacedDigit()
           Text("left").font(.system(size: 9, weight: .semibold))
         }
       }
@@ -284,7 +298,7 @@ struct NextUpCircular: View {
       VStack(spacing: 0) {
         Image(systemName: "calendar").font(.system(size: 12, weight: .semibold))
         Text(Say.time(at, day.calendar))
-          .font(.system(.body, design: .rounded).weight(.semibold))
+          .font(.body.weight(.semibold))
           .monospacedDigit()
           .minimumScaleFactor(0.6)
           .lineLimit(1)
@@ -307,19 +321,22 @@ struct NextUpInline: View {
   var body: some View {
     switch day.focus {
     case .next(let e, let tomorrow):
+      let at = Say.time(e.start, day.calendar)
       if names {
-        Label { Text("\(Say.time(e.start, day.calendar)) \(e.title)").privacySensitive() } icon: { Image(systemName: "calendar") }
+        Label { Text("\(at) \(e.title)").privacySensitive() } icon: { Image(systemName: "calendar") }
       } else if tomorrow {
-        Label("Tomorrow \(Say.time(e.start, day.calendar))", systemImage: "calendar")
+        Label("Tomorrow at \(at)", systemImage: "calendar")
+      } else if Say.counts(e.start, from: day.now) {
+        Label("Next in \(Say.durationPlain(minutes: Say.minutes(from: day.now, to: e.start)))", systemImage: "calendar")
       } else {
-        if Say.counts(e.start, from: day.now) {
-          Label("\(Say.time(e.start, day.calendar)) · \(Say.until(e.start, from: day.now, day.calendar))", systemImage: "calendar")
-        } else {
-          Label("Next \(Say.time(e.start, day.calendar))", systemImage: "calendar")
-        }
+        Label("Next at \(at)", systemImage: "calendar")
       }
     case .now(let e, _):
-      Label("Until \(Say.time(e.end, day.calendar))", systemImage: "calendar")
+      if Say.counts(e.end, from: day.now) {
+        Label("\(Say.durationPlain(minutes: Say.minutes(from: day.now, to: e.end))) left", systemImage: "calendar")
+      } else {
+        Label("Now until \(Say.time(e.end, day.calendar))", systemImage: "calendar")
+      }
     case .done, .clear:
       Label("Nothing else today", systemImage: "calendar")
     case .unknown:
@@ -342,7 +359,7 @@ struct UnreadFace: View {
         VStack(spacing: 0) {
           Image(systemName: day.unread == 0 ? "envelope.open" : "envelope").font(.system(size: 13, weight: .semibold))
           if let n = day.unread, n > 0 {
-            Text(Say.count(n)).font(.system(.title3, design: .rounded).weight(.semibold)).monospacedDigit().minimumScaleFactor(0.5).lineLimit(1)
+            Text(Say.count(n)).font(.title3.weight(.semibold)).monospacedDigit().minimumScaleFactor(0.5).lineLimit(1)
           }
         }
         .padding(4)
@@ -351,7 +368,7 @@ struct UnreadFace: View {
       .accessibilityLabel(unreadLabel)
     case .inline:
       if let n = day.unread {
-        Label(n == 0 ? "All read" : "\(Say.count(n)) unread", systemImage: "envelope")
+        Label(n == 0 ? "All Caught Up" : "\(Say.count(n)) unread", systemImage: "envelope")
       } else {
         Label("Inbox", systemImage: "envelope")
       }
@@ -364,12 +381,8 @@ struct UnreadFace: View {
 extension UnreadFace {
   var unreadLabel: String {
     guard let n = day.unread else { return String(localized: "Inbox") }
-    return n == 0 ? String(localized: "Inbox: all read") : String(localized: "Inbox: \(n) unread")
+    return n == 0 ? String(localized: "Inbox: all caught up") : String(localized: "Inbox: \(n) unread")
   }
 }
 
-extension String {
-  /** "In 25 min" at the start of a line, in languages with capitals. */
-  var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
-}
 #endif

@@ -72,7 +72,7 @@ struct TernArt: View {
     static let light = Palette(white: .init(hex: 0xFFFFFF), belly: .init(hex: 0xEBE6DD), wing: .init(hex: 0xC9CED2), tip: .init(hex: 0xA2A8AD), cap: .init(hex: 0x222426), eye: .init(hex: 0x8A8F93), beak: .init(hex: 0xD4553A), water: .init(hex: 0xE2DED6), sun: .init(hex: 0xF4E7D2))
     static let dark = Palette(white: .init(hex: 0xE6E4DE), belly: .init(hex: 0xC2BEB5), wing: .init(hex: 0x959CA1), tip: .init(hex: 0x71787D), cap: .init(hex: 0x2A2B2D), eye: .init(hex: 0x9A9EA2), beak: .init(hex: 0xDC6443), water: .init(hex: 0x3A352E), sun: .init(hex: 0x4A3A27))
     /** Tinted and clear Home Screens, and the Lock Screen: one ink at a few strengths, so the bird reads as a shape. */
-    static let mono = Palette(white: .white.opacity(0.9), belly: .white.opacity(0.62), wing: .white.opacity(0.42), tip: .white.opacity(0.3), cap: .white.opacity(1), eye: .black.opacity(0.0), beak: .white.opacity(0.75), water: .white.opacity(0.3), sun: .white.opacity(0.12))
+    static let mono = Palette(white: .white.opacity(0.5), belly: .white.opacity(0.32), wing: .white.opacity(0.78), tip: .white.opacity(0.95), cap: .white, eye: .clear, beak: .white, water: .white.opacity(0.35), sun: .white.opacity(0.14))
   }
 }
 

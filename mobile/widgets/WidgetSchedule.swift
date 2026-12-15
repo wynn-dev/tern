@@ -2,10 +2,10 @@ import Foundation
 
 /**
  * When a widget's picture must change by itself, between the app's writes. WidgetKit renders every entry ahead, so
- * there are few: each minute only in the hour before an event starts or ends (where "in 25 min" and "40 min left"
- * count down), each whole hour before that ("in 3 hr"), each event's start and end and Next Up's lead-in, midnight,
- * and the moments mail and calendar data turn stale. None of it wakes the app or spends the reload budget; the
- * timeline is asked for again after about two hours.
+ * there are few: each minute only in the hour before an event starts or ends (where "In 25 min" and "40 min left"
+ * count down; further off, the widgets say the clock time), each event's start and end and Next Up's lead-in,
+ * midnight, and the moments mail and calendar data turn stale. None of it wakes the app or spends the reload
+ * budget; the timeline is asked for again after about two hours.
  */
 enum WidgetSchedule {
   /** Countdowns tick within this far ahead; the timeline is asked for again after it. */
@@ -31,15 +31,10 @@ enum WidgetSchedule {
       if ticks {
         for target in Set(events.filter { !$0.allDay }.flatMap { [$0.start, $0.end] }) where target > now {
           // whole minutes before it, in its last hour, while that's within the span
-          var t = target.addingTimeInterval(-60)
-          while t > now, t >= target.addingTimeInterval(-3600), t <= tickEnd {
-            out.insert(t)
-            t.addTimeInterval(-60)
-          }
-          var h = target.addingTimeInterval(-3600)
-          while h > now, h >= target.addingTimeInterval(-12 * 3600) {
-            out.insert(h)
-            h.addTimeInterval(-3600)
+          for k in 1...60 {
+            let t = target.addingTimeInterval(Double(-60 * k))
+            if t <= now { break }
+            if t <= tickEnd { out.insert(t) }
           }
         }
       }
