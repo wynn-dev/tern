@@ -205,6 +205,9 @@ kbd {
   grid-template-rows: minmax(0, 1fr) auto;
 }
 .mail-desk > aside { grid-area: 1 / 1 / 3; min-height: 0; }
+/* One line of quiet words beside a heading: whole if it fits, else out of sight on a second line it clips, never cut to an ellipsis. */
+.fit-or-drop { display: flex; flex: 1 1 0%; flex-wrap: wrap; min-width: 0; height: 1lh; overflow: hidden; }
+.fit-or-drop::before { content: "\200b"; }
 .mail-index { container-type: inline-size; grid-area: 1 / 2 / 3; border-right: 1px solid var(--border); }
 .mail-desk > main { grid-area: 1 / 3; min-height: 0; }
 .mail-desk > .empty-reader { display: none; }
