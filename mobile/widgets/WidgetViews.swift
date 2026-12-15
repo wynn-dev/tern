@@ -62,17 +62,23 @@ struct AsOf: View {
   var body: some View {
     switch freshness {
     case .fresh: EmptyView()
-    case .stale(let d), .offline(let d):
+    case .stale(let d):
+      line(nil, Text("As of \(Say.asOf(d, now: now, calendar))"))
+    case .offline(let d):
+      line("wifi.slash", d.map { Text("As of \(Say.asOf($0, now: now, calendar))") } ?? Text("Offline"))
+    }
+  }
+
+  private func line(_ symbol: String?, _ text: Text) -> some View {
       HStack(spacing: 3) {
-        if case .offline = freshness { Image(systemName: "wifi.slash").imageScale(.small) }
-        Text("As of \(Say.asOf(d, now: now, calendar))")
+        if let symbol { Image(systemName: symbol).imageScale(.small) }
+        text
       }
       .font(.caption2.weight(.medium))
       .foregroundStyle(.tertiary)
       .lineLimit(1)
       .minimumScaleFactor(0.8)
       .accessibilityElement(children: .combine)
-    }
   }
 }
 
