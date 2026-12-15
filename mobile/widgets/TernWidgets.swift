@@ -220,7 +220,8 @@ struct NextUpRectangular: View {
         let end = Say.time(e.end, day.calendar)
         if Say.counts(e.end, from: day.now) {
           Text("\(Say.durationPlain(minutes: Say.minutes(from: day.now, to: e.end))) left").font(.headline).widgetAccentable()
-          if names { Text(e.title).privacySensitive() } else { Text("Now until \(end)") }
+          // "left" already says it's on now; its end would be the same moment said twice
+          if names { Text(e.title).privacySensitive() }
         } else {
           Text("Now until \(end)").font(.headline).widgetAccentable()
           if names { Text(e.title).privacySensitive() }

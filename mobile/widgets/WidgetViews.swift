@@ -330,20 +330,24 @@ struct TodayMedium: View {
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
-      if day.today != nil, !later.isEmpty {
+      if day.today != nil, !resting {
         VStack(alignment: .leading, spacing: 9) {
           Text(Say.weekday(day.now, day.calendar))
             .font(.caption.weight(.semibold))
             .foregroundStyle(.secondary)
             .lineLimit(1)
-          ForEach(later.prefix(shown)) { e in
-            Link(destination: WidgetLink.event(e)) { EventRow(event: e, day: day, timeWidth: 46) }
-          }
-          if later.count > shown {
-            Text("\(later.count - shown) more")
-              .font(.caption.weight(.medium))
+          if later.isEmpty {
+            Text("Nothing else today")
+              .font(.subheadline.weight(.medium))
               .foregroundStyle(.secondary)
-              .padding(.leading, EventRow.nameInset(46))
+          } else {
+            // as many rows as fit the type size, the rest counted
+            ViewThatFits(in: .vertical) {
+              rows(limit: 4)
+              rows(limit: 3)
+              rows(limit: 2)
+              rows(limit: 1)
+            }
           }
           Spacer(minLength: 0)
         }
@@ -353,7 +357,29 @@ struct TodayMedium: View {
   }
 
   private var later: [DayEvent] { laterToday(day) }
-  private var shown: Int { later.count > 4 ? 3 : 4 }
+
+  /** Done or clear: the left side already says so, with the tern. */
+  private var resting: Bool {
+    switch day.focus {
+    case .done, .clear: return later.isEmpty
+    default: return false
+    }
+  }
+
+  private func rows(limit: Int) -> some View {
+    let shown = later.count > limit ? max(limit - 1, 1) : limit
+    return VStack(alignment: .leading, spacing: 9) {
+      ForEach(later.prefix(shown)) { e in
+        Link(destination: WidgetLink.event(e)) { EventRow(event: e, day: day, timeWidth: 46).foregroundStyle(Color.primary) }
+      }
+      if later.count > shown {
+        Text("\(later.count - shown) more")
+          .font(.caption.weight(.medium))
+          .foregroundStyle(.secondary)
+          .padding(.leading, EventRow.nameInset(46))
+      }
+    }
+  }
 }
 
 /**
@@ -392,7 +418,7 @@ struct TodayLarge: View {
         )
       default:
         if let w = FocusWords(day) {
-          Link(destination: WidgetLink.event(w.event)) { focusRow(w) }
+          Link(destination: WidgetLink.event(w.event)) { focusRow(w).foregroundStyle(Color.primary) }
             .padding(.top, 18)
         }
         let later = laterToday(day)
@@ -424,6 +450,7 @@ struct TodayLarge: View {
         }
         Text(w.event.title)
           .font(.title3.weight(.semibold))
+          .multilineTextAlignment(.leading)
           .foregroundStyle(w.event.tentative ? .secondary : .primary)
           .lineLimit(2)
           .privacySensitive()
@@ -442,7 +469,7 @@ struct TodayLarge: View {
     let shown = events.count > limit ? limit - 1 : limit
     return VStack(alignment: .leading, spacing: 10) {
       ForEach(events.prefix(shown)) { e in
-        Link(destination: WidgetLink.event(e)) { EventRow(event: e, day: day, timeWidth: 52) }
+        Link(destination: WidgetLink.event(e)) { EventRow(event: e, day: day, timeWidth: 52).foregroundStyle(Color.primary) }
       }
       if events.count > shown {
         Text("\(events.count - shown) more today")
@@ -463,7 +490,7 @@ struct TodayLarge: View {
             Text(first.title).privacySensitive()
           }
           .font(.caption.weight(.medium))
-          .foregroundStyle(.secondary)
+          .foregroundStyle(Color.secondary)
           .lineLimit(1)
         }
       }
@@ -486,6 +513,8 @@ struct TodayLarge: View {
 struct DayRibbon: View {
   var day: WidgetDay
   @Environment(\.ternMonochrome) private var mono
+  /** The hour labels' line, growing with the type size so large text isn't cut off. */
+  @ScaledMetric(relativeTo: .caption2) private var labelHeight: CGFloat = 14
 
   var body: some View {
     let r = Self.range(day)
@@ -527,12 +556,13 @@ struct DayRibbon: View {
             } else if f >= 1 {
               label.frame(width: g.size.width, alignment: .trailing)
             } else {
-              label.position(x: CGFloat(f) * g.size.width, y: 7)
+              // a zero-wide box centres the label on its leading edge, top-aligned like the two ends
+              label.frame(width: 0).offset(x: CGFloat(f) * g.size.width)
             }
           }
         }
       }
-      .frame(height: 14)
+      .frame(height: labelHeight)
     }
     .accessibilityElement()
     .accessibilityLabel(String(localized: "\(day.remaining.count) events left today"))
