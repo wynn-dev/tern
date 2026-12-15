@@ -1,6 +1,6 @@
 import { Workspace } from "./money/workspace";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2Icon } from "lucide-react";
+import { Loader2Icon, PenSquareIcon } from "lucide-react";
 import { motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -14,6 +14,7 @@ import { ThreadList, useZeroScreen } from "./components/thread-list";
 import { Button } from "./components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "./components/ui/dialog";
 import { Input } from "./components/ui/input";
+import { Tooltip } from "./components/ui/tooltip";
 import { LoadError } from "./components/load-error";
 import { useAccounts, useLiveUpdates, useReadOnOpen, useSessionGuard } from "./hooks/data";
 import { SHORTCUTS, useKeyboard } from "./hooks/keyboard";
@@ -113,12 +114,35 @@ function Mail() {
           </div>
         </NarrowDrawer> : <Sidebar />}
         <Panes />
+        {narrow && !calendar && <ComposeButton />}
         <Composer />
         <CommandPalette />
         <SettingsDialog />
         <ShortcutsDialog />
       </div>
     </div>
+  );
+}
+
+/**
+ * Phone-wide, where the sidebar's New message has gone into the drawer: the same, a thumb's reach
+ * from the list. It steps aside for an open thread (Reply is there) and for a draft already open.
+ */
+function ComposeButton() {
+  const shown = useStore((s) => !s.selected && !s.compose);
+  const openCompose = useStore((s) => s.openCompose);
+  if (!shown) return null;
+  return (
+    <Tooltip label="New message" kbd="C" side="left">
+      <button
+        type="button"
+        aria-label="New message"
+        onClick={() => openCompose()}
+        className="fixed right-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-20 flex size-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg outline-none transition-transform duration-100 active:scale-95 focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-background [&_svg]:size-5"
+      >
+        <PenSquareIcon aria-hidden />
+      </button>
+    </Tooltip>
   );
 }
 

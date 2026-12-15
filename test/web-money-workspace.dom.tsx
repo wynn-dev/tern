@@ -582,6 +582,15 @@ test("a narrow Money bar goes to Mail or Calendar in one click, back where they 
     await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
     await act(async () => new Promise((r) => setTimeout(r, 50)));
 
+    // a page inside Money: Back takes the menu's place, and the three stay where they were
+    const strip = () => [...bar()!.parentElement!.querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent.trim());
+    expect(strip()).toEqual(["Menu", "Mail", "Calendar", "Money", "Find"]);
+    let backs = 0;
+    await act(async () => navigate(() => void backs++, { editorId: null, dirty: false }));
+    expect(strip()).toEqual(["Back", "Mail", "Calendar", "Money", "Find"]);
+    await act(async () => document.querySelector<HTMLButtonElement>('section[aria-label="Money"] [aria-label="Back"]')!.click());
+    expect(backs).toBe(1);
+
     // Mail: back to the folder and thread Money opened over
     await act(async () => to("Mail").click());
     expect(mounted).toBe(false);
@@ -786,18 +795,22 @@ test("the drawer holds the folders and Find, not a second Calendar and Money", a
   }
 });
 
-test("below 360px the two you're not in keep their icons, named for a reader and by a tooltip", async () => {
+test("below 360px the three are equal slots of words that stay put as you switch", async () => {
   try {
     await setupNarrow(["768", "360"]);
-    expect(destination("Mail").textContent.trim()).toBe("Mail");
-    expect(destination("Mail").hasAttribute("aria-label")).toBe(false);
-    for (const name of ["Calendar", "Money"]) {
-      const button = destination(name);
-      expect(button.getAttribute("aria-label")).toBe(name);
-      expect(button.textContent.trim()).toBe("");
-      // a tooltip's trigger
-      expect(button.hasAttribute("data-state")).toBe(true);
+    const slots = () => [...narrowBar().querySelectorAll("button")].map((b) => ({ name: b.textContent.trim(), label: b.getAttribute("aria-label"), icons: b.querySelectorAll("svg").length, cls: b.className.split(" ").filter((c) => !/^(text-foreground|hover:)/.test(c)).join(" ") }));
+    const before = slots();
+    expect(before.map((s) => s.name)).toEqual(["Mail", "Calendar", "Money"]);
+    for (const slot of before) {
+      expect(slot.label).toBeNull();
+      expect(slot.icons).toBe(0);
+      expect(slot.cls).toContain("flex-1 basis-0");
     }
+    expect(here()).toBe("Mail");
+    await act(async () => destination("Calendar").click());
+    expect(here()).toBe("Calendar");
+    // the one you're in shows by a background behind it, never a different size or weight
+    expect(slots()).toEqual(before);
   } finally {
     g.matchMedia = wideMedia;
     useStore.setState({ view: "inbox", selected: null });

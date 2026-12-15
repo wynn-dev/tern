@@ -84,8 +84,7 @@ function Item({
  * has folded into a drawer: one click to either of the others, no menu first, from any of the three.
  * Mail goes back to the mail view (and thread) Calendar or Money opened over; the one you're in does
  * nothing, so its thread or week stays put. From Money each asks first when leaving would lose an
- * unsaved Money edit, as the sidebar's rows do. Below 360px the two you're not in keep only their
- * icons, named by a tooltip and for a reader.
+ * unsaved Money edit, as the sidebar's rows do.
  */
 export function Destinations() {
   const money = useMoneyShell();
@@ -105,31 +104,30 @@ export function Destinations() {
     } },
     ...(money || workspace ? [{ id: "money", label: "Money", icon: WalletIcon, go: () => (money ? money.go("/") : workspace?.money()) }] : []),
   ];
+  // The buttons never move as you switch: the one you're in shows by its background, not by a wider label.
+  // Below 360px they're three equal slots of words alone, which still fit "Calendar".
   return (
-    <nav aria-label="Tern" className="flex min-w-0 items-center gap-0.5">
+    <nav aria-label="Tern" className={cn("flex min-w-0 items-center gap-0.5", compact && "flex-1")}>
       {items.map(({ id, label, icon: Icon, go }) => {
         const here = id === current;
-        const alone = compact && !here;
-        const button = (
+        return (
           <button
             key={id}
             type="button"
             onClick={go}
             onMouseDown={id === "money" && !money ? keepDraftFocus : undefined}
             aria-current={here ? "page" : undefined}
-            aria-label={alone ? label : undefined}
             className={cn(
-              "relative flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-md text-[13.5px] outline-none transition-colors duration-75 focus-visible:ring-2 focus-visible:ring-brand [&_svg]:size-[15px] [&_svg]:shrink-0",
-              alone ? "w-9" : "px-2.5",
-              here ? "font-medium text-foreground" : "text-foreground/70 hover:bg-accent/60 hover:text-foreground",
+              "relative flex h-9 min-w-0 items-center justify-center gap-1.5 rounded-md outline-none transition-colors duration-75 focus-visible:ring-2 focus-visible:ring-brand [&_svg]:size-[15px] [&_svg]:shrink-0",
+              compact ? "flex-1 basis-0 px-1 text-[13px]" : "shrink-0 px-2.5 text-[13.5px]",
+              here ? "text-foreground" : "text-foreground/70 hover:bg-accent/60 hover:text-foreground",
             )}
           >
             {here && <span aria-hidden className="pointer-events-none absolute inset-0 rounded-md bg-selected" />}
-            <Icon aria-hidden className="relative" />
-            {!alone && <span className="relative">{label}</span>}
+            {!compact && <Icon aria-hidden className="relative" />}
+            <span className="relative truncate">{label}</span>
           </button>
         );
-        return alone ? <Tooltip key={id} label={label}>{button}</Tooltip> : button;
       })}
     </nav>
   );
@@ -137,7 +135,7 @@ export function Destinations() {
 
 /**
  * The one bar of a phone-wide Tern, the same in Mail, Calendar and Money and in the same place:
- * the drawer's button, the three destinations, and Find. Back, when Money has somewhere to go back to.
+ * the drawer's button, the three destinations, and Find. In a Money page with somewhere to go back to, Back in the drawer button's place.
  */
 export function NarrowBar({ menu, opener, onMenu, back }: {
   menu: boolean;
@@ -148,8 +146,9 @@ export function NarrowBar({ menu, opener, onMenu, back }: {
   const workspace = useWorkspace();
   return (
     <div className="flex h-12 shrink-0 items-center gap-0.5 border-b bg-background px-1.5">
-      {back && <IconButton label="Back" kbd="Esc" className="size-9" onClick={back}><ArrowLeftIcon /></IconButton>}
-      <IconButton ref={opener} label="Menu" data-tern-menu aria-expanded={menu} className="size-9" onClick={onMenu}><MenuIcon /></IconButton>
+      {/* Back takes the menu's place, so the three never move */}
+      {back ? <IconButton label="Back" kbd="Esc" className="size-9" onClick={back}><ArrowLeftIcon /></IconButton>
+        : <IconButton ref={opener} label="Menu" data-tern-menu aria-expanded={menu} className="size-9" onClick={onMenu}><MenuIcon /></IconButton>}
       <Destinations />
       {workspace && <IconButton label="Find" className="ml-auto size-9" onMouseDown={keepDraftFocus} onClick={workspace.find}><SearchIcon /></IconButton>}
     </div>

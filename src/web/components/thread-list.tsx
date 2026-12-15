@@ -291,7 +291,7 @@ export function ThreadList() {
           </button>
         </div>
       )}
-      <div ref={parent} className="scroll-thin relative flex-1 overflow-y-auto">
+      <div ref={parent} className="scroll-thin relative flex-1 overflow-y-auto max-md:pb-20">
         {isLoading ? (
           <Skeleton />
         ) : error && !threads.length ? (
