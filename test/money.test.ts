@@ -189,6 +189,13 @@ test("the asset is inert, pinned to this view's digest, and never an arbitrary f
   expect(response.headers.get("content-security-policy")).toContain("sandbox");
   expect(response.headers.get("cache-control")).toContain("no-store");
   expect(await response.text()).toBe(html);
+  const gzip = await call("/api/money/app", { ...headers, "accept-encoding": "br, gzip, deflate" }, { context });
+  expect(gzip.headers.get("content-encoding")).toBe("gzip");
+  expect(gzip.headers.get("content-type")).toMatch(/^text\/plain/);
+  expect(gzip.headers.get("cache-control")).toContain("no-store");
+  expect(new TextDecoder().decode(Bun.gunzipSync(await gzip.bytes()))).toBe(html);
+  const plain = await call("/api/money/app", { ...headers, "accept-encoding": "gzip;q=0" }, { context });
+  expect(plain.headers.get("content-encoding")).toBeNull();
   expect((await call("/api/money/app", headers)).status).toBe(404);
   for (const path of ["/sync", "/mcp", "/tokens", "/api/settings", "//elsewhere", "/accounts/../settings", "https://example.test/"]) {
     expect((await call(operation, headers, { method: "GET", path, context })).status).toBe(400);

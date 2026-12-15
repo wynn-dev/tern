@@ -70,7 +70,7 @@ export function validRequest(data: unknown, role: Role = "ledger"): data is Requ
   }
 }
 
-export function operationHandler(context: string, signal: AbortSignal, check: () => Promise<boolean>, execute: Execute,
+export function operationHandler(context: string, signal: AbortSignal, check: (method: Operation["method"]) => Promise<boolean>, execute: Execute,
   respond: (message: object) => void, fail: () => void, role: Role = "ledger") {
   let latest = 0, pending = 0;
   return async (data: unknown) => {
@@ -80,9 +80,9 @@ export function operationHandler(context: string, signal: AbortSignal, check: ()
     latest = id;
     pending++;
     try {
-      if (!await check() || signal.aborted) return;
+      if (!await check(method) || signal.aborted) return;
       const result = await execute(context, { method, path, ...(body !== undefined && { body }) }, signal, role);
-      if (signal.aborted || !await check() || signal.aborted) return;
+      if (signal.aborted || !await check(method) || signal.aborted) return;
       respond({ type: "response", id, status: result.status, ...(result.body !== undefined && { body: result.body }) });
     } catch {
       if (!signal.aborted) fail();

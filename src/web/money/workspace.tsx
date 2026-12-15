@@ -7,7 +7,7 @@ import { goingTo } from "@/hooks/keyboard";
 import { formatRoute } from "@/lib/route";
 import { moneyNavigation, onMoneyRoute } from "./navigation";
 import { useStore } from "@/lib/store";
-import { type Access, status, unavailable, unlink } from "./client";
+import { type Access, forgetApplication, status, unavailable, unlink } from "./client";
 import { toast } from "@/lib/toast";
 import { clearMoney, onMoneyClear } from "./lifecycle";
 import { type FrameProps, MoneyFrame, type Place } from "./frame";
@@ -112,6 +112,7 @@ export function Workspace({ enabled, children, surface = MoneyFrame }: { enabled
     setLayer({ money: true, find: false });
   }, []);
   useLayoutEffect(() => active ? onMoneyClear(() => {
+    forgetApplication();
     lastPlace.current = null;
     leave();
   }) : undefined, [active, leave]);
@@ -251,13 +252,19 @@ function Overlay({ layer, account, setLayer, leave, goBack, inside, navigation, 
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     let checking = false;
+    const retries = access === null && layer.money && !layer.target ? [500, 1500] : [];
     const check = async () => {
       if (checking || controller.signal.aborted) return;
       checking = true;
       clearTimeout(timer);
-      const next = await status(controller.signal).catch(() => unavailable);
+      const next: Access = await status(controller.signal).catch(() => unavailable);
       checking = false;
       if (controller.signal.aborted) return;
+      if (next.state === "unavailable" && next.reason === "transport" && retries.length) {
+        timer = setTimeout(check, retries.shift());
+        return;
+      }
+      retries.length = 0;
       setVerified(visit);
       setAccess((old) => {
         if (old && old.state !== "linked") return old;
