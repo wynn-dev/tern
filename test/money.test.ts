@@ -10,6 +10,7 @@ import { seedDemo } from "../src/server/demo";
 import { moneyTransport, newCode, pair, resetPairing, tailnetRoute } from "../src/server/devices";
 import { attachMoney, digest, type Command } from "../src/server/florin";
 import { drainRevocations } from "../src/server/money";
+import { moneyProcess } from "./fixtures/money/process";
 
 const root = mkdtempSync(join(tmpdir(), "money-"));
 const previous = process.env.TERN_HOME;
@@ -130,6 +131,11 @@ test("direct Tailscale needs this host's actual interface, exact private name or
   expect(tailnetRoute(net, local, "other.example.ts.net", peer)).toBe(false);
   expect(tailnetRoute(net, new Set(), dns, peer)).toBe(false);
   expect(tailnetRoute({}, local, own, peer)).toBe(false);
+});
+
+test("Tailscale Serve shares status refreshes and recovers from missing discovery without re-linking", () => {
+  const home = mkdtempSync(join(root, "serve-"));
+  moneyProcess(home, join(home, "florin"), "test/fixtures/money/serve.ts");
 });
 
 test("Tailscale Serve matches the self name but keeps the HTTPS port in browser and configured origins", async () => {

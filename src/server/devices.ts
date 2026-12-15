@@ -209,24 +209,28 @@ const isTailscale = (ip: string) => /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.t
 
 type TailNode = { DNSName?: string; TailscaleIPs?: string[] };
 type Tailnet = { Self?: TailNode; Peer?: Record<string, TailNode> };
-let tailnet: { data: Tailnet; at: number } = { data: {}, at: 0 };
+const dnsName = (node?: TailNode) => typeof node?.DNSName === "string" ? node.DNSName.replace(/\.$/, "").toLowerCase() : undefined;
+let tailnet: { data: Tailnet; at: number } | undefined;
+let discovering: Promise<Tailnet> | undefined;
+
 async function tailscaleStatus(): Promise<Tailnet> {
-  if (Date.now() - tailnet.at < 60_000) return tailnet.data;
-  let data: Tailnet = {};
-  try {
-    const p = Bun.spawn(["tailscale", "status", "--json"], { stdout: "pipe", stderr: "ignore" });
-    const t = setTimeout(() => p.kill(), 1500);
-    const out = await new Response(p.stdout).text();
-    clearTimeout(t);
-    data = JSON.parse(out) ?? {};
-  } catch {
-    // no tailscale here
-  }
-  tailnet = { data, at: Date.now() };
-  return data;
+  if (tailnet && Date.now() - tailnet.at < 60_000) return tailnet.data;
+  return discovering ??= discoverTailnet().finally(() => { discovering = undefined; });
 }
 
-const dnsName = (node?: TailNode) => node?.DNSName?.replace(/\.$/, "").toLowerCase();
+async function discoverTailnet(): Promise<Tailnet> {
+  tailnet = undefined;
+  try {
+    const child = Bun.spawn(["tailscale", "status", "--json"], { stdout: "pipe", stderr: "ignore", timeout: 1500 });
+    const [out, exit] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+    if (exit !== 0) return {};
+    const data: Tailnet = JSON.parse(out) ?? {};
+    if (dnsName(data.Self)) tailnet = { data, at: Date.now() };
+    return data;
+  } catch {
+    return {};
+  }
+}
 
 export function tailnetRoute(net: Tailnet, local: Set<string>, target: string, peer: string) {
   const { Self, Peer } = net;
@@ -251,7 +255,9 @@ export async function moneyTransport(req: Request, env: unknown, cfg: Config, ge
     if (url) return url.protocol === "https:" && host === url.host;
     const serve = URL.parse(`https://${host}`);
     if (!serve || serve.host !== host || serve.port === "0" || !serve.hostname.endsWith(".ts.net")) return false;
-    return serve.hostname === dnsName((await getTailnet()).Self);
+    let self = dnsName((await getTailnet()).Self);
+    if (!self) self = dnsName((await getTailnet()).Self);
+    return serve.hostname === self;
   }
   const url = new URL(req.url);
   if (url.host !== host || (origin && origin !== url.origin)) return false;
