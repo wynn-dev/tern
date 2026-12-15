@@ -11,7 +11,7 @@ import { calendarAccount, eventsBetween, getCalendar, getEvent, listCalendars, t
 import { EFFORTS, type Effort, loadConfig, saveConfig, type Config } from "./config";
 import { randomId, seal, sign, verify } from "./crypto";
 import * as db from "./db";
-import { browserOrigin, clientAddress, CODE_TTL, deviceFor, deviceForUpdateKey, forwarded, hostOf, isLocal, knownHost, moneyPairingRoute, moneyPairingUrl, moneyTransport, newCode, pair, PairError, pairingHost, pairingLink, reachableUrls, revoke, whenRevoked } from "./devices";
+import { browserOrigin, clientAddress, CODE_TTL, deviceFor, deviceForUpdateKey, forwarded, hostOf, isLocal, knownHost, moneyOrigin, moneyPairingRoute, moneyPairingUrl, moneyTransport, newCode, pair, PairError, pairingHost, pairingLink, personalLoginOrigin, reachableUrls, revoke, whenRevoked } from "./devices";
 import { closeDraftFor, discardMessage, draftIn, getSavedDraft, openDraft, saveDraft } from "./drafts";
 import { events } from "./events";
 import { authUrl, calendarGranted, exchangeCode, gmail, redirectUri } from "./gmail";
@@ -20,7 +20,7 @@ import { syncAccount, syncSoon } from "./sync";
 import { checkForUpdate, demoUpdateStatus, installUpdate, UpdateError, updateStatus } from "./update";
 import { appInfo, assetResponse, DEV_DIR, filesIn, loadUpdate, manifestResponse, type PhoneUpdate } from "./updates-phone";
 import { demoAttachment } from "./demo-mail";
-import { forgetMoney, phoneManager, type Subject } from "./money";
+import { acceptMoneySession, forgetMoney, phoneManager, type Subject } from "./money";
 import { registerSearch } from "./money-search";
 import { installedBin, serviceControl } from "../cli/service";
 
@@ -140,7 +140,7 @@ export function createApp(opts: AppOptions) {
     if (c.req.header("authorization") !== undefined) return null;
     if (loadConfig().passwordHash) {
       const sid = verify(getCookie(c, "tern_session"));
-      return sid && db.hasSession(sid) ? `session:${sid}` : null;
+      return sid && db.hasSession(sid) && acceptMoneySession(sid, moneyOrigin(c.req.raw), c.req.path === "/api/money/status") ? `session:${sid}` : null;
     }
     if (!isLocal(c.req.raw, c.env)) return null;
     const existing = browser(c);
@@ -174,8 +174,7 @@ export function createApp(opts: AppOptions) {
       await Bun.sleep(400);
       return c.json({ error: "Wrong password" }, 401);
     }
-    const personal = cfg.personal === true && !opts.demo && c.req.header("authorization") === undefined &&
-      await moneyTransport(c.req.raw, c.env, cfg);
+    const personal = opts.demo ? null : await personalLoginOrigin(c.req.raw, c.env, cfg);
     const current = loadConfig();
     if (hash !== current.passwordHash || cfg.personal !== current.personal) return c.json({ error: "Sign in again" }, 401);
     clearLogin(c);
@@ -210,6 +209,7 @@ export function createApp(opts: AppOptions) {
     if (opts.demo || c.req.header("authorization") !== undefined || !await moneyTransport(c.req.raw, c.env, cfg)) return null;
     const session = cfg.passwordHash ? verify(getCookie(c, "tern_session")) : null;
     if (cfg.passwordHash && !session) return null;
+    if (session && !acceptMoneySession(session, moneyOrigin(c.req.raw), true)) return null;
     const personal = cfg.personal === true && !!session;
     return phoneManager(!personal && !forwarded(c.req.raw) && isLocal(c.req.raw, c.env), session, personal);
   };

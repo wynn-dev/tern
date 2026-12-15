@@ -16,13 +16,16 @@ function bind(subject: Subject) {
     .run(subject, randomId(32), now, now - 3600_000);
 }
 
-function finishSignIn(session: string) {
+export function acceptMoneySession(session: string, origin: string, signIn: boolean) {
   const db = getDb();
-  if (!db.query("SELECT 1 FROM pending_money_signins WHERE session = ?").get(session)) return true;
-  if (!phoneLinks) return false;
+  const login = db.query<{ origin: string; pending: number }, [string]>("SELECT origin, pending FROM personal_logins WHERE session = ?").get(session);
+  if (!login) return true;
+  if (login.origin !== origin) return false;
+  if (!login.pending) return true;
+  if (!signIn || !phoneLinks) return false;
   try {
     return db.transaction(() => {
-      if (!db.query("DELETE FROM pending_money_signins WHERE session = ?").run(session).changes) return false;
+      if (!db.query("UPDATE personal_logins SET pending = 0 WHERE session = ? AND pending = 1").run(session).changes) return false;
       const subject = `session:${session}` as const;
       if (!hasSession(session) || lookup(subject)) return false;
       bind(subject);
@@ -36,7 +39,6 @@ function finishSignIn(session: string) {
 
 export function phoneManager(local: boolean, session: string | null, personal = false) {
   if (!phoneLinks || (session && !hasSession(session))) return null;
-  if (session && !finishSignIn(session)) return null;
   const owner = !local && session ? lookup(`session:${session}`)?.client : undefined;
   if (!local && (!owner || phoneLinks.role(owner) !== "owner")) return null;
   return {
@@ -96,7 +98,6 @@ export function forgetMoney(subject: Subject, context?: string) {
 
 export async function money(subject: Subject | null, request: AbortSignal, action?: Action, context?: string) {
   if (!subject) return { state: "unavailable" } as const;
-  if (!action && subject.startsWith("session:") && !finishSignIn(subject.slice(8))) return { state: "unavailable" } as const;
   const db = getDb();
   if (!action) bind(subject);
   const saved = lookup(subject);
