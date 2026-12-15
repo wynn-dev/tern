@@ -157,3 +157,46 @@ test("a meeting I'm on, seen on a colleague's read-only calendar too, is answere
   await settle();
   expect(posted).toEqual(["/api/calendar/events/a/me@x.io/roadmap/respond"]);
 });
+
+test("phone-wide, the grid keeps the width: today's list and an event come over it when asked for, and Escape puts each away", async () => {
+  const media = g.matchMedia;
+  g.matchMedia = (query: string) => ({ matches: query.includes("768"), addEventListener() {}, removeEventListener() {} });
+  const escape = (on: Element) => act(async () => void on.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true }) as unknown as Event));
+  try {
+    const ev = fromGoogle("a", "me@x.io", { id: "standup", summary: "Standup", start: { dateTime: new Date(start).toISOString() }, end: { dateTime: new Date(start + 1800_000).toISOString() } })!;
+    events = () => [ev];
+    await open(start, "agenda");
+    // nothing beside the grid until asked for
+    expect(document.querySelector("aside")).toBeNull();
+    const trigger = document.getElementById("calendar-today")!;
+    expect(trigger.getAttribute("aria-label")).toBe("Today's events");
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => trigger.click());
+    await settle();
+    expect(document.querySelector('aside[aria-label="Today"]')).not.toBeNull();
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    // the keyboard goes in with it
+    expect(document.activeElement?.closest("aside")).not.toBeNull();
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Close");
+
+    // an event opened from it closes back to the list, then the list closes, and the keyboard is back on its button
+    await act(async () => useCal.getState().select(eventKey(ev)));
+    expect(document.querySelector('aside[aria-label="Event"]')).not.toBeNull();
+    await escape(document.body);
+    expect(document.querySelector('aside[aria-label="Today"]')).not.toBeNull();
+    const close = [...document.querySelectorAll<HTMLButtonElement>('aside[aria-label="Today"] button')].find((b) => b.getAttribute("aria-label") === "Close")!;
+    close.focus();
+    await escape(close);
+    await settle();
+    expect(document.querySelector("aside")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    // an event chosen in the grid comes over it on its own
+    await act(async () => useCal.getState().select(eventKey(ev)));
+    expect(document.querySelector('aside[aria-label="Event"]')).not.toBeNull();
+    await escape(document.body);
+    expect(document.querySelector("aside")).toBeNull();
+  } finally {
+    g.matchMedia = media;
+  }
+});

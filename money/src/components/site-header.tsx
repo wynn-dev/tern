@@ -5,6 +5,7 @@ import { PhoneMenu } from "@/components/bottom-bar"
 import { Button } from "@/components/ui/button"
 import { openPalette } from "@/lib/commands"
 import { embedded, hostBack, hostShell } from "@/lib/platform"
+import { cn } from "@/lib/utils"
 
 /**
  * The top of every page: the serif title (after its breadcrumb parent), a
@@ -38,8 +39,15 @@ export function SiteHeader({
           </Link>
         )}
         <h1 className="truncate text-headline shell:leading-[1.5]!">{title}</h1>
+        {/* Beside the title in Tern's shell, words that don't fit step out of
+            sight rather than cut the title short. */}
         {dateline && (
-          <div className="truncate text-[13px] text-muted-foreground shell:text-[12px]">
+          <div
+            className={cn(
+              "truncate text-[13px] text-muted-foreground shell:text-[12px]",
+              typeof dateline === "string" && "shell:fit-or-drop"
+            )}
+          >
             {dateline}
           </div>
         )}

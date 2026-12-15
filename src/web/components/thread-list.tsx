@@ -262,9 +262,10 @@ export function ThreadList() {
             <Ticker value={unread} /> unread
           </span>
         )}
+        {/* whole beside the heading, or out of sight when there's no room: the heading is never cut for it */}
         {!!cleared && (
-          <span className="ml-auto truncate text-[12px] text-muted-foreground" title="Threads you read or took out of the inbox today">
-            <Ticker value={cleared} /> cleared today
+          <span className="fit-or-drop justify-end text-[12px] text-muted-foreground" title="Threads you read or took out of the inbox today">
+            <span className="whitespace-nowrap"><Ticker value={cleared} /> cleared today</span>
           </span>
         )}
         {triaging && <ShowsToggle className={cleared ? undefined : "ml-auto"} />}
@@ -291,7 +292,7 @@ export function ThreadList() {
           </button>
         </div>
       )}
-      <div ref={parent} className="scroll-thin relative flex-1 overflow-y-auto">
+      <div ref={parent} className="scroll-thin relative flex-1 overflow-y-auto max-md:pb-20">
         {isLoading ? (
           <Skeleton />
         ) : error && !threads.length ? (

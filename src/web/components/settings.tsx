@@ -5,6 +5,7 @@ import { useAccounts } from "@/hooks/data";
 import { type ThemePref, useTheme } from "@/hooks/theme";
 import { type Account, type AiPatch, api, type Effort, type KeyHeader, type Settings } from "@/lib/api";
 import { CATCHING_UP } from "@/lib/format";
+import { forgetMailPlace } from "@/lib/mail-place";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { toast } from "@/lib/toast";
@@ -60,6 +61,7 @@ export function checkForMail(accounts: Account[], qc: QueryClient) {
 
 /** After an account is gone: stop showing it, or a view filtered to it sits empty with nothing to say why. */
 export function forgetAccount(id: string) {
+  forgetMailPlace(id);
   const { view, account, selected, setView, select } = useStore.getState();
   if (account === id) setView(view, null);
   else if (selected?.startsWith(`${id}:`)) select(null);

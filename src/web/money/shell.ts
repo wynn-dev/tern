@@ -26,7 +26,8 @@ export type MoneyShell = {
   /** Whether Money is open and linked, so its places mean something. */
   linked: boolean;
   go: (to: Destination) => void;
-  mail: (view: string) => void;
+  /** To Mail's view, or, when Money was opened over Calendar, wherever `restore` puts Mail back. */
+  mail: (view: string, restore?: () => void) => void;
   compose: () => void;
   /** Back to the draft that was open, when there is one. */
   resume?: () => void;
@@ -39,14 +40,17 @@ export const useMoneyShell = () => useContext(shell);
 /** Below this, a phone-wide window, Tern’s sidebar folds into a drawer while Money is open. Wider, Money sits beside the sidebar as Mail does and lays itself out in what is left. */
 export const NARROW = "(width < 768px)";
 
-const query = () => (typeof matchMedia === "function" ? matchMedia(NARROW) : null);
-export function useNarrow() {
+/** Below this, the narrow bar's Mail, Calendar and Money are three equal slots of words, without icons. */
+export const COMPACT = "(width < 360px)";
+
+export function useMedia(media: string) {
   return useSyncExternalStore(
     (changed) => {
-      const media = query();
-      media?.addEventListener("change", changed);
-      return () => media?.removeEventListener("change", changed);
+      const list = typeof matchMedia === "function" ? matchMedia(media) : null;
+      list?.addEventListener("change", changed);
+      return () => list?.removeEventListener("change", changed);
     },
-    () => query()?.matches ?? false,
+    () => (typeof matchMedia === "function" ? matchMedia(media).matches : false),
   );
 }
+export const useNarrow = () => useMedia(NARROW);
