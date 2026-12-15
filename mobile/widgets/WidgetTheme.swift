@@ -67,6 +67,14 @@ enum Say {
     return d.formatted(f)
   }
 
+  /** "9 AM" or "09", short, for the ribbon's hours. */
+  static func hour(_ d: Date, _ cal: Calendar) -> String {
+    var f = Date.FormatStyle().hour(.defaultDigits(amPM: .narrow))
+    f.timeZone = cal.timeZone
+    f.calendar = cal
+    return d.formatted(f)
+  }
+
   /** "15". */
   static func dayNumber(_ d: Date, _ cal: Calendar) -> String {
     var f = Date.FormatStyle().day(.defaultDigits)
@@ -95,16 +103,12 @@ enum Say {
   static func durationPlain(minutes m: Int) -> String { String(duration(minutes: m).characters) }
 
   /**
-   * "in 25 min" within the hour, "in 3 hr" beyond it (whole hours, rounded down: the timeline has an entry at each
-   * minute of the last hour and each hour before that, so neither ever says later than it is); "now" in the minute
-   * it starts.
+   * Whether a countdown to d belongs on screen: within the hour, where the timeline has an entry each minute. Beyond
+   * it the widgets say the clock time instead ("Next at 14:00"), which never goes stale between entries.
    */
-  static func until(_ d: Date, from now: Date) -> String {
+  static func counts(_ d: Date, from now: Date) -> Bool {
     let m = minutes(from: now, to: d)
-    if m <= 0 { return String(localized: "now") }
-    if m <= 60 { return String(localized: "in \(durationPlain(minutes: m))") }
-    let hours = Int(d.timeIntervalSince(now) / 3600)
-    return String(localized: "in \(durationPlain(minutes: hours * 60))")
+    return m >= 1 && m <= 60
   }
 
   /** "Updated 9:12", or "Yesterday 21:40" for a snapshot from another day. */
