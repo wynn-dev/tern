@@ -3,7 +3,7 @@ import { haptic } from "./haptics";
 import { useEffect, useMemo, useState } from "react";
 import { Alert, AppState } from "react-native";
 import { addDays, answeredText, notedText, calendarKey, DEFAULT_COLUMNS, DEFAULT_HOUR, eventKey, HOUR_MAX, HOUR_MIN, nearestColumns, time, undoEdit, weeksOf, changedText, useCal, type Posture } from "./calendar";
-import { calendarKeys, deleteEvent, holdForUndo, respondToEvent, respondToInvite, updateEvent } from "./calendar-data";
+import { calendarKeys, deleteEvent, freshEvents, holdForUndo, respondToEvent, respondToInvite, updateEvent } from "./calendar-data";
 import { api, queryClient, useAccounts, useToast } from "./client";
 import { readLocal, writeLocal } from "./local";
 import type { CalEvent, Calendar, EventEdit, Invite, Response, Scope } from "./types";
@@ -166,15 +166,7 @@ export function useNow() {
 export function useFresh(events: CalEvent[]) {
   const [, bump] = useState(0);
   useEffect(() => queryClient.getQueryCache().subscribe((ev) => ev.query.queryKey[0] === "calendar" && ev.type === "updated" && bump((n) => n + 1)), []);
-  const lists = queryClient.getQueriesData<{ events: CalEvent[] }>({ queryKey: ["calendar", "events"] });
-  return events.map((e) => {
-    const key = eventKey(e);
-    for (const [, d] of lists) {
-      const found = d?.events.find((x) => eventKey(x) === key);
-      if (found) return found;
-    }
-    return e;
-  });
+  return freshEvents(queryClient, events);
 }
 
 /**
