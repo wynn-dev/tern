@@ -317,43 +317,55 @@ struct TodayMedium: View {
   var day: WidgetDay
 
   var body: some View {
-    HStack(alignment: .top, spacing: 14) {
-      VStack(alignment: .leading, spacing: 0) {
-        switch day.focus {
-        case .done, .clear:
-          NextUpSmall(day: day)
-        default:
-          FocusBlock(day: day, size: 32, titleLines: 3)
-          Spacer(minLength: 0)
-          AsOf(freshness: day.calendarFreshness, now: day.now, calendar: day.calendar)
-        }
-      }
-      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-
-      if day.today != nil, !resting {
-        VStack(alignment: .leading, spacing: 9) {
-          Text(Say.weekday(day.now, day.calendar))
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-          if later.isEmpty {
-            Text("Nothing else today")
-              .font(.subheadline.weight(.medium))
-              .foregroundStyle(.secondary)
-          } else {
-            // as many rows as fit the type size, the rest counted
-            ViewThatFits(in: .vertical) {
-              rows(limit: 4)
-              rows(limit: 3)
-              rows(limit: 2)
-              rows(limit: 1)
-            }
-          }
-          Spacer(minLength: 0)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    GeometryReader { g in
+      HStack(alignment: .top, spacing: Self.gap) {
+        focus
+          // the list's names need the room more than the big line does, which scales down
+          .frame(width: listed ? (g.size.width - Self.gap) * 0.42 : g.size.width, alignment: .topLeading)
+          .frame(maxHeight: .infinity, alignment: .topLeading)
+        if listed { list }
       }
     }
+  }
+
+  private static let gap: CGFloat = 14
+  private var listed: Bool { day.today != nil && !resting }
+
+  private var focus: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      switch day.focus {
+      case .done, .clear:
+        NextUpSmall(day: day)
+      default:
+        FocusBlock(day: day, size: 32, titleLines: 3)
+        Spacer(minLength: 0)
+        AsOf(freshness: day.calendarFreshness, now: day.now, calendar: day.calendar)
+      }
+    }
+  }
+
+  private var list: some View {
+    VStack(alignment: .leading, spacing: 9) {
+      Text(Say.weekday(day.now, day.calendar))
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+      if later.isEmpty {
+        Text("Nothing else today")
+          .font(.subheadline.weight(.medium))
+          .foregroundStyle(.secondary)
+      } else {
+        // as many rows as fit the type size, the rest counted
+        ViewThatFits(in: .vertical) {
+          rows(limit: 4)
+          rows(limit: 3)
+          rows(limit: 2)
+          rows(limit: 1)
+        }
+      }
+      Spacer(minLength: 0)
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
   }
 
   private var later: [DayEvent] { laterToday(day) }
