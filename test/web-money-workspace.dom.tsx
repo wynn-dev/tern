@@ -75,6 +75,19 @@ afterEach(async () => {
 });
 afterAll(() => void win.happyDOM.close());
 
+test("an initial transport miss recovers without a retry button, but a lost grant closes Money immediately", async () => {
+  const missing = { state: "unavailable", reason: "transport" };
+  await setup(missing);
+  await click("Money");
+  expect(mounted).toBe(false);
+  access = linked;
+  await act(async () => { await Bun.sleep(550); });
+  expect(mounted).toBe(true);
+  access = missing;
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(mounted).toBe(false);
+});
+
 test("Phone settings offer one named permission and disclose the scope before starting a personal pairing", async () => {
   const phone = { id: "this-phone", name: "Personal iPhone", createdAt: Date.now(), lastSeen: Date.now() };
   const calls: [string, unknown][] = [];

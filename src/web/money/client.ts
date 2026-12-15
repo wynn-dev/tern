@@ -3,7 +3,7 @@ import { clearMoney } from "./lifecycle";
 import type { Execute, Role } from "./operations";
 import type { CalEvent } from "@/lib/calendar";
 
-export type Access = { state: "linked"; context: string; role: Role; code?: string } | { state: "unlinked" | "revoked"; code?: string } |
+export type Access = { state: "linked"; context: string; role: Role; code?: string } | { state: "unlinked" | "revoked"; code?: string; personal?: boolean } |
   { state: "unavailable"; unlinkContext?: string; reason?: "transport" | "adoption" };
 export type Transaction = { kind: "transaction"; id: number; title: string; date: string; amount: number; currency: string };
 export type Scope = "mail" | "calendar" | "money";
@@ -40,7 +40,7 @@ function access(value: Partial<Access> | null): Access {
   }
   if (value?.state === "unlinked" || value?.state === "revoked") {
     const code = typeof value.code === "string" && /^[a-f0-9]{12}$/.test(value.code) ? value.code : undefined;
-    return { state: value.state, ...(code && { code }) };
+    return { state: value.state, ...(code && { code }), ...(value.personal === true && { personal: true }) };
   }
   if (value?.state === "unavailable") {
     if (value.reason === "transport") return { state: "unavailable", reason: "transport" };
@@ -83,11 +83,21 @@ export async function searchMoney(q: string, context: string, signal: AbortSigna
   return money.items;
 }
 
+let bundle: { context: string; html: string } | undefined;
+
+export function forgetApplication() {
+  bundle = undefined;
+}
+
 export async function application(context: string, signal: AbortSignal) {
+  signal.throwIfAborted();
+  if (bundle?.context === context) return bundle.html;
   const res = await send("/api/money/app", signal, { context });
   if (res.status !== 200 || !/^text\/plain(?:;|$)/i.test(res.headers.get("content-type") ?? "")) throw new Error("Unavailable");
   const html = await res.text();
   if (!html.trim() || html.length > 8 * 1024 * 1024) throw new Error("Unavailable");
+  signal.throwIfAborted();
+  bundle = { context, html };
   return html;
 }
 
