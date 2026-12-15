@@ -175,6 +175,7 @@ jobs:
           [ "$built" = "$FINGERPRINT" ] || { echo "::error::The build's fingerprint differs from the one computed on Linux: release.yml's updates wouldn't reach it"; exit 1; }
 
       - name: Sign and upload to TestFlight
+        id: export
         run: |
           set -o pipefail
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
@@ -198,6 +199,14 @@ jobs:
             -exportPath "$RUNNER_TEMP/export" -allowProvisioningUpdates \
             -authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
             2>&1 | tee "$RUNNER_TEMP/export.log" | grep -vE '^\s*$' | tail -40
+
+      # only after a failed export: Xcode's distribution logs (in the runner's own temporary folder, never uploaded)
+      # reduced on the runner to fixed categories and recognized HTTP statuses and error codes, nothing they contain.
+      # It changes nothing: the export's failure is what the job reports.
+      - name: Diagnose the failed export
+        if: failure() && steps.export.outcome == 'failure'
+        continue-on-error: true
+        run: bun scripts/export-diagnosis.ts "$RUNNER_TEMP/export.log"
 
       - name: Wait for TestFlight processing
         run: bun scripts/asc.ts wait-build "$TERN_BUILD_NUMBER"
