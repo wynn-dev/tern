@@ -16,6 +16,7 @@ import { UndoPill } from "@/components/UndoPill";
 import { explainOffline } from "@/components/offline";
 import { C } from "@/components/theme";
 import { actMany, queryClient, threadsKey, useAccounts, useThreads } from "@/lib/client";
+import { useWidgetLink } from "@/lib/widget-links";
 import { orderFor, type Page } from "@/lib/lists";
 import { useConnection } from "@/lib/connection";
 import { deleteDraftRows } from "@/lib/draftRows";
@@ -160,6 +161,13 @@ export default function Mail() {
   // a search runs once you pause typing, or at once on the keyboard's Search key (lib/searchInput)
   const search = useMemo(() => searchInput((q) => useUi.getState().setQuery(q)), []);
   useEffect(() => search.stop, [search]);
+  useEffect(() => useWidgetLink.subscribe((next, previous) => {
+    if (next.inbox === previous.inbox) return;
+    search.stop();
+    searchBar.current?.cancelSearch();
+    setSearching(false);
+    setSearchText("");
+  }), [search]);
   // a recent search tapped: it runs at once, in the field, and the keyboard goes as with the Search key
   const runRecent = useCallback(
     (q: string) => {

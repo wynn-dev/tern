@@ -6,6 +6,7 @@ import type { Page } from "./lists";
 import { useSession } from "./session";
 import { fromPlace, fromSnapshot, toPlace, toSnapshot } from "./snapshot";
 import { useUi } from "./ui";
+import { useWidgetLink } from "./widget-links";
 import type { AccountsResponse } from "./types";
 
 /** The lists the app opens on: the Inbox of every account, Unread and its twin All (a tap apart). */
@@ -29,7 +30,7 @@ export function keepLaunchInbox() {
     if (s.loaded && !prev.loaded && s.pairing) {
       restoring = true;
       const accounts = restore(s.pairing.server);
-      restorePlace(s.pairing.server, accounts);
+      if (!useWidgetLink.getState().pending) restorePlace(s.pairing.server, accounts);
       restoring = false;
     }
     // unpaired: what it showed goes with the pairing

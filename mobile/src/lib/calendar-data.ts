@@ -17,6 +17,20 @@ export const calendarKeys = {
 
 type Events = { events: CalEvent[] };
 
+export function freshEvents(qc: QueryClient, events: CalEvent[]) {
+  const lists = qc.getQueriesData<Events>({ queryKey: ["calendar", "events"] })
+    .map(([key, data]) => ({ data, updated: qc.getQueryState(key)?.dataUpdatedAt ?? 0 }))
+    .sort((left, right) => right.updated - left.updated);
+  return events.map((event) => {
+    const key = eventKey(event);
+    for (const { data } of lists) {
+      const found = data?.events.find((item) => eventKey(item) === key);
+      if (found) return found;
+    }
+    return event;
+  });
+}
+
 /** Answer an event as yourself: every list of events shows it at once, for each time a repeating one comes. */
 export async function respondToEvent(qc: QueryClient, api: Pick<Api, "respond">, event: CalEvent, response: Response, note?: string) {
   await qc.cancelQueries({ queryKey: ["calendar", "events"] });

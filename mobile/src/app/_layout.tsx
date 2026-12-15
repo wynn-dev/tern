@@ -17,14 +17,17 @@ import { takeKeptDraft } from "@/lib/kept";
 import { reconcileSends } from "@/lib/outbox";
 import { useSession } from "@/lib/session";
 import { useAppUpdates } from "@/lib/updates";
+import { keepWidgetSession, useWidgets } from "@/lib/widgets";
 
 void SplashScreen.preventAutoHideAsync();
 keepLaunchInbox();
+keepWidgetSession();
 
 function Live() {
   useLiveEvents();
   const server = useSession((s) => s.pairing?.server);
   const ready = !!useRootNavigationState()?.key;
+  useWidgets(ready);
   // a send held for Undo as the app closed or was put away says how it went once the app's back
   useEffect(() => {
     void reconcileSends();
