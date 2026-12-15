@@ -180,6 +180,7 @@ struct FocusBlock: View {
   var day: WidgetDay
   var size: CGFloat = 34
   var titleLines = 2
+  var titleFont: Font = .headline
 
   var body: some View {
     if let w = FocusWords(day) {
@@ -193,7 +194,7 @@ struct FocusBlock: View {
         }
         BigLine(kind: w.big, size: size).padding(.top, 1)
         Text(w.event.title)
-          .font(.headline)
+          .font(titleFont)
           .foregroundStyle(w.event.tentative ? .secondary : .primary)
           .lineLimit(titleLines)
           .privacySensitive()
@@ -328,7 +329,10 @@ struct TodayMedium: View {
     }
   }
 
-  private static let gap: CGFloat = 14
+  private static let gap: CGFloat = 12
+  /** Enough for "12:30" and "All day", or a 12-hour "12:30 PM" scaled a little: the rest goes to the names. */
+  private static let timeWidth: CGFloat = twelveHour ? 46 : 40
+  private static let twelveHour = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current)?.contains("a") ?? false
   private var listed: Bool { day.today != nil && !resting }
 
   private var focus: some View {
@@ -337,7 +341,8 @@ struct TodayMedium: View {
       case .done, .clear:
         NextUpSmall(day: day)
       default:
-        FocusBlock(day: day, size: 32, titleLines: 3)
+        // the event in larger type than small's: medium has the height for it
+        FocusBlock(day: day, size: 36, titleLines: 2, titleFont: .title3.weight(.semibold))
         Spacer(minLength: 0)
         AsOf(freshness: day.calendarFreshness, now: day.now, calendar: day.calendar)
       }
@@ -370,6 +375,8 @@ struct TodayMedium: View {
 
   private var later: [DayEvent] { laterToday(day) }
 
+  @ScaledMetric(relativeTo: .subheadline) private var rowStep: CGFloat = 26
+
   /** Done or clear: the left side already says so, with the tern. */
   private var resting: Bool {
     switch day.focus {
@@ -380,15 +387,17 @@ struct TodayMedium: View {
 
   private func rows(limit: Int) -> some View {
     let shown = later.count > limit ? max(limit - 1, 1) : limit
-    return VStack(alignment: .leading, spacing: 9) {
+    return VStack(alignment: .leading, spacing: 6) {
       ForEach(later.prefix(shown)) { e in
-        Link(destination: WidgetLink.event(e)) { EventRow(event: e, day: day, timeWidth: 46).foregroundStyle(Color.primary) }
+        Link(destination: WidgetLink.event(e)) { EventRow(event: e, day: day, timeWidth: Self.timeWidth).foregroundStyle(Color.primary) }
+          // a few rows spread down the height they have, up to a comfortable step, rather than bunching at the top
+          .frame(maxHeight: rowStep, alignment: .top)
       }
       if later.count > shown {
         Text("\(later.count - shown) more")
           .font(.caption.weight(.medium))
           .foregroundStyle(.secondary)
-          .padding(.leading, EventRow.nameInset(46))
+          .padding(.leading, EventRow.nameInset(Self.timeWidth))
       }
     }
   }
