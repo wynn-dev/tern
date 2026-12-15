@@ -147,6 +147,13 @@ On a personal installation, sign in to Tern at its protected address and open **
 
 Use the protected address for **sign-in itself** as well as for Money. For headless Tailscale Serve, keep the exact HTTPS host **and port** (for example `https://desktop.example.ts.net:7421`) in `publicUrl` if the service can't discover its own MagicDNS name. See [transport requirements](#if-money-is-unavailable). Neither a login over plain LAN HTTP nor a phone token can grant full access to another device.
 
+<details>
+<summary>Money settings after one Tern sign-in (example data)</summary>
+
+![Money settings after one Tern sign-in](shots/personal-money-settings.png)
+
+</details>
+
 ### Use Money on your iPhone
 
 In Tern on the computer running it, or in a browser already authorized to manage Money, open **Settings → Phone**. Use Tailscale or HTTPS on your iPhone.
@@ -234,7 +241,7 @@ bunx expo run:ios      # needs a Mac with Xcode 27; try it on the iPhone Duo sim
 
 ## Develop
 
-`bun run build` bundles the Money UI, migrations and engine in `dist/tern`. No separate repository, runtime download or service is required. The demo excludes Money. For a local Money test, use a fresh disposable `HOME` and `XDG_CONFIG_HOME`, unset `TERN_HOME` and `FLORIN_HOME`, and run `TERN_MONEY_NO_JOBS=1 FLORIN_PORT=14680 dist/tern serve --port 7420` with free ports. Use the same environment for CLI commands. Do not point tests at a real ledger. See [Money attribution](money/README.md#source) and `/THIRD_PARTY_NOTICES.txt` in the packaged app.
+`bun run build` bundles the Money UI, migrations and engine in `dist/tern`. No separate repository, runtime download or service is required. The demo excludes Money. Before installing, importing modules, testing or building, point `HOME`, `TERN_HOME`, `FLORIN_HOME`, `XDG_CONFIG_HOME` and `XDG_DATA_HOME` at private disposable paths. Keep the two data directories separate. Use only a synthetic ledger; an explicit `FLORIN_HOME` selects the adoption path, not empty initialization. For an adopted test ledger, run `TERN_MONEY_NO_JOBS=1 FLORIN_PORT=14680 dist/tern serve --port 7420` with free ports. Use the same environment for CLI commands. See [Money attribution](money/README.md#source) and `/THIRD_PARTY_NOTICES.txt` in the packaged app.
 
 ```sh
 bun run demo           # server with three fake accounts on :7420, no Google needed

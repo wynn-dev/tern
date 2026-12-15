@@ -127,6 +127,14 @@ test("Phone settings offer one named permission and disclose the scope before st
     ["/api/devices/pair", { money: true, includeSettings: true }], ["/api/devices/pair", { money: false }]]);
 });
 
+test("a revoked personal sign-in stays closed without another approval or retry prompt", async () => {
+  await setup({ state: "revoked", personal: true });
+  await click("Money");
+  expect(mounted).toBe(false);
+  expect(document.body.innerText).toContain("Money is off for this session");
+  expect(document.body.innerText).not.toMatch(/tern money|Check again|Try again/i);
+});
+
 test("no surface without an explicit valid grant; retry after approval, revoke, preserve draft", async () => {
   await setup({ state: "unlinked" });
   const draft = document.querySelector("textarea");

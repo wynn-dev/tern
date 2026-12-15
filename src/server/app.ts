@@ -174,12 +174,10 @@ export function createApp(opts: AppOptions) {
       await Bun.sleep(400);
       return c.json({ error: "Wrong password" }, 401);
     }
-    const personal = opts.demo ? null : await personalLoginOrigin(c.req.raw, c.env, cfg);
-    const current = loadConfig();
-    if (hash !== current.passwordHash || cfg.personal !== current.personal) return c.json({ error: "Sign in again" }, 401);
-    clearLogin(c);
+    const personalOrigin = opts.demo ? null : await personalLoginOrigin(c.req.raw, c.env, cfg);
     const sid = randomId();
-    db.createSession(sid, personal);
+    if (!db.createSession(sid, cfg, personalOrigin)) return c.json({ error: "Sign in again" }, 401);
+    clearLogin(c);
     const secure = c.req.url.startsWith("https") || c.req.header("x-forwarded-proto") === "https";
     setCookie(c, "tern_session", sign(sid), { httpOnly: true, sameSite: "Strict", path: "/", maxAge: 30 * 86400, secure });
     return c.json({ ok: true });

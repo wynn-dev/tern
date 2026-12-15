@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
 import { migrateCalendar } from "./calendar-db";
-import { ensureDataDir } from "./config";
+import { ensureDataDir, loadConfig, type Config } from "./config";
 import { draftPreview } from "./mime";
 
 export type Account = {
@@ -615,11 +615,14 @@ export function userLabels() {
 
 // ---------- sessions ----------
 
-export function createSession(id: string, personalOrigin: string | null = null) {
-  db.transaction(() => {
+export function createSession(id: string, verified: Config, personalOrigin: string | null) {
+  return db.transaction(() => {
+    const current = loadConfig();
+    if (verified.passwordHash !== current.passwordHash || verified.personal !== current.personal) return false;
     db.query("INSERT INTO sessions (id, created_at) VALUES (?, ?)").run(id, Date.now());
     if (personalOrigin) db.query("INSERT INTO personal_logins (session, origin) VALUES (?, ?)").run(id, personalOrigin);
-  })();
+    return true;
+  }).immediate();
 }
 export function hasSession(id: string) {
   return !!db.query("SELECT 1 FROM sessions WHERE id = ? AND created_at > ?").get(id, Date.now() - 30 * 86400_000);

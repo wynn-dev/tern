@@ -10,7 +10,7 @@ import { Links } from "../money/src/server/tern/links";
 import { createApp } from "../src/server/app";
 import { defaults, saveConfig as saveTern } from "../src/server/config";
 import { randomId } from "../src/server/crypto";
-import { getDb, openDb } from "../src/server/db";
+import { createSession, getDb, openDb } from "../src/server/db";
 import { resetPairing } from "../src/server/devices";
 import { acquireMoney } from "../src/server/money-adoption";
 import { cli, device, entry, start } from "./money-runtime.fixture";
@@ -207,6 +207,8 @@ test("personal sign-in replaces old sessions and covers settings on protected HT
   const pending = await login();
   cli("config", "personal", "false");
   expect((await request("money/status", pending)).status).toBe(401);
+  expect(createSession(randomId(), { ...defaults, passwordHash: "old", personal: true }, origin)).toBe(false);
+  expect(getDb().query("SELECT 1 FROM personal_logins").get()).toBeNull();
   expect((await status(await login())).state).toBe("unlinked");
 });
 
