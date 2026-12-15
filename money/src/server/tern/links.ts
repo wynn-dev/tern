@@ -66,12 +66,22 @@ export class Links {
     return link?.state === "linked" ? this.access(link).role : null
   }
 
-  allowPhone(client: string, owner?: string) {
+  allowPhone(client: string, owner?: string, includeSettings = false) {
     return this.locked(() => {
       if (owner && this.role(owner) !== "owner") return false
-      if (this.role(client)) return true
+      if (includeSettings && !owner) return false
+      const current = this.role(client)
+      if (current && (!includeSettings || current === "owner")) return true
       const { code } = this.status(client)
-      return !!code && this.grant(code, false)
+      return !!code && this.grant(code, includeSettings)
+    })
+  }
+
+  signIn(client: string) {
+    return this.locked(() => {
+      if (this.find(client)) return false
+      const { code } = this.status(client)
+      return !!code && this.grant(code, true)
     })
   }
 

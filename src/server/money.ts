@@ -16,21 +16,42 @@ function bind(subject: Subject) {
     .run(subject, randomId(32), now, now - 3600_000);
 }
 
-export function phoneManager(local: boolean, session: string | null) {
+function finishSignIn(session: string) {
+  const db = getDb();
+  if (!db.query("SELECT 1 FROM pending_money_signins WHERE session = ?").get(session)) return true;
+  if (!phoneLinks) return false;
+  try {
+    return db.transaction(() => {
+      if (!db.query("DELETE FROM pending_money_signins WHERE session = ?").run(session).changes) return false;
+      const subject = `session:${session}` as const;
+      if (!hasSession(session) || lookup(subject)) return false;
+      bind(subject);
+      if (!phoneLinks?.signIn(lookup(subject)!.client)) throw new Error("Money unavailable");
+      return true;
+    })();
+  } catch {
+    return false;
+  }
+}
+
+export function phoneManager(local: boolean, session: string | null, personal = false) {
   if (!phoneLinks || (session && !hasSession(session))) return null;
+  if (session && !finishSignIn(session)) return null;
   const owner = !local && session ? lookup(`session:${session}`)?.client : undefined;
   if (!local && (!owner || phoneLinks.role(owner) !== "owner")) return null;
   return {
-    linked(id: string) {
+    personal: personal && !!owner,
+    role(id: string) {
       const binding = lookup(`device:${id}`);
-      return !!binding && !!phoneLinks?.role(binding.client);
+      return binding && phoneLinks?.role(binding.client);
     },
-    allow(id: string) {
+    allow(id: string, includeSettings = false) {
       if (!phoneLinks || (session && !hasSession(session))) return false;
+      if (includeSettings && !personal) return false;
       if (owner && lookup(`session:${session}`)?.client !== owner) return false;
       const subject = `device:${id}` as const;
       bind(subject);
-      return phoneLinks.allowPhone(lookup(subject)!.client, owner);
+      return phoneLinks.allowPhone(lookup(subject)!.client, owner, includeSettings);
     },
   };
 }
@@ -75,6 +96,7 @@ export function forgetMoney(subject: Subject, context?: string) {
 
 export async function money(subject: Subject | null, request: AbortSignal, action?: Action, context?: string) {
   if (!subject) return { state: "unavailable" } as const;
+  if (!action && subject.startsWith("session:") && !finishSignIn(subject.slice(8))) return { state: "unavailable" } as const;
   const db = getDb();
   if (!action) bind(subject);
   const saved = lookup(subject);

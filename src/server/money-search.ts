@@ -39,6 +39,9 @@ export function registerSearch(app: Hono, demo: boolean, subject: (c: Context) =
     if (!await protectedAccess(c)) return c.json({ state: "unavailable", reason: "transport" });
     const client = subject(c);
     const status = await money(client, c.req.raw.signal);
+    if (client?.startsWith("session:") && (status.state === "unlinked" || status.state === "revoked") && loadConfig().personal === true) {
+      return c.json({ state: status.state, personal: true });
+    }
     if (client?.startsWith("device:") && (status.state === "unlinked" || status.state === "revoked") && "code" in status) {
       const device = listDevices().find(phone => `device:${phone.id}` === client);
       if (device) return c.json({ ...status, phone: { name: device.name, pairedAt: device.created_at } });

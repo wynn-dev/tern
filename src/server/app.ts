@@ -167,15 +167,20 @@ export function createApp(opts: AppOptions) {
 
   app.post("/api/login", async (c) => {
     const { password } = await body<{ password: string }>(c);
-    const hash = loadConfig().passwordHash;
+    const cfg = loadConfig();
+    const hash = cfg.passwordHash;
     if (!hash) return c.json({ error: "Tern has no password. Pair from Settings › Phone, or set one with `tern password`." }, 401);
     if (!(await Bun.password.verify(typeof password === "string" ? password : "", hash))) {
       await Bun.sleep(400);
       return c.json({ error: "Wrong password" }, 401);
     }
+    const personal = cfg.personal === true && !opts.demo && c.req.header("authorization") === undefined &&
+      await moneyTransport(c.req.raw, c.env, cfg);
+    const current = loadConfig();
+    if (hash !== current.passwordHash || cfg.personal !== current.personal) return c.json({ error: "Sign in again" }, 401);
     clearLogin(c);
     const sid = randomId();
-    db.createSession(sid);
+    db.createSession(sid, personal);
     const secure = c.req.url.startsWith("https") || c.req.header("x-forwarded-proto") === "https";
     setCookie(c, "tern_session", sign(sid), { httpOnly: true, sameSite: "Strict", path: "/", maxAge: 30 * 86400, secure });
     return c.json({ ok: true });
@@ -205,7 +210,8 @@ export function createApp(opts: AppOptions) {
     if (opts.demo || c.req.header("authorization") !== undefined || !await moneyTransport(c.req.raw, c.env, cfg)) return null;
     const session = cfg.passwordHash ? verify(getCookie(c, "tern_session")) : null;
     if (cfg.passwordHash && !session) return null;
-    return phoneManager(!forwarded(c.req.raw) && isLocal(c.req.raw, c.env), session);
+    const personal = cfg.personal === true && !!session;
+    return phoneManager(!personal && !forwarded(c.req.raw) && isLocal(c.req.raw, c.env), session, personal);
   };
   app.post("/api/pair", async (c) => {
     const { code, name } = await body<{ code: string; name: string }>(c);
@@ -219,16 +225,19 @@ export function createApp(opts: AppOptions) {
   });
   app.get("/api/devices", async (c) => {
     const manager = await manageMoney(c);
-    return c.json({ canAllowMoney: !!manager, devices: db.listDevices().map((d) => ({
-      id: d.id, name: d.name, createdAt: d.created_at, lastSeen: d.last_seen, money: manager?.linked(d.id),
-    })) });
+    return c.json({ canAllowMoney: !!manager, personal: manager?.personal, devices: db.listDevices().map((d) => {
+      const role = manager?.role(d.id);
+      return { id: d.id, name: d.name, createdAt: d.created_at, lastSeen: d.last_seen,
+        money: manager && !!role, moneySettings: manager && role === "owner" };
+    }) });
   });
   app.post("/api/devices/:id/money", async (c) => {
+    const includeSettings = !!c.req.raw.body && (await body<{ includeSettings: boolean }>(c)).includeSettings === true;
     const manager = await manageMoney(c);
     if (!manager) throw fail(403, "Allow Money from the owner’s browser or the computer running Tern.");
     const id = c.req.param("id");
     if (!db.listDevices().some(device => device.id === id)) throw fail(404, "No such device");
-    if (!manager.allow(id)) throw fail(403, "Couldn’t allow Money. Reopen Settings and try again.");
+    if (!manager.allow(id, includeSettings)) throw fail(403, "Couldn’t allow Money. Reopen Settings and try again.");
     return c.json({ ok: true });
   });
   app.post("/api/devices/pair", async (c) => {
@@ -242,13 +251,16 @@ export function createApp(opts: AppOptions) {
     if (!session && !(await knownHost(c.req.raw, cfg))) throw fail(403, WRONG_HOST);
     const via = session ? browserOrigin(c.req.raw) : null;
     const available = [...new Set([...(await reachableUrls(cfg)), ...(via ? [via] : [])])];
-    const includeMoney = !!c.req.raw.body && (await body<{ money: boolean }>(c)).money === true;
+    const offer = c.req.raw.body ? await body<{ money: boolean; includeSettings: boolean }>(c) : null;
+    const includeMoney = offer?.money === true;
+    const includeSettings = offer?.includeSettings === true;
     const manager = includeMoney ? await manageMoney(c) : null;
+    if (includeSettings && !manager?.personal) throw fail(403, "Pair your personal phone from a trusted Tern sign-in.");
     if (includeMoney && !manager) throw fail(403, "Pair with Money from the owner’s browser or the computer running Tern.");
     const urls = manager ? available.filter(moneyPairingUrl) : available;
     if (manager && !urls.length) throw fail(400, "Use Tailscale or HTTPS for Money, or pair for Mail and Calendar only.");
-    const { code, expires } = newCode(Date.now(), via && hostOf(via), manager?.allow);
-    return c.json({ code, expiresAt: expires, ttl: CODE_TTL, urls, link: pairingLink(urls, code), money: !!manager });
+    const { code, expires } = newCode(Date.now(), via && hostOf(via), manager ? id => manager.allow(id, includeSettings) : undefined);
+    return c.json({ code, expiresAt: expires, ttl: CODE_TTL, urls, link: pairingLink(urls, code), money: !!manager, includeSettings });
   });
   app.delete("/api/devices/:id", (c) => {
     if (!revoke(c.req.param("id"))) throw fail(404, "No such device");

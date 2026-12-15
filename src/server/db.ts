@@ -189,6 +189,9 @@ function migrate() {
       id TEXT PRIMARY KEY,
       created_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS pending_money_signins (
+      session TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE
+    );
     -- paired phones: only a SHA-256 of each device token is kept
     CREATE TABLE IF NOT EXISTS devices (
       id TEXT PRIMARY KEY,
@@ -610,8 +613,11 @@ export function userLabels() {
 
 // ---------- sessions ----------
 
-export function createSession(id: string) {
-  db.query("INSERT INTO sessions (id, created_at) VALUES (?, ?)").run(id, Date.now());
+export function createSession(id: string, personal = false) {
+  db.transaction(() => {
+    db.query("INSERT INTO sessions (id, created_at) VALUES (?, ?)").run(id, Date.now());
+    if (personal) db.query("INSERT INTO pending_money_signins (session) VALUES (?)").run(id);
+  })();
 }
 export function hasSession(id: string) {
   return !!db.query("SELECT 1 FROM sessions WHERE id = ? AND created_at > ?").get(id, Date.now() - 30 * 86400_000);

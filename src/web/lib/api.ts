@@ -89,9 +89,9 @@ export type UpdateStatus = {
 /** What clicking Update did: `restart`, the service is restarting onto `build`; `manual`/`start`, it's installed for the next start; `none`, already newest. */
 export type UpdateResult = { next: "restart" | "start" | "manual" | "none"; build: Build; status: UpdateStatus };
 /** A paired phone. See src/server/devices.ts. */
-export type Device = { id: string; name: string; createdAt: number; lastSeen: number; money?: boolean };
+export type Device = { id: string; name: string; createdAt: number; lastSeen: number; money?: boolean; moneySettings?: boolean };
 /** A one-time pairing code, the URLs a phone could reach Tern at (none: Tern listens on this computer only), and the QR's link. */
-export type Pairing = { code: string; expiresAt: number; ttl: number; urls: string[]; link: string; money?: boolean };
+export type Pairing = { code: string; expiresAt: number; ttl: number; urls: string[]; link: string; money?: boolean; includeSettings?: boolean };
 export type Action = "archive" | "inbox" | "star" | "unstar" | "read" | "unread" | "trash" | "untrash" | "spam" | "notspam";
 
 export class ApiError extends Error {
@@ -190,9 +190,9 @@ export const api = {
   updateStatus: () => req<UpdateStatus>("GET", "/api/update"),
   checkForUpdate: () => req<UpdateStatus>("POST", "/api/update/check"),
   installUpdate: () => req<UpdateResult>("POST", "/api/update"),
-  devices: () => req<{ devices: Device[]; canAllowMoney?: boolean }>("GET", "/api/devices"),
-  pairPhone: (money: boolean) => req<Pairing>("POST", "/api/devices/pair", { money }),
-  allowMoney: (id: string) => req("POST", `/api/devices/${encodeURIComponent(id)}/money`),
+  devices: () => req<{ devices: Device[]; canAllowMoney?: boolean; personal?: boolean }>("GET", "/api/devices"),
+  pairPhone: (offer: { money: boolean; includeSettings?: boolean }) => req<Pairing>("POST", "/api/devices/pair", offer),
+  allowMoney: (id: string, personal?: boolean) => req("POST", `/api/devices/${encodeURIComponent(id)}/money`, personal ? { includeSettings: true } : undefined),
   revokeDevice: (id: string) => req("DELETE", `/api/devices/${encodeURIComponent(id)}`),
   settings: () => req<Settings>("GET", "/api/settings"),
   saveSettings: (s: { google?: { clientId: string; clientSecret: string }; ai?: AiPatch }) => req("PUT", "/api/settings", s),

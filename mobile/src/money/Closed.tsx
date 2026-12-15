@@ -26,7 +26,7 @@ export function Closed({ access, retry, server }: { access?: Access; retry: () =
           line={!protectedServer(server) || (access?.state === "unavailable" && access.reason === "transport") ? "Pair with Tern over HTTPS or Tailscale to use Money. Mail and Calendar still work here." :
             !access ? undefined : adoption ? "Tern couldn’t open your ledger, and nothing was changed. Mail and Calendar still work here." :
             unavailable ? "Check that Tern is up to date and running. Mail and Calendar still work without Money." :
-            phone ? `In the Money owner’s browser, open Tern’s Settings › Phone and choose Allow Money for “${phone.name}”. Money will open here automatically.` :
+            phone ? `In Tern’s browser settings, open Phone and allow Money for “${phone.name}”. Check the pairing date below. Money will open here automatically.` :
             "Make sure Tern is up to date on your computer. You can allow this iPhone in the Money owner’s Settings › Phone."} />
         {phone && <Text style={styles.label}>Paired {new Date(phone.pairedAt).toLocaleString()}</Text>}
         {access && unavailable ? <Pressable onPress={retry} accessibilityRole="button" style={styles.retry}>

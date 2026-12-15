@@ -85,8 +85,8 @@ test("Phone settings offer one named permission and disclose the scope before st
   const el = document.createElement("div");
   document.body.append(el);
   root = createRoot(el);
-  const show = async (canAllowMoney: boolean) => {
-    queries.setQueryData(["devices"], { canAllowMoney, devices: [{ ...phone, money: canAllowMoney ? false : undefined }] });
+  const show = async (canAllowMoney: boolean, personal = false) => {
+    queries.setQueryData(["devices"], { canAllowMoney, personal, devices: [{ ...phone, money: canAllowMoney ? personal : undefined }] });
     await act(async () => root.render(<QueryClientProvider client={queries}><TooltipProvider><PhoneSection /></TooltipProvider></QueryClientProvider>));
   };
   await show(false);
@@ -98,6 +98,16 @@ test("Phone settings offer one named permission and disclose the scope before st
   await click("Allow Money");
   await click("Pair a phone");
   expect(calls).toEqual([["/api/devices/this-phone/money", undefined], ["/api/devices/pair", { money: true }]]);
+  await click("Done");
+  await show(true, true);
+  expect(document.body.innerText).toContain("including settings, bank connections, exports and assistant tokens");
+  expect(document.body.innerText).toContain("Money ledger only · Paired");
+  await click("Allow full Money access");
+  await click("Pair a phone");
+  await click("Done");
+  await click("Mail and Calendar only");
+  expect(calls.slice(2)).toEqual([["/api/devices/this-phone/money", { includeSettings: true }],
+    ["/api/devices/pair", { money: true, includeSettings: true }], ["/api/devices/pair", { money: false }]]);
 });
 
 test("no surface without an explicit valid grant; retry after approval, revoke, preserve draft", async () => {
