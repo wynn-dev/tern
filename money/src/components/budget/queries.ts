@@ -25,14 +25,17 @@ export const budgetQueries = {
     queryOptions({
       queryKey: ["transactions", "count", categoryIds],
       queryFn: async () => {
-        const counts = await Promise.all(
-          categoryIds.map((id) =>
-            api<{ total: number }>(
-              `/transactions?categoryId=${id}&limit=1`
-            ).then((page) => page.total)
+        const batch = 8
+        let total = 0
+        for (let start = 0; start < categoryIds.length; start += batch) {
+          const pages = await Promise.all(
+            categoryIds.slice(start, start + batch).map((id) =>
+              api<{ total: number }>(`/transactions?categoryId=${id}&limit=1`)
+            )
           )
-        )
-        return counts.reduce((a, b) => a + b, 0)
+          for (const page of pages) total += page.total
+        }
+        return total
       },
     }),
 }
