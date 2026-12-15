@@ -46,7 +46,7 @@ export function openMoney(html: string) {
     }
     if (command.op === "export") return run(client, command);
     return db().transaction(() => run(client, command));
-  }));
+  }), links);
   return () => {
     detach();
     links.close();

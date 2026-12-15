@@ -26,7 +26,8 @@ const RATE = 5;
 const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 
 /** `via`: the name a signed-in browser showed the code at, which the phone may pair at too (see `pairingHost`). */
-let pending: { code: string; expires: number; misses: number; via: string | null } | null = null;
+type AllowMoney = (id: string) => boolean;
+let pending: { code: string; expires: number; misses: number; via: string | null; allowMoney?: AllowMoney } | null = null;
 const attempts = new Map<string, number[]>();
 
 const hash = (token: string) => createHash("sha256").update(token).digest();
@@ -36,20 +37,20 @@ const same = (a: string, b: string) => {
 };
 
 /** A fresh pairing code; it replaces the one before it. */
-export function newCode(now = Date.now(), via: string | null = null) {
+export function newCode(now = Date.now(), via: string | null = null, allowMoney?: AllowMoney) {
   const code = Array.from({ length: 8 }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join("");
-  pending = { code, expires: now + CODE_TTL, misses: 0, via };
+  pending = { code, expires: now + CODE_TTL, misses: 0, via, allowMoney };
   return pending;
 }
 
 export class PairError extends Error {
-  constructor(public status: 401 | 429, message: string) {
+  constructor(public status: 401 | 403 | 429, message: string) {
     super(message);
   }
 }
 
 /** Trade the pairing code for a device token. Throws PairError on a wrong, used or expired code, or too many tries. */
-export function pair(code: unknown, name: unknown, from: string, now = Date.now()) {
+export function pair(code: unknown, name: unknown, from: string, now = Date.now(), protectedRoute = false) {
   for (const [k, ts] of attempts) if (now - ts[ts.length - 1] >= 60_000) attempts.delete(k);
   const recent = (attempts.get(from) ?? []).filter((t) => now - t < 60_000);
   recent.push(now);
@@ -63,11 +64,15 @@ export function pair(code: unknown, name: unknown, from: string, now = Date.now(
     if (++p.misses >= CODE_TRIES) pending = null;
     throw new PairError(401, "Wrong pairing code.");
   }
+  if (p.allowMoney && !protectedRoute) throw new PairError(403, "Pair over Tailscale or HTTPS to include Money.");
   pending = null;
   const token = randomId(32);
   const id = randomId(8);
   const label = (typeof name === "string" && name.trim().slice(0, 80)) || "Phone";
-  db.createDevice({ id, name: label, tokenHash: hash(token).toString("hex"), now });
+  db.getDb().transaction(() => {
+    db.createDevice({ id, name: label, tokenHash: hash(token).toString("hex"), now });
+    if (p.allowMoney && !p.allowMoney(id)) throw new PairError(403, "Couldn’t include Money. Start pairing again in Settings › Phone.");
+  })();
   return { token, deviceId: id };
 }
 
@@ -239,17 +244,22 @@ export function tailnetRoute(net: Tailnet, local: Set<string>, target: string, p
   return Self.TailscaleIPs.includes(peer) || Object.values(Peer ?? {}).some(node => node.TailscaleIPs?.includes(peer));
 }
 
-export async function moneyTransport(req: Request, env: unknown, cfg: Config, getTailnet = tailscaleStatus) {
+export const forwarded = (req: Request) => [...req.headers.keys()].some(key => key === "forwarded" || key === "x-real-ip" || key.startsWith("x-forwarded-"));
+
+export function moneyPairingRoute(req: Request, env: unknown, cfg: Config) {
+  return !!pending?.allowMoney && moneyTransport(req, env, cfg, tailscaleStatus, true);
+}
+
+export async function moneyTransport(req: Request, env: unknown, cfg: Config, getTailnet = tailscaleStatus, pairing = false) {
   const peer = (env as BunServer | undefined)?.requestIP?.(req)?.address;
   const host = req.headers.get("host")?.toLowerCase();
   if (!peer || !host || req.headers.get("x-tern") !== "1") return false;
   const origin = req.headers.get("origin");
   const site = req.headers.get("sec-fetch-site");
   if (site && site !== "same-origin") return false;
-  const forwarded = [...req.headers.keys()].some(key => key === "forwarded" || key === "x-real-ip" || key.startsWith("x-forwarded-"));
-  if (forwarded) {
+  if (forwarded(req)) {
     if (!LOOPBACK.test(peer) || req.headers.get("x-forwarded-proto") !== "https" ||
-      (!cfg.passwordHash && !req.headers.has("authorization"))) return false;
+      (!pairing && !cfg.passwordHash && !req.headers.has("authorization"))) return false;
     if (origin && origin !== `https://${host}`) return false;
     const url = URL.parse(cfg.publicUrl ?? "");
     if (url) return url.protocol === "https:" && host === url.host;
@@ -267,6 +277,11 @@ export async function moneyTransport(req: Request, env: unknown, cfg: Config, ge
   const ip = bare(peer);
   if (!isTailscale(ip) && !ip.startsWith("fd7a:115c:a1e0:")) return false;
   return tailnetRoute(await getTailnet(), ownAddresses(), target, ip);
+}
+
+export function moneyPairingUrl(value: string) {
+  const url = new URL(value);
+  return url.protocol === "https:" || (isIP(url.hostname) && isTailscale(url.hostname)) || url.hostname.endsWith(".ts.net");
 }
 
 /**

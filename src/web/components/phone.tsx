@@ -34,7 +34,7 @@ function Qr({ text }: { text: string }) {
 export function PhoneSection() {
   const qc = useQueryClient();
   const [pairing, setPairing] = useState<Pairing | null>(null);
-  const { data } = useQuery({ queryKey: ["devices"], queryFn: api.devices, refetchInterval: pairing ? 2000 : false });
+  const { data } = useQuery({ queryKey: ["devices"], queryFn: api.devices, refetchInterval: pairing ? 2000 : false, staleTime: 0 });
   const devices = data?.devices ?? [];
 
   const start = useMutation({ mutationFn: api.pairPhone, onSuccess: setPairing, onError: (e) => toast.error(`Couldn't start pairing: ${e.message}`) });
@@ -64,19 +64,24 @@ export function PhoneSection() {
   return (
     <section className="space-y-2.5">
       <h3 className="text-[13px] font-semibold">Phone</h3>
+      {data && <p className="text-[12.5px] text-muted-foreground">
+        {data.canAllowMoney ? "Pair your own phone for Mail, Calendar and Money, including viewing and editing your ledger." :
+          "Pair for Mail and Calendar. To include Money, use the Money owner’s browser or the computer running Tern."}
+      </p>}
       {devices.length > 0 && (
         <div className="divide-y rounded-lg border">
           {devices.map((d) => (
-            <DeviceRow key={d.id} device={d} onRevoked={() => void qc.invalidateQueries({ queryKey: ["devices"] })} />
+            <DeviceRow key={d.id} device={d} onChange={() => void qc.invalidateQueries({ queryKey: ["devices"] })} />
           ))}
         </div>
       )}
       {pairing ? (
-        <div className="flex items-center gap-4 rounded-lg border p-3">
+        <div className="flex flex-wrap items-center gap-4 rounded-lg border p-3">
           {pairing.urls.length ? (
             <>
               <Qr text={pairing.link} />
-              <div className="min-w-0 flex-1 space-y-2 text-[12px] text-muted-foreground">
+              <div className="min-w-36 flex-1 space-y-2 text-[12px] text-muted-foreground">
+                <p>{pairing.money ? "Mail, Calendar and Money" : "Mail and Calendar only"}</p>
                 <div className="font-mono text-[18px] font-medium tracking-[0.2em] text-foreground">{pairing.code}</div>
                 <ul className="space-y-0.5 font-mono">
                   {pairing.urls.map((u) => (
@@ -103,33 +108,49 @@ export function PhoneSection() {
           )}
         </div>
       ) : (
-        <Button variant="outline" onClick={() => start.mutate()} disabled={start.isPending}>
-          {start.isPending ? <Loader2Icon className="animate-spin" /> : <SmartphoneIcon />} Pair a phone
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={() => start.mutate(!!data?.canAllowMoney)} disabled={!data || start.isPending}>
+            {start.isPending ? <Loader2Icon className="animate-spin" /> : <SmartphoneIcon />} Pair a phone
+          </Button>
+          {data?.canAllowMoney && <Button variant="ghost" onClick={() => start.mutate(false)} disabled={start.isPending}>Mail and Calendar only</Button>}
+        </div>
       )}
     </section>
   );
 }
 
-function DeviceRow({ device: d, onRevoked }: { device: Device; onRevoked: () => void }) {
+function DeviceRow({ device: d, onChange }: { device: Device; onChange: () => void }) {
+  const allow = useMutation({
+    mutationFn: () => api.allowMoney(d.id),
+    onSuccess: () => {
+      toast.success(`Money allowed on ${d.name}`);
+      onChange();
+    },
+    onError: (error) => toast.error(error.message),
+  });
   const revoke = useMutation({
     mutationFn: () => api.revokeDevice(d.id),
     onSuccess: () => {
       toast.success(`Unpaired ${d.name}`);
-      onRevoked();
+      onChange();
     },
     onError: (e) => toast.error(`Couldn't unpair ${d.name}: ${e.message}`),
   });
   return (
     <div className="flex items-center gap-3 px-3 py-2.5">
       <SmartphoneIcon className="size-4 text-muted-foreground" />
-      <div className="min-w-0 flex-1">
-        <div className="truncate text-[13px] font-medium">{d.name}</div>
-        <div className="text-[12px] text-muted-foreground">{seen(d.lastSeen)}</div>
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+        <div className="min-w-0 flex-1 basis-44">
+          <div className="wrap-anywhere text-[13px] font-medium"><bdi>{d.name}</bdi></div>
+          <div className="text-[12px] text-muted-foreground">{seen(d.lastSeen)}</div>
+          {d.money !== undefined && <div className="text-[12px] text-muted-foreground">{d.money ? "Money allowed" : `Paired ${new Date(d.createdAt).toLocaleString()}`}</div>}
+        </div>
+        {d.money === false && <Button size="sm" variant="outline" aria-label={`Allow Money on ${d.name}`}
+          disabled={allow.isPending || revoke.isPending} onClick={() => allow.mutate()}>Allow Money</Button>}
       </div>
       <IconButton
         label={`Unpair ${d.name}`}
-        disabled={revoke.isPending}
+        disabled={allow.isPending || revoke.isPending}
         onClick={() => confirm(`Unpair ${d.name}? It stops reaching Tern at once.`) && revoke.mutate()}
       >
         {revoke.isPending ? <Loader2Icon className="!size-3.5 animate-spin" /> : <Trash2Icon className="!size-3.5" />}
