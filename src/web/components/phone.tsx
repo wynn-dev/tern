@@ -142,8 +142,8 @@ function DeviceRow({ device: d, onChange }: { device: Device; onChange: () => vo
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
         <div className="min-w-0 flex-1 basis-44">
           <div className="wrap-anywhere text-[13px] font-medium"><bdi>{d.name}</bdi></div>
-          <div className="text-[12px] text-muted-foreground">{seen(d.lastSeen)}{d.money && " · Money allowed"}</div>
-          {d.money === false && <div className="text-[12px] text-muted-foreground">Paired {new Date(d.createdAt).toLocaleString()}</div>}
+          <div className="text-[12px] text-muted-foreground">{seen(d.lastSeen)}</div>
+          {d.money !== undefined && <div className="text-[12px] text-muted-foreground">{d.money ? "Money allowed" : `Paired ${new Date(d.createdAt).toLocaleString()}`}</div>}
         </div>
         {d.money === false && <Button size="sm" variant="outline" aria-label={`Allow Money on ${d.name}`}
           disabled={allow.isPending || revoke.isPending} onClick={() => allow.mutate()}>Allow Money</Button>}
