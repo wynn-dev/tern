@@ -227,6 +227,31 @@ test("an unclaimed or failed Money engine does not disable grouped local search"
   expect(calls).toHaveLength(count + 1);
 });
 
+test("a delayed status cannot replace a different grant another status already observed", async () => {
+  const { headers } = phone();
+  const { client, context } = await approve(headers);
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  intercept = async () => {
+    intercept = () => undefined;
+    const old = { state: "linked", context: grants.get(client), sha256: digest(html) };
+    started.resolve();
+    await finish.promise;
+    return Response.json(old);
+  };
+  const delayed = status(headers);
+  await started.promise;
+  grants.set(client, randomId(32));
+  const replacement = await status(headers);
+  finish.resolve();
+  expect(replacement.state).toBe("linked");
+  expect(replacement.context).not.toBe(context);
+  expect(await delayed).toEqual({ state: "revoked" });
+  expect(await status(headers)).toEqual(replacement);
+  expect((await call(operation, headers, { ...patch, context })).status).toBe(403);
+  expect(calls.some(input => input.op === "request")).toBe(false);
+});
+
 test("a rotated view never retargets or retries a write; an old unlink cannot remove the replacement", async () => {
   const { headers } = phone();
   const { context, client } = await approve(headers);
