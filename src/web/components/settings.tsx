@@ -69,7 +69,7 @@ export function SettingsDialog() {
   const { settingsOpen, set } = useStore();
   return (
     <Dialog open={settingsOpen} onOpenChange={(o) => set({ settingsOpen: o })}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-[600px]">
+      <DialogContent className="max-h-[85vh] grid-cols-1 overflow-y-auto sm:max-w-[600px]">
         <DialogTitle>Settings</DialogTitle>
         <DialogDescription className="-mt-3">Accounts, the Google connection, your phone, AI and updates.</DialogDescription>
         {settingsOpen && <SettingsBody />}
@@ -515,9 +515,9 @@ const SELECT = "h-8 rounded-md border bg-transparent px-2 text-[13px] outline-no
 /** A model picker, with `children` (its effort picker) beside it. */
 function ModelPick({ label, value, free, onChange, children }: { label: string; value?: string; free?: boolean; onChange: (v: string) => void; children?: React.ReactNode }) {
   return (
-    <div className="flex items-center gap-3 text-[13px]">
-      <label className="flex min-w-0 flex-1 items-center gap-3">
-        <span className="w-36 shrink-0 text-muted-foreground">{label}</span>
+    <div className="flex flex-wrap items-center gap-3 text-[13px]">
+      <label className="flex min-w-0 flex-1 items-center gap-3 max-sm:basis-full">
+        <span className="w-24 shrink-0 text-muted-foreground sm:w-36">{label}</span>
         {free ? (
           <Input
             // keyed by the saved value, so a save (or a failed one) shows what the server holds

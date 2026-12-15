@@ -11,7 +11,7 @@ import { calendarAccount, eventsBetween, getCalendar, getEvent, listCalendars, t
 import { EFFORTS, type Effort, loadConfig, saveConfig, type Config } from "./config";
 import { randomId, seal, sign, verify } from "./crypto";
 import * as db from "./db";
-import { browserOrigin, clientAddress, CODE_TTL, deviceFor, deviceForUpdateKey, hostOf, isLocal, knownHost, newCode, pair, PairError, pairingHost, pairingLink, reachableUrls, revoke, whenRevoked } from "./devices";
+import { browserOrigin, clientAddress, CODE_TTL, deviceFor, deviceForUpdateKey, forwarded, hostOf, isLocal, knownHost, moneyPairingRoute, moneyPairingUrl, moneyTransport, newCode, pair, PairError, pairingHost, pairingLink, reachableUrls, revoke, whenRevoked } from "./devices";
 import { closeDraftFor, discardMessage, draftIn, getSavedDraft, openDraft, saveDraft } from "./drafts";
 import { events } from "./events";
 import { authUrl, calendarGranted, exchangeCode, gmail, redirectUri } from "./gmail";
@@ -20,7 +20,7 @@ import { syncAccount, syncSoon } from "./sync";
 import { checkForUpdate, demoUpdateStatus, installUpdate, UpdateError, updateStatus } from "./update";
 import { appInfo, assetResponse, DEV_DIR, filesIn, loadUpdate, manifestResponse, type PhoneUpdate } from "./updates-phone";
 import { demoAttachment } from "./demo-mail";
-import { forgetMoney, type Subject } from "./money";
+import { forgetMoney, phoneManager, type Subject } from "./money";
 import { registerSearch } from "./money-search";
 import { installedBin, serviceControl } from "../cli/service";
 
@@ -116,7 +116,7 @@ export function createApp(opts: AppOptions) {
 
   const privateApi = (path: string) => path === "/api/search" || path === "/api/money" || path.startsWith("/api/money/");
   app.use("/api/*", async (c, next) => {
-    if (privateApi(c.req.path)) c.header("Cache-Control", "private, no-store");
+    if (privateApi(c.req.path) || c.req.path.startsWith("/api/devices") || c.req.path === "/api/pair") c.header("Cache-Control", "private, no-store");
     if (c.req.method !== "GET" && c.req.header("x-tern") !== "1") return c.json({ error: "Missing X-Tern header" }, 403);
     if (c.req.path === "/api/login" || c.req.path === "/api/session") return next();
     if (c.req.path === "/api/pair") {
@@ -200,18 +200,37 @@ export function createApp(opts: AppOptions) {
     return next();
   };
   app.use("/api/devices/*", notPhone);
+  const manageMoney = async (c: Context) => {
+    const cfg = loadConfig();
+    if (opts.demo || c.req.header("authorization") !== undefined || !await moneyTransport(c.req.raw, c.env, cfg)) return null;
+    const session = cfg.passwordHash ? verify(getCookie(c, "tern_session")) : null;
+    if (cfg.passwordHash && !session) return null;
+    return phoneManager(!forwarded(c.req.raw) && isLocal(c.req.raw, c.env), session);
+  };
   app.post("/api/pair", async (c) => {
     const { code, name } = await body<{ code: string; name: string }>(c);
     try {
-      return c.json(pair(code, name, clientAddress(c.req.raw, c.env)));
+      const protectedRoute = await moneyPairingRoute(c.req.raw, c.env, loadConfig());
+      return c.json(pair(code, name, clientAddress(c.req.raw, c.env), Date.now(), protectedRoute));
     } catch (e) {
       if (e instanceof PairError) return c.json({ error: e.message }, e.status);
       throw e;
     }
   });
-  app.get("/api/devices", (c) =>
-    c.json({ devices: db.listDevices().map((d) => ({ id: d.id, name: d.name, createdAt: d.created_at, lastSeen: d.last_seen })) }),
-  );
+  app.get("/api/devices", async (c) => {
+    const manager = await manageMoney(c);
+    return c.json({ canAllowMoney: !!manager, devices: db.listDevices().map((d) => ({
+      id: d.id, name: d.name, createdAt: d.created_at, lastSeen: d.last_seen, money: manager?.linked(d.id),
+    })) });
+  });
+  app.post("/api/devices/:id/money", async (c) => {
+    const manager = await manageMoney(c);
+    if (!manager) throw fail(403, "Allow Money from the owner’s browser or the computer running Tern.");
+    const id = c.req.param("id");
+    if (!db.listDevices().some(device => device.id === id)) throw fail(404, "No such device");
+    if (!manager.allow(id)) throw fail(403, "Couldn’t allow Money. Reopen Settings and try again.");
+    return c.json({ ok: true });
+  });
   app.post("/api/devices/pair", async (c) => {
     const cfg = loadConfig();
     // a password session is signed in at whatever name it opened Tern by (tailscale serve, a LAN or short MagicDNS name):
@@ -222,9 +241,14 @@ export function createApp(opts: AppOptions) {
     const session = signedIn(c, cfg);
     if (!session && !(await knownHost(c.req.raw, cfg))) throw fail(403, WRONG_HOST);
     const via = session ? browserOrigin(c.req.raw) : null;
-    const { code, expires } = newCode(Date.now(), via && hostOf(via));
-    const urls = [...new Set([...(await reachableUrls(cfg)), ...(via ? [via] : [])])];
-    return c.json({ code, expiresAt: expires, ttl: CODE_TTL, urls, link: pairingLink(urls, code) });
+    const available = [...new Set([...(await reachableUrls(cfg)), ...(via ? [via] : [])])];
+    const includeMoney = !!c.req.raw.body && (await body<{ money: boolean }>(c)).money === true;
+    const manager = includeMoney ? await manageMoney(c) : null;
+    if (includeMoney && !manager) throw fail(403, "Pair with Money from the owner’s browser or the computer running Tern.");
+    const urls = manager ? available.filter(moneyPairingUrl) : available;
+    if (manager && !urls.length) throw fail(400, "Use Tailscale or HTTPS for Money, or pair for Mail and Calendar only.");
+    const { code, expires } = newCode(Date.now(), via && hostOf(via), manager?.allow);
+    return c.json({ code, expiresAt: expires, ttl: CODE_TTL, urls, link: pairingLink(urls, code), money: !!manager });
   });
   app.delete("/api/devices/:id", (c) => {
     if (!revoke(c.req.param("id"))) throw fail(404, "No such device");

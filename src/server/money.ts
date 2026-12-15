@@ -1,12 +1,38 @@
 import { randomId } from "./crypto";
 import { getDb, hasSession } from "./db";
-import { approval, digest, execute, revokeClient, type Action } from "./florin";
+import { approval, digest, execute, phoneLinks, revokeClient, type Action } from "./florin";
 
 export type Subject = `session:${string}` | `device:${string}` | `browser:${string}`;
 type Binding = { client: string; context: string | null };
 
 function lookup(subject: Subject) {
   return getDb().query<Binding, [string]>("SELECT client, context FROM money_clients WHERE subject = ?").get(subject);
+}
+
+function bind(subject: Subject) {
+  const now = Date.now();
+  getDb().query(`INSERT INTO money_clients (subject, client, touched) VALUES (?, ?, ?)
+    ON CONFLICT(subject) DO UPDATE SET touched = excluded.touched WHERE touched < ?`)
+    .run(subject, randomId(32), now, now - 3600_000);
+}
+
+export function phoneManager(local: boolean, session: string | null) {
+  if (!phoneLinks || (session && !hasSession(session))) return null;
+  const owner = !local && session ? lookup(`session:${session}`)?.client : undefined;
+  if (!local && (!owner || phoneLinks.role(owner) !== "owner")) return null;
+  return {
+    linked(id: string) {
+      const binding = lookup(`device:${id}`);
+      return !!binding && !!phoneLinks?.role(binding.client);
+    },
+    allow(id: string) {
+      if (!phoneLinks || (session && !hasSession(session))) return false;
+      if (owner && lookup(`session:${session}`)?.client !== owner) return false;
+      const subject = `device:${id}` as const;
+      bind(subject);
+      return phoneLinks.allowPhone(lookup(subject)!.client, owner);
+    },
+  };
 }
 
 const pending = new Map<string, Set<AbortController>>();
@@ -50,12 +76,7 @@ export function forgetMoney(subject: Subject, context?: string) {
 export async function money(subject: Subject | null, request: AbortSignal, action?: Action, context?: string) {
   if (!subject) return { state: "unavailable" } as const;
   const db = getDb();
-  if (!action) {
-    const now = Date.now();
-    db.query(`INSERT INTO money_clients (subject, client, touched) VALUES (?, ?, ?)
-      ON CONFLICT(subject) DO UPDATE SET touched = excluded.touched WHERE touched < ?`)
-      .run(subject, randomId(32), now, now - 3600_000);
-  }
+  if (!action) bind(subject);
   const saved = lookup(subject);
   const revoked = { state: "revoked" } as const;
   if (!saved || (action && (!context || context !== saved.context))) return revoked;
