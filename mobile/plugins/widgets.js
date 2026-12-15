@@ -13,10 +13,9 @@ function addExtension(project, root) {
   const { uuid, pbxNativeTarget } = project.addTarget(name, "app_extension");
   const sources = readdirSync(join(root, "widgets")).filter((file) => file.endsWith(".swift")).map((file) => `../widgets/${file}`);
   sources.push("../modules/tern-widgets/ios/WidgetStore.swift");
-  const resources = ["../widgets/Assets.xcassets"];
   project.addBuildPhase(sources, "PBXSourcesBuildPhase", "Sources", uuid);
-  project.addBuildPhase(resources, "PBXResourcesBuildPhase", "Resources", uuid);
-  const group = project.addPbxGroup([...sources, ...resources], name, '""');
+  project.addBuildPhase([], "PBXFrameworksBuildPhase", "Frameworks", uuid);
+  const group = project.addPbxGroup(sources, name, '""');
   project.addToPbxGroup(group.uuid, project.getFirstProject().firstProject.mainGroup);
   for (const id of [pbxNativeTarget.productReference, ...group.pbxGroup.children.map((file) => file.value)]) {
     const ref = objects.PBXFileReference[id];

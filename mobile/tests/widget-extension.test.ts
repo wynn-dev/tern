@@ -26,6 +26,13 @@ test("prebuild embeds a WidgetKit extension with the app's version and a shared 
     const copy = project.pbxCopyfilesBuildPhaseObj();
     expect(Number(copy.dstSubfolderSpec)).toBe(13);
     expect(objects.PBXBuildFile[copy.files[0].value].fileRef).toBe(widget.productReference);
+    const sources = project.pbxSourcesBuildPhaseObj(widgetId).files.map(({ value }: { value: string }) => {
+      const file = objects.PBXFileReference[objects.PBXBuildFile[value].fileRef];
+      return IOSConfig.XcodeUtils.unquote(file.path);
+    });
+    expect(sources).toContain("../widgets/TernWidgets.swift");
+    expect(sources).toContain("../modules/tern-widgets/ios/WidgetStore.swift");
+    expect(sources).not.toContain("../modules/tern-widgets/ios/TernWidgetsModule.swift");
     const read = (file: string) => plist.parse(readFileSync(join(scratch, "ios", file), "utf8"));
     for (const target of ["Tern", "TernWidgetsExtension"]) {
       const info = read(`${target}/Info.plist`);

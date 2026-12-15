@@ -176,7 +176,7 @@ To connect it, [make Tern reachable from your phone](#reach-tern-from-your-phone
 
 ### Widgets
 
-Open the updated TestFlight app once after pairing. Edit your Home Screen or customize your Lock Screen, choose **Add Widgets**, then search for **Tern**. Tap Next Up for the event, Today for the day, or the unread count for your inbox.
+Open the updated TestFlight app once after pairing. Edit your Home Screen or customize your Lock Screen, choose **Add Widgets**, then search for **Tern**. Tap Next Up for the event, Today for the day, or the unread count for your inbox. Next Up hides event names on the Lock Screen by default.
 
 The widgets work from the last calendar and inbox data the app saw. They can advance through the saved schedule without a connection, but they don't contact your server. Open Tern to refresh; iOS decides when to redraw a widget. The phone shares visible event titles, times and colors and an unread count with the extension, not message content, Money data or your pairing token. Unpairing clears this local copy.
 
