@@ -15,6 +15,10 @@ test("the update certificate is part of the fingerprint, so a new one ships in a
   expect(await hashedFiles()).toContain("updates/certificate.pem");
 }, 60_000);
 
+test("the widget extension's Swift and assets ship with a new runtime", async () => {
+  expect((await fingerprint).sources.some((source) => source.type === "dir" && source.filePath === "widgets" && source.hash)).toBe(true);
+}, 60_000);
+
 test("the app's own config plugins are part of the fingerprint, so a change to one ships in a TestFlight build", async () => {
   const plugins = readdirSync(join(root, "plugins")).map((f) => `plugins/${f}`);
   expect(plugins.length).toBeGreaterThan(0);

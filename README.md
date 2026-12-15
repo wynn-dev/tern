@@ -190,6 +190,12 @@ The calendar button in the bar opens the calendar: every calendar of every accou
 
 To connect it, [make Tern reachable from your phone](#reach-tern-from-your-phone), then scan the code from *Settings → Phone → Pair a phone* with the app, or paste its link. The app keeps its token in the iPhone's Keychain. *Unpair* in the app's Settings forgets the token on the phone; to revoke it, remove the phone in Tern's Settings on the computer.
 
+### Widgets
+
+Open the updated TestFlight app once after pairing. Edit your Home Screen or customize your Lock Screen, choose **Add Widgets**, then search for **Tern**. Tap Next Up for the event, Today for the day, or the unread count for your inbox. Next Up hides event names on the Lock Screen by default.
+
+The widgets work from the last calendar and inbox data the app saw. They can advance through the saved schedule without a connection, but they don't contact your server. Open Tern to refresh; iOS decides when to redraw a widget. The phone shares visible event titles, times and colors and an unread count with the extension, not message content, Money data or your pairing token. Unpairing clears this local copy.
+
 ### How the app updates
 
 Most changes reach the phone without TestFlight. The app takes its JavaScript from the Tern it's paired with, as an over-the-air update ([expo-updates](https://docs.expo.dev/versions/latest/sdk/updates/), no EAS): each Tern release carries the app code of its own commit, signed in CI, so the phone runs the code that matches the server it talks to. The app asks on launch without waiting, downloads in the background, and starts the new code on the next launch. It also looks when it comes back after an hour away.
@@ -204,6 +210,8 @@ A TestFlight build is needed only for native changes. On each push to `main` tha
 - the fingerprint differs, or there's no readable record of the last build;
 - the last build is 60 days old or more (a daily run checks, ahead of TestFlight's 90-day expiry, and keeps its own schedule on, which GitHub turns off after 60 quiet days);
 - or you run the workflow by hand with *force* ticked.
+
+The app and its WidgetKit extension (`dev.wynn.tern` and `dev.wynn.tern.widgets`) must both be provisioned for App Group `group.dev.wynn.tern.widgets`. If automatic signing can't provision it, the Apple Developer team owner must register the group and assign it to both IDs before retrying. The archive uses temporary identity-free signatures to carry those entitlements into Xcode's automatic App Store signing and upload. Changes to `mobile/widgets/` are native, just like changes to `mobile/modules/`.
 
 The workflow needs five repository secrets: `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` (the `.p8` file's text), `APPLE_TEAM_ID`, and, for the update's signature in `release.yml`, `TERN_UPDATES_KEY` (the update signing key's PEM text). Without it, releases carry no app update and phones keep the code they have. To work on the app:
 

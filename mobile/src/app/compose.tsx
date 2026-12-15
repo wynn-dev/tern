@@ -17,6 +17,7 @@ import { time } from "@/lib/calendar";
 import { editAroundTime, insertTime, suggestedDay } from "@/lib/availability";
 import { NoCamera, pickFiles, pickPhotos, takePhoto, upload, type Picked } from "@/lib/attach";
 import { api, beforeSignOut, useAccounts, useThread, useToast } from "@/lib/client";
+import { keepWriting } from "@/lib/widget-links";
 import {
   adding, answered, breakable, signedWith, signFrom, chipLine, dropLine, isAddress, moveEntry, otherLines, resting, continueList, nextPhoto, firstField, fitting, fromMailto, invalid, isDraft, leftNote, listAt, listOf, moved, newDraftId, noRecipients, oneLine, opening, parseAddress, pick, recipientsOf, resolve, withoutDropped, savedForm, scrollToShow, settle, shownAs, suggest, toggleList, typed, without,
   type ComposeDraft, type Contact, type Fields, type DraftFile, type ListKind, type Mode, type Recipients, type Selection,
@@ -902,6 +903,7 @@ export function Composer({ inline }: { inline?: Inline }) {
   // phone and comes back in the composer once it's paired again
   const holds = useRef(false);
   holds.current = dirty || inDrafts;
+  useEffect(keepWriting, []);
   useEffect(() => {
     const keep = () => {
       const server = useSession.getState().pairing?.server;

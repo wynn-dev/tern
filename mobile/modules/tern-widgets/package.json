@@ -1,0 +1,9 @@
+{
+  "name": "tern-widgets",
+  "version": "1.0.0",
+  "description": "Tern's offline WidgetKit snapshot",
+  "private": true,
+  "license": "UNLICENSED",
+  "author": "Tern",
+  "homepage": "https://github.com/wynn-dev/tern"
+}

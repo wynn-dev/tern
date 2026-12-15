@@ -3,7 +3,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { createApi } from "./api";
 import { atClock, dayOf, movedAllDay, myNote, notedText, startOfDay } from "./calendar";
 import { create } from "zustand";
-import { calendarKeys, createEvent, deleteEvent, holdForUndo, respondToEvent, respondToInvite, updateEvent } from "./calendar-data";
+import { calendarKeys, createEvent, deleteEvent, freshEvents, holdForUndo, respondToEvent, respondToInvite, updateEvent } from "./calendar-data";
 import type { CalEvent, Invite } from "./types";
 
 // the phone's real API client over a fake server, and a real query cache: what the screens show is what's cached
@@ -30,6 +30,18 @@ const invite = (event: CalEvent | null): Invite => ({
   ics: { method: "REQUEST", uid: "standup@x", sequence: 0, summary: "Standup", description: "", location: "", start: 0, end: 0, all_day: false, start_date: "", end_date: "", organizer: null, attendees: [], rrule: "", status: "CONFIRMED" },
 });
 const cached = (qc: QueryClient, from: number, to: number) => qc.getQueryData<{ events: CalEvent[] }>(calendarKeys.events(from, to))!.events;
+
+test("the event sheet uses the newest copy across the widget window and an older cached week", () => {
+  const qc = new QueryClient();
+  const original = ev("breakfast");
+  const changed = { ...original, summary: "Brunch" };
+  const week = calendarKeys.events(day, day + 7 * 86400_000);
+  qc.setQueryData(week, { events: [original] }, { updatedAt: 1 });
+  qc.setQueryData(calendarKeys.events(day, day + 2 * 86400_000), { events: [changed] }, { updatedAt: 2 });
+  expect(freshEvents(qc, [changed])).toEqual([changed]);
+  qc.setQueryData(week, { events: [original] }, { updatedAt: 3 });
+  expect(freshEvents(qc, [changed])).toEqual([original]);
+});
 
 test("Yes on an event shows at once on every time it repeats, and tells Tern", async () => {
   const qc = new QueryClient();
