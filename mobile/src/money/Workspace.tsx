@@ -9,6 +9,7 @@ import { Reader } from "@/components/Reader";
 import { C } from "@/components/theme";
 import { beforeSignOut, signOut } from "@/lib/client";
 import { useSession } from "@/lib/session";
+import { heldGuard, setLeaveGuard } from "@/lib/leave";
 import { useSizeClass } from "@/lib/useSizeClass";
 import { createFind } from "./find";
 import { Closed, PAIR_FIRST, UNLINK_MESSAGE } from "./Closed";
@@ -70,6 +71,14 @@ export function Workspace({ start }: { start: "money" | "find" }) {
     change(AppState.currentState ?? "unknown");
     return () => { visit++; sub.remove(); clearTimeout(timer); find.cover(); };
   }, [focused, server, find]);
+  // a move elsewhere from outside Money (a link into the app) asks about unsaved changes first, as leaving does. Just
+  // back in the app, Money is hidden until it has checked access again: the move waits for that, then asks
+  useEffect(() => {
+    if (!focused) return;
+    const held = heldGuard({ held: () => !!find.store.getState().suspended, onChange: (listener) => find.store.subscribe(listener), ask: (go) => find.navigate(go, confirmDiscard) });
+    const clear = setLeaveGuard(held.guard);
+    return () => { held.stop(); clear(); };
+  }, [focused, find]);
 
   const context = unlinkContext(access);
   const unlink = () => Alert.alert("Unlink Money?", UNLINK_MESSAGE, [
