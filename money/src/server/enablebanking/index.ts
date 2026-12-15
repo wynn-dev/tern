@@ -7,6 +7,7 @@
 import { randomBytes } from "node:crypto"
 import { and, eq, inArray, lt } from "drizzle-orm"
 import { db, schema } from "../db"
+import { connectorError } from "../connector-error"
 import {
   createAccount,
   getAccount,
@@ -142,7 +143,7 @@ export function listBankLinks(): BankLink[] {
       daysLeft,
       lastSyncAt: link.lastSyncAt,
       lastAttemptAt: link.lastAttemptAt,
-      lastError: link.lastError,
+      lastError: connectorError(link.lastError),
       syncing: isSyncing(link.id),
       accounts: rows
         .filter((r) => r.linkId === link.id)

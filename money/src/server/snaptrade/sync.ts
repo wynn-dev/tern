@@ -10,6 +10,7 @@
 // SnapTrade's id instead of coming in twice.
 import { and, asc, eq, inArray, like, sql } from "drizzle-orm"
 import { db, schema } from "../db"
+import { connectorError } from "../connector-error"
 import { getJob, runJobNow } from "../jobs"
 import { deleteSecret, getSecret, secretInfo, setSecret } from "../secrets"
 import {
@@ -168,7 +169,7 @@ export function getSnapTradeStatus(): SnapTradeStatus {
       value: latest?.value ?? null,
       asOf: latest?.date ?? null,
       lastSyncAt: per?.lastSyncAt ?? null,
-      lastError: per?.lastError ?? null,
+      lastError: connectorError(per?.lastError ?? null),
     }
   })
   const syncTimes = items

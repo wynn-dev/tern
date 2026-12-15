@@ -16,6 +16,7 @@
 import { createHash } from "node:crypto"
 import { and, eq, inArray, isNotNull, sql } from "drizzle-orm"
 import { db, schema } from "../db"
+import { connectorError } from "../connector-error"
 import {
   getAccount,
   getTransaction,
@@ -863,7 +864,7 @@ async function runSync(
       .set({ lastError: error, lastAttemptAt: now.toISOString(), ...set })
       .where(eq(ebLinks.id, linkId))
       .run()
-    return { ...result, error }
+    return { ...result, error: connectorError(error) }
   }
   if (link.status !== "active")
     return fail(

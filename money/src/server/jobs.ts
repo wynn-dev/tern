@@ -7,6 +7,7 @@
 // interval, never straight away.
 import { eq } from "drizzle-orm"
 import { db, schema } from "./db"
+import { connectorError } from "./connector-error"
 import { NotFound } from "./data/validate"
 import type { Job } from "@/shared/jobs"
 
@@ -168,7 +169,7 @@ export function getJob(name: string): Job {
     running: state.running.has(name),
     lastStartedAt: r?.lastStartedAt ?? null,
     lastSuccessAt: r?.lastSuccessAt ?? null,
-    lastError: r?.lastError ?? null,
+    lastError: connectorError(r?.lastError ?? null),
     nextDueAt: r?.nextDueAt ?? null,
   }
 }
