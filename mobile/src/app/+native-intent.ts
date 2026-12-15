@@ -1,10 +1,12 @@
+import { extractExpoPathFromURL } from "expo-router/build/fork/extractPathFromURL";
 import { useIncomingPair } from "@/lib/incoming";
 import { guarded, leaveThen } from "@/lib/leave";
 import { routePairLink } from "@/lib/pairing";
 import { useSession } from "@/lib/session";
 
-/** A tern:// link's place in the app (`tern://calendar?x` → `/calendar?x`); null for any other scheme. */
-const inApp = (path: string) => (/^tern:\/\//i.test(path) ? `/${path.replace(/^tern:\/\/\/?/i, "")}` : /^[a-z][\w+.-]*:/i.test(path) ? null : path);
+/** A link's place in the app, read as the router reads it, whichever of the app's schemes it came by
+ * (`tern://calendar?x`, `tern:/calendar`, `dev.wynn.tern://calendar` → `/calendar…`). */
+const inApp = (path: string) => `/${extractExpoPathFromURL([], path)}`;
 
 /** Every link the system opens the app with goes through here before the router sees it (expo-router's native intent). */
 export function redirectSystemPath({ path, initial }: { path: string; initial: boolean }): string | null {

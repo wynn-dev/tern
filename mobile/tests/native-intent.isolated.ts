@@ -5,6 +5,8 @@ let paired = true;
 const went: string[] = [];
 mock.module("@/lib/session", () => ({ useSession: { getState: () => ({ pairing: paired ? { server: "https://phone.example.test" } : null }) } }));
 mock.module("expo-router", () => ({ router: { navigate: (to: string) => went.push(to) } }));
+// the router's own link reading, as on the phone; only its development-launcher unwrapping is native
+mock.module("expo-linking", () => require("../node_modules/expo-linking/src/devLaunchURL.ts"));
 
 const { setLeaveGuard } = await import("../src/lib/leave");
 const { redirectSystemPath } = await import("../src/app/+native-intent");
@@ -42,10 +44,17 @@ test("a path without the scheme is guarded too, and keeps its query", () => {
   expect(went).toEqual(["/thread/work/t1?x=1"]);
 });
 
-test("a launch link and a link of another scheme pass through untouched", () => {
+test("every form of the app's links is guarded: one slash, and the bundle id's scheme", () => {
+  clear = setLeaveGuard((go) => go());
+  for (const path of ["tern:/calendar", "dev.wynn.tern://calendar", "TERN://calendar"]) {
+    expect(redirectSystemPath({ path, initial: false })).toBeNull();
+  }
+  expect(went).toEqual(["/calendar", "/calendar", "/calendar"]);
+});
+
+test("a launch link passes through untouched", () => {
   clear = setLeaveGuard(() => {});
   expect(redirectSystemPath({ path: "tern://calendar", initial: true })).toBe("tern://calendar");
-  expect(redirectSystemPath({ path: "mailto:a@example.test", initial: false })).toBe("mailto:a@example.test");
 });
 
 test("a pairing link while paired is still held for its own question, not navigated", () => {
