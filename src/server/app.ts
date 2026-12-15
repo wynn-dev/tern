@@ -225,10 +225,10 @@ export function createApp(opts: AppOptions) {
   });
   app.get("/api/devices", async (c) => {
     const manager = await manageMoney(c);
-    return c.json({ canAllowMoney: !!manager, personal: manager?.personal, devices: db.listDevices().map((d) => {
+    return c.json({ canAllowMoney: !!manager, personal: loadConfig().personal === true, devices: db.listDevices().map((d) => {
       const role = manager?.role(d.id);
       return { id: d.id, name: d.name, createdAt: d.created_at, lastSeen: d.last_seen,
-        money: manager && !!role, moneySettings: manager && role === "owner" };
+        ...(manager && { money: !!role, moneySettings: role === "owner" }) };
     }) });
   });
   app.post("/api/devices/:id/money", async (c) => {

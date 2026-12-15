@@ -36,6 +36,7 @@ export function PhoneSection() {
   const [pairing, setPairing] = useState<Pairing | null>(null);
   const { data } = useQuery({ queryKey: ["devices"], queryFn: api.devices, refetchInterval: pairing ? 2000 : false, staleTime: 0 });
   const devices = data?.devices ?? [];
+  const personal = data?.personal && data.canAllowMoney;
 
   const start = useMutation({ mutationFn: api.pairPhone, onSuccess: setPairing, onError: (e) => toast.error(`Couldn't start pairing: ${e.message}`) });
 
@@ -65,14 +66,15 @@ export function PhoneSection() {
     <section className="space-y-2.5">
       <h3 className="text-[13px] font-semibold">Phone</h3>
       {data && <p className="text-[12.5px] text-muted-foreground">
-        {data.personal ? "Your personal phone gets Mail, Calendar and full Money access, including settings, bank connections, exports and assistant tokens." :
+        {personal ? "Your personal phone gets Mail, Calendar and full Money access, including settings, bank connections, exports and assistant tokens." :
+          data.personal ? "Money isn’t available in this session. You can still pair for Mail and Calendar." :
           data.canAllowMoney ? "Pair your own phone for Mail, Calendar and Money, including viewing and editing your ledger." :
           "Pair for Mail and Calendar. To include Money, use the Money owner’s browser or the computer running Tern."}
       </p>}
       {devices.length > 0 && (
         <div className="divide-y rounded-lg border">
           {devices.map((d) => (
-            <DeviceRow key={d.id} device={d} personal={data?.personal} onChange={() => void qc.invalidateQueries({ queryKey: ["devices"] })} />
+            <DeviceRow key={d.id} device={d} personal={personal} onChange={() => void qc.invalidateQueries({ queryKey: ["devices"] })} />
           ))}
         </div>
       )}
@@ -110,8 +112,8 @@ export function PhoneSection() {
         </div>
       ) : (
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" onClick={() => start.mutate({ money: !!data?.canAllowMoney, ...(data?.personal && { includeSettings: true }) })} disabled={!data || start.isPending}>
-            {start.isPending ? <Loader2Icon className="animate-spin" /> : <SmartphoneIcon />} Pair a phone
+          <Button variant="outline" onClick={() => start.mutate({ money: !!data?.canAllowMoney, ...(personal && { includeSettings: true }) })} disabled={!data || start.isPending}>
+            {start.isPending ? <Loader2Icon className="animate-spin" /> : <SmartphoneIcon />} {data?.personal && !personal ? "Mail and Calendar only" : "Pair a phone"}
           </Button>
           {data?.canAllowMoney && <Button variant="ghost" onClick={() => start.mutate({ money: false })} disabled={start.isPending}>Mail and Calendar only</Button>}
         </div>
@@ -147,7 +149,7 @@ function DeviceRow({ device: d, personal, onChange }: { device: Device; personal
           <div className="text-[12px] text-muted-foreground">{seen(d.lastSeen)}</div>
           {d.money !== undefined && <div className="text-[12px] text-muted-foreground">
             {d.moneySettings ? "Full Money access" : d.money ? "Money ledger only" : "Mail and Calendar only"}
-            {(!d.money || personal) && ` · Paired ${new Date(d.createdAt).toLocaleString()}`}
+            {(!d.money || personal) && <div>Paired {new Date(d.createdAt).toLocaleString()}</div>}
           </div>}
         </div>
         {(d.money === false || (personal && !d.moneySettings)) && <Button size="sm" variant="outline" aria-label={`${action} on ${d.name}`}

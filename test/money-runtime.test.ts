@@ -142,6 +142,8 @@ test("a remote Money owner can pair once over HTTPS after restart; neither a pro
   close();
   close = start();
   expect((await list()).canAllowMoney).toBe(true);
+  expect((await request("devices/pair", browser, { money: true, includeSettings: true })).status).toBe(403);
+  expect((await request(allow, browser, { includeSettings: true })).status).toBe(403);
   expect((await request(allow, browser, {})).status).toBe(200);
   expect((await status(auth(legacy.token))).role).toBe("ledger");
   const offer = await (await issue()).json();
@@ -248,6 +250,9 @@ test("personal pairing is explicit, never inferred for existing, limited, signed
   expect((await request("money/operation", phone, { context, method: "GET", path: "/setup" })).status).toBe(200);
   expect((await status(mailOnly)).state).toBe("unlinked");
   expect((await status(ledger)).role).toBe("ledger");
+  const stale = await (await request("devices/pair", browser, { money: true, ...include })).json();
+  await request("logout", browser, {});
+  expect((await request("pair", proxy, { code: stale.code, name: "Stale" })).status).toBe(403);
   await request("logout", phone, {});
   cli("money", "revoke", pending.code);
   close();

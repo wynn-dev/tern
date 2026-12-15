@@ -99,9 +99,13 @@ test("Phone settings offer one named permission and disclose the scope before st
   await click("Pair a phone");
   expect(calls).toEqual([["/api/devices/this-phone/money", undefined], ["/api/devices/pair", { money: true }]]);
   await click("Done");
+  await show(false, true);
+  expect(document.body.innerText).toContain("Money isn’t available in this session");
+  expect(document.body.innerText).not.toContain("Allow full Money access");
   await show(true, true);
   expect(document.body.innerText).toContain("including settings, bank connections, exports and assistant tokens");
-  expect(document.body.innerText).toContain("Money ledger only · Paired");
+  expect(document.body.innerText).toContain("Money ledger only");
+  expect(document.body.innerText).toContain("Paired ");
   await click("Allow full Money access");
   await click("Pair a phone");
   await click("Done");

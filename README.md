@@ -86,6 +86,7 @@ With no endpoint set, Tern removes `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` a
 | `tern logs -f` | follow the log |
 | `tern restart` / `stop` / `start` | |
 | `tern password` | require a password, so a browser on another machine can sign in |
+| `tern config personal true` | [trust fresh Tern sign-ins with Money](#personal-sign-in) on a private installation only |
 | `tern config [key] [value]` | e.g. `tern config port 8080`, `tern config sync.initialDays 120` |
 | `tern doctor` | check the service, Google and Claude |
 | `tern money status` / `list` | check ledger ownership / list device codes and roles |
@@ -156,9 +157,9 @@ In Tern on the computer running it, or in a browser already authorized to manage
 An ordinary remote browser without full Money access can still pair for Mail and Calendar, but can't grant Money. Phones can't manage pairings. Unlinking or revoking Money keeps it off for that phone until you explicitly allow it again. A finance assistant still needs a separate finance-only MCP token.
 
 <details>
-<summary>Allowing a paired iPhone in Settings (example data)</summary>
+<summary>Personal phone permissions in Settings (example data)</summary>
 
-![Phone settings before and after choosing Allow Money](shots/phone-money.png)
+![Phone settings before and after allowing full Money access](shots/phone-money.png)
 
 </details>
 

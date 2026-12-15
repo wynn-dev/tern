@@ -77,5 +77,6 @@ cli(healthy);
 expect((await check(dns)).state).not.toBe("linked");
 const recovered = await check();
 expect(recovered).toMatchObject({ state: "linked", role: "owner" });
+expect((await check(dns)).state).not.toBe("linked");
 expect(await check()).toEqual(recovered);
 close();
