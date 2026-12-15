@@ -1,10 +1,11 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
-  CalendarPlusIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ExternalLinkIcon, HourglassIcon, Loader2Icon, LockIcon,
+  CalendarClockIcon, CalendarPlusIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ExternalLinkIcon, HourglassIcon, Loader2Icon, LockIcon,
   MapPinIcon, PlusIcon, RepeatIcon, RssIcon, AlertCircleIcon, UsersIcon, VideoIcon, XIcon, CheckIcon, HelpCircleIcon, CircleIcon,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAccounts } from "@/hooks/data";
+import { useNarrow } from "@/money/shell";
 import { goingTo } from "@/hooks/keyboard";
 import type { Account } from "@/lib/api";
 import {
@@ -53,10 +54,46 @@ export function CalendarView() {
   useEffect(() => void calApi.sync().catch(() => {}), []);
   useCalendarKeys(events, cals);
 
+  // Phone-wide, the grid keeps the width: the event, or today's list, comes over it when asked for
+  const narrow = useNarrow();
+  const [today, setToday] = useState(false);
+  const pane = !narrow || !!current || today;
+  // the keyboard goes into today's list as it opens, and back to its button as it closes
+  const focusTo = useRef<"pane" | "button" | null>(null);
+  useEffect(() => {
+    const to = focusTo.current;
+    focusTo.current = null;
+    if (to) document.querySelector<HTMLElement>(to === "pane" ? "#calendar-pane button" : "#calendar-today")?.focus();
+  }, [today, current]);
+  const hideToday = () => {
+    if (document.activeElement?.closest("#calendar-pane")) focusTo.current = "button";
+    setToday(false);
+  };
+  const waiting = useMemo(() => events.some((e) => e.self_response === "needsAction" && answerable(e, calOf(cals, e)) && (e.all_day || e.end > Date.now())), [events, cals]);
+  useEffect(() => {
+    if (!narrow || !today) return;
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key !== "Escape" || (ev.target as HTMLElement).closest("input, textarea, [contenteditable=true], [role=dialog], [role=menu]")) return;
+      // heard before the calendar's own keys: an open event closes first, back to the list
+      if (!useCal.getState().selected) hideToday();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [narrow, today]);
+
   return (
     <div className="flex min-w-0 flex-1">
       <main className="flex min-w-0 flex-1 flex-col bg-background" aria-label="Calendar">
-        <Header />
+        <Header today={narrow ? {
+          open: today && !current,
+          waiting,
+          toggle: () => {
+            if (current) select(null);
+            const open = !!current || !today;
+            if (open) focusTo.current = "pane";
+            setToday(open);
+          },
+        } : undefined} />
         <Notices />
         {error ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-2 text-[13px] text-muted-foreground">
@@ -69,9 +106,18 @@ export function CalendarView() {
           <Agenda from={from} to={to} events={events} cals={cals} />
         )}
       </main>
-      <aside className="flex w-[300px] shrink-0 flex-col border-l bg-background" aria-label={current ? "Event" : "Today"}>
-        {current ? <EventPane key={eventKey(current)} event={current} cal={calOf(cals, current)} onClose={() => select(null)} /> : <TodayPane events={events} cals={cals} />}
-      </aside>
+      {pane && (
+        <aside
+          id="calendar-pane"
+          className={cn(
+            "flex w-[300px] shrink-0 flex-col border-l bg-background",
+            narrow && "fixed top-12 right-0 bottom-0 z-30 w-[min(320px,100vw)] shadow-2xl",
+          )}
+          aria-label={current ? "Event" : "Today"}
+        >
+          {current ? <EventPane key={eventKey(current)} event={current} cal={calOf(cals, current)} onClose={() => select(null)} /> : <TodayPane events={events} cals={cals} onClose={narrow ? hideToday : undefined} />}
+        </aside>
+      )}
       <QuickAdd />
     </div>
   );
@@ -80,16 +126,24 @@ export function CalendarView() {
 /** The columns picker's words: "Week" for seven days, "Day" for one. */
 const colsLabel = (n: number) => (n === 7 ? "Week" : n === 1 ? "Day" : `${n} days`);
 
-function Header() {
+function Header({ today }: {
+  /** Phone-wide, where today's list waits until asked for: whether it's open, and whether an invitation waits in it. */
+  today?: { open: boolean; waiting: boolean; toggle: () => void };
+}) {
   const { setAnchor, setMode, anchor, mode, cols, setCols, goToday, openDraft } = useCal();
+  // squeezed between the sidebar and today's list, or phone-wide, the header keeps to what fits in one line
+  const [header, narrow] = useNarrowerThan<HTMLElement>(580);
   const [from, to] = visible(anchor, mode, cols);
   const last = addDays(to, -1);
   const a = new Date(from), b = new Date(last);
+  // phone-wide, the month is short, and this year goes without saying
+  const thisYear = narrow && a.getFullYear() === b.getFullYear() && a.getFullYear() === new Date().getFullYear();
+  const year = thisYear ? {} : ({ year: "numeric" } as const);
   const label =
     a.getMonth() === b.getMonth()
-      ? a.toLocaleDateString([], { month: "long", year: "numeric" })
+      ? a.toLocaleDateString([], { month: narrow ? "short" : "long", ...year })
       : a.getFullYear() === b.getFullYear()
-        ? `${a.toLocaleDateString([], { month: "short" })} – ${b.toLocaleDateString([], { month: "short", year: "numeric" })}`
+        ? `${a.toLocaleDateString([], { month: "short" })} – ${b.toLocaleDateString([], { month: "short", ...year })}`
         : `${a.toLocaleDateString([], { month: "short", year: "numeric" })} – ${b.toLocaleDateString([], { month: "short", year: "numeric" })}`;
   const now = Date.now();
   const atToday = mode === "week" ? anchor === landing(now, cols) : startOfWeek(now) === startOfWeek(anchor);
@@ -97,9 +151,9 @@ function Header() {
   const page = mode === "week" ? cols : 7;
   const pageName = mode === "agenda" || cols === 7 ? "week" : cols === 1 ? "day" : `${cols} days`;
   return (
-    <header className="flex h-12 shrink-0 items-center gap-1 border-b px-4">
-      <h1 className="mr-1 text-[14px] font-semibold tracking-tight">{label}</h1>
-      <span className="mr-2 text-[11px] text-muted-foreground tabular-nums">W{isoWeek(from)}</span>
+    <header ref={header} className={cn("flex h-12 shrink-0 items-center gap-1 border-b", narrow ? "pr-1.5 pl-3" : "px-4")}>
+      <h1 className="mr-1 truncate text-[14px] font-semibold tracking-tight">{label}</h1>
+      {!narrow && <span className="mr-2 text-[11px] text-muted-foreground tabular-nums">W{isoWeek(from)}</span>}
       <IconButton label={`Previous ${pageName}`} kbd={mode === "week" ? "⇧←" : "←"} onClick={() => setAnchor(addDays(anchor, -page))}>
         <ChevronLeftIcon />
       </IconButton>
@@ -116,18 +170,18 @@ function Header() {
         </button>
       </Tooltip>
       <div className="flex-1" />
-      <div role="group" aria-label="Show as" className="mr-2 flex shrink-0 items-center gap-0.5 text-[12px]">
+      <div role="group" aria-label="Show as" className={cn("flex shrink-0 items-center gap-0.5 text-[12px]", narrow ? "mr-0.5" : "mr-2")}>
         <DropdownMenu>
-          <Tooltip label="Days side by side" kbd="1–5 · 7">
+          <Tooltip label={narrow ? "Show as" : "Days side by side"} kbd={narrow ? undefined : "1–5 · 7"}>
             <DropdownMenuTrigger asChild>
               <button
-                aria-pressed={mode === "week"}
+                aria-pressed={narrow ? undefined : mode === "week"}
                 className={cn(
                   "flex items-center gap-0.5 rounded px-1.5 py-0.5 outline-none focus-visible:ring-2 focus-visible:ring-brand",
-                  mode === "week" ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
+                  mode === "week" || narrow ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                {colsLabel(cols)}
+                {narrow && mode === "agenda" ? "Agenda" : colsLabel(cols)}
                 <ChevronDownIcon className="size-3 opacity-60" />
               </button>
             </DropdownMenuTrigger>
@@ -140,9 +194,16 @@ function Header() {
                 {mode === "week" && cols === n ? <CheckIcon /> : <kbd aria-hidden>{n}</kbd>}
               </DropdownMenuItem>
             ))}
+            {/* phone-wide, Agenda is one more way to show it, rather than a button beside */}
+            {narrow && (
+              <DropdownMenuItem onSelect={() => setMode("agenda")}>
+                <span className="flex-1">Agenda</span>
+                {mode === "agenda" ? <CheckIcon /> : <kbd aria-hidden>A</kbd>}
+              </DropdownMenuItem>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
-        <Tooltip label="Agenda" kbd="A">
+        {!narrow && <Tooltip label="Agenda" kbd="A">
           <button
             aria-pressed={mode === "agenda"}
             onClick={() => setMode("agenda")}
@@ -153,15 +214,54 @@ function Header() {
           >
             Agenda
           </button>
-        </Tooltip>
+        </Tooltip>}
       </div>
-      <Tooltip label="New event" kbd="C">
-        <Button size="sm" variant="outline" onClick={() => openDraft()}>
-          <CalendarPlusIcon className="!size-3.5" /> New event
-        </Button>
-      </Tooltip>
+      {narrow ? (
+        <IconButton label="New event" kbd="C" onClick={() => openDraft()}>
+          <CalendarPlusIcon />
+        </IconButton>
+      ) : (
+        <Tooltip label="New event" kbd="C">
+          <Button size="sm" variant="outline" onClick={() => openDraft()}>
+            <CalendarPlusIcon className="!size-3.5" /> New event
+          </Button>
+        </Tooltip>
+      )}
+      {today && (
+        <Tooltip label={today.waiting ? "Today's events · invitations waiting for your answer" : "Today's events"}>
+          <button
+            id="calendar-today"
+            type="button"
+            aria-label={today.waiting ? "Today's events, invitations waiting" : "Today's events"}
+            aria-expanded={today.open}
+            aria-controls={today.open ? "calendar-pane" : undefined}
+            onClick={today.toggle}
+            className={cn(
+              "relative flex size-7 items-center justify-center rounded-md outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-brand [&_svg]:size-4",
+              today.open ? "bg-selected text-foreground" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <CalendarClockIcon aria-hidden />
+            {today.waiting && <span aria-hidden className="absolute top-1 right-1 size-1.5 rounded-full bg-brand ring-2 ring-background" />}
+          </button>
+        </Tooltip>
+      )}
     </header>
   );
+}
+
+/** Whether the element is narrower than `px`, as it's resized (wide until measured). */
+function useNarrowerThan<T extends HTMLElement>(px: number) {
+  const ref = useRef<T>(null);
+  const [narrower, setNarrower] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => setNarrower(el.offsetWidth < px));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [px]);
+  return [ref, narrower] as const;
 }
 
 function isoWeek(ms: number) {
@@ -210,16 +310,19 @@ function Notices() {
   return (
     <>
       {ask.map((a) => (
-        <div key={a.id} role="status" className="flex shrink-0 items-center gap-3 border-b bg-muted/50 px-4 py-2.5 text-[12.5px]">
+        <div key={a.id} role="status" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b bg-muted/50 px-4 py-2.5 text-[12.5px]">
           <span className="size-2 shrink-0 rounded-full" style={{ background: a.color }} />
-          <p className="min-w-0 flex-1 text-muted-foreground">
+          {/* phone-wide, the buttons go under the words rather than squeezing them a word to a line */}
+          <p className="min-w-0 flex-1 basis-[220px] text-muted-foreground">
             <span className="font-medium text-foreground">{a.email}</span> hasn't given Tern its calendar. Allow it to see its events here and answer invites
             from mail; Google asks once. Mail works either way.
           </p>
-          <button onClick={() => later(a.id)} className="shrink-0 rounded px-1.5 py-0.5 text-[12px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-brand">
-            Not now
-          </button>
-          <AllowButton account={a} />
+          <div className="ml-auto flex shrink-0 items-center gap-3">
+            <button onClick={() => later(a.id)} className="shrink-0 rounded px-1.5 py-0.5 text-[12px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-brand">
+              Not now
+            </button>
+            <AllowButton account={a} />
+          </div>
         </div>
       ))}
       {broken.map((a) => (
@@ -727,7 +830,7 @@ function Agenda({ from, to, events, cals }: { from: number; to: number; events: 
 
 // ---------- the right pane ----------
 
-function TodayPane({ events, cals }: { events: CalEvent[]; cals: Map<string, Calendar> }) {
+function TodayPane({ events, cals, onClose }: { events: CalEvent[]; cals: Map<string, Calendar>; onClose?: () => void }) {
   const now = useNow();
   // today's events, even with another week on screen
   const { data } = useEvents(startOfDay(now), addDays(startOfDay(now), 1));
@@ -744,9 +847,14 @@ function TodayPane({ events, cals }: { events: CalEvent[]; cals: Map<string, Cal
   };
   return (
     <>
-      <header className="flex h-12 shrink-0 items-center border-b px-4">
+      <header className={cn("flex h-12 shrink-0 items-center border-b", onClose ? "pr-2 pl-4" : "px-4")}>
         <h2 className="text-[13px] font-semibold">Today</h2>
-        <span className="ml-2 text-[12px] text-muted-foreground">{dayLabel(now, { weekday: "long", day: "numeric", month: "long" })}</span>
+        <span className="ml-2 min-w-0 flex-1 truncate text-[12px] text-muted-foreground">{dayLabel(now, { weekday: "long", day: "numeric", month: "long" })}</span>
+        {onClose && (
+          <IconButton label="Close" kbd="Esc" onClick={onClose}>
+            <XIcon />
+          </IconButton>
+        )}
       </header>
       <div className="scroll-thin min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4">
         <section>

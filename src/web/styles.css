@@ -205,6 +205,9 @@ kbd {
   grid-template-rows: minmax(0, 1fr) auto;
 }
 .mail-desk > aside { grid-area: 1 / 1 / 3; min-height: 0; }
+/* One line of quiet words beside a heading: whole if it fits, else out of sight on a second line it clips, never cut to an ellipsis. */
+.fit-or-drop { display: flex; flex: 1 1 0%; flex-wrap: wrap; min-width: 0; height: 1lh; overflow: hidden; }
+.fit-or-drop::before { content: "\200b"; }
 .mail-index { container-type: inline-size; grid-area: 1 / 2 / 3; border-right: 1px solid var(--border); }
 .mail-desk > main { grid-area: 1 / 3; min-height: 0; }
 .mail-desk > .empty-reader { display: none; }
@@ -320,4 +323,8 @@ kbd {
   .mail-desk:has(main:not(.empty-reader)) .mail-index { visibility: hidden; }
   .mail-desk > main, .reply-dock { grid-column-start: 2; grid-column-end: -1; }
   .time-docked { width: min(440px, 100vw); }
+}
+/* Phone-wide, the sidebar is a drawer under Tern's one bar (sidebar.tsx): the list and the letter take the width. */
+@media (width < 768px) {
+  .mail-desk { grid-template-columns: 0 minmax(0, 1fr) 0; }
 }

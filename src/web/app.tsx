@@ -1,25 +1,27 @@
 import { Workspace } from "./money/workspace";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2Icon } from "lucide-react";
+import { Loader2Icon, PenSquareIcon } from "lucide-react";
 import { motion } from "motion/react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { CalendarView } from "./components/calendar";
 import { CommandPalette } from "./components/command-palette";
 import { Composer } from "./components/composer";
 import { Reader } from "./components/reader";
 import { SettingsDialog } from "./components/settings";
-import { Sidebar } from "./components/sidebar";
+import { NarrowBar, NarrowDrawer, Sidebar } from "./components/sidebar";
 import { ThreadList, useZeroScreen } from "./components/thread-list";
 import { Button } from "./components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "./components/ui/dialog";
 import { Input } from "./components/ui/input";
+import { Tooltip } from "./components/ui/tooltip";
 import { LoadError } from "./components/load-error";
 import { useAccounts, useLiveUpdates, useReadOnOpen, useSessionGuard } from "./hooks/data";
 import { SHORTCUTS, useKeyboard } from "./hooks/keyboard";
 import { api } from "./lib/api";
 import { useStore } from "./lib/store";
 import { cn } from "./lib/utils";
+import { useNarrow } from "./money/shell";
 
 export function App() {
   const qc = useQueryClient();
@@ -80,15 +82,67 @@ function Mail() {
     if (isSuccess && !data.accounts.length) set({ settingsOpen: true });
   }, [isSuccess]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Phone-wide, the sidebar folds into a drawer under one bar (the same as Money's); it folds away
+  // again once you've chosen something in it, or a shortcut has taken you somewhere
+  const narrow = useNarrow();
+  const [menu, setMenu] = useState(false);
+  const chose = useRef(false);
+  const opener = useRef<HTMLButtonElement>(null);
+  const elsewhere = useStore((s) => `${s.view} ${s.account} ${s.settingsOpen} ${s.paletteOpen} ${s.compose?.id}`);
+  useEffect(() => {
+    chose.current = menu;
+    setMenu(false);
+  }, [elsewhere, narrow]); // eslint-disable-line react-hooks/exhaustive-deps
+
   return (
-    <div className={calendar ? "flex h-full" : "mail-desk h-full"}>
-      <Sidebar />
-      <Panes />
-      <Composer />
-      <CommandPalette />
-      <SettingsDialog />
-      <ShortcutsDialog />
+    <div className="flex h-full flex-col">
+      {narrow && <NarrowBar menu={menu} opener={opener} onMenu={() => setMenu(true)} />}
+      <div className={cn("min-h-0 flex-1", calendar ? "flex" : "mail-desk")}>
+        {narrow ? <NarrowDrawer open={menu} onOpenChange={setMenu}
+          onCloseAutoFocus={(e) => {
+            e.preventDefault();
+            // after a choice the keyboard goes where it took you (Find, Settings, the new view), not back to the button
+            if (chose.current) chose.current = false;
+            else opener.current?.focus();
+          }}>
+          <div className="flex w-full" onClickCapture={(e) => {
+            if (!(e.target as HTMLElement).closest("nav button")) return;
+            chose.current = true;
+            setMenu(false);
+          }}>
+            <Sidebar className="w-full" drawer />
+          </div>
+        </NarrowDrawer> : <Sidebar />}
+        <Panes />
+        {narrow && !calendar && <ComposeButton />}
+        <Composer />
+        <CommandPalette />
+        <SettingsDialog />
+        <ShortcutsDialog />
+      </div>
     </div>
+  );
+}
+
+/**
+ * Phone-wide, where the sidebar's New message has gone into the drawer: the same, a thumb's reach
+ * from the list. It steps aside for an open thread (Reply is there) and for a draft already open.
+ */
+function ComposeButton() {
+  const shown = useStore((s) => !s.selected && !s.compose);
+  const openCompose = useStore((s) => s.openCompose);
+  if (!shown) return null;
+  return (
+    <Tooltip label="New message" kbd="C" side="left">
+      <button
+        type="button"
+        aria-label="New message"
+        onClick={() => openCompose()}
+        className="fixed right-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-20 flex size-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg outline-none transition-transform duration-100 active:scale-95 focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-background [&_svg]:size-5"
+      >
+        <PenSquareIcon aria-hidden />
+      </button>
+    </Tooltip>
   );
 }
 

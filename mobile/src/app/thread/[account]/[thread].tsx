@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Reader } from "@/components/Reader";
 import { C } from "@/components/theme";
 import { UndoPill } from "@/components/UndoPill";
+import { usePlaces } from "@/components/PlaceButtons";
 import { onSizeClassChange } from "@/lib/layout";
 import { withoutRoute } from "@/lib/stack";
 import { useUi } from "@/lib/ui";
@@ -21,6 +22,7 @@ export default function ThreadScreen() {
   const selected = useUi((s) => s.selected);
   const sel = selected ?? { account, thread };
   const actions = useThreadActions(sel);
+  const places = usePlaces("mail");
   const unfolding = useRef(false);
   const [writing, setWriting] = useState(false);
 
@@ -52,7 +54,9 @@ export default function ThreadScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: "", headerLargeTitle: false }} />
+      <Stack.Screen options={{ title: "", headerLargeTitle: false, headerBackVisible: true }} />
+      {/* Mail, Calendar and Money one tap each, as on the list: folding with Calendar open puts this thread under it */}
+      <Stack.Toolbar placement="left">{places.buttons()}</Stack.Toolbar>
       <Stack.Toolbar placement="right">
         <Stack.Toolbar.Menu icon="ellipsis" accessibilityLabel="More">
           {/* The reader itself starts the common reply. Less frequent actions stay available without an
@@ -72,7 +76,6 @@ export default function ThreadScreen() {
               {actions.starred ? "Unstar" : "Star"}
             </Stack.Toolbar.MenuAction>
           </Stack.Toolbar.Menu>
-          <Stack.Toolbar.MenuAction icon="calendar" onPress={() => router.push("/calendar")}>Calendar</Stack.Toolbar.MenuAction>
           <Stack.Toolbar.MenuAction icon="square.and.pencil" onPress={() => router.push({ pathname: "/compose", params: { mode: "new" } })}>New Message</Stack.Toolbar.MenuAction>
           <Stack.Toolbar.MenuAction icon={actions.inTrash ? "trash.slash" : "trash"} destructive={!actions.inTrash} onPress={actions.trash}>
             {actions.inTrash ? "Restore from Trash" : "Trash"}

@@ -6,5 +6,5 @@ test("the calendar's side pane: today's all-day events only, answers only on you
   const out = run.stderr.toString() + run.stdout.toString();
   if (run.exitCode !== 0) console.error(out);
   expect(run.exitCode).toBe(0);
-  expect(out).toMatch(/\b3 pass\b/);
+  expect(out).toMatch(/\b4 pass\b/);
 }, 60_000);

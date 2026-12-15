@@ -84,6 +84,19 @@
     font-size: 2.25rem;
   }
 }
+/* One line of quiet words beside a title: whole if it fits, else out of
+   sight on a second line it clips, never cut to an ellipsis. */
+@utility fit-or-drop {
+  display: flex;
+  flex: 1 1 0%;
+  flex-wrap: wrap;
+  min-width: 0;
+  height: 1lh;
+  overflow: hidden;
+  &::before {
+    content: "\200b";
+  }
+}
 /* A page's title: the same as Mail's and Calendar's view heading. */
 @utility text-headline {
   font-size: 19px;
