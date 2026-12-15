@@ -94,7 +94,7 @@ export const addTransactions = defineTool({
   name: "add_transactions",
   title: "Add transactions",
   description:
-    "Adds up to 500 transactions in one call, all or none (an error names the item to fix). amount is integer minor units in the account's currency; negative = money out. Give a payee by name (created when new) or payeeId. A transfer between two accounts is one item with transferAccountId: amount leaves or enters accountId and the mirrored leg is created; between currencies also give transferAmount, what the other account receives in its own currency (e.g. amount -10000 EUR, transferAmount 10850 USD). Transfers need no payee, and none between two on-budget accounts needs a category. When both sides are already in florin (each bank or the broker sent its own row), don't add a transfer, which would duplicate the other side: link the two rows with link_transfers.",
+    "Adds up to 500 transactions in one call, all or none (an error names the item to fix). amount is integer minor units in the account's currency; negative = money out. Give a payee by name (created when new) or payeeId. A transfer between two accounts is one item with transferAccountId: amount leaves or enters accountId and the mirrored leg is created; between currencies also give transferAmount, what the other account receives in its own currency (e.g. amount -10000 EUR, transferAmount 10850 USD). Transfers need no payee, and none between two on-budget accounts needs a category. When both sides are already in Money (each bank or the broker sent its own row), don't add a transfer, which would duplicate the other side: link the two rows with link_transfers.",
   input: { transactions: z.array(newTransaction).min(1).max(500) },
   kind: "write",
   run: ({ transactions }, { actor }) => {
@@ -120,7 +120,7 @@ const update = z.object({
     .nullable()
     .optional()
     .describe(
-      "Turns it into a transfer to this account by creating the other leg there, or null to make it a plain transaction: the other leg stays as a plain transaction when it came from a bank or an import or the two were linked with link_transfers, and is deleted when florin created it"
+      "Turns it into a transfer to this account by creating the other leg there, or null to make it a plain transaction: the other leg stays as a plain transaction when it came from a bank or an import or the two were linked with link_transfers, and is deleted when Money created it"
     ),
   transferAmount: zAmount.optional(),
 })
@@ -148,7 +148,7 @@ export const deleteTransactionsTool = defineTool({
   name: "delete_transactions",
   title: "Delete transactions",
   description:
-    "Deletes transactions by id, all or none. Deleting a leg of a transfer deletes the other leg too when florin created it; a leg from a bank or an import, or one linked with link_transfers, stays as a plain transaction.",
+    "Deletes transactions by id, all or none. Deleting a leg of a transfer deletes the other leg too when Money created it; a leg from a bank or an import, or one linked with link_transfers, stays as a plain transaction.",
   input: { ids: z.array(zId).min(1).max(500) },
   kind: "destructive",
   run: ({ ids }, { actor }) => {
@@ -161,7 +161,7 @@ export const linkTransfersTool = defineTool({
   name: "link_transfers",
   title: "Link transactions as transfers",
   description:
-    "Links pairs of transactions already in florin as transfers, for money moved between two of the person's accounts when each side arrived on its own (two banks' syncs, or the bank and the broker). Up to 100 pairs, all or none, one Activity entry. Each pair: two transactions in different accounts, neither already a transfer, one money out and one money in; in one currency the amounts must mirror exactly (the error says by how much they differ), across currencies each leg keeps its own amount. Linked, they behave like any transfer: no payee, no category between two on-budget accounts (the on-budget leg keeps its category when the other account is off budget), and they leave spending and income reports. Each keeps its date, status, notes, bank text and bank id, so later syncs add nothing. Unlink with update_transactions transferAccountId: null, which keeps both rows but not the payees and categories linking cleared: give those back in the same update_transactions call (each row's payeeId and categoryId as search_transactions showed them before linking). Find pairs with suggest_transfers. A starting balance can't be linked. For moves that recur (each month to the broker or savings), add a rule with transferAccountId (save_rules) instead, so florin links them as they arrive; use apply_rules for those already in. Example: { pairs: [[812, 815], [901, 977]] }.",
+    "Links pairs of transactions already in Money as transfers, for money moved between two of the person's accounts when each side arrived on its own (two banks' syncs, or the bank and the broker). Up to 100 pairs, all or none, one Activity entry. Each pair: two transactions in different accounts, neither already a transfer, one money out and one money in; in one currency the amounts must mirror exactly (the error says by how much they differ), across currencies each leg keeps its own amount. Linked, they behave like any transfer: no payee, no category between two on-budget accounts (the on-budget leg keeps its category when the other account is off budget), and they leave spending and income reports. Each keeps its date, status, notes, bank text and bank id, so later syncs add nothing. Unlink with update_transactions transferAccountId: null, which keeps both rows but not the payees and categories linking cleared: give those back in the same update_transactions call (each row's payeeId and categoryId as search_transactions showed them before linking). Find pairs with suggest_transfers. A starting balance can't be linked. For moves that recur (each month to the broker or savings), add a rule with transferAccountId (save_rules) instead, so Money links them as they arrive; use apply_rules for those already in. Example: { pairs: [[812, 815], [901, 977]] }.",
   input: {
     pairs: z
       .array(z.array(zId).length(2))

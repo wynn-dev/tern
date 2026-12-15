@@ -118,7 +118,7 @@ async function call(
     })
   } catch {
     throw new IbkrError(
-      "florin couldn't reach IBKR. Check the internet connection and try again.",
+      "Money couldn't reach IBKR. Check the internet connection and try again.",
       "retry"
     )
   }
@@ -136,7 +136,7 @@ type StatusAnswer = { code?: number; message: string; reference?: string }
 function statusAnswer(xml: string): StatusAnswer {
   if (rootName(xml) !== "FlexStatementResponse")
     throw new IbkrError(
-      "IBKR answered with something florin doesn't recognise. Try again later.",
+      "IBKR answered with something Money doesn't recognise. Try again later.",
       "retry"
     )
   let root

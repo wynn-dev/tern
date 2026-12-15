@@ -72,7 +72,7 @@ export async function callTool(
       content: [
         {
           type: "text",
-          text: `florin hit an unexpected error: ${(error as Error).message}`,
+          text: `Money hit an unexpected error: ${(error as Error).message}`,
         },
       ],
     }

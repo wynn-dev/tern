@@ -19,7 +19,7 @@ export async function handleMcpRequest(request: Request): Promise<Response> {
   const match = /^Bearer\s+(\S+)$/i.exec(header)
   if (!match)
     return unauthorized(
-      "florin's MCP needs an access token: create one in Settings and send it as the header Authorization: Bearer <token>"
+      "Money's MCP needs an access token: create one in Settings and send it as the header Authorization: Bearer <token>"
     )
   const token = useMcpToken(match[1])
   if (!token)
@@ -28,7 +28,7 @@ export async function handleMcpRequest(request: Request): Promise<Response> {
     )
   if (request.method !== "POST")
     return Response.json(
-      { error: "florin's MCP is stateless: send requests with POST" },
+      { error: "Money's MCP is stateless: send requests with POST" },
       { status: 405, headers: { allow: "POST" } }
     )
   const server = createMcpServer(() => `mcp:${token.name}`)

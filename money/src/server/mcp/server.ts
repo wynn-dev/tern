@@ -6,7 +6,7 @@ import { tools } from "./tools"
 import type { ToolContext } from "./tool"
 import { florinVersion } from "../version"
 
-export const INSTRUCTIONS = `florin is an envelope budget. Start with the overview tool.
+export const INSTRUCTIONS = `This is Money, an envelope budget. Start with the overview tool.
 - Money is integer minor units (cents) in the currency named beside it; negative = money out, positive = money in.
 - The budget has one currency. Each month money is assigned (budgeted) to expense categories. A category's available amount is last month's leftover plus this month's assigned amount and activity: leftovers carry into the next month, overspending resets at month end and comes out of the next month's "to budget" instead. Income is booked to categories in income groups and becomes "to budget": all income to date minus all assigned to date minus earlier months' overspending (negative = over-assigned).
 - The person reads the budget in plain words, so use them when you tell them anything: Planned (budgeted), Spent, Left (available; a negative one is "€X over"), "not planned yet" (to budget), "over plan" (overspent). Never "assign", "envelope" or "ready to assign".

@@ -453,7 +453,7 @@ export async function syncSnapTrade(): Promise<void> {
         ? error.message
         : "Something went wrong talking to SnapTrade."
     if (!(error instanceof SnapTradeError))
-      console.error("florin: SnapTrade sync failed:", error)
+      console.error("[money] SnapTrade sync failed:", error)
     const cleared: Record<string, AccountSyncState> = {}
     for (const account of linked) {
       const prev = state.accounts[String(account.id)]
@@ -483,7 +483,7 @@ export async function syncSnapTrade(): Promise<void> {
           : "Something went wrong syncing with SnapTrade."
       if (!(error instanceof SnapTradeError))
         console.error(
-          `florin: SnapTrade sync of ${account.name} failed:`,
+          `[money] SnapTrade sync of ${account.name} failed:`,
           error
         )
       next.accounts[String(account.id)] = {

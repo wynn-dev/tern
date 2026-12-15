@@ -142,7 +142,7 @@ export const getExchangeRates = defineTool({
   name: "get_exchange_rates",
   title: "Read exchange rates",
   description:
-    "ECB reference rates florin uses to convert accounts in other currencies, as units of the currency per 1 EUR. Without currency: the latest rate of each currency. With currency: its rates over from/to, newest first.",
+    "ECB reference rates Money uses to convert accounts in other currencies, as units of the currency per 1 EUR. Without currency: the latest rate of each currency. With currency: its rates over from/to, newest first.",
   input: {
     currency: z.string().optional().describe("ISO 4217, e.g. USD"),
     from: zDate.optional(),

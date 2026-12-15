@@ -58,7 +58,7 @@ export function toError(status: number, body: unknown): EnableBankingError {
     return new EnableBankingError(CONSENT[code], "consent", code, status)
   if (code === "ASPSP_RATE_LIMIT_EXCEEDED" || status === 429) {
     return new EnableBankingError(
-      "The bank's limit on background fetches was reached; florin tries again at the next sync.",
+      "The bank's limit on background fetches was reached; Money tries again at the next sync.",
       "rate-limit",
       code,
       status
@@ -78,7 +78,7 @@ export function toError(status: number, body: unknown): EnableBankingError {
   }
   if (code === "ASPSP_ERROR" || code === "ASPSP_TIMEOUT" || status >= 500) {
     return new EnableBankingError(
-      "The bank didn't answer properly; florin tries again at the next sync.",
+      "The bank didn't answer properly; Money tries again at the next sync.",
       "bank",
       code,
       status
@@ -175,7 +175,7 @@ export function client(credentials: Credentials) {
       })
     } catch {
       throw new EnableBankingError(
-        "Couldn't reach Enable Banking; florin tries again at the next sync.",
+        "Couldn't reach Enable Banking; Money tries again at the next sync.",
         "bank"
       )
     }
@@ -190,7 +190,7 @@ export function client(credentials: Credentials) {
       const error = toError(response.status, parsed)
       const requestId = response.headers.get("x-request-id")
       console.error(
-        `florin: Enable Banking ${method} ${path.split("/")[1]} → ${response.status} ${error.code ?? ""}${requestId ? ` (request ${requestId})` : ""}`
+        `[money] Enable Banking ${method} ${path.split("/")[1]} → ${response.status} ${error.code ?? ""}${requestId ? ` (request ${requestId})` : ""}`
       )
       throw error
     }

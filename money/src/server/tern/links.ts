@@ -8,12 +8,12 @@ export function ternDirectory() {
   const home = statSync(homeDir())
   const uid = process.getuid?.()
   if (home.uid !== uid || home.mode & 0o022)
-    throw new Error("Florin needs an owner-controlled home for Tern")
+    throw new Error("Money needs an owner-controlled ledger folder")
   const dir = join(homeDir(), "tern")
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const info = lstatSync(dir)
   if (!info.isDirectory() || info.uid !== uid || (info.mode & 0o777) !== 0o700)
-    throw new Error("Florin needs a private tern directory (mode 0700)")
+    throw new Error("Money needs a private tern directory (mode 0700)")
   return dir
 }
 
