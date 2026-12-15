@@ -153,7 +153,7 @@ jobs:
 
       # Archived unsigned: signing here would want an Apple Development certificate and a development profile, which a
       # fresh runner hasn't got and a team with no registered devices can't make. The export below signs it for the
-      # App Store instead. The app has no entitlements of its own (Tern.entitlements is empty), so nothing is lost.
+      # App Store instead. Carry both targets' App Group entitlements into that export in the next step.
       - name: Archive
         run: |
           xcodebuild archive \
@@ -163,6 +163,9 @@ jobs:
             > "$RUNNER_TEMP/archive.log" 2>&1 \
             || { grep -E 'error:' "$RUNNER_TEMP/archive.log" | head -40; tail -60 "$RUNNER_TEMP/archive.log"; exit 1; }
           tail -3 "$RUNNER_TEMP/archive.log"
+
+      - name: Check embedded widgets and preserve App Group entitlements for export
+        run: bash scripts/widget-archive.sh "$RUNNER_TEMP/Tern.xcarchive/Products/Applications/Tern.app"
 
       # phones get over-the-air updates only for the runtime built in: it must be the fingerprint the record will hold
       - name: Fingerprint built in

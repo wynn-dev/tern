@@ -57,6 +57,7 @@ const config: ExpoConfig = {
     "expo-updates",
     // one scope for stored updates, whatever address the paired Tern has
     "./plugins/updates-scope",
+    "./plugins/widgets",
     "expo-secure-store",
     "expo-web-browser",
     ["expo-camera", { cameraPermission: CAMERA, recordAudioAndroid: false }],
