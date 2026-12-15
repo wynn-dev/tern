@@ -328,7 +328,7 @@ struct TodayMedium: View {
       HStack(alignment: .top, spacing: Self.gap) {
         focus
           // the list's names need the room more than the big line does, which scales down
-          .frame(width: listed ? (g.size.width - Self.gap) * 0.42 : g.size.width, alignment: .topLeading)
+          .frame(width: listed ? (g.size.width - Self.gap) * 0.38 : g.size.width, alignment: .topLeading)
           .frame(maxHeight: .infinity, alignment: .topLeading)
         if listed { list }
       }
