@@ -133,12 +133,6 @@ export function Workspace({ start }: { start: "money" | "find" }) {
           <Stack.Toolbar.MenuAction destructive icon="minus.circle" onPress={unlink}>Unlink Money</Stack.Toolbar.MenuAction>
         </Stack.Toolbar.Menu>
         {/* Tern's own switcher, as on Mail and Calendar: Money is one of its places, Find among them */}
-        <Stack.Toolbar.Menu hidden={start !== "money" || !!suspended} icon="square.grid.2x2" accessibilityLabel="Tern">
-          <Stack.Toolbar.MenuAction icon="envelope" onPress={() => leave("/")}>Mail</Stack.Toolbar.MenuAction>
-          <Stack.Toolbar.MenuAction icon="calendar" onPress={() => leave("/calendar")}>Calendar</Stack.Toolbar.MenuAction>
-          <Stack.Toolbar.MenuAction icon="creditcard" isOn onPress={() => {}}>Money</Stack.Toolbar.MenuAction>
-          <Stack.Toolbar.MenuAction icon="magnifyingglass" onPress={openFind}>Find</Stack.Toolbar.MenuAction>
-        </Stack.Toolbar.Menu>
         <Stack.Toolbar.Button hidden={start !== "find" || detail} icon="creditcard" accessibilityLabel="Money" onPress={() => router.push("/money")} />
       </Stack.Toolbar>
       <View style={{ flex: 1, flexDirection: "row", backgroundColor: C.bg, paddingLeft: left, paddingRight: right, opacity: suspended ? 0 : 1 }}

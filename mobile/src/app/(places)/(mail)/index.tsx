@@ -292,12 +292,6 @@ export default function Mail() {
             <Stack.Toolbar.MenuAction icon="xmark.bin" destructive onPress={actions.spam}>Report Spam</Stack.Toolbar.MenuAction>
           )}
         </Stack.Toolbar.Menu>
-        <Stack.Toolbar.Menu hidden={picking} icon="square.grid.2x2" accessibilityLabel="Tern">
-          <Stack.Toolbar.MenuAction icon="envelope" isOn onPress={() => {}}>Mail</Stack.Toolbar.MenuAction>
-          <Stack.Toolbar.MenuAction icon="calendar" onPress={() => router.push("/calendar")}>Calendar</Stack.Toolbar.MenuAction>
-          <Stack.Toolbar.MenuAction icon="creditcard" onPress={() => router.push("/money")}>Money</Stack.Toolbar.MenuAction>
-          <Stack.Toolbar.MenuAction icon="magnifyingglass" onPress={() => router.push("/find")}>Find</Stack.Toolbar.MenuAction>
-        </Stack.Toolbar.Menu>
         {/* the rail holds nine buttons: offline beside an open thread, the offline button takes Settings' place and its
             alert leads there, as that's where to go when the computer is gone for good (else Search and New Message
             would drop into an overflow menu) */}

@@ -75,9 +75,8 @@ export default function RootLayout() {
                 the Duo's rail */}
             <Stack screenOptions={{ headerTransparent: true, headerLargeTitleShadowVisible: false, headerShadowVisible: false, scrollEdgeEffects: { top: "soft", bottom: "soft" } }}>
               <Stack.Protected guard={paired}>
-                <Stack.Screen name="index" />
+                <Stack.Screen name="(places)" options={{ headerShown: false }} />
                 <Stack.Screen name="find" options={{ title: "Find", headerTransparent: false }} />
-                <Stack.Screen name="money" options={{ title: "Money", headerTransparent: false }} />
                 <Stack.Screen
                   name="thread/[account]/[thread]"
                   // unfolding pops the thread into the reader pane, and folding pushes it back, without a slide
@@ -86,7 +85,6 @@ export default function RootLayout() {
                 <Stack.Screen name="compose" options={{ presentation: "modal", headerTransparent: false }} />
                 {/* Settings' grouped list insets itself under the system's bar, as in Apple's own Settings sheets */}
                 <Stack.Screen name="settings" options={{ presentation: "modal", title: "Settings" }} />
-                <Stack.Screen name="calendar" options={{ title: "Calendar" }} />
                 {/* an event over the calendar, folded or unfolded: the grid keeps its whole width */}
                 <Stack.Screen name="event" options={{ presentation: "formSheet", headerShown: false, sheetGrabberVisible: true, sheetAllowedDetents: [0.6, 1], sheetCornerRadius: 20 }} />
                 <Stack.Screen name="new-event" options={{ presentation: "modal", headerTransparent: false }} />
