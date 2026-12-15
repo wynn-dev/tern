@@ -36,7 +36,7 @@ export function Workspace({ start }: { start: "money" | "find" }) {
   const server = pairing?.token && pairing.deviceId ? pairing.server : "";
   const find = useMemo(() => createFind(transport(server, fetch, () => {
     if (pairing === useSession.getState().pairing) void signOut();
-  }, pairing?.token ?? null, denied), start), [server, pairing, start]);
+  }, pairing?.token ?? null, denied, pairing), start), [server, pairing, start]);
   const { screen, access, editor, suspended } = useStore(find.store);
   const focused = useIsFocused();
   const [active, setActive] = useState(AppState.currentState === "active");

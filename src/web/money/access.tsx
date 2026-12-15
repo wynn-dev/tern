@@ -10,7 +10,7 @@ export function UnlinkButton({ confirm }: { confirm: () => void }) {
       <DialogTrigger asChild><Button variant="outline" size="sm">Unlink this browser…</Button></DialogTrigger>
       <DialogContent className="sm:max-w-sm" onKeyDown={(event) => event.stopPropagation()}>
         <DialogTitle>Unlink Money from this browser?</DialogTitle>
-        <DialogDescription>Unsaved Money changes will be lost. Your ledger and other devices won’t change. Linking this browser again needs a new approval on the computer running Tern.</DialogDescription>
+        <DialogDescription>Unsaved Money changes will be lost. This session will lose Money access. Your ledger and other devices won’t change.</DialogDescription>
         <div className="flex justify-end gap-2">
           <DialogClose asChild><Button variant="outline">Cancel</Button></DialogClose>
           <Button variant="destructive" onClick={confirm}>Unlink this browser</Button>
@@ -56,7 +56,7 @@ function Adoption() {
     <div className="space-y-2 rounded-lg border p-4 text-left">
       <p>Tern couldn’t open your ledger. Nothing was changed. On the computer running Tern, run:</p>
       <Command command="tern money status" label="Copy status command" />
-      <p className="text-xs">It says what’s in the way, such as Florin still running on the same ledger, and the next step. Mail and Calendar are still available.</p>
+      <p className="text-xs">It explains what’s in the way and what to do next. Mail and Calendar are still available.</p>
     </div>
   );
 }
@@ -71,7 +71,8 @@ export function AccessPanel({ access, suspended, retry }: { access: Access | nul
       <div className="m-auto max-w-[410px] space-y-4 pb-12 text-[13px] leading-relaxed text-muted-foreground">
         <Icon className="mx-auto size-6" />
         <h2 role="status" className="text-lg font-semibold tracking-tight text-foreground">{message}</h2>
-        {access && (suspended ? <p>Unlinking hasn’t been confirmed. Reload Tern to check access.</p> : <>
+        {access && (suspended ? <p>Unlinking hasn’t been confirmed. Reload Tern to check access.</p> :
+          approval && access.personal ? <p>Money is off for this session. Mail and Calendar are still available.</p> : <>
           {approval ? access.code ? <Approval code={access.code} /> : <p>Check again to see the current link. Reopen any entry from a fresh search.</p> :
             access.state === "unavailable" && access.reason === "adoption" ? <Adoption /> :
             <p>{access.state === "unavailable" && access.reason === "transport" ?

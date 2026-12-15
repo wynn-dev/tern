@@ -20,7 +20,7 @@ export function watchTransactionIds() {
   )
   let previous = query.get()!
   return () => {
-    if (db().$client !== sql) throw new Error("Florin home changed")
+    if (db().$client !== sql) throw new Error("Money's ledger folder changed")
     const current = query.get()!
     const external = current.data_version !== previous.data_version
     if (external)

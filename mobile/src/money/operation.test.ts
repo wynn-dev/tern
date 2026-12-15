@@ -36,7 +36,7 @@ test("only category and group deletion can transfer to another positive ID", () 
   expect(operation({ method: "DELETE", path: "/transactions/91?transferTo=123" })).toBeNull();
 });
 
-test("each operation separately checks access; 204, 404, rejection and change of owner stay distinct", async () => {
+test("each edit separately checks access; 204, 404, rejection and change of owner stay distinct", async () => {
   const calls: string[] = [];
   let status = 204;
   let current = linked;
@@ -57,6 +57,51 @@ test("each operation separately checks access; 204, 404, rejection and change of
   await expect(send()).rejects.toThrow();
   expect(calls.filter(v => v.endsWith("/status"))).toHaveLength(4);
   expect(calls.filter(v => v.endsWith("/operation"))).toHaveLength(3);
+});
+
+test("each opening verifies the grant and reads fresh data; only the same pairing and context reuse the static app", async () => {
+  const pairing = { server, token: "synthetic", deviceId: "phone" };
+  const calls: string[] = [];
+  let context = "first";
+  const open = async (phone = pairing) => {
+    const api = transport(server, async url => {
+      const path = url.split("/").at(-1)!;
+      calls.push(path);
+      if (path === "status") return Response.json({ ...linked, context });
+      if (path === "app") return new Response("synthetic app", { headers: { "content-type": "text/plain", "cache-control": "no-store" } });
+      return Response.json([]);
+    }, () => {}, phone.token, new Set(), phone);
+    const signal = new AbortController().signal;
+    await api.status(signal);
+    expect(await api.app(context, signal)).toBe("synthetic app");
+    await api.operation(context, { method: "GET", path: "/accounts" }, signal);
+  };
+  await open();
+  await open();
+  context = "rotated";
+  await open();
+  await open({ ...pairing, deviceId: "another" });
+  expect(calls).toEqual(["status", "app", "operation", "status", "operation", "status", "app", "operation", "status", "app", "operation"]);
+});
+
+test("a delayed read is dropped on revocation, role change, grant rotation, exit or refusal", async () => {
+  for (const change of ["revoked", "owner", "rotated", "abort", "refused"]) {
+    const response = Promise.withResolvers<Response>();
+    let access: object = linked;
+    const api = transport(server, async url => url.endsWith("/status") ? Response.json(access) : response.promise, () => {}, "synthetic");
+    const ctl = new AbortController();
+    await api.status(ctl.signal);
+    const reading = api.operation(linked.context, { method: "GET", path: "/accounts" }, ctl.signal);
+    if (change === "abort") ctl.abort();
+    else {
+      if (change === "owner") access = { ...linked, role: "owner" };
+      if (change === "rotated") access = { ...linked, context: "other" };
+      if (change === "revoked") access = { state: "revoked" };
+      await api.status(ctl.signal);
+    }
+    response.resolve(Response.json([{ name: "synthetic" }], { status: change === "refused" ? 403 : 200 }));
+    await expect(reading).rejects.toThrow();
+  }
 });
 
 test("only an exact owner role is owner; a failed Money start is told apart", () => {

@@ -16,21 +16,44 @@ function bind(subject: Subject) {
     .run(subject, randomId(32), now, now - 3600_000);
 }
 
-export function phoneManager(local: boolean, session: string | null) {
+export function acceptMoneySession(session: string, origin: string, signIn: boolean) {
+  const db = getDb();
+  const login = db.query<{ origin: string; pending: number }, [string]>("SELECT origin, pending FROM personal_logins WHERE session = ?").get(session);
+  if (!login) return true;
+  if (login.origin !== origin) return false;
+  if (!login.pending) return true;
+  if (!signIn || !phoneLinks) return false;
+  try {
+    return db.transaction(() => {
+      if (!db.query("UPDATE personal_logins SET pending = 0 WHERE session = ? AND pending = 1").run(session).changes) return false;
+      const subject = `session:${session}` as const;
+      if (!hasSession(session) || lookup(subject)) return false;
+      bind(subject);
+      if (!phoneLinks?.signIn(lookup(subject)!.client)) throw new Error("Money unavailable");
+      return true;
+    })();
+  } catch {
+    return false;
+  }
+}
+
+export function phoneManager(local: boolean, session: string | null, personal = false) {
   if (!phoneLinks || (session && !hasSession(session))) return null;
   const owner = !local && session ? lookup(`session:${session}`)?.client : undefined;
   if (!local && (!owner || phoneLinks.role(owner) !== "owner")) return null;
   return {
-    linked(id: string) {
+    personal: personal && !!owner,
+    role(id: string) {
       const binding = lookup(`device:${id}`);
-      return !!binding && !!phoneLinks?.role(binding.client);
+      return binding && phoneLinks?.role(binding.client);
     },
-    allow(id: string) {
+    allow(id: string, includeSettings = false) {
       if (!phoneLinks || (session && !hasSession(session))) return false;
+      if (includeSettings && !personal) return false;
       if (owner && lookup(`session:${session}`)?.client !== owner) return false;
       const subject = `device:${id}` as const;
       bind(subject);
-      return phoneLinks.allowPhone(lookup(subject)!.client, owner);
+      return phoneLinks.allowPhone(lookup(subject)!.client, owner, includeSettings);
     },
   };
 }

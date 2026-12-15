@@ -176,7 +176,7 @@ export function flexDate(value: string | undefined): string {
   )
   if (!m)
     throw new FlexQueryError(
-      "IBKR sent dates in a format florin doesn't read. In the Flex query's General Configuration, set Date Format to yyyyMMdd."
+      "IBKR sent dates in a format Money doesn't read. In the Flex query's General Configuration, set Date Format to yyyyMMdd."
     )
   return `${m[1]}-${m[2]}-${m[3]}`
 }

@@ -14,6 +14,7 @@ export type Config = {
   publicUrl?: string;
   /** scrypt hash; when set, the web UI asks for a password. */
   passwordHash?: string;
+  personal?: boolean;
   google?: { clientId: string; clientSecret: string };
   ai: {
     enabled: boolean;

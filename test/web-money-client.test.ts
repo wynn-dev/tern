@@ -1,6 +1,6 @@
 import { ownerMessage, readyPort, reportedPage, reportedSection, shellStart, startMessage, themedSource } from "../src/web/money/frame";
 import { afterEach, expect, test } from "bun:test";
-import { executeOperation, exportLedger, application, searchLocal, searchMoney, status, unavailable, unlink, validHit } from "../src/web/money/client";
+import { executeOperation, exportLedger, application, forgetApplication, searchLocal, searchMoney, status, unavailable, unlink, validHit } from "../src/web/money/client";
 
 const real = globalThis.fetch;
 const signal = new AbortController().signal;
@@ -15,7 +15,36 @@ function respond(body: unknown, code = 200) {
   return calls;
 }
 afterEach(() => {
+  forgetApplication();
   globalThis.fetch = real;
+});
+
+test("only the static application is reused for the same grant and digest, not data or verification", async () => {
+  const calls: string[] = [];
+  Object.assign(globalThis, { fetch: async (path: string) => {
+    calls.push(path);
+    if (path.endsWith("/app")) return new Response("synthetic inert text", { headers: { "content-type": "text/plain" } });
+    return Response.json(linked);
+  } });
+  for (const context of ["grant-a", "grant-a", "grant-b"]) {
+    await status(signal);
+    await application(context, signal);
+    await executeOperation(context, { method: "GET", path: "/accounts" }, signal);
+  }
+  await expect(application("grant-b", AbortSignal.abort())).rejects.toThrow();
+  expect(calls.filter(path => path.endsWith("/app"))).toHaveLength(2);
+  expect(calls.filter(path => path.endsWith("/status"))).toHaveLength(3);
+  expect(calls.filter(path => path.endsWith("/operation"))).toHaveLength(3);
+  forgetApplication();
+  await application("grant-b", signal);
+  expect(calls.filter(path => path.endsWith("/app"))).toHaveLength(3);
+});
+
+test("only an explicit personal flag identifies a revoked personal session", async () => {
+  respond({ state: "revoked", personal: true });
+  expect(await status(signal)).toEqual({ state: "revoked", personal: true });
+  respond({ state: "revoked", personal: "true" });
+  expect(await status(signal)).toEqual({ state: "revoked" });
 });
 
 test("unavailable status only exposes an offline unlink marker on a protected transport", async () => {

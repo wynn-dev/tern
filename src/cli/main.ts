@@ -39,6 +39,8 @@ ${c.bold("Usage")}
   tern start | stop | restart
   tern logs [-f]          show (or follow) the service log
   tern password [--off]   require a password for the web UI (or stop requiring one)
+  tern config personal true|false
+                          trust new protected password sign-ins with all of Money; signs browsers out
   tern money status       check Money storage and adoption
   tern money init | adopt | rollback
                           with Tern stopped: start empty, take over Florin, or return it
@@ -206,6 +208,7 @@ async function setPassword(off: boolean) {
   const cfg = loadConfig();
   if (off) {
     delete cfg.passwordHash;
+    delete cfg.personal;
   } else {
     const pw = prompt("New password:");
     if (!pw || pw.length < 8) fail("Use at least 8 characters.");
@@ -236,6 +239,18 @@ function config(args: string[]) {
       2,
     );
   if (!key) return console.log(redacted());
+  if (key === "personal" && value !== undefined) {
+    if (value !== "true" && value !== "false") fail("Use true or false for personal.");
+    const enabled = value === "true";
+    if (enabled && !cfg.passwordHash) fail("Set a private Tern password before enabling personal sign-in.");
+    if (enabled === (cfg.personal === true)) return ok(`personal = ${enabled}`);
+    const db = openDb();
+    db.transaction(() => {
+      db.exec("DELETE FROM sessions");
+      saveConfig({ ...cfg, personal: enabled } as Config);
+    })();
+    return ok(`personal = ${enabled}. Browsers signed out. Paired phones keep their permissions.`);
+  }
   const path = key.split(".");
   let obj = cfg;
   for (const p of path.slice(0, -1)) obj = obj[p] ??= {};

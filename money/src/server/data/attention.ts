@@ -142,8 +142,10 @@ function endDay(iso: string, now: Date): string {
  */
 function failedIbkrReport(): AttentionItem[] {
   const state = db().select().from(ibkr).get()
-  if (!state?.lastError || !getIbkrStatus().configured) return []
-  const why = reason(state.lastError)
+  if (!state?.lastError) return []
+  const status = getIbkrStatus()
+  if (!status.configured || !status.lastError) return []
+  const why = reason(status.lastError)
   const settings = {
     to: "/settings",
     search: { section: "connections" },

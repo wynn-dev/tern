@@ -35,7 +35,7 @@ export const getSubscriptionsTool = defineTool({
 
 export const createSubscriptionTool = defineTool({
   name: "create_subscription",
-  title: "Track a subscription in florin",
+  title: "Track a subscription in Money",
   description:
     "Only after the person confirms the plan. For a suggestion, include its key from get_subscriptions and the reviewed details; omit the key for a manual entry. Local forecast only: never signs up, pays or creates transactions.",
   input: {

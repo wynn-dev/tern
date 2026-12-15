@@ -75,6 +75,19 @@ afterEach(async () => {
 });
 afterAll(() => void win.happyDOM.close());
 
+test("an initial transport miss recovers without a retry button, but a lost grant closes Money immediately", async () => {
+  const missing = { state: "unavailable", reason: "transport" };
+  await setup(missing);
+  await click("Money");
+  expect(mounted).toBe(false);
+  access = linked;
+  await act(async () => { await Bun.sleep(550); });
+  expect(mounted).toBe(true);
+  access = missing;
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(mounted).toBe(false);
+});
+
 test("Phone settings offer one named permission and disclose the scope before starting a personal pairing", async () => {
   const phone = { id: "this-phone", name: "Personal iPhone", createdAt: Date.now(), lastSeen: Date.now() };
   const calls: [string, unknown][] = [];
@@ -85,8 +98,8 @@ test("Phone settings offer one named permission and disclose the scope before st
   const el = document.createElement("div");
   document.body.append(el);
   root = createRoot(el);
-  const show = async (canAllowMoney: boolean) => {
-    queries.setQueryData(["devices"], { canAllowMoney, devices: [{ ...phone, money: canAllowMoney ? false : undefined }] });
+  const show = async (canAllowMoney: boolean, personal = false) => {
+    queries.setQueryData(["devices"], { canAllowMoney, personal, devices: [{ ...phone, money: canAllowMoney ? personal : undefined }] });
     await act(async () => root.render(<QueryClientProvider client={queries}><TooltipProvider><PhoneSection /></TooltipProvider></QueryClientProvider>));
   };
   await show(false);
@@ -98,6 +111,28 @@ test("Phone settings offer one named permission and disclose the scope before st
   await click("Allow Money");
   await click("Pair a phone");
   expect(calls).toEqual([["/api/devices/this-phone/money", undefined], ["/api/devices/pair", { money: true }]]);
+  await click("Done");
+  await show(false, true);
+  expect(document.body.innerText).toContain("Money isn’t available in this session");
+  expect(document.body.innerText).not.toContain("Allow full Money access");
+  await show(true, true);
+  expect(document.body.innerText).toContain("including settings, bank connections, exports and assistant tokens");
+  expect(document.body.innerText).toContain("Money ledger only");
+  expect(document.body.innerText).toContain("Paired ");
+  await click("Allow full Money access");
+  await click("Pair a phone");
+  await click("Done");
+  await click("Mail and Calendar only");
+  expect(calls.slice(2)).toEqual([["/api/devices/this-phone/money", { includeSettings: true }],
+    ["/api/devices/pair", { money: true, includeSettings: true }], ["/api/devices/pair", { money: false }]]);
+});
+
+test("a revoked personal sign-in stays closed without another approval or retry prompt", async () => {
+  await setup({ state: "revoked", personal: true });
+  await click("Money");
+  expect(mounted).toBe(false);
+  expect(document.body.innerText).toContain("Money is off for this session");
+  expect(document.body.innerText).not.toMatch(/tern money|Check again|Try again/i);
 });
 
 test("no surface without an explicit valid grant; retry after approval, revoke, preserve draft", async () => {

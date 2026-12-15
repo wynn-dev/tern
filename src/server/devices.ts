@@ -251,6 +251,21 @@ export function moneyPairingRoute(req: Request, env: unknown, cfg: Config) {
 }
 
 export async function moneyTransport(req: Request, env: unknown, cfg: Config, getTailnet = tailscaleStatus, pairing = false) {
+  const route = await moneyRoute(req, env, cfg, getTailnet, pairing);
+  if (typeof route === "boolean") return route;
+  let self = dnsName((await getTailnet()).Self);
+  if (!self) self = dnsName((await getTailnet()).Self);
+  return route.hostname === self;
+}
+
+export const moneyOrigin = (req: Request) => forwarded(req) ? `https://${req.headers.get("host")?.toLowerCase()}` : new URL(req.url).origin;
+
+export async function personalLoginOrigin(req: Request, env: unknown, cfg: Config) {
+  if (cfg.personal !== true || req.headers.has("authorization")) return null;
+  return await moneyRoute(req, env, cfg) ? moneyOrigin(req) : null;
+}
+
+async function moneyRoute(req: Request, env: unknown, cfg: Config, getTailnet = tailscaleStatus, pairing = false) {
   const peer = (env as BunServer | undefined)?.requestIP?.(req)?.address;
   const host = req.headers.get("host")?.toLowerCase();
   if (!peer || !host || req.headers.get("x-tern") !== "1") return false;
@@ -265,9 +280,7 @@ export async function moneyTransport(req: Request, env: unknown, cfg: Config, ge
     if (url) return url.protocol === "https:" && host === url.host;
     const serve = URL.parse(`https://${host}`);
     if (!serve || serve.host !== host || serve.port === "0" || !serve.hostname.endsWith(".ts.net")) return false;
-    let self = dnsName((await getTailnet()).Self);
-    if (!self) self = dnsName((await getTailnet()).Self);
-    return serve.hostname === self;
+    return serve;
   }
   const url = new URL(req.url);
   if (url.host !== host || (origin && origin !== url.origin)) return false;

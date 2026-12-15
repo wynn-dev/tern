@@ -39,6 +39,9 @@ export function registerSearch(app: Hono, demo: boolean, subject: (c: Context) =
     if (!await protectedAccess(c)) return c.json({ state: "unavailable", reason: "transport" });
     const client = subject(c);
     const status = await money(client, c.req.raw.signal);
+    if (client?.startsWith("session:") && (status.state === "unlinked" || status.state === "revoked") && loadConfig().personal === true) {
+      return c.json({ state: status.state, personal: true });
+    }
     if (client?.startsWith("device:") && (status.state === "unlinked" || status.state === "revoked") && "code" in status) {
       const device = listDevices().find(phone => `device:${phone.id}` === client);
       if (device) return c.json({ ...status, phone: { name: device.name, pairedAt: device.created_at } });
@@ -62,6 +65,12 @@ export function registerSearch(app: Hono, demo: boolean, subject: (c: Context) =
     c.header("X-Content-Type-Options", "nosniff");
     c.header("Content-Security-Policy", "default-src 'none'; sandbox; form-action 'none'; frame-ancestors 'none'");
     c.header("Referrer-Policy", "no-referrer");
+    c.header("Vary", "Accept-Encoding", { append: true });
+    if (c.req.header("accept-encoding")?.split(",").some(value => value.trim().toLowerCase() === "gzip")) {
+      c.header("Content-Type", "text/plain; charset=UTF-8");
+      c.header("Content-Encoding", "gzip");
+      return c.body(Bun.gzipSync(result.html, { level: 1 }));
+    }
     return c.text(result.html);
   });
 

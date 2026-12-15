@@ -10,6 +10,7 @@
 // SnapTrade's id instead of coming in twice.
 import { and, asc, eq, inArray, like, sql } from "drizzle-orm"
 import { db, schema } from "../db"
+import { connectorError } from "../connector-error"
 import { getJob, runJobNow } from "../jobs"
 import { deleteSecret, getSecret, secretInfo, setSecret } from "../secrets"
 import {
@@ -168,7 +169,7 @@ export function getSnapTradeStatus(): SnapTradeStatus {
       value: latest?.value ?? null,
       asOf: latest?.date ?? null,
       lastSyncAt: per?.lastSyncAt ?? null,
-      lastError: per?.lastError ?? null,
+      lastError: connectorError(per?.lastError ?? null),
     }
   })
   const syncTimes = items
@@ -453,7 +454,7 @@ export async function syncSnapTrade(): Promise<void> {
         ? error.message
         : "Something went wrong talking to SnapTrade."
     if (!(error instanceof SnapTradeError))
-      console.error("florin: SnapTrade sync failed:", error)
+      console.error("[money] SnapTrade sync failed:", error)
     const cleared: Record<string, AccountSyncState> = {}
     for (const account of linked) {
       const prev = state.accounts[String(account.id)]
@@ -483,7 +484,7 @@ export async function syncSnapTrade(): Promise<void> {
           : "Something went wrong syncing with SnapTrade."
       if (!(error instanceof SnapTradeError))
         console.error(
-          `florin: SnapTrade sync of ${account.name} failed:`,
+          `[money] SnapTrade sync of ${account.name} failed:`,
           error
         )
       next.accounts[String(account.id)] = {

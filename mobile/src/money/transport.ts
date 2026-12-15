@@ -1,5 +1,6 @@
 import { operation, type Reply, type Role } from "./operation";
 import { serverUrl } from "@/lib/pairing";
+import type { Pairing } from "@/lib/session";
 import type { CalEvent, Thread } from "@/lib/types";
 
 export type Access =
@@ -60,8 +61,11 @@ export function exportName(kind: ExportKind, now = new Date()) {
   return kind === "database" ? `money-${date}.db` : `money-transactions-${date}.csv`;
 }
 
-export function transport(server: string, request: Request, refused: () => void, token: string | null, denied = new Set<string>()) {
+const applications = new WeakMap<Pairing, { context: string; html: string }>();
+
+export function transport(server: string, request: Request, refused: () => void, token: string | null, denied = new Set<string>(), pairing?: Pairing | null) {
   const protectedAddress = protectedServer(server);
+  let verified: Extract<Access, { state: "linked" }> | undefined;
   async function read(path: string, signal: AbortSignal, body?: object, money = true, wait?: number): Promise<unknown> {
     if (serverUrl(server) !== server || (money && (!token || !protectedAddress)) || signal.aborted) throw new Error("Unavailable");
     const ctl = new AbortController();
@@ -105,12 +109,14 @@ export function transport(server: string, request: Request, refused: () => void,
   }
   return {
     async operation(context: string, input: unknown, signal: AbortSignal): Promise<Reply> {
-      const current = await this.status(signal);
+      const readOnly = (input as { method?: unknown } | null)?.method === "GET";
+      const current = readOnly && verified ? verified : await this.status(signal);
       if (current.state !== "linked" || current.context !== context) throw new Error("Unavailable");
+      if (denied.has(context)) throw new Error("Unavailable");
       const op = operation(input, current.role);
       if (!op) return { status: 400, body: { error: "Unsupported operation" } };
       const reply = await read("/api/money/operation", signal, { context, ...op }, true, current.role === "owner" ? ownerWait : undefined);
-      if (denied.has(context)) throw new Error("Unavailable");
+      if (denied.has(context) || verified?.context !== context || verified.role !== current.role) throw new Error("Unavailable");
       return reply as Reply;
     },
     /** An owner's whole-ledger export, only for the grant still linked as owner, never kept by Tern's phone app. */
@@ -123,23 +129,30 @@ export function transport(server: string, request: Request, refused: () => void,
       return bytes;
     },
     async app(context: string, signal: AbortSignal) {
-      if (!token || !context || denied.has(context)) throw new Error("Unavailable");
+      if (!token || !protectedAddress || !context || denied.has(context) || signal.aborted) throw new Error("Unavailable");
+      const cached = pairing && applications.get(pairing);
+      if (cached?.context === context && verified?.context === context) return cached.html;
       const html = await read("/api/money/app", signal, { context });
       if (typeof html !== "string" || !html || html.length > 8 * 1024 * 1024 || denied.has(context)) throw new Error("Unavailable");
+      if (pairing && verified?.context === context) applications.set(pairing, { context, html });
       return html;
     },
     async logout() {
+      verified = undefined;
+      if (pairing) applications.delete(pairing);
       if (token) await read("/api/logout", new AbortController().signal, {});
     },
     async unlink(context: string, signal: AbortSignal) {
       if (!token || !context) throw new Error("Unavailable");
       denied.add(context);
+      if (pairing) applications.delete(pairing);
       const answer = access(await read("/api/money/unlink", signal, { context }));
       return answer.state === "unlinked";
     },
     async status(signal: AbortSignal): Promise<Access> {
       if (!token) return { state: "unlinked" };
       const status = access(await read("/api/money/status", signal));
+      verified = status.state === "linked" && !denied.has(status.context) ? status : undefined;
       return status.state === "linked" && denied.has(status.context) ? { state: "unavailable", unlinkContext: status.context } : status;
     },
     async search(scope: keyof Groups, text: string, signal: AbortSignal, context?: string) {

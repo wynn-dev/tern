@@ -12,6 +12,7 @@
 // waits a minute; "too many failed attempts" waits until tomorrow.
 import { and, eq, inArray, sql } from "drizzle-orm"
 import { db, schema } from "../db"
+import { connectorError } from "../connector-error"
 import { runJobSoon } from "../jobs"
 import { deleteSecret, getSecret, secretInfo, setSecret } from "../secrets"
 import {
@@ -135,7 +136,7 @@ export function getIbkrStatus(): IbkrStatus {
     accounts: ibkrAccounts(),
     lastReportAt: r.lastReportAt,
     lastPullAt: r.lastPullAt,
-    lastError: r.lastError,
+    lastError: connectorError(r.lastError),
     running: state.running !== undefined,
     nextPullAllowedAt: nextAllowedAt(r),
     missingSections: JSON.parse(r.missingSections) as FlexSection[],
@@ -308,9 +309,9 @@ async function pull(
     const known = error instanceof IbkrError
     const message = known
       ? error.message
-      : "florin couldn't read IBKR's report. Try again later."
+      : "Money couldn't read IBKR's report. Try again later."
     if (!known)
-      console.error("florin: IBKR report not applied:", (error as Error).name)
+      console.error("[money] IBKR report not applied:", (error as Error).name)
     const blockedUntil =
       known && error.kind === "throttled"
         ? new Date(Date.now() + PULL_SPACING_MS).toISOString()
@@ -388,7 +389,7 @@ export function applyReports(reports: FlexAccountReport[]): void {
       }
       if (account.currency !== report.currency)
         throw new IbkrError(
-          `IBKR now reports account ${maskAccountId(report.accountId)} in ${report.currency}, but florin keeps it in ${account.currency}. Disconnect, rename the old account, and connect again to start a new one.`,
+          `IBKR now reports account ${maskAccountId(report.accountId)} in ${report.currency}, but Money keeps it in ${account.currency}. Disconnect, rename the old account, and connect again to start a new one.`,
           "stop"
         )
       const accountId = account.id

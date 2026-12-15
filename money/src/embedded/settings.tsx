@@ -2,28 +2,13 @@ import { useQuery } from "@tanstack/react-query"
 import { queries } from "@/lib/api"
 import { QueryState, SkeletonRows } from "@/components/states"
 import { SettingsRow, SettingsSection } from "@/components/settings/row"
-import { clientCode } from "@/lib/platform"
 
 /** How a ledger-only client gets owner controls: never from inside Money. */
 function OwnerOnly({ what }: { what: string }) {
-  const code = clientCode()
-  if (code)
-    return (
-      <p className="py-4 text-sm text-pretty text-muted-foreground">
-        Only an owner can {what}. To make this device an owner, run{" "}
-        <code className="text-foreground select-all">
-          tern money owner {code}
-        </code>{" "}
-        on the computer running Tern.
-      </p>
-    )
   return (
     <p className="py-4 text-sm text-pretty text-muted-foreground">
-      Only an owner can {what}. To make this device an owner, run{" "}
-      <code className="text-foreground">tern money list</code> on the computer
-      running Tern, then{" "}
-      <code className="text-foreground">tern money owner CODE</code> with the
-      code listed beside this device&rsquo;s name.
+      This device has ledger access only. Use Tern on a device with full Money
+      access to {what}.
     </p>
   )
 }

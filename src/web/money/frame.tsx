@@ -141,9 +141,10 @@ export function MoneyFrame({ context, role = "ledger", code, open, deny, find, n
       navigation(null);
       if (reason) deny(reason);
     }
-    async function check() {
+    async function check(method?: string) {
       if (hold.current) await hold.current;
       if (signal.aborted || hold.current) return false;
+      if (method === "GET") return true;
       const grant = await status(signal).catch(() => unavailable);
       if (signal.aborted) return false;
       if (grant.state === "linked" && grant.context === context && grant.role === role) {
@@ -158,7 +159,7 @@ export function MoneyFrame({ context, role = "ledger", code, open, deny, find, n
       const channel = readyPort(event, frame.contentWindow);
       if (!channel) return;
       port = channel;
-      if (!await check()) return;
+      if (!await check("GET")) return;
       const handle = operationHandler(context, signal, check, executeOperation,
         (message) => channel.postMessage(message), () => stop(unavailable), role);
       let exporting = false;

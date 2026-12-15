@@ -14,7 +14,7 @@ let engine: Engine | undefined;
 export const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 const unavailable = () => new Error("Money unavailable");
 
-export let phoneLinks: Pick<Links, "role" | "allowPhone"> | undefined;
+export let phoneLinks: Pick<Links, "role" | "allowPhone" | "signIn"> | undefined;
 
 export function attachMoney(dispatch: Engine, links?: Links) {
   if (engine) throw new Error("Money already running");

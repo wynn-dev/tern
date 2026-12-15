@@ -146,6 +146,7 @@ const channel = launch(async (path, _role, _code, host) => {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: 30000 } },
   })
+  void queryClient.prefetchQuery(queries.accounts())
   await queryClient.ensureQueryData(queries.settings())
   const router = embeddedRouter(history, queryClient)
   for (const event of ["click", "auxclick"])

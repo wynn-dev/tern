@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test"
+import { QueryClient } from "@tanstack/react-query"
 import { useTempHome } from "./setup"
+import { budgetQueries } from "@/components/budget/queries"
 import { copyText } from "@/components/settings/mcp"
 import { undoImport } from "@/components/transactions/queries"
 import * as data from "@/server/data"
@@ -10,6 +12,29 @@ import { parseOperation } from "../../src/server/money-operations"
 import { validRequest } from "../../src/web/money/operations"
 
 useTempHome()
+
+test("large budget group deletion counts every category without flooding the phone bridge", async () => {
+  const original = globalThis.fetch
+  const ids = Array.from({ length: 65 }, (_, index) => index + 1)
+  const requested: number[] = []
+  let pending = 0
+  let peak = 0
+  globalThis.fetch = (async (input: string) => {
+    requested.push(Number(new URL(input, "http://localhost").searchParams.get("categoryId")))
+    peak = Math.max(peak, ++pending)
+    await Promise.resolve()
+    pending--
+    return Response.json({ total: 2 })
+  }) as typeof fetch
+  try {
+    const count = await new QueryClient().fetchQuery(budgetQueries.transactionCount(ids))
+    expect(count).toBe(130)
+    expect(requested).toEqual(ids)
+    expect(peak).toBeLessThan(32)
+  } finally {
+    globalThis.fetch = original
+  }
+})
 
 test("CSV Undo preserves a bank credit matched by a transfer rule", async () => {
   const current = data.createAccount("person", { name: "Current", type: "checking" }).id

@@ -26,6 +26,10 @@ export const Route = createFileRoute("/_app/")({
   loader: ({ context: { queryClient } }) => {
     void queryClient.prefetchQuery(queries.settings())
     void queryClient.prefetchQuery(queries.accounts())
+    if (embedded && queryClient.getQueryData(queries.accounts().queryKey)?.length) {
+      void queryClient.prefetchQuery(queries.spendingByDay())
+      void queryClient.prefetchQuery(queries.netWorth({ step: "week" }))
+    }
   },
   component: Overview,
 })

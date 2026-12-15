@@ -23,7 +23,7 @@ function leftOut(accounts: Account[]) {
           balance: a.balance,
         })),
         netWorthNote:
-          "netWorth leaves these accounts out: no exchange rate to the budget currency is stored yet. florin fetches ECB rates in the background; check get_exchange_rates later.",
+          "netWorth leaves these accounts out: no exchange rate to the budget currency is stored yet. Money fetches ECB rates in the background; check get_exchange_rates later.",
       }
     : {}
 }
