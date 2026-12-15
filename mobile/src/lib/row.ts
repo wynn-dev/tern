@@ -59,6 +59,49 @@ export function fullSwipeAt(rowWidth: number, buttons: number) {
 }
 
 /**
+ * A swipe's buttons, as Messages draws them: each one its own rounded shape, inset from the screen's edge and from the
+ * row, with a gap between them, rather than slabs of colour edge to edge.
+ */
+export const PILL = {
+  /** A button's width once the row is open. */
+  width: 66,
+  /** Between two buttons, and between the row and the button beside it. */
+  gap: 6,
+  /** Between the outermost button and the screen's edge. */
+  edge: 8,
+  /** Above and below each button, inside the row. */
+  inset: 6,
+  radius: 20,
+} as const;
+
+/** How far the row moves to show n buttons whole: the edge, and each button with the gap on its inner side. */
+export const pillsRoom = (n: number) => PILL.edge + n * (PILL.width + PILL.gap);
+
+/**
+ * Each of n buttons' width when the row has moved `revealed` points: they share what the row has uncovered, so they
+ * grow under the finger together and stretch on past their room, as Messages' do.
+ */
+export function pillWidth(revealed: number, n: number) {
+  "worklet";
+  return Math.max(0, (revealed - PILL.edge - n * PILL.gap) / n);
+}
+
+/** How far button i (0 the innermost, by the row) is from the screen's edge. */
+export function pillOffset(revealed: number, n: number, i: number) {
+  "worklet";
+  return PILL.edge + (n - 1 - i) * (pillWidth(revealed, n) + PILL.gap);
+}
+
+/**
+ * A button's height for its width: a small dot to begin with, a capsule as it grows, then the row's height less its
+ * insets, so it swells into its shape rather than sliding in as a thin sliver of a bar.
+ */
+export function pillHeight(width: number, rowHeight: number) {
+  "worklet";
+  return Math.max(0, Math.min(rowHeight - 2 * PILL.inset, width * 1.2));
+}
+
+/**
  * The row whose swipe buttons show. One at a time, as in Mail: another row swiped open closes it, and a tap or a scroll
  * anywhere in the list closes it first and does nothing else, so a tap meant to put the buttons away doesn't open a
  * thread too.
@@ -101,6 +144,50 @@ export function rowExit() {
     back: () => void (going = false),
   };
 }
+
+/**
+ * A swipe's letting go, told apart from a touch iOS cancels (a call, Control Center, the long-press menu taking it):
+ * the swipe settles both alike and says it will open, so what that would run waits for the touch's own end. Let go, it
+ * runs; cancelled, it doesn't. Whichever is heard first, the other is waited for; a new touch starts afresh. A drag
+ * that starts with no touch heard down (the watcher missed it) never borrows an earlier touch's letting go: it counts
+ * as cancelled, so it settles without running anything.
+ */
+export function swipeRelease() {
+  let down = false;
+  let ended: "released" | "cancelled" | null = null;
+  let pending: { go: () => void; back: () => void } | null = null;
+  return {
+    began() {
+      down = true;
+      ended = null;
+      pending = null;
+    },
+    ended(cancelled: boolean) {
+      down = false;
+      ended = cancelled ? "cancelled" : "released";
+      const p = pending;
+      pending = null;
+      if (p) (cancelled ? p.back : p.go)();
+    },
+    /** A swipe's drag starting: the touch it belongs to should be down by now. */
+    dragged() {
+      if (!down) ended = "cancelled";
+    },
+    /** What letting go runs (go), or does instead when the touch was cancelled (back). */
+    settle(go: () => void, back: () => void) {
+      if (ended === "released") go();
+      else if (ended === "cancelled") back();
+      else pending = { go, back };
+    },
+  };
+}
+
+/**
+ * Whether letting go of a drag can run the leading action (Read or Unread), from where the drag began: from shut it
+ * can; from the trailing buttons open (the library's "right" for that drag) the swipe only ever shuts the row or
+ * leaves them open, so it can't.
+ */
+export const leadingRuns = (from: "shut" | "left" | "right") => from !== "right";
 
 export type RowA11yAction = { name: string; label: string; item: RowMenuItem };
 
