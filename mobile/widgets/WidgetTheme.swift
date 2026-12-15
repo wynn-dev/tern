@@ -94,11 +94,17 @@ enum Say {
 
   static func durationPlain(minutes m: Int) -> String { String(duration(minutes: m).characters) }
 
-  /** "in 25 min" for a line of text; "now" in the minute it starts. */
+  /**
+   * "in 25 min" within the hour, "in 3 hr" beyond it (whole hours, rounded down: the timeline has an entry at each
+   * minute of the last hour and each hour before that, so neither ever says later than it is); "now" in the minute
+   * it starts.
+   */
   static func until(_ d: Date, from now: Date) -> String {
     let m = minutes(from: now, to: d)
     if m <= 0 { return String(localized: "now") }
-    return String(localized: "in \(durationPlain(minutes: m))")
+    if m <= 60 { return String(localized: "in \(durationPlain(minutes: m))") }
+    let hours = Int(d.timeIntervalSince(now) / 3600)
+    return String(localized: "in \(durationPlain(minutes: hours * 60))")
   }
 
   /** "Updated 9:12", or "Yesterday 21:40" for a snapshot from another day. */

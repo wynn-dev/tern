@@ -255,5 +255,7 @@ struct WidgetDay: Equatable {
     case done(allDay: [DayEvent])
     /** Nothing timed today at all; allDay is what spans it. */
     case clear(allDay: [DayEvent])
+
+    var isNow: Bool { if case .now = self { true } else { false } }
   }
 }

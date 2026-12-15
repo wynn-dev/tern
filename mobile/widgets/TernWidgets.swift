@@ -216,7 +216,7 @@ struct NextUpRectangular: View {
         Label("Tern", systemImage: "calendar").font(.headline)
         Text("Open Tern to see your day").font(.caption).foregroundStyle(.secondary)
       case .now(let e, let next):
-        Text("Now · \(Say.durationPlain(minutes: Say.minutes(from: day.now, to: e.end))) left")
+        Text(Say.counts(e.end, from: day.now) ? String(localized: "Now · \(Say.durationPlain(minutes: Say.minutes(from: day.now, to: e.end))) left") : String(localized: "Now · until \(Say.time(e.end, day.calendar))"))
           .font(.headline)
           .widgetAccentable()
         if names { Text(e.title).privacySensitive() } else { Text("Until \(Say.time(e.end, day.calendar))") }
@@ -225,7 +225,7 @@ struct NextUpRectangular: View {
         if tomorrow {
           Text("Tomorrow \(Say.time(e.start, day.calendar))").font(.headline).widgetAccentable()
         } else {
-          Text(Say.until(e.start, from: day.now).capitalizedFirst).font(.headline).widgetAccentable()
+          Text(Say.until(e.start, from: day.now, day.calendar).capitalizedFirst).font(.headline).widgetAccentable()
         }
         name(e)
         Text(Say.span(e.start, e.end, day.calendar)).foregroundStyle(.secondary)
@@ -267,7 +267,7 @@ struct NextUpCircular: View {
       .gaugeStyle(.accessoryCircularCapacity)
       .widgetAccentable()
       .accessibilityLabel("Next event in \(Say.durationPlain(minutes: m))")
-    case .now(let e, _):
+    case .now(let e, _) where Say.counts(e.end, from: day.now):
       let total = max(e.end.timeIntervalSince(e.start), 60)
       Gauge(value: min(max(day.now.timeIntervalSince(e.start) / total, 0), 1)) {
         Image(systemName: "calendar")
@@ -279,17 +279,18 @@ struct NextUpCircular: View {
       }
       .gaugeStyle(.accessoryCircularCapacity)
       .accessibilityLabel("Now, \(Say.durationPlain(minutes: Say.minutes(from: day.now, to: e.end))) left")
-    case .next(let e, _):
+    case .next(let e, _), .now(let e, _):
+      let at = day.focus.isNow ? e.end : e.start
       VStack(spacing: 0) {
         Image(systemName: "calendar").font(.system(size: 12, weight: .semibold))
-        Text(Say.time(e.start, day.calendar))
+        Text(Say.time(at, day.calendar))
           .font(.system(.body, design: .rounded).weight(.semibold))
           .monospacedDigit()
           .minimumScaleFactor(0.6)
           .lineLimit(1)
       }
       .padding(6)
-      .accessibilityLabel("Next event at \(Say.time(e.start, day.calendar))")
+      .accessibilityLabel(day.focus.isNow ? String(localized: "Now, until \(Say.time(at, day.calendar))") : String(localized: "Next event at \(Say.time(at, day.calendar))"))
     case .unknown:
       Image(systemName: "calendar").font(.title2)
     case .done, .clear:
@@ -311,7 +312,11 @@ struct NextUpInline: View {
       } else if tomorrow {
         Label("Tomorrow \(Say.time(e.start, day.calendar))", systemImage: "calendar")
       } else {
-        Label("\(Say.time(e.start, day.calendar)) · \(Say.until(e.start, from: day.now))", systemImage: "calendar")
+        if Say.counts(e.start, from: day.now) {
+          Label("\(Say.time(e.start, day.calendar)) · \(Say.until(e.start, from: day.now, day.calendar))", systemImage: "calendar")
+        } else {
+          Label("Next \(Say.time(e.start, day.calendar))", systemImage: "calendar")
+        }
       }
     case .now(let e, _):
       Label("Until \(Say.time(e.end, day.calendar))", systemImage: "calendar")
