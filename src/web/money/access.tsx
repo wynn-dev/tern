@@ -40,6 +40,7 @@ function Command({ command, label }: { command: string; label: string }) {
 function Approval({ code }: { code: string }) {
   return <>
     <p>Approve this browser once to view and edit your ledger with your usual Tern sign-in. Only do this on a browser you trust.</p>
+    <p>For an iPhone, use Settings → Phone in the Money owner’s browser instead.</p>
     <div className="space-y-2 rounded-lg border p-4 text-left">
       <p>On the computer running Tern, open Terminal and run this command:</p>
       <Command command={`tern money approve ${code}`} label="Copy approval command" />

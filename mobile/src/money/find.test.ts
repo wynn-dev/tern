@@ -39,6 +39,18 @@ function fixture() {
   };
 }
 
+test("the next foreground status opens Money after permission, without another action or a new pairing", async () => {
+  let allowed = false;
+  const request: Request = async () => response(allowed ? linked : { state: "unlinked" });
+  const find = createFind(transport(server, request, () => {}, "synthetic-phone"), "money");
+  await find.resume();
+  expect(find.store.getState().access?.state).toBe("unlinked");
+  allowed = true;
+  await find.refresh();
+  expect(find.store.getState()).toMatchObject({ screen: { kind: "money" }, access: { ...linked, role: "ledger" } });
+  find.exit();
+});
+
 test("leaving a Money editor for native Find requires explicit discard, including old assets and new entries", async () => {
   const { find, state, run, status } = fixture();
   await find.resume();

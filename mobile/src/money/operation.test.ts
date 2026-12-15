@@ -6,8 +6,10 @@ const server = "http://127.0.0.1:17420";
 const linked = { state: "linked" as const, context: "synthetic-grant" };
 const op = { type: "request", id: 3, method: "PATCH", path: "/transactions/91", body: { title: "Synthetic" } };
 
-test("only a public matching code can be shown; never accept it as approval", () => {
-  expect(access({ state: "unlinked", code: "aabbcc112233" })).toEqual({ state: "unlinked", code: "aabbcc112233" });
+test("a waiting phone uses its pairing identity, never an old server's approval code", () => {
+  const phone = { name: "My iPhone", pairedAt: 1740000000000 };
+  expect(access({ state: "unlinked", phone, code: "aabbcc112233" })).toEqual({ state: "unlinked", phone });
+  expect(access({ state: "revoked", code: "aabbcc112233" })).toEqual({ state: "revoked" });
   expect(access({ state: "unlinked", code: "anything else" })).toEqual({ state: "unlinked" });
   expect(access({ ...linked, code: "aabbcc112233" })).toEqual({ ...linked, role: "ledger", code: "aabbcc112233" });
   expect(access({ state: "linked", code: "aabbcc112233" })).toEqual({ state: "unavailable" });

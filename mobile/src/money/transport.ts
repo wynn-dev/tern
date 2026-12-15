@@ -4,7 +4,7 @@ import type { CalEvent, Thread } from "@/lib/types";
 
 export type Access =
   | { state: "linked"; context: string; role: Role; code?: string }
-  | { state: "unlinked" | "revoked"; code?: string }
+  | { state: "unlinked" | "revoked"; phone?: { name: string; pairedAt: number } }
   | { state: "unavailable"; unlinkContext?: string; reason?: "transport" | "adoption" };
 export type ExportKind = "transactions" | "database";
 export type Transaction = { kind: "transaction"; id: number; title: string; date: string; amount: number; currency: string };
@@ -28,8 +28,8 @@ export function access(value: unknown): Access {
     return { state: "linked", context: a.context, role: "ledger", ...(code && { code }) };
   }
   if (a?.state === "revoked" || a?.state === "unlinked") {
-    const code = typeof a.code === "string" && /^[a-f0-9]{12}$/.test(a.code) ? a.code : undefined;
-    return { state: a.state, ...(code && { code }) };
+    const phone = a.phone;
+    return { state: a.state, ...(typeof phone?.name === "string" && Number.isSafeInteger(phone.pairedAt) && { phone }) };
   }
   if (a?.state === "unavailable") {
     if (a.reason === "transport") return { state: "unavailable", reason: "transport" };

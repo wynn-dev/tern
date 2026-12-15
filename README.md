@@ -138,12 +138,28 @@ Find matches the title shown in each Money result. For example, try **Income** f
 - **Already using Florin?** Updating Tern does not move your data. Run `tern money status`, then follow the [offline adoption and rollback guide](docs/money-adoption.md). Back up both homes, stop Tern, stop and disable Florin, then use `tern money adopt` with the original home and port. Start only Tern. Existing approvals stay ledger-only. **Never delete `~/.florin` or your original custom data directory: it still contains the live Money data.** Keep the old service disabled and intact for rollback. Do not initialize a replacement ledger.
 - **Starting from scratch?** A clean first launch initializes Money automatically. If you already set up Tern but never had a ledger, stop Tern, run `tern money init`, then start it again. For a custom existing ledger, set `FLORIN_HOME` before the first launch instead; see the guide above.
 
-### Connect once on each browser or phone
+### Use Money on your iPhone
 
-1. Open **Money** at your protected Tern address. For an iPhone, [pair with Tern](#reach-tern-from-your-phone) over Tailscale or HTTPS. Pairing alone never grants Money access.
+In Tern on the computer running it, or in a browser already authorized to manage Money, open **Settings → Phone**. Use Tailscale or HTTPS on your iPhone.
+
+- **New personal phone:** choose **Pair a phone** and scan the QR. That one pairing includes Mail, Calendar and permission to view and edit your ledger. For a phone that shouldn't see your ledger, choose **Mail and Calendar only** instead.
+- **Already paired:** open **Money**. If it asks, choose **Allow Money** beside that phone in the owner's **Settings → Phone**. Match the pairing date and time if names are similar. Money opens automatically on the phone. No need to pair again.
+
+An ordinary remote browser can still pair for Mail and Calendar, but can't grant Money. Update both Tern and the phone app if you still see the old instructions. Existing permissions stay as they were. Pairing doesn't authorize bank connections, management or assistants. Unlinking or revoking Money keeps it off until you explicitly allow it again.
+
+<details>
+<summary>Allowing a paired iPhone in Settings (example data)</summary>
+
+![Phone settings before and after choosing Allow Money](shots/phone-money.png)
+
+</details>
+
+### Connect a browser or manage advanced access
+
+1. Open **Money** in the browser at your protected Tern address.
 2. On the computer running Tern, run `tern money list`. Match the 12-character code on **your** screen. Pending codes expire after five minutes.
 3. Use `tern money approve CODE Laptop` for a device you trust to **read and edit** the ledger. Use `tern money owner CODE Laptop` only for a trusted administrator: this also allows managing providers, assistant tokens, imports, exports, rules and settings. The label is optional. To promote a linked device use its existing code; revoke and approve again to reduce access.
-4. Choose **Check again** in the browser or **Check Access** on iPhone. Reopen Money after a role change or restart. If a save was interrupted, check the entry before making another edit. See the [Money guide](money/README.md) for bank and brokerage setup, rules and finance assistants.
+4. Choose **Check again** in the browser. Reopen Money after a role change or restart. If a save was interrupted, check the entry before making another edit. See the [Money guide](money/README.md) for bank and brokerage setup, rules and finance assistants.
 
 **To disconnect**, choose **Unlink Money** on that client, or run `tern money list` and `tern money revoke CODE` on the computer. Revocation works even with Tern stopped. Signing out, resetting the Tern password, or ending a browser session requires new browser approval. Clearing browser data also loses your link; revoke the old one from the list. To remove a phone completely, unpair it under **Settings → Phone** on the computer, even if you already forgot it on the phone.
 
@@ -162,7 +178,7 @@ tern config host 0.0.0.0     # or just your Tailscale address, e.g. 100.101.102.
 tern restart
 ```
 
-Open *Settings → Phone → Pair a phone* and scan the QR with the Tern app. The QR holds the addresses Tern can be reached at (your Tailscale name first) and a one-time code that works for 10 minutes. The app trades it for its own token. Each paired phone is listed with when it was last seen, and the trash button unpairs it at once.
+Open *Settings → Phone → Pair a phone* and scan the QR with the Tern app. Check what's included before scanning: [personal pairing includes Money](#use-money-on-your-iphone) when offered, and lists only Tailscale or HTTPS addresses. The QR holds the addresses and a one-time code that works for 10 minutes. The app trades it for its own token. Each paired phone is listed with when it was last seen, and the trash button unpairs it at once.
 
 Anything that doesn't come from this computer needs a token (`Authorization: Bearer <token>`) or, if you've set one with `tern password`, the password. A request forwarded by a proxy on this computer, like `tern serve` behind `tailscale serve`, counts as remote too. A browser signed in with the password can pair a phone too: the QR then also lists the address that browser opened Tern at, after your public URL and Tailscale addresses,, so pairing works behind `tailscale serve` or by a LAN name. To have that address listed when you pair on the computer itself, set `tern config publicUrl https://<machine>.<tailnet>.ts.net`. Tern stores only a hash of each token and never logs them. Pairing allows five tries a minute, and five wrong codes kill the code on screen.
 

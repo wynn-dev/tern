@@ -19,7 +19,7 @@ const labels = ["All", "Mail", "Calendar", "Money"];
 
 export function moneyNotice(access?: Access) {
   switch (access?.state) {
-    case "unlinked": return "Money isn’t linked";
+    case "unlinked": return "Allow Money on this iPhone";
     case "revoked": return "Money access ended";
     case "unavailable": return "Money is unavailable";
   }

@@ -1,7 +1,7 @@
 import type { Context, Hono } from "hono";
 import { loadConfig } from "./config";
 import { eventsBetween } from "./calendar-db";
-import { queryThreads } from "./db";
+import { listDevices, queryThreads } from "./db";
 import { moneyTransport } from "./devices";
 import { boundedJSON, moneyReady } from "./florin";
 import { forgetMoney, money, type Subject } from "./money";
@@ -37,7 +37,12 @@ export function registerSearch(app: Hono, demo: boolean, subject: (c: Context) =
   app.get("/api/money/status", async (c) => {
     if (demo || new URL(c.req.url).search) return c.json({ state: "unavailable" });
     if (!await protectedAccess(c)) return c.json({ state: "unavailable", reason: "transport" });
-    const status = await money(subject(c), c.req.raw.signal);
+    const client = subject(c);
+    const status = await money(client, c.req.raw.signal);
+    if (client?.startsWith("device:") && (status.state === "unlinked" || status.state === "revoked") && "code" in status) {
+      const device = listDevices().find(phone => `device:${phone.id}` === client);
+      if (device) return c.json({ ...status, phone: { name: device.name, pairedAt: device.created_at } });
+    }
     return c.json(!moneyReady() ? { ...status, reason: "adoption" } : status);
   });
 
