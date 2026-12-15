@@ -133,8 +133,8 @@ enum Freshness: Equatable {
   case fresh
   /** Shown as it was at that time: the app hasn't written since. */
   case stale(since: Date)
-  /** The app couldn't reach Tern when it last wrote. */
-  case offline(since: Date)
+  /** The app couldn't reach Tern when it last wrote; nil when it has never had anything from it. */
+  case offline(since: Date?)
 }
 
 /** What a widget shows at one moment. */
@@ -196,7 +196,10 @@ struct WidgetDay: Equatable {
   }
 
   static func freshness(asOf: Date, offline: Bool, staleAfter: TimeInterval, now: Date) -> Freshness {
-    if offline { return .offline(since: asOf) }
+    // 0 is "never": an upgrade that starts offline writes a snapshot with nothing in it yet
+    let known = asOf.timeIntervalSince1970 > 0
+    if offline { return .offline(since: known ? asOf : nil) }
+    if !known { return .fresh }
     return now.timeIntervalSince(asOf) > staleAfter ? .stale(since: asOf) : .fresh
   }
 
