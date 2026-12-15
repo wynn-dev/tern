@@ -582,12 +582,22 @@ test("a narrow Money bar goes to Mail or Calendar in one click, back where they 
     await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
     await act(async () => new Promise((r) => setTimeout(r, 50)));
 
-    // a page inside Money: Back takes the menu's place, and the three stay where they were
+    // a page inside Money: Back takes Find's place (Find is in the menu too), the menu stays, and the three stay where they were
     const strip = () => [...bar()!.parentElement!.querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent.trim());
     expect(strip()).toEqual(["Menu", "Mail", "Calendar", "Money", "Find"]);
     let backs = 0;
     await act(async () => navigate(() => void backs++, { editorId: null, dirty: false }));
-    expect(strip()).toEqual(["Back", "Mail", "Calendar", "Money", "Find"]);
+    expect(strip()).toEqual(["Menu", "Mail", "Calendar", "Money", "Back"]);
+    // Settings' own parts are still a tap on the menu away
+    await act(async () => document.querySelector<HTMLButtonElement>('section[aria-label="Money"] [aria-label="Menu"]')!.click());
+    expect(document.querySelector('[role="dialog"] aside')).not.toBeNull();
+    await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    // Money, where you already are, stays put
+    const went: string[] = [];
+    await act(async () => place({ section: "/settings", page: "/settings/general", go: (to) => void went.push(to) }));
+    await act(async () => to("Money").click());
+    expect(went).toEqual([]);
     await act(async () => document.querySelector<HTMLButtonElement>('section[aria-label="Money"] [aria-label="Back"]')!.click());
     expect(backs).toBe(1);
 
@@ -610,11 +620,11 @@ test("a narrow Money bar goes to Mail or Calendar in one click, back where they 
     expect(useStore.getState().view).toBe("calendar");
     expect(location.pathname).toBe("/calendar");
 
-    // from Calendar, Mail is the inbox
+    // from Calendar, Mail is where Mail was: the folder and the thread
     await openMoney();
     await act(async () => to("Mail").click());
     expect(mounted).toBe(false);
-    expect(useStore.getState().view).toBe("inbox");
+    expect(useStore.getState()).toMatchObject({ view: "sent", selected: "acct-a:thread-1" });
   } finally {
     g.matchMedia = media;
     useStore.setState({ view: "inbox", selected: null });
@@ -704,6 +714,31 @@ test("removing the mail account Money is open for asks about an unsaved Money ed
   }
 });
 
+test("a trip to Mail or Calendar comes back to Money's last place, on the same link only", async () => {
+  await setup();
+  await click("Money");
+  const went: string[] = [];
+  const at = (section: string) => act(async () => place({ section, page: null, go: (to) => void went.push(to) } as never));
+  await at("/transactions");
+  await act(async () => row("Calendar")!.click());
+  expect(mounted).toBe(false);
+  await click("Money");
+  await at("/");
+  expect(went).toEqual(["/transactions"]);
+  // once: it doesn't send Money back there again
+  await at("/");
+  expect(went).toEqual(["/transactions"]);
+
+  // a link that changed in between starts Money at its own Home
+  await at("/transactions");
+  await act(async () => row("Calendar")!.click());
+  access = { state: "linked", context: "synthetic-b" };
+  await click("Money");
+  await at("/");
+  expect(went).toEqual(["/transactions"]);
+  useStore.setState({ view: "inbox", selected: null });
+});
+
 test("Back in Tern's sidebar goes back through Money's own pages, asking about an unsaved edit", async () => {
   await setup();
   await click("Money");
@@ -748,7 +783,7 @@ const wideMedia = g.matchMedia;
 
 test("from Mail and Calendar the bar goes to each of the three in one click, and the one you're in keeps its place", async () => {
   try {
-    useStore.setState({ view: "sent", selected: "acct-a:thread-1" });
+    useStore.setState({ view: "sent", selected: "acct-a:thread-1", query: "budget" });
     await setupNarrow(["768"]);
     expect([...narrowBar().querySelectorAll("button")].map((b) => b.textContent.trim())).toEqual(["Mail", "Calendar", "Money"]);
     expect(here()).toBe("Mail");
@@ -759,8 +794,9 @@ test("from Mail and Calendar the bar goes to each of the three in one click, and
     await act(async () => destination("Calendar").click());
     expect(useStore.getState().view).toBe("calendar");
     expect(here()).toBe("Calendar");
+    // and back: the same folder, thread and search
     await act(async () => destination("Mail").click());
-    expect(useStore.getState().view).toBe("inbox");
+    expect(useStore.getState()).toMatchObject({ view: "sent", selected: "acct-a:thread-1", query: "budget" });
     expect(here()).toBe("Mail");
 
     await act(async () => destination("Money").click());

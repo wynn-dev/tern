@@ -13,6 +13,7 @@ import { clearMoney, onMoneyClear } from "./lifecycle";
 import { type FrameProps, MoneyFrame, type Place } from "./frame";
 import { Find } from "./find";
 import { AccessPanel } from "./access";
+import type { Destination } from "./sections";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { NarrowBar, NarrowDrawer, Sidebar } from "@/components/sidebar";
 import { controls, shell, useNarrow, type MoneyShell } from "./shell";
@@ -47,6 +48,7 @@ export function Workspace({ enabled, children, surface = MoneyFrame }: { enabled
   const account = useStore((s) => s.account);
   const [suspended, setSuspended] = useState(false);
   const disconnect = async (context: string) => {
+    lastPlace.current = null;
     setSuspended(true);
     clearMoney();
     const result = await unlink(context);
@@ -73,6 +75,8 @@ export function Workspace({ enabled, children, surface = MoneyFrame }: { enabled
     setLayer(null);
     moneyNavigation.exit(formatRoute(useStore.getState()));
   }, []);
+  // Money's last section or page, kept for its own link only, so a trip to Mail or Calendar comes back there
+  const lastPlace = useRef<{ context: string; to: Destination } | null>(null);
   const [internalBack, setInternalBack] = useState<(() => void) | null>(null);
   const navigation = useCallback<FrameProps["navigation"]>((action, metadata) => {
     setInternalBack(() => action);
@@ -107,7 +111,10 @@ export function Workspace({ enabled, children, surface = MoneyFrame }: { enabled
     moneyNavigation.enter();
     setLayer({ money: true, find: false });
   }, []);
-  useLayoutEffect(() => active ? onMoneyClear(leave) : undefined, [active, leave]);
+  useLayoutEffect(() => active ? onMoneyClear(() => {
+    lastPlace.current = null;
+    leave();
+  }) : undefined, [active, leave]);
   const priorAccount = useRef(account);
   useLayoutEffect(() => {
     if (!active || priorAccount.current !== account) leave();
@@ -174,7 +181,7 @@ export function Workspace({ enabled, children, surface = MoneyFrame }: { enabled
   return (
     <controls.Provider value={active ? { find, money, ...(layer?.money && { guard }), ...(link && { unlink: () => void disconnect(link) }) } : null}>
       <div className="h-full" inert={active && layer?.money}>{children}</div>
-      {active && layer && <Overlay key={layer.revision ?? 0} layer={layer} account={account} setLayer={setLayer} leave={leave} goBack={back} inside={!!internalBack} navigation={navigation} find={find} setLink={setLink} suspended={suspended} surface={surface} guard={guard} editorId={editor?.id} />}
+      {active && layer && <Overlay key={layer.revision ?? 0} layer={layer} account={account} setLayer={setLayer} leave={leave} goBack={back} inside={!!internalBack} navigation={navigation} find={find} setLink={setLink} suspended={suspended} surface={surface} guard={guard} editorId={editor?.id} lastPlace={lastPlace} />}
       {active && layer && pending && <Dialog open onOpenChange={() => setPending(null)}>
         <DialogContent className="sm:max-w-sm" onEscapeKeyDown={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
           <DialogTitle>Discard unsaved Money changes?</DialogTitle>
@@ -189,8 +196,9 @@ export function Workspace({ enabled, children, surface = MoneyFrame }: { enabled
   );
 }
 
-function Overlay({ layer, account, setLayer, leave, goBack, inside, navigation, find, setLink, suspended, surface: Surface, guard, editorId }: {
+function Overlay({ layer, account, setLayer, leave, goBack, inside, navigation, find, setLink, suspended, surface: Surface, guard, editorId, lastPlace }: {
   guard: (action: () => void) => void; editorId?: number | null; inside: boolean;
+  lastPlace: { current: { context: string; to: Destination } | null };
   navigation: FrameProps["navigation"]; find: () => void;
   setLink: (context: string | null) => void; suspended: boolean;
   layer: Layer; account: string | null; setLayer: (layer: Layer | null) => void; leave: () => void; goBack: () => void; surface?: MoneySurface;
@@ -283,6 +291,15 @@ function Overlay({ layer, account, setLayer, leave, goBack, inside, navigation, 
     setLayer({ money: true, find: false, revision: (layer.revision ?? 0) + 1 });
   };
   const linked = access?.state === "linked" && !paused;
+  // back where Money was before a trip to Mail or Calendar, once, and only on the same link
+  const resumed = useRef(false);
+  useEffect(() => {
+    if (resumed.current || !place || !linked || access?.state !== "linked") return;
+    resumed.current = true;
+    const last = lastPlace.current;
+    lastPlace.current = null;
+    if (last && !layer.target && last.context === access.context && last.to !== (place.page ?? place.section)) place.go(last.to);
+  }, [place, linked, access, layer.target, lastPlace]);
   // every way out of a place asks first about an unsaved edit, and folds the narrow menu
   const away = (action: () => void) => {
     choose();
@@ -300,7 +317,12 @@ function Overlay({ layer, account, setLayer, leave, goBack, inside, navigation, 
       // a section's row also leaves whatever is open inside it.
       if (place && to !== place.page) guard(() => place.go(to));
     },
-    mail: (view) => away(() => {
+    mail: (view, restore) => away(() => {
+      if (linked && place && access?.state === "linked") lastPlace.current = { context: access.context, to: place.page ?? place.section };
+      if (restore) {
+        restore();
+        return leave();
+      }
       const state = useStore.getState();
       if (state.view !== view) {
         state.setView(view);

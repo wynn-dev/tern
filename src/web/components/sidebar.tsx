@@ -86,6 +86,17 @@ function Item({
  * nothing, so its thread or week stays put. From Money each asks first when leaving would lose an
  * unsaved Money edit, as the sidebar's rows do.
  */
+// Where Mail was last (its folder, account, thread and search), so coming back from Calendar,
+// or through Money from Calendar, lands there rather than in a fresh Inbox.
+let lastMail: Pick<ReturnType<typeof useStore.getState>, "view" | "account" | "selected" | "query"> | null = null;
+useStore.subscribe(({ view, account, selected, query }) => {
+  if (view !== "calendar") lastMail = { view, account, selected, query };
+});
+const backToMail = () => {
+  if (!lastMail) return useStore.getState().setView("inbox");
+  useStore.setState({ ...lastMail, cursor: 0 });
+};
+
 export function Destinations() {
   const money = useMoneyShell();
   const workspace = useWorkspace();
@@ -94,15 +105,15 @@ export function Destinations() {
   const current = money ? "money" : calendar ? "calendar" : "mail";
   const items = [
     { id: "mail", label: "Mail", icon: InboxIcon, go: () => {
-      const { view, setView } = useStore.getState();
-      if (money) money.mail(view === "calendar" ? "inbox" : view);
-      else if (view === "calendar") setView("inbox");
+      const { view } = useStore.getState();
+      if (money) money.mail(view, view === "calendar" ? backToMail : undefined);
+      else if (view === "calendar") backToMail();
     } },
     { id: "calendar", label: "Calendar", icon: CalendarDaysIcon, go: () => {
       if (money) money.mail("calendar");
       else if (!calendar) useStore.getState().setView("calendar");
     } },
-    ...(money || workspace ? [{ id: "money", label: "Money", icon: WalletIcon, go: () => (money ? money.go("/") : workspace?.money()) }] : []),
+    ...(money || workspace ? [{ id: "money", label: "Money", icon: WalletIcon, go: () => (money ? undefined : workspace?.money()) }] : []),
   ];
   // The buttons never move as you switch: the one you're in shows by its background, not by a wider label.
   // Below 360px they're three equal slots of words alone, which still fit "Calendar".
@@ -135,7 +146,7 @@ export function Destinations() {
 
 /**
  * The one bar of a phone-wide Tern, the same in Mail, Calendar and Money and in the same place:
- * the drawer's button, the three destinations, and Find. In a Money page with somewhere to go back to, Back in the drawer button's place.
+ * the drawer's button, the three destinations, and Find. In a Money page with somewhere to go back to, Back in Find's place.
  */
 export function NarrowBar({ menu, opener, onMenu, back }: {
   menu: boolean;
@@ -146,11 +157,11 @@ export function NarrowBar({ menu, opener, onMenu, back }: {
   const workspace = useWorkspace();
   return (
     <div className="flex h-12 shrink-0 items-center gap-0.5 border-b bg-background px-1.5">
-      {/* Back takes the menu's place, so the three never move */}
-      {back ? <IconButton label="Back" kbd="Esc" className="size-9" onClick={back}><ArrowLeftIcon /></IconButton>
-        : <IconButton ref={opener} label="Menu" data-tern-menu aria-expanded={menu} className="size-9" onClick={onMenu}><MenuIcon /></IconButton>}
+      <IconButton ref={opener} label="Menu" data-tern-menu aria-expanded={menu} className="size-9" onClick={onMenu}><MenuIcon /></IconButton>
       <Destinations />
-      {workspace && <IconButton label="Find" className="ml-auto size-9" onMouseDown={keepDraftFocus} onClick={workspace.find}><SearchIcon /></IconButton>}
+      {/* Back takes Find's place, so the menu stays and the three never move; Find is in the menu too */}
+      {back ? <IconButton label="Back" kbd="Esc" className="ml-auto size-9" onClick={back}><ArrowLeftIcon /></IconButton>
+        : workspace && <IconButton label="Find" className="ml-auto size-9" onMouseDown={keepDraftFocus} onClick={workspace.find}><SearchIcon /></IconButton>}
     </div>
   );
 }

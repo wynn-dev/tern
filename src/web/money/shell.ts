@@ -26,7 +26,8 @@ export type MoneyShell = {
   /** Whether Money is open and linked, so its places mean something. */
   linked: boolean;
   go: (to: Destination) => void;
-  mail: (view: string) => void;
+  /** To Mail's view, or, when Money was opened over Calendar, wherever `restore` puts Mail back. */
+  mail: (view: string, restore?: () => void) => void;
   compose: () => void;
   /** Back to the draft that was open, when there is one. */
   resume?: () => void;
