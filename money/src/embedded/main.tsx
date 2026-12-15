@@ -146,11 +146,7 @@ const channel = launch(async (path, _role, _code, host) => {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: 30000 } },
   })
-  if (path === "/") {
-    void queryClient.prefetchQuery(queries.accounts())
-    void queryClient.prefetchQuery(queries.spendingByDay())
-    void queryClient.prefetchQuery(queries.netWorth({ step: "week" }))
-  }
+  void queryClient.prefetchQuery(queries.accounts())
   await queryClient.ensureQueryData(queries.settings())
   const router = embeddedRouter(history, queryClient)
   for (const event of ["click", "auxclick"])
