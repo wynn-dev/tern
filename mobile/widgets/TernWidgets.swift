@@ -146,7 +146,13 @@ struct TernFrame<Face: View>: View {
   var body: some View {
     Group {
       if let day = entry.day {
-        face(day, size)
+        let inbox = link == WidgetLink.inbox
+        let freshness = inbox ? day.mailFreshness : day.calendarFreshness
+        if family.isAccessory && freshness != .fresh {
+          refresh(day, freshness: freshness, inbox: inbox)
+        } else {
+          face(day, size)
+        }
       } else {
         Unpaired(size: size)
       }
@@ -155,6 +161,25 @@ struct TernFrame<Face: View>: View {
     .widgetURL(link ?? defaultLink)
     .containerBackground(for: .widget) {
       if family.isAccessory { Color.clear } else { Color(uiColor: .secondarySystemGroupedBackground) }
+    }
+  }
+
+  @ViewBuilder private func refresh(_ day: WidgetDay, freshness: Freshness, inbox: Bool) -> some View {
+    let offline = if case .offline = freshness { true } else { false }
+    let symbol = offline ? "wifi.slash" : "arrow.clockwise"
+    let title: LocalizedStringKey = offline
+      ? (inbox ? "Inbox offline" : "Calendar offline")
+      : (inbox ? "Refresh Inbox" : "Refresh Calendar")
+    switch family {
+    case .accessoryCircular:
+      Image(systemName: symbol).font(.title2).accessibilityLabel(Text(title))
+    case .accessoryRectangular:
+      VStack(alignment: .leading) {
+        Text(title).font(.headline)
+        AsOf(freshness: freshness, now: day.now, calendar: day.calendar)
+      }
+    default:
+      Label(title, systemImage: symbol)
     }
   }
 
@@ -173,6 +198,7 @@ struct TernFrame<Face: View>: View {
   /** Where a tap outside any row goes: the event Next Up shows, else the day it's about. */
   private var defaultLink: URL {
     guard let day = entry.day else { return WidgetLink.today }
+    if family.isAccessory && day.calendarFreshness != .fresh { return WidgetLink.today }
     switch day.focus {
     case .now(let e, _), .next(let e, _): return family == .systemSmall || family.isAccessory ? WidgetLink.event(e) : WidgetLink.today
     default: return WidgetLink.today
