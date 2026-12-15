@@ -90,7 +90,7 @@ export function parseAmount(value: string, digits: number): number {
   const match = /^(\d+)(?:\.(\d+))?$/.exec(text)
   if (!match)
     throw new InvalidInput(
-      `the bank sent an amount florin can't read: "${value}"`
+      `the bank sent an amount Money can't read: "${value}"`
     )
   const frac = (match[2] ?? "").padEnd(digits, "0")
   if (frac.length > digits && /[1-9]/.test(frac.slice(digits))) {
@@ -897,7 +897,7 @@ async function runSync(
       Date.parse(acc.nextAttemptAt) > now.getTime()
     ) {
       errors.push(
-        "The bank's limit on background fetches was reached; florin tries again at the next sync."
+        "The bank's limit on background fetches was reached; Money tries again at the next sync."
       )
       continue
     }
@@ -910,7 +910,7 @@ async function runSync(
       synced++
     } catch (error) {
       if (!(error instanceof EnableBankingError)) {
-        console.error(`florin: bank sync of ${link.bank} failed:`, error)
+        console.error(`[money] bank sync of ${link.bank} failed:`, error)
         errors.push(
           error instanceof InvalidInput
             ? `Couldn't save what the bank sent: ${error.message}`

@@ -200,7 +200,7 @@ function checkReturnTo(value: unknown): string {
     value.startsWith("//") ||
     value.includes("\\")
   ) {
-    throw new InvalidInput("returnTo must be a path on florin, like /accounts")
+    throw new InvalidInput("returnTo must be a path in Money, like /accounts")
   }
   return value
 }
@@ -604,7 +604,7 @@ export async function mapAccounts(
     }
     if (m.accountId === "new" && !row.currency) {
       throw new InvalidInput(
-        `The bank doesn't say which currency ${row.name} is in, so florin can't make an account for it.`
+        `The bank doesn't say which currency ${row.name} is in, so Money can't make an account for it.`
       )
     }
     return { row, target: m.accountId }

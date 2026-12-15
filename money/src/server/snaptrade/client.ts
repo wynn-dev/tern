@@ -19,10 +19,10 @@ export function snaptradeBaseUrl(): string {
 export class SnapTradeError extends Error {}
 
 export const RELINK =
-  "Open SnapTrade's dashboard, go to Connections and reconnect the brokerage; florin syncs again on its own once it's fixed."
+  "Open SnapTrade's dashboard, go to Connections and reconnect the brokerage; Money syncs again on its own once it's fixed."
 
 const NEW_KEYS =
-  "In SnapTrade's dashboard open API Key, copy the Client ID and Consumer Key again, and paste them in florin."
+  "In SnapTrade's dashboard open API Key, copy the Client ID and Consumer Key again, and paste them in Money."
 
 // ---------------------------------------------------------------- answers
 
@@ -116,7 +116,7 @@ export async function snaptradeGet<T>(
     })
   } catch {
     throw new SnapTradeError(
-      "florin couldn't reach SnapTrade. Check the internet connection and try again."
+      "Money couldn't reach SnapTrade. Check the internet connection and try again."
     )
   }
   if (!response.ok) throw httpError(response.status)
@@ -146,7 +146,7 @@ function httpError(status: number): SnapTradeError {
     )
   if (status >= 500)
     return new SnapTradeError(
-      "SnapTrade or the brokerage is busy right now. florin tries again tomorrow, or use Sync now later."
+      "SnapTrade or the brokerage is busy right now. Money tries again tomorrow, or use Sync now later."
     )
   return new SnapTradeError(
     `SnapTrade answered HTTP ${status}. Try again later.`

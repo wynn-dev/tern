@@ -39,7 +39,7 @@ export class MissingSectionError extends FlexQueryError {
 }
 
 const NEW_TOKEN =
-  "In IBKR Client Portal open Performance & Reports › Flex Queries › Flex Web Service Configuration, generate a new token, and paste it in florin."
+  "In IBKR Client Portal open Performance & Reports › Flex Queries › Flex Web Service Configuration, generate a new token, and paste it in Money."
 
 /** IBKR's Flex Web Service error codes, as florin explains and handles them. */
 export function flexError(code: number, ibkrMessage: string): IbkrError {
@@ -95,7 +95,7 @@ export function flexError(code: number, ibkrMessage: string): IbkrError {
       )
     case 1025:
       return new IbkrError(
-        "IBKR blocked this token for today after too many failed attempts. florin won't try again until tomorrow.",
+        "IBKR blocked this token for today after too many failed attempts. Money won't try again until tomorrow.",
         "blocked",
         code
       )

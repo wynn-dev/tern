@@ -75,12 +75,12 @@ function checkPublicUrl(value: unknown): string {
     url = new URL(text)
   } catch {
     throw new InvalidInput(
-      "publicUrl must be an address like https://florin.example.com"
+      "publicUrl must be an address like https://money.example.com"
     )
   }
   if (!["http:", "https:"].includes(url.protocol) || url.search || url.hash) {
     throw new InvalidInput(
-      "publicUrl must be an address like https://florin.example.com"
+      "publicUrl must be an address like https://money.example.com"
     )
   }
   return `${url.origin}${url.pathname}`.replace(/\/+$/, "")
@@ -97,7 +97,7 @@ function checkLocale(value: unknown): string {
     throw new InvalidInput(`${value} is not a locale; use a tag like en-GB`)
   }
   if (!Intl.NumberFormat.supportedLocalesOf(tag).length)
-    throw new InvalidInput(`florin can't format numbers for ${tag}`)
+    throw new InvalidInput(`Money can't format numbers for ${tag}`)
   return tag
 }
 

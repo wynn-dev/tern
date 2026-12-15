@@ -13,7 +13,7 @@ export const ibkrStatus = defineTool({
   name: "ibkr_status",
   title: "Interactive Brokers status",
   description:
-    "The IBKR Flex connection: whether a token and query id are set, the linked accounts (florin id, masked IBKR id, currency, latest value in minor units and its date), when IBKR generated the last report, the last error in plain words, when the next pull is allowed, and Flex query sections the report lacks. The token is set by the person in Settings, never over MCP.",
+    "The IBKR Flex connection: whether a token and query id are set, the linked accounts (Money's account id, masked IBKR id, currency, latest value in minor units and its date), when IBKR generated the last report, the last error in plain words, when the next pull is allowed, and Flex query sections the report lacks. The token is set by the person in Settings, never over MCP.",
   input: {},
   kind: "read",
   run: () => compact(getIbkrStatus()),

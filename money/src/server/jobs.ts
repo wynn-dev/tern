@@ -147,7 +147,7 @@ async function runOnce(job: JobDefinition): Promise<void> {
   } catch (error) {
     const message =
       (error instanceof Error ? error.message : String(error)) || "failed"
-    console.error(`florin: job ${job.name} failed: ${message}`)
+    console.error(`[money] job ${job.name} failed: ${message}`)
     save(job.name, {
       lastError: message,
       nextDueAt: new Date(Date.now() + job.everyMs).toISOString(),

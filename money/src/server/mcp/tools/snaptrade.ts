@@ -7,7 +7,7 @@ export const syncSnapTradeTool = defineTool({
   name: "sync_snaptrade",
   title: "Refresh linked SnapTrade accounts",
   description:
-    "Run florin's usual sync for already linked brokerages. Reads holdings, values and transactions into florin, never trades or changes the broker. Check lastError both overall and per account, then get_investments. Only the person can link accounts in Settings.",
+    "Run Money's usual sync for already linked brokerages. Reads holdings, values and transactions into Money, never trades or changes the broker. Check lastError both overall and per account, then get_investments. Only the person can link accounts in Settings.",
   input: {},
   kind: "write",
   openWorld: true,

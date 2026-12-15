@@ -87,7 +87,7 @@ function findColumns<TRequired extends string, TOptional extends string>(
     .findIndex((r) => key.every((c) => index(r, c) >= 0))
   if (at < 0)
     throw new InvalidInput(
-      `This isn't Schwab's ${file} file: florin found no header line with ${key.map((c) => `a ${c.name} column`).join(" and ")}.`
+      `This isn't Schwab's ${file} file: Money found no header line with ${key.map((c) => `a ${c.name} column`).join(" and ")}.`
     )
   const header = rows[at]
   const columns = {} as Columns<TRequired | TOptional>
@@ -299,7 +299,7 @@ export function parsePositions(text: string): SchwabPositions {
   })
   if (total === null)
     throw new InvalidInput(
-      `Schwab's positions file has no "Positions Total" line, so florin can't tell what the account is worth. Download it again from Schwab without editing it.`
+      `Schwab's positions file has no "Positions Total" line, so Money can't tell what the account is worth. Download it again from Schwab without editing it.`
     )
   return { asOf, total: { date: asOf, value: total }, holdings }
 }
