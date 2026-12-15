@@ -60,9 +60,10 @@ export async function money(subject: Subject | null, request: AbortSignal, actio
   const revoked = { state: "revoked" } as const;
   if (!saved || (action && (!context || context !== saved.context))) return revoked;
   const { client } = saved;
-  const current = () => {
+  const current = (statusMarker: string | null = null) => {
     const latest = lookup(subject);
-    return latest?.client === client && latest.context === saved.context &&
+    return latest?.client === client &&
+      (latest.context === saved.context || (!action && statusMarker !== null && latest.context === statusMarker)) &&
       (!subject.startsWith("session:") || hasSession(subject.slice(8)));
   };
   const controller = new AbortController();
@@ -72,8 +73,8 @@ export async function money(subject: Subject | null, request: AbortSignal, actio
   const signal = AbortSignal.any([request, controller.signal, AbortSignal.timeout(timeout)]);
   try {
     const link = await approval(client, signal);
-    if (!current()) return revoked;
     const marker = link.state === "linked" ? digest(`${client}:${link.context}:${link.sha256}`) : null;
+    if (!current(marker)) return revoked;
     if (!action) {
       if (marker !== saved.context) db.query("UPDATE money_clients SET context = ? WHERE client = ? AND subject = ?").run(marker, client, subject);
       return link.state === "linked" ? { state: "linked", context: marker!, role: link.role, code: link.code } as const : link;

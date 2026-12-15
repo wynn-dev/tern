@@ -10,6 +10,7 @@ import { seedDemo } from "../src/server/demo";
 import { moneyTransport, newCode, pair, resetPairing, tailnetRoute } from "../src/server/devices";
 import { attachMoney, digest, type Command } from "../src/server/florin";
 import { drainRevocations } from "../src/server/money";
+import { moneyProcess } from "./fixtures/money/process";
 
 const root = mkdtempSync(join(tmpdir(), "money-"));
 const previous = process.env.TERN_HOME;
@@ -132,6 +133,11 @@ test("direct Tailscale needs this host's actual interface, exact private name or
   expect(tailnetRoute({}, local, own, peer)).toBe(false);
 });
 
+test("Tailscale Serve shares status refreshes and recovers from missing discovery without re-linking", () => {
+  const home = mkdtempSync(join(root, "serve-"));
+  moneyProcess(home, join(home, "florin"), "test/fixtures/money/serve.ts");
+});
+
 test("Tailscale Serve matches the self name but keeps the HTTPS port in browser and configured origins", async () => {
   const dns = "desktop.example.ts.net";
   const host = `${dns}:7421`;
@@ -219,6 +225,31 @@ test("an unclaimed or failed Money engine does not disable grouped local search"
   intercept = () => { throw new Error("offline"); };
   expect((await search()).state).toBe("unavailable");
   expect(calls).toHaveLength(count + 1);
+});
+
+test("a delayed status cannot replace a different grant another status already observed", async () => {
+  const { headers } = phone();
+  const { client, context } = await approve(headers);
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  intercept = async () => {
+    intercept = () => undefined;
+    const old = { state: "linked", context: grants.get(client), sha256: digest(html) };
+    started.resolve();
+    await finish.promise;
+    return Response.json(old);
+  };
+  const delayed = status(headers);
+  await started.promise;
+  grants.set(client, randomId(32));
+  const replacement = await status(headers);
+  finish.resolve();
+  expect(replacement.state).toBe("linked");
+  expect(replacement.context).not.toBe(context);
+  expect(await delayed).toEqual({ state: "revoked" });
+  expect(await status(headers)).toEqual(replacement);
+  expect((await call(operation, headers, { ...patch, context })).status).toBe(403);
+  expect(calls.some(input => input.op === "request")).toBe(false);
 });
 
 test("a rotated view never retargets or retries a write; an old unlink cannot remove the replacement", async () => {
