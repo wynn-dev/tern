@@ -67,9 +67,9 @@ enum Say {
     return d.formatted(f)
   }
 
-  /** "9 AM" or "09", short, for the ribbon's hours. */
+  /** "9 AM" or "09", as the phone's 12/24-hour setting has it, for the ribbon's hours. */
   static func hour(_ d: Date, _ cal: Calendar) -> String {
-    var f = Date.FormatStyle().hour(.defaultDigits(amPM: .narrow))
+    var f = Date.FormatStyle().hour(.defaultDigits(amPM: .abbreviated))
     f.timeZone = cal.timeZone
     f.calendar = cal
     return d.formatted(f)
