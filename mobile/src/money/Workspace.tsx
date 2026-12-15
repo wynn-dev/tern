@@ -1,6 +1,6 @@
 import { fetch } from "expo/fetch";
 import { router, Stack, useIsFocused } from "expo-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, AppState, useColorScheme, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useStore } from "zustand";
@@ -11,6 +11,8 @@ import { beforeSignOut, signOut } from "@/lib/client";
 import { useSession } from "@/lib/session";
 import { heldGuard, setLeaveGuard } from "@/lib/leave";
 import { useSizeClass } from "@/lib/useSizeClass";
+import { usePlaces } from "@/components/PlaceButtons";
+import { moneyArrive } from "@/lib/places";
 import { createFind } from "./find";
 import { Closed, PAIR_FIRST, UNLINK_MESSAGE } from "./Closed";
 import { Results } from "./Results";
@@ -92,10 +94,13 @@ export function Workspace({ start }: { start: "money" | "find" }) {
   const detail = start === "find" && screen.kind !== "find";
   const guard = screen.kind === "money" && access?.state === "linked" && editor?.dirty !== false;
   const customBack = detail || !!inside || guard || !!suspended;
+  // Money opened as a place, straight on Mail: Mail beside it is the way back (asking first, as Back would), so the
+  // bar has no Back of its own there, except inside Money (an open editor, a page) and from Find
+  const tern = usePlaces("money");
+  const straight = start === "money" && tern.onMail;
+  const showBack = detail || !!inside || (customBack && !straight);
   const back = () => find.navigate(() => inside ? inside() : detail ? find.back() : router.back(), confirmDiscard);
   const openFind = useCallback(() => find.navigate(() => router.push("/find"), confirmDiscard), [find]);
-  // leaving Money for Mail or Calendar asks first about unsaved changes, as Back does; the place below is reused
-  const leave = (to: "/" | "/calendar") => find.navigate(() => router.dismissTo(to), confirmDiscard);
   const places = screen.kind === "money" && access?.state === "linked" && !suspended ? sections : null;
   // another place asks first about unsaved changes, as leaving does; Money's own Back history keeps the way back.
   // The place you're in, chosen again, goes back to its start and closes an open editor, as on the computer
@@ -103,16 +108,26 @@ export function Workspace({ start }: { start: "money" | "find" }) {
     if (!places || stays(to, places)) return;
     find.navigate(() => places.go(to), confirmDiscard);
   };
+  // a tap to Calendar and back opens a new Money: it goes back to the section it was left at (lib/places)
+  const arrived = useRef(false);
+  useEffect(() => {
+    if (start !== "money" || !places || access?.state !== "linked") return;
+    const back = moneyArrive(`${access.role}:${access.context}`, places.page ?? places.section, !arrived.current);
+    arrived.current = true;
+    if (back) places.go(back as Place);
+  }, [start, places, access]);
   const pages = places ? pagesOf(places.section) : [];
   return (
     <>
       <Stack.Screen options={{ title: screen.kind === "money" ? "Money" : screen.kind === "find" ? "Find" : "Mail",
         headerStyle: screen.kind === "find" ? { backgroundColor: C.groupedBg } : undefined,
-        headerTransparent: screen.kind === "mail", headerBackVisible: !customBack, gestureEnabled: !customBack }} />
+        headerTransparent: screen.kind === "mail", headerBackVisible: !customBack && !straight, gestureEnabled: !customBack }} />
       <Stack.Toolbar placement="left">
-        <Stack.Toolbar.Button hidden={!customBack} icon="chevron.left" accessibilityLabel={inside ? "Back in Money" : detail ? "Back to Find" : "Back"} onPress={back}>{inside || !detail ? "Back" : "Find"}</Stack.Toolbar.Button>
+        <Stack.Toolbar.Button hidden={!showBack} icon="chevron.left" accessibilityLabel={inside ? "Back in Money" : detail ? "Back to Find" : "Back"} onPress={back}>{inside || !detail ? "Back" : "Find"}</Stack.Toolbar.Button>
+        {/* Mail, Calendar and Money first, where they are on Mail and Calendar (Find has its own Money button) */}
+        {tern.buttons(start !== "money")}
         {/* folded, Money's places are a menu in the bar, as Mail's mailboxes; unfolded, the sidebar beside it */}
-        <Stack.Toolbar.Menu hidden={!places || regular} icon="list.bullet" accessibilityLabel="Money Sections">
+        <Stack.Toolbar.Menu hidden={!places || regular} separateBackground icon="list.bullet" accessibilityLabel="Money Sections">
           <Stack.Toolbar.Menu inline title="Money">
             {SECTIONS.map(s => (
               <Stack.Toolbar.MenuAction key={s.to} icon={s.icon} isOn={places?.section === s.to} onPress={() => go(s.to)}>{s.label}</Stack.Toolbar.MenuAction>
@@ -132,13 +147,8 @@ export function Workspace({ start }: { start: "money" | "find" }) {
         <Stack.Toolbar.Menu hidden={screen.kind !== "money" || !context || !!suspended} icon="ellipsis" accessibilityLabel="Money options">
           <Stack.Toolbar.MenuAction destructive icon="minus.circle" onPress={unlink}>Unlink Money</Stack.Toolbar.MenuAction>
         </Stack.Toolbar.Menu>
-        {/* Tern's own switcher, as on Mail and Calendar: Money is one of its places, Find among them */}
-        <Stack.Toolbar.Menu hidden={start !== "money" || !!suspended} icon="square.grid.2x2" accessibilityLabel="Tern">
-          <Stack.Toolbar.MenuAction icon="envelope" onPress={() => leave("/")}>Mail</Stack.Toolbar.MenuAction>
-          <Stack.Toolbar.MenuAction icon="calendar" onPress={() => leave("/calendar")}>Calendar</Stack.Toolbar.MenuAction>
-          <Stack.Toolbar.MenuAction icon="creditcard" isOn onPress={() => {}}>Money</Stack.Toolbar.MenuAction>
-          <Stack.Toolbar.MenuAction icon="magnifyingglass" onPress={openFind}>Find</Stack.Toolbar.MenuAction>
-        </Stack.Toolbar.Menu>
+        {/* Find, across Mail, Calendar and Money, as from Calendar: it asks first about unsaved changes */}
+        <Stack.Toolbar.Button hidden={start !== "money" || !!suspended} icon="magnifyingglass" accessibilityLabel="Find" accessibilityHint="Searches Mail, Calendar and Money" onPress={openFind} />
         <Stack.Toolbar.Button hidden={start !== "find" || detail} icon="creditcard" accessibilityLabel="Money" onPress={() => router.push("/money")} />
       </Stack.Toolbar>
       <View style={{ flex: 1, flexDirection: "row", backgroundColor: C.bg, paddingLeft: left, paddingRight: right, opacity: suspended ? 0 : 1 }}

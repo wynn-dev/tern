@@ -19,6 +19,7 @@ import { api, useAccounts } from "@/lib/client";
 import type { CalEvent } from "@/lib/types";
 import { changeEvent, useCalendarMap, useEvents, useNow, useWeeks } from "@/lib/useCalendar";
 import { useSizeClass } from "@/lib/useSizeClass";
+import { usePlaces } from "@/components/PlaceButtons";
 
 // its class typings predate React 19's: the component is the same
 const SegmentedControl = SegmentedControlClass as unknown as ComponentType<SegmentedControlProps>;
@@ -69,6 +70,7 @@ export default function CalendarScreen() {
   const { left, right, bottom } = useSafeAreaInsets();
   const { sizeClass } = useSizeClass();
   const regular = sizeClass === "regular";
+  const places = usePlaces("calendar");
   const { anchor, mode, setAnchor, setMode } = useCal();
   const posture = regular ? "regular" : "compact";
   const columns = useCal((s) => s.columns[posture]);
@@ -181,8 +183,12 @@ export default function CalendarScreen() {
           headerLargeTitle: false,
           headerTransparent: false,
           headerBackTitle: "Inbox",
+          // opened as a place, straight on Mail, Mail beside it is the way back; over a thread, Back leads there
+          headerBackVisible: !places.onMail,
         }}
       />
+      {/* Mail, Calendar and Money first, where they are on Mail and Money; Calendar's own buttons after them */}
+      <Stack.Toolbar placement="left">{places.buttons()}</Stack.Toolbar>
       <Stack.Toolbar placement="right">
         {/* how many days side by side: right on the calendar, as Fantastical has it; a pinch on the grid does the same */}
         <Stack.Toolbar.Menu hidden={!!none} icon="rectangle.split.3x1" accessibilityLabel="Days Shown">
@@ -195,12 +201,7 @@ export default function CalendarScreen() {
           </Stack.Toolbar.Menu>
         </Stack.Toolbar.Menu>
         <Stack.Toolbar.Button hidden={!!none} icon="checklist" onPress={() => router.push("/calendars")} accessibilityLabel="Calendars" />
-        <Stack.Toolbar.Menu icon="square.grid.2x2" accessibilityLabel="Tern">
-          <Stack.Toolbar.MenuAction icon="envelope" onPress={() => router.back()}>Mail</Stack.Toolbar.MenuAction>
-          <Stack.Toolbar.MenuAction icon="calendar" isOn onPress={() => {}}>Calendar</Stack.Toolbar.MenuAction>
-          <Stack.Toolbar.MenuAction icon="creditcard" onPress={() => router.push("/money")}>Money</Stack.Toolbar.MenuAction>
-          <Stack.Toolbar.MenuAction icon="magnifyingglass" onPress={() => router.push("/find")}>Find</Stack.Toolbar.MenuAction>
-        </Stack.Toolbar.Menu>
+        <Stack.Toolbar.Button icon="magnifyingglass" onPress={() => router.push("/find")} accessibilityLabel="Find" accessibilityHint="Searches Mail, Calendar and Money" />
       </Stack.Toolbar>
       {/* unfolded, the days step back and on either side of Today, in one pill as on iPad: up in the rail they sat
           under the back chevron, two "<" one above the other */}
