@@ -123,14 +123,19 @@ struct FocusBlock: View {
     case .unknown:
       Quiet(symbol: "calendar", title: String(localized: "Open Tern"), detail: String(localized: "to see your day"))
     case .now(let e, _):
-      block(eyebrow: String(localized: "Now · until \(Say.time(e.end, day.calendar))"), minutes: Say.minutes(from: day.now, to: e.end), suffix: String(localized: "left"), event: e, time: nil)
+      let until = Say.time(e.end, day.calendar)
+      if Say.counts(e.end, from: day.now) {
+        block(eyebrow: String(localized: "Now · until \(until)"), minutes: Say.minutes(from: day.now, to: e.end), suffix: String(localized: "left"), event: e, time: nil)
+      } else {
+        block(eyebrow: String(localized: "Now"), minutes: nil, suffix: nil, event: e, time: nil, big: String(localized: "until \(until)"))
+      }
     case .next(let e, let tomorrow):
       let at = Say.time(e.start, day.calendar)
-      let m = Say.minutes(from: day.now, to: e.start)
-      if tomorrow || m > 12 * 60 {
-        block(eyebrow: tomorrow ? String(localized: "Tomorrow") : String(localized: "Next"), minutes: nil, suffix: nil, event: e, time: Say.span(e.start, e.end, day.calendar), big: at)
+      let span = Say.span(e.start, e.end, day.calendar)
+      if !tomorrow, Say.counts(e.start, from: day.now) {
+        block(eyebrow: String(localized: "Next · \(at)"), minutes: Say.minutes(from: day.now, to: e.start), suffix: nil, event: e, time: span)
       } else {
-        block(eyebrow: String(localized: "Next · \(at)"), minutes: m, suffix: nil, event: e, time: Say.span(e.start, e.end, day.calendar))
+        block(eyebrow: tomorrow ? String(localized: "Tomorrow") : String(localized: "Next"), minutes: nil, suffix: nil, event: e, time: span, big: at)
       }
     case .done, .clear:
       EmptyView()
