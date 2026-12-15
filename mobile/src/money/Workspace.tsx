@@ -1,6 +1,6 @@
 import { fetch } from "expo/fetch";
 import { router, Stack, useIsFocused } from "expo-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, AppState, useColorScheme, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useStore } from "zustand";
@@ -12,6 +12,7 @@ import { useSession } from "@/lib/session";
 import { heldGuard, setLeaveGuard } from "@/lib/leave";
 import { useSizeClass } from "@/lib/useSizeClass";
 import { usePlaces } from "@/components/PlaceButtons";
+import { moneyArrive } from "@/lib/places";
 import { createFind } from "./find";
 import { Closed, PAIR_FIRST, UNLINK_MESSAGE } from "./Closed";
 import { Results } from "./Results";
@@ -107,6 +108,14 @@ export function Workspace({ start }: { start: "money" | "find" }) {
     if (!places || stays(to, places)) return;
     find.navigate(() => places.go(to), confirmDiscard);
   };
+  // a tap to Calendar and back opens a new Money: it goes back to the section it was left at (lib/places)
+  const arrived = useRef(false);
+  useEffect(() => {
+    if (start !== "money" || !places || access?.state !== "linked") return;
+    const back = moneyArrive(`${access.role}:${access.context}`, places.page ?? places.section, !arrived.current);
+    arrived.current = true;
+    if (back) places.go(back as Place);
+  }, [start, places, access]);
   const pages = places ? pagesOf(places.section) : [];
   return (
     <>

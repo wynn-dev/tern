@@ -50,3 +50,17 @@ export function placeMove(from: TernPlace, to: TernPlace, names: readonly string
   const path = to === "calendar" ? "/calendar" : "/money";
   return from === "mail" ? { kind: "push", path } : { kind: "replace", path };
 }
+
+/** Where Money was last, by the Money open there (its role and ledger), so the next one opens there again. */
+let moneyLeft: { money: string; at: string } | null = null;
+
+/**
+ * Money, open in `money`, says it is at `here` (a section or page). The first time after it opens, it goes back to
+ * where that Money was last (Budget, left for Calendar a tap ago, rather than Home): that place is returned. Else
+ * `here` is remembered, and null is returned.
+ */
+export function moneyArrive(money: string, here: string, first: boolean): string | null {
+  if (first && moneyLeft?.money === money && moneyLeft.at !== here) return moneyLeft.at;
+  moneyLeft = { money, at: here };
+  return null;
+}

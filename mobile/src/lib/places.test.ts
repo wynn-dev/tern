@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { onMail, PLACES, placeMove } from "./places";
+import { moneyArrive, onMail, PLACES, placeMove } from "./places";
 
 test("the three places, in Tern's order, each with a word and a symbol", () => {
   expect(PLACES.map((p) => p.title)).toEqual(["Mail", "Calendar", "Money"]);
@@ -46,4 +46,15 @@ test("over a thread or Find, Back leads there and stays", () => {
   expect(onMail(stack("index", "calendar", "find", "money"), "money")).toBe(false);
   expect(onMail(stack("calendar"), "calendar")).toBe(false);
   expect(onMail(undefined, "calendar")).toBe(false);
+});
+
+test("Money opens again where it was left, in the same Money only", () => {
+  expect(moneyArrive("owner:a", "/", true)).toBeNull();
+  expect(moneyArrive("owner:a", "/budget", false)).toBeNull();
+  // to Calendar and back: a new Money opens at Home, then goes to Budget
+  expect(moneyArrive("owner:a", "/", true)).toBe("/budget");
+  expect(moneyArrive("owner:a", "/budget", false)).toBeNull();
+  // another ledger, or a role it no longer has, starts at its own Home
+  expect(moneyArrive("ledger:b", "/", true)).toBeNull();
+  expect(moneyArrive("owner:a", "/", true)).toBeNull();
 });
