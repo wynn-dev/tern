@@ -14,6 +14,7 @@ const { QueryClient, QueryClientProvider, onlineManager } = await import("@tanst
 const { TooltipProvider } = await import("../src/web/components/ui/tooltip");
 const { Workspace, WorkspaceButton } = await import("../src/web/money/workspace");
 const { MoneySection, SettingsDialog } = await import("../src/web/components/settings");
+const { PhoneSection } = await import("../src/web/components/phone");
 const { clearMoney } = await import("../src/web/money/lifecycle");
 const { useStore } = await import("../src/web/lib/store");
 const linked = { state: "linked", context: "synthetic-a" };
@@ -72,6 +73,31 @@ afterEach(async () => {
   queries.clear();
 });
 afterAll(() => void win.happyDOM.close());
+
+test("Phone settings offer one named permission and disclose the scope before starting a personal pairing", async () => {
+  const phone = { id: "this-phone", name: "Personal iPhone", createdAt: Date.now(), lastSeen: Date.now() };
+  const calls: [string, unknown][] = [];
+  g.fetch = async (path: string, init: RequestInit) => {
+    calls.push([path, init.body ? JSON.parse(String(init.body)) : undefined]);
+    return Response.json(path.endsWith("/pair") ? { urls: [], expiresAt: Date.now() + 600000 } : { ok: true });
+  };
+  const el = document.createElement("div");
+  document.body.append(el);
+  root = createRoot(el);
+  const show = async (canAllowMoney: boolean) => {
+    queries.setQueryData(["devices"], { canAllowMoney, devices: [{ ...phone, money: canAllowMoney ? false : undefined }] });
+    await act(async () => root.render(<QueryClientProvider client={queries}><TooltipProvider><PhoneSection /></TooltipProvider></QueryClientProvider>));
+  };
+  await show(false);
+  expect(document.body.innerText).not.toContain("Allow Money");
+  expect(document.body.innerText).toContain("Mail and Calendar");
+  await show(true);
+  expect(document.body.innerText).toContain("viewing and editing your ledger");
+  expect(document.querySelector('[aria-label="Allow Money on Personal iPhone"]')).not.toBeNull();
+  await click("Allow Money");
+  await click("Pair a phone");
+  expect(calls).toEqual([["/api/devices/this-phone/money", undefined], ["/api/devices/pair", { money: true }]]);
+});
 
 test("no surface without an explicit valid grant; retry after approval, revoke, preserve draft", async () => {
   await setup({ state: "unlinked" });

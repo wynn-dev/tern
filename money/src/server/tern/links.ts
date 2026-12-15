@@ -61,6 +61,20 @@ export class Links {
       .get(client) as Link | undefined
   }
 
+  role(client: string) {
+    const link = this.find(client)
+    return link?.state === "linked" ? this.access(link).role : null
+  }
+
+  allowPhone(client: string, owner?: string) {
+    return this.locked(() => {
+      if (owner && this.role(owner) !== "owner") return false
+      if (this.role(client)) return true
+      const { code } = this.status(client)
+      return !!code && this.grant(code, false)
+    })
+  }
+
   invalidateViews() {
     this.key = randomBytes(32)
   }
@@ -141,16 +155,19 @@ export class Links {
       if (!row) return
       if (action === "revoke") return this.revoke(String(row.client)).state
       if (action !== "approve" && action !== "owner") return
-      const owner = action === "owner"
-      const grant = (owner ? "owner:" : "") + randomBytes(32).toString("hex")
-      const result = this.store
-        .prepare(
-          `UPDATE links SET state = 'linked', grant = ?,
+      if (this.grant(code, action === "owner", label)) return "linked"
+    })
+  }
+
+  private grant(code: string, owner: boolean, label?: string) {
+    const grant = (owner ? "owner:" : "") + randomBytes(32).toString("hex")
+    const result = this.store
+      .prepare(
+        `UPDATE links SET state = 'linked', grant = ?,
         expires = NULL, label = coalesce(?, label) WHERE code = ?
         AND (state <> 'linked' OR (? = 1 AND substr(grant, 1, 6) <> 'owner:'))`
-        )
-        .run(grant, label ?? null, code, Number(owner))
-      if (result.changes) return "linked"
-    })
+      )
+      .run(grant, label ?? null, code, Number(owner))
+    return !!result.changes
   }
 }

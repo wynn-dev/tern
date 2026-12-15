@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { Links } from "../../money/src/server/tern/links";
 import { operationResult, type Operation } from "./money-operations";
 
 type Linked = { state: "linked"; context: string; sha256: string; role: "owner" | "ledger"; code?: string };
@@ -13,10 +14,17 @@ let engine: Engine | undefined;
 export const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 const unavailable = () => new Error("Money unavailable");
 
-export function attachMoney(dispatch: Engine) {
+export let phoneLinks: Pick<Links, "role" | "allowPhone"> | undefined;
+
+export function attachMoney(dispatch: Engine, links?: Links) {
   if (engine) throw new Error("Money already running");
   engine = dispatch;
-  return () => { if (engine === dispatch) engine = undefined; };
+  phoneLinks = links;
+  return () => {
+    if (engine !== dispatch) return;
+    engine = undefined;
+    phoneLinks = undefined;
+  };
 }
 
 export const moneyReady = () => !!engine;

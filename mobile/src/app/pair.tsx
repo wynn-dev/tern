@@ -157,7 +157,7 @@ export default function Pair() {
           {/* Tern's own mark, as on its icon */}
           <Image source={require("../../assets/icon.png")} style={styles.mark} accessibilityElementsHidden />
           <Text style={styles.title} accessibilityRole="header">Pair with Tern</Text>
-          <Text style={styles.lede}>On the computer running Tern, open Settings › Phone › Pair a phone, then scan the code.</Text>
+          <Text style={styles.lede}>In Tern on the web, open Settings › Phone › Pair a phone. Check what’s included, then scan the code.</Text>
         </View>
 
         {!manual ? (
