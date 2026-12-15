@@ -4,7 +4,7 @@ import { type ComponentType, type ReactNode } from "react";
 import { ActivityIndicator, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useStore } from "zustand";
-import { openEvents } from "@/app/calendar";
+import { openEvents } from "@/app/(places)/(calendar)/calendar";
 import { C, GROUP_RADIUS } from "@/components/theme";
 import { eventKey, title, whenText } from "@/lib/calendar";
 import { listDate, participantsLine, subjectOf } from "@/lib/format";

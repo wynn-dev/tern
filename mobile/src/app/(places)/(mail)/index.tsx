@@ -27,7 +27,7 @@ import { unreadLabel } from "@/lib/format";
 import { accountChoiceSubtitle, MAILBOXES, mailboxCount, mailboxTitle } from "@/lib/mailboxes";
 import { dotImage } from "@/lib/dot";
 import { shapeAt } from "@/lib/accountMark";
-import { useWithoutColor } from "../../modules/tern-without-color";
+import { useWithoutColor } from "../../../../modules/tern-without-color";
 import { useSession } from "@/lib/session";
 import { covered, withRouteAbove } from "@/lib/stack";
 import { bulkOffer, pickTitle } from "@/lib/select";
