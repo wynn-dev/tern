@@ -250,8 +250,8 @@ struct NextUpRectangular: View {
       case .done:
         Text("Nothing else today").font(.headline)
         if let line = tomorrowLine(day) { Text(line).foregroundStyle(.secondary) }
-      case .clear:
-        Text("A clear day").font(.headline)
+      case .clear(let allDay):
+        Text(allDay.isEmpty ? "A clear day" : "No timed events").font(.headline)
         if let line = tomorrowLine(day) { Text(line).foregroundStyle(.secondary) }
       }
     }
