@@ -1384,13 +1384,7 @@ export function BudgetScreen({
                       {cat.budgeted > 0 || spent > 0 ? (
                         <Share
                           ratio={ratio}
-                          color={
-                            over
-                              ? tone.negative
-                              : ratio > 0.9
-                                ? tone.warning
-                                : C.label
-                          }
+                          color={over ? tone.negative : C.secondary}
                         />
                       ) : null}
                     </View>
@@ -1814,12 +1808,13 @@ const styles = StyleSheet.create({
     backgroundColor: C.separator,
   },
   paneTitle: {
-    fontSize: 15,
-    fontWeight: "600",
-    color: C.secondary,
+    fontSize: 22,
+    fontWeight: "700",
+    letterSpacing: -0.5,
+    color: C.label,
     paddingHorizontal: MARGIN,
-    paddingTop: 8,
-    paddingBottom: 4,
+    paddingTop: 10,
+    paddingBottom: 6,
   },
   groupHead: {
     flexDirection: "row",

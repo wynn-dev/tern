@@ -207,12 +207,13 @@ export function paceSentence(
   if (!pace.comparable || pace.previous === null || pace.delta === null) {
     return { text: `No ${pace.previousMonthShort} spending to compare yet` };
   }
-  const by = formatDate(addDays(firstDay(previousMonth), pace.day - 1));
-  if (pace.delta === 0) return { text: `Same as by ${by}` };
+  // "by 21 Nov" stays on one line when the sentence wraps.
+  const by = formatDate(addDays(firstDay(previousMonth), pace.day - 1)).replace(/ /g, "\u00A0");
+  if (pace.delta === 0) return { text: `Same as by\u00A0${by}` };
   const amount = formatMoney(Math.abs(pace.delta), currency);
   return pace.delta < 0
-    ? { text: `${amount} less than by ${by}`, tone: "good" }
-    : { text: `${amount} more than by ${by}`, tone: "warn" };
+    ? { text: `${amount} less than by\u00A0${by}`, tone: "good" }
+    : { text: `${amount} more than by\u00A0${by}`, tone: "warn" };
 }
 
 export type HomePlanSummary = {

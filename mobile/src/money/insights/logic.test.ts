@@ -410,16 +410,16 @@ describe("insights domain logic", () => {
     expect(pace.priorPeriodLabel).toBe("1–20 Nov");
 
     // Home's one sentence under the figure compares with the same day last month.
-    expect(paceSentence(pace, "2026-11", "EUR")).toEqual({ text: "€15.02 more than by 20 Nov", tone: "warn" });
+    expect(paceSentence(pace, "2026-11", "EUR")).toEqual({ text: "€15.02 more than by\u00A020\u00A0Nov", tone: "warn" });
     expect(paceSentence(homePaceSummary(byDay, 5, "2025-01-01"), "2026-11", "EUR")).toEqual({
-      text: "€25.00 more than by 5 Nov",
+      text: "€25.00 more than by\u00A05\u00A0Nov",
       tone: "warn",
     });
     expect(paceSentence({ ...pace, delta: -31200 }, "2026-11", "EUR")).toEqual({
-      text: "€312.00 less than by 20 Nov",
+      text: "€312.00 less than by\u00A020\u00A0Nov",
       tone: "good",
     });
-    expect(paceSentence({ ...pace, delta: 0 }, "2026-11", "EUR")).toEqual({ text: "Same as by 20 Nov" });
+    expect(paceSentence({ ...pace, delta: 0 }, "2026-11", "EUR")).toEqual({ text: "Same as by\u00A020\u00A0Nov" });
     expect(paceSentence(homePaceSummary(byDay, 20, "2026-12-01"), "2026-11", "EUR")).toEqual({
       text: "No Nov spending to compare yet",
     });
