@@ -70,6 +70,7 @@ import {
   Note,
   SectionTitle,
   Share,
+  support,
   TextAction,
   tone,
 } from "../design";
@@ -107,7 +108,7 @@ function BreakdownSheet({
   const nextMonth = formatMonthShort(addMonths(data.month, 1));
   const short = data.toBudget < 0;
   return (
-    <Sheet title="How It Adds Up" onClose={onClose} list>
+    <Sheet title="How It Adds Up" onClose={onClose} list plain>
       <SheetBody>
         <View style={styles.lead}>
           <Overline>
@@ -1384,7 +1385,7 @@ export function BudgetScreen({
                       {cat.budgeted > 0 || spent > 0 ? (
                         <Share
                           ratio={ratio}
-                          color={over ? tone.negative : C.secondary}
+                          color={over ? tone.negative : support}
                         />
                       ) : null}
                     </View>
@@ -1399,6 +1400,10 @@ export function BudgetScreen({
   );
 
   useBar({
+    title:
+      month.slice(0, 4) === thisMonth.slice(0, 4)
+        ? formatMonthName(month)
+        : formatMonth(month),
     items: [
       {
         key: "previous",
@@ -1407,27 +1412,6 @@ export function BudgetScreen({
         onPress: () => {
           haptic.select();
           switchMonth(addMonths(month, -1));
-        },
-      },
-      {
-        key: "month",
-        label:
-          month === thisMonth
-            ? formatMonth(month)
-            : `${formatMonth(month)}. Go to ${formatMonth(thisMonth)}`,
-        title:
-          month === thisMonth
-            ? formatMonthName(month)
-            : formatMonthShort(month) +
-              (month.slice(0, 4) === thisMonth.slice(0, 4)
-                ? ""
-                : ` ${month.slice(0, 4)}`),
-        on: month !== thisMonth,
-        onPress: () => {
-          if (month !== thisMonth) {
-            haptic.select();
-            switchMonth(thisMonth);
-          }
         },
       },
       {
@@ -1441,18 +1425,27 @@ export function BudgetScreen({
       },
       "space",
       {
-        key: "move",
-        label: "Move Budget",
-        icon: "arrow.left.arrow.right",
-        disabled: !data,
-        onPress: () => setMoveState({ from: null, to: null }),
-      },
-      {
         key: "more",
         label: "Budget Options",
         icon: "ellipsis",
         disabled: !data,
         items: [
+          {
+            key: "move",
+            label: "Move Budget",
+            icon: "arrow.left.arrow.right",
+            onPress: () => setMoveState({ from: null, to: null }),
+          },
+          {
+            key: "today",
+            label: `Go to ${formatMonthName(thisMonth)}`,
+            icon: "calendar",
+            hidden: month === thisMonth,
+            onPress: () => {
+              haptic.select();
+              switchMonth(thisMonth);
+            },
+          },
           {
             key: "goal",
             label: data?.goal ? "Edit Monthly Goal" : "Set Monthly Goal",
@@ -1480,7 +1473,7 @@ export function BudgetScreen({
   });
 
   return (
-    <Page title="Budget">
+    <Page>
       {wide ? (
         <View>
           <View style={styles.wideSplit}>
@@ -1590,6 +1583,7 @@ export function BudgetScreen({
           }}
           dirty={inspectorDirty}
           list
+            plain
           onClose={() => {
             clearDraftPlan(activeDraftKey);
             setSelectedId(null);
@@ -1783,11 +1777,11 @@ const styles = StyleSheet.create({
   goalTitle: {
     fontSize: 15,
     fontWeight: "500",
-    color: C.secondary,
+    color: support,
   },
   goalAmounts: {
     fontSize: 15,
-    color: C.secondary,
+    color: support,
     fontVariant: ["tabular-nums"],
   },
   shortfalls: {
@@ -1840,7 +1834,7 @@ const styles = StyleSheet.create({
   },
   groupLeft: {
     fontSize: 15,
-    color: C.secondary,
+    color: support,
     fontVariant: ["tabular-nums"],
   },
   catSub: {
@@ -1850,7 +1844,7 @@ const styles = StyleSheet.create({
   },
   catMeta: {
     fontSize: 15,
-    color: C.secondary,
+    color: support,
     fontVariant: ["tabular-nums"],
   },
   planRow: {

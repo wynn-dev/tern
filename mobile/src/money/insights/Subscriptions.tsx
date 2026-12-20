@@ -1,4 +1,5 @@
 import DateTimePicker from "@react-native-community/datetimepicker";
+import { support } from "../design";
 import { useEffect, useMemo, useState } from "react";
 import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
 import { C } from "@/components/theme";
@@ -754,7 +755,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: "600",
     letterSpacing: 0.4,
-    color: C.secondary,
+    color: support,
   },
   heroNum: {
     fontSize: 32,
@@ -771,11 +772,11 @@ const styles = StyleSheet.create({
   perMonthTag: {
     fontSize: 16,
     fontWeight: "500",
-    color: C.secondary,
+    color: support,
   },
   subLine: {
     fontSize: 14,
-    color: C.secondary,
+    color: support,
   },
   nativeRow: {
     flexDirection: "row",
@@ -792,7 +793,7 @@ const styles = StyleSheet.create({
   stripTitle: {
     fontSize: 14,
     fontWeight: "600",
-    color: C.secondary,
+    color: support,
   },
   linkSm: {
     fontSize: 14,
@@ -801,7 +802,7 @@ const styles = StyleSheet.create({
   },
   val: {
     fontSize: 16,
-    color: C.secondary,
+    color: support,
   },
   valBold: {
     fontSize: 16,
@@ -811,7 +812,7 @@ const styles = StyleSheet.create({
   caption: {
     fontSize: 15,
     fontWeight: "600",
-    color: C.secondary,
+    color: support,
     marginHorizontal: 16,
   },
   pickerWrap: {
@@ -835,7 +836,7 @@ const styles = StyleSheet.create({
   },
   sugSub: {
     fontSize: 14,
-    color: C.secondary,
+    color: support,
   },
   sugActions: {
     flexDirection: "row",
@@ -852,7 +853,7 @@ const styles = StyleSheet.create({
   actionBtnText: {
     fontSize: 14,
     fontWeight: "600",
-    color: C.secondary,
+    color: support,
   },
   dim: { opacity: 0.5 },
 });

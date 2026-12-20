@@ -1,4 +1,5 @@
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import { support } from "../design";
 import { SymbolView, type SymbolViewProps } from "expo-symbols";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -744,7 +745,7 @@ const styles = StyleSheet.create({
   },
   entryMeta: {
     fontSize: 13,
-    color: C.secondary,
+    color: support,
   },
   expandedBox: {
     paddingLeft: 50,
@@ -758,7 +759,7 @@ const styles = StyleSheet.create({
   detailText: {
     fontSize: 14,
     lineHeight: 19,
-    color: C.secondary,
+    color: support,
   },
   monthLinks: {
     flexDirection: "row",
@@ -813,7 +814,7 @@ const styles = StyleSheet.create({
   },
   txMeta: {
     fontSize: 13,
-    color: C.secondary,
+    color: support,
   },
   changeWrap: {
     gap: 2,

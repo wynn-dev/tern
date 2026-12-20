@@ -1,9 +1,10 @@
 import { SymbolView } from "expo-symbols";
-import { useMemo, useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { useMemo, useState, type ReactNode } from "react";
+import { Pressable, StyleSheet, Text, View, type ColorValue } from "react-native";
 import { C } from "@/components/theme";
 import { haptic } from "@/lib/haptics";
-import { Group, Page, Row, useMoney, useRead } from "../native";
+import { Figure, Item, List, MARGIN, SectionTitle, support, tone, type as typeScale } from "../design";
+import { Page, useBar, useMoney, useRead } from "../native";
 import {
   ComparisonBars,
   DivergingBarsChart,
@@ -56,16 +57,11 @@ import {
   ChoiceSheet,
   DateRangeSheet,
   EmptyState,
-  FilterButton,
-  FilterStrip,
-  Hairline,
   InlineLoad,
+  Lede,
   NoticeRow,
-  SectionHeader,
-  Surface,
-  TabularText,
+  Overline,
   useMenu,
-  useThemeInk,
 } from "./ui";
 
 const GROUP_LABELS: Record<AccountGroup, string> = {
@@ -99,40 +95,88 @@ function accountsLabel(selected: number[] | undefined, eligible: Account[]): str
 }
 
 // ---------------------------------------------------------------------------
+// Shared report lead: what the period is, one figure, one sentence.
+// ---------------------------------------------------------------------------
+
+function ReportLead({
+  overline,
+  figure,
+  currency,
+  figureColor,
+  sentence,
+  sentenceTone,
+  onClear,
+}: {
+  overline: string;
+  figure: string;
+  currency: string;
+  figureColor?: ColorValue;
+  sentence?: ReactNode;
+  sentenceTone?: "good" | "warn" | "bad";
+  onClear?: () => void;
+}) {
+  return (
+    <View style={styles.lead}>
+      <View style={styles.overlineRow}>
+        <Overline>{overline}</Overline>
+        {onClear ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Show the whole period"
+            hitSlop={10}
+            onPress={() => {
+              haptic.select();
+              onClear();
+            }}
+          >
+            <Text style={styles.clear}>Whole Period</Text>
+          </Pressable>
+        ) : null}
+      </View>
+      <Figure text={figure} currency={currency} color={figureColor} />
+      {sentence ? <Lede tone={sentenceTone}>{sentence}</Lede> : null}
+    </View>
+  );
+}
+
+const moneyTone = (amount: number): "positive" | "negative" =>
+  amount >= 0 ? "positive" : "negative";
+
+// ---------------------------------------------------------------------------
 // Reports Index (/reports)
 // ---------------------------------------------------------------------------
 
+const REPORT_ICONS: Record<ReportId, "chart.line.uptrend.xyaxis" | "chart.bar.xaxis" | "arrow.up.arrow.down" | "water.waves"> = {
+  "net-worth": "chart.line.uptrend.xyaxis",
+  spending: "chart.bar.xaxis",
+  "income-expenses": "arrow.up.arrow.down",
+  "cash-flow": "water.waves",
+};
+
+const REPORT_SUBTITLES: Record<ReportId, string> = {
+  "net-worth": "What you own and owe over time",
+  spending: "Where the money went",
+  "income-expenses": "What came in, what went out",
+  "cash-flow": "Money through your cash accounts",
+};
+
 export function ReportsIndexScreen({ search }: { search: ReportSearch }) {
   const { go } = useMoney();
+  useBar({ title: "Reports" });
   return (
-    <Page title="Reports">
-      <Group>
+    <Page>
+      <List>
         {REPORTS.map((r) => (
-          <Row
+          <Item
             key={r.id}
-            icon={
-              r.id === "net-worth"
-                ? "chart.line.uptrend.xyaxis"
-                : r.id === "spending"
-                  ? "chart.bar.xaxis"
-                  : r.id === "income-expenses"
-                    ? "arrow.up.arrow.down"
-                    : "water.waves"
-            }
+            icon={REPORT_ICONS[r.id]}
             title={r.label}
-            subtitle={
-              r.id === "net-worth"
-                ? "Assets, liabilities and account changes"
-                : r.id === "spending"
-                  ? "Category groups, comparisons and drills"
-                  : r.id === "income-expenses"
-                    ? "Monthly income, spending and savings rate"
-                    : "Cash inflows, outflows and transfers"
-            }
+            subtitle={REPORT_SUBTITLES[r.id]}
+            chevron
             onPress={() => go(reportUrl(r.id, search))}
           />
         ))}
-      </Group>
+      </List>
     </Page>
   );
 }
@@ -182,70 +226,64 @@ function NetWorthView({
   }, [report.accounts]);
 
   const allMissingFx = hasFxGap && latest === null;
+  const scrubbing = scrubIdx !== null && Boolean(shownPt);
 
   const openAccount = (id: number) =>
     go(accountUrl(id, { from: report.from, to: report.to }));
 
-  const chartCard = (
-    <Surface>
-      <View style={styles.cardHead}>
-        <View style={styles.headTop}>
-          <Text style={styles.kicker}>
-            {scrubIdx !== null && shownPt
-              ? formatDate(shownPt.date).toUpperCase()
-              : hasFxGap
-                ? `CONVERTED  ${formatPeriodDates(report)}`.toUpperCase()
-                : formatPeriodDates(report).toUpperCase()}
-          </Text>
-          {scrubIdx !== null ? (
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => setScrubIdx(null)}
-              hitSlop={8}
-            >
-              <Text style={styles.linkSm}>Reset</Text>
-            </Pressable>
-          ) : null}
+  return (
+    <View>
+      {allMissingFx ? (
+        <View style={styles.lead}>
+          <Overline>{formatPeriodDates(report)}</Overline>
+          <Text style={[typeScale.title, { color: C.label }]}>Missing FX rates</Text>
         </View>
-        <TabularText style={styles.heroNum}>
-          {allMissingFx
-            ? "Missing FX rates"
-            : shownPt
-              ? formatMoney(shownPt.netWorth, currency)
-              : "—"}
-        </TabularText>
-        {!allMissingFx && scrubIdx === null && periodChange !== null ? (
-          <Text
-            style={[
-              styles.subLine,
-              periodChange >= 0 ? { color: C.green } : { color: C.red },
-            ]}
-          >
-            {formatMoney(periodChange, currency, { signed: true })} in period
-          </Text>
-        ) : !allMissingFx && shownPt ? (
-          <Text style={styles.subLine}>
-            {`Assets ${formatMoney(shownPt.assets, currency)}  Liabilities ${formatMoney(shownPt.liabilities, currency)}`}
-          </Text>
-        ) : null}
-      </View>
+      ) : (
+        <ReportLead
+          overline={
+            scrubbing && shownPt
+              ? formatDate(shownPt.date)
+              : hasFxGap
+                ? `Converted, ${formatPeriodDates(report)}`
+                : formatPeriodDates(report)
+          }
+          figure={shownPt ? formatMoney(shownPt.netWorth, currency) : "—"}
+          currency={currency}
+          sentence={
+            scrubbing && shownPt && lastPt
+              ? `${formatMoney(lastPt.netWorth - shownPt.netWorth, currency, { signed: true })} since then`
+              : periodChange !== null
+                ? `${formatMoney(periodChange, currency, { signed: true })} over the period`
+                : undefined
+          }
+          sentenceTone={
+            scrubbing && shownPt && lastPt
+              ? lastPt.netWorth >= shownPt.netWorth
+                ? "good"
+                : "bad"
+              : periodChange === null
+                ? undefined
+                : periodChange >= 0
+                  ? "good"
+                  : "bad"
+          }
+          onClear={scrubbing ? () => setScrubIdx(null) : undefined}
+        />
+      )}
 
       {hasFxGap ? (
-        <>
-          <Hairline />
-          <NoticeRow
-            tone="warning"
-            text={
-              report.leftOut.length > 0
-                ? `Missing exchange rates for ${report.leftOut.join(", ")}. Those balances are left out of converted totals.`
-                : "Some historical exchange rates are missing. The closing total includes all accounts."
-            }
-          />
-        </>
+        <NoticeRow
+          tone="warning"
+          text={
+            report.leftOut.length > 0
+              ? `Missing exchange rates for ${report.leftOut.join(", ")}. Those balances are left out of converted totals.`
+              : "Some historical exchange rates are missing. The closing total includes all accounts."
+          }
+        />
       ) : null}
 
       {!hasFxGap && points.length > 1 ? (
-        <View style={styles.chartPad}>
+        <View style={styles.chart}>
           <NetWorthTrendChart
             points={points}
             currency={currency}
@@ -255,93 +293,62 @@ function NetWorthView({
         </View>
       ) : null}
 
-      {lastPt && !allMissingFx ? (
+      {shownPt && !allMissingFx ? (
+        <List style={styles.afterChart}>
+          <Item title="Assets" value={formatMoney(shownPt.assets, currency)} />
+          <Item title="Liabilities" value={formatMoney(shownPt.liabilities, currency)} />
+        </List>
+      ) : null}
+
+      {movers.length > 0 ? (
         <>
-          <Hairline />
-          <View style={styles.biStats}>
-            <View style={styles.biCell}>
-              <Text style={styles.biLabel}>Assets</Text>
-              <TabularText style={styles.biVal}>
-                {formatMoney(lastPt.assets, currency)}
-              </TabularText>
-            </View>
-            <View style={[styles.biCell, styles.biBorder]}>
-              <Text style={styles.biLabel}>Liabilities</Text>
-              <TabularText style={styles.biVal}>
-                {formatMoney(lastPt.liabilities, currency)}
-              </TabularText>
-            </View>
-          </View>
+          <SectionTitle title="Largest Movements" />
+          <List>
+            {movers.map((acc) => (
+              <Item
+                key={acc.id}
+                title={acc.name}
+                subtitle={
+                  acc.end !== null
+                    ? `Closing balance ${formatMoney(acc.end, currency)}`
+                    : "Missing rate"
+                }
+                value={formatMoney(acc.change, currency, { signed: true })}
+                valueTone={moneyTone(acc.change)}
+                chevron
+                onPress={() => openAccount(acc.id)}
+              />
+            ))}
+          </List>
         </>
       ) : null}
-    </Surface>
-  );
 
-  const moversCard =
-    movers.length > 0 ? (
-      <Group title="Largest Movements">
-        {movers.map((acc) => (
-          <Row
-            key={acc.id}
-            title={acc.name}
-            subtitle={
-              acc.end !== null
-                ? `Closing balance ${formatMoney(acc.end, currency)}`
-                : "Missing rate"
-            }
-            value={
-              <TabularText
-                style={[
-                  styles.valBold,
-                  acc.change >= 0 ? { color: C.green } : { color: C.red },
-                ]}
-              >
-                {formatMoney(acc.change, currency, { signed: true })}
-              </TabularText>
-            }
-            onPress={() => openAccount(acc.id)}
-          />
-        ))}
-      </Group>
-    ) : null;
-
-  const accountGroups = byGroup.map((section) => (
-    <Group key={section.group} title={section.label}>
-      {section.items.map((acc) => {
-        const fxNote = acc.endConversion
-          ? `${formatMoney(acc.endConversion.amount, acc.currency)} at ${formatQuantity(acc.endConversion.rate, 4)}`
-          : acc.end === null
-            ? "No closing exchange rate"
-            : acc.change !== null
-              ? `${formatMoney(acc.change, currency, { signed: true })} in period`
-              : undefined;
-
-        return (
-          <Row
-            key={acc.id}
-            title={acc.name}
-            subtitle={fxNote}
-            value={
-              acc.end !== null ? (
-                <TabularText style={styles.valBold}>
-                  {formatMoney(acc.end, currency)}
-                </TabularText>
-              ) : (
-                "—"
-              )
-            }
-            onPress={() => openAccount(acc.id)}
-          />
-        );
-      })}
-    </Group>
-  ));
-
-  return (
-    <View style={{ gap: 20 }}>
-      {chartCard}
-      {moversCard}
-      {accountGroups}
+      {byGroup.map((section) => (
+        <View key={section.group}>
+          <SectionTitle title={section.label} />
+          <List>
+            {section.items.map((acc) => {
+              const fxNote = acc.endConversion
+                ? `${formatMoney(acc.endConversion.amount, acc.currency)} at ${formatQuantity(acc.endConversion.rate, 4)}`
+                : acc.end === null
+                  ? "No closing exchange rate"
+                  : acc.change !== null
+                    ? `${formatMoney(acc.change, currency, { signed: true })} in period`
+                    : undefined;
+              return (
+                <Item
+                  key={acc.id}
+                  title={acc.name}
+                  subtitle={fxNote}
+                  value={acc.end !== null ? formatMoney(acc.end, currency) : "—"}
+                  chevron
+                  onPress={() => openAccount(acc.id)}
+                />
+              );
+            })}
+          </List>
+        </View>
+      ))}
     </View>
   );
 }
@@ -354,15 +361,15 @@ function SpendingView({
   report,
   accountIds,
   currency,
+  sortBy,
 }: {
   report: SpendingReport;
   accountIds?: number[];
   currency: string;
+  sortBy: "amount" | "change";
 }) {
   const { go } = useMoney();
-  const ink = useThemeInk();
   const [openGroupId, setOpenGroupId] = useState<number | "uncat" | null>(null);
-  const [sortBy, setSortBy] = useState<"amount" | "change">("amount");
 
   const comparable = canCompareSpending(report);
   const cmp = spendingComparison(report);
@@ -378,65 +385,29 @@ function SpendingView({
   }, [report.groups, openGroupId]);
 
   const rows: ComparisonBarRow[] = useMemo(() => {
+    const change = (amount: number, previous: number) =>
+      comparable ? amount - previous : null;
+    const describe = (delta: number | null, fallback?: string) =>
+      delta === null
+        ? fallback
+        : delta === 0
+          ? "Same as before"
+          : `${formatMoney(Math.abs(delta), currency)} ${delta > 0 ? "more" : "less"} than before`;
+
     if (activeGroup) {
       const sorted = [...activeGroup.categories].sort((a, b) =>
         sortBy === "change" && comparable
           ? Math.abs(b.amount - b.previous) - Math.abs(a.amount - a.previous)
           : Math.abs(b.amount) - Math.abs(a.amount),
       );
-      return sorted.map((cat) => {
-        const delta = comparable ? cat.amount - cat.previous : null;
-        return {
-          id: String(cat.categoryId ?? "uncat"),
-          label: cat.name,
-          amount: cat.amount,
-          prior: comparable ? cat.previous : null,
-          subtitle:
-            delta !== null
-              ? `${formatMoney(delta, currency, { signed: true })} vs prior`
-              : undefined,
-          onPress: () => {
-            if (cat.categoryId === null) {
-              go(
-                transactionsUrl({
-                  scope: "spending",
-                  from: report.from,
-                  to: report.to,
-                  uncategorized: true,
-                  accountIds,
-                }),
-              );
-            } else {
-              go(
-                transactionsUrl(
-                  reportEntryDrill("spending", report, accountIds, cat.categoryId),
-                ),
-              );
-            }
-          },
-        };
-      });
-    }
-
-    const sorted = [...report.groups].sort((a, b) =>
-      sortBy === "change" && comparable
-        ? Math.abs(b.amount - b.previous) - Math.abs(a.amount - a.previous)
-        : Math.abs(b.amount) - Math.abs(a.amount),
-    );
-
-    return sorted.map((group) => {
-      const delta = comparable ? group.amount - group.previous : null;
-      return {
-        id: String(group.groupId ?? "uncat"),
-        label: group.name,
-        amount: group.amount,
-        prior: comparable ? group.previous : null,
-        subtitle:
-          delta !== null
-            ? `${formatMoney(delta, currency, { signed: true })} vs prior`
-            : `${group.categories.length} ${group.categories.length === 1 ? "category" : "categories"}`,
+      return sorted.map((cat) => ({
+        id: String(cat.categoryId ?? "uncat"),
+        label: cat.name,
+        amount: cat.amount,
+        prior: comparable ? cat.previous : null,
+        subtitle: describe(change(cat.amount, cat.previous)),
         onPress: () => {
-          if (group.groupId === null && group.categories.length <= 1) {
+          if (cat.categoryId === null) {
             go(
               transactionsUrl({
                 scope: "spending",
@@ -447,153 +418,120 @@ function SpendingView({
               }),
             );
           } else {
-            setOpenGroupId(group.groupId === null ? "uncat" : group.groupId);
+            go(
+              transactionsUrl(
+                reportEntryDrill("spending", report, accountIds, cat.categoryId),
+              ),
+            );
           }
         },
-      };
-    });
+      }));
+    }
+
+    const sorted = [...report.groups].sort((a, b) =>
+      sortBy === "change" && comparable
+        ? Math.abs(b.amount - b.previous) - Math.abs(a.amount - a.previous)
+        : Math.abs(b.amount) - Math.abs(a.amount),
+    );
+
+    return sorted.map((group) => ({
+      id: String(group.groupId ?? "uncat"),
+      label: group.name,
+      amount: group.amount,
+      prior: comparable ? group.previous : null,
+      subtitle: describe(
+        change(group.amount, group.previous),
+        `${group.categories.length} ${group.categories.length === 1 ? "category" : "categories"}`,
+      ),
+      onPress: () => {
+        if (group.groupId === null && group.categories.length <= 1) {
+          go(
+            transactionsUrl({
+              scope: "spending",
+              from: report.from,
+              to: report.to,
+              uncategorized: true,
+              accountIds,
+            }),
+          );
+        } else {
+          setOpenGroupId(group.groupId === null ? "uncat" : group.groupId);
+        }
+      },
+    }));
   }, [activeGroup, report, comparable, sortBy, currency, accountIds, go]);
 
+  const diff = report.total - report.previousTotal;
+  const ratio = report.previousTotal > 0 ? diff / report.previousTotal : null;
+  const share = (amount: number) =>
+    report.total > 0 ? formatPercent(amount / report.total) : "0%";
+
   return (
-    <View style={{ gap: 20 }}>
-      <Surface>
-        <View style={styles.cardHead}>
-          <Text style={styles.kicker}>
-            {formatPeriodDates(report).toUpperCase()}
-          </Text>
-          <TabularText style={styles.heroNum}>
-            {formatMoney(
-              activeGroup ? activeGroup.amount : report.total,
-              currency,
-            )}
-          </TabularText>
-          {!activeGroup && cmp ? (
-            (() => {
-              const diff = report.total - report.previousTotal;
-              const ratio =
-                report.previousTotal > 0 ? diff / report.previousTotal : null;
-              return (
-                <Text
-                  style={[
-                    styles.subLine,
-                    diff <= 0 ? { color: ink.green } : { color: ink.orange },
-                  ]}
-                >
-                  {`${formatMoney(diff, currency, { signed: true })}${
-                    ratio !== null
-                      ? ` (${formatPercent(ratio, { signed: true })})`
-                      : ""
-                  } vs prior period`}
-                </Text>
-              );
-            })()
-          ) : activeGroup ? (
-            <Text style={styles.subLine}>
-              {`${activeGroup.name} (${report.total > 0 ? formatPercent(activeGroup.amount / report.total) : "0%"})`}
-            </Text>
-          ) : null}
-        </View>
-
-        <Hairline />
-
-        <View style={styles.biStats}>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() =>
-              go(
-                transactionsUrl(
-                  reportEntryDrill("spending", report, accountIds),
-                ),
-              )
-            }
-            style={({ pressed }) => [
-              styles.biCell,
-              pressed && { backgroundColor: C.selected },
-            ]}
-          >
-            <Text style={styles.biLabel}>Monthly avg</Text>
-            <TabularText style={styles.biVal}>
-              {formatMoney(avgPerMonth, currency)}
-            </TabularText>
-          </Pressable>
-          <View style={[styles.biCell, styles.biBorder]}>
-            {comparable ? (
-              <>
-                <Text style={styles.biLabel}>Prior period</Text>
-                <TabularText style={styles.biVal}>
-                  {formatMoney(report.previousTotal, currency)}
-                </TabularText>
-              </>
-            ) : report.groups[0] ? (
-              <>
-                <Text style={styles.biLabel}>Top group</Text>
-                <TabularText style={styles.biVal}>
-                  {`${report.groups[0].name} (${report.total > 0 ? formatPercent(report.groups[0].amount / report.total) : "0%"})`}
-                </TabularText>
-              </>
-            ) : (
-              <>
-                <Text style={styles.biLabel}>Prior period</Text>
-                <TabularText style={styles.biVal}>—</TabularText>
-              </>
-            )}
-          </View>
-        </View>
-      </Surface>
-
+    <View>
       {activeGroup ? (
-        <Surface>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => {
-              haptic.select();
-              setOpenGroupId(null);
-            }}
-            style={({ pressed }) => [
-              styles.backBanner,
-              pressed && { backgroundColor: C.selected },
-            ]}
-          >
-            <SymbolView
-              name="chevron.left"
-              size={14}
-              weight="semibold"
-              tintColor={C.tint}
-            />
-            <Text style={styles.linkSm}>All Groups</Text>
-            <Text style={styles.backBannerTitle}>{activeGroup.name}</Text>
-          </Pressable>
-        </Surface>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Back to all groups"
+          onPress={() => {
+            haptic.select();
+            setOpenGroupId(null);
+          }}
+          style={({ pressed }) => [styles.back, pressed && styles.dim]}
+        >
+          <SymbolView name="chevron.left" size={15} weight="semibold" tintColor={C.tint} />
+          <Text style={styles.backText}>All Groups</Text>
+        </Pressable>
       ) : null}
 
-      <View style={{ gap: 8 }}>
-        <SectionHeader
-          title={activeGroup ? "Categories" : "Groups"}
-          actionLabel={
-            comparable
-              ? sortBy === "amount"
-                ? "Sort by change"
-                : "Sort by amount"
-              : undefined
-          }
-          onAction={
-            comparable
-              ? () => setSortBy((s) => (s === "amount" ? "change" : "amount"))
-              : undefined
+      <ReportLead
+        overline={activeGroup ? activeGroup.name : formatPeriodDates(report)}
+        figure={formatMoney(activeGroup ? activeGroup.amount : report.total, currency)}
+        currency={currency}
+        sentence={
+          activeGroup
+            ? `${share(activeGroup.amount)} of spending, ${formatPeriodDates(report)}`
+            : cmp
+              ? `${formatMoney(Math.abs(diff), currency)} ${diff <= 0 ? "less" : "more"} than the period before${
+                  ratio !== null ? ` (${formatPercent(ratio, { signed: true })})` : ""
+                }`
+              : `${formatMoney(avgPerMonth, currency)} a month on average`
+        }
+        sentenceTone={!activeGroup && cmp ? (diff <= 0 ? "good" : "warn") : undefined}
+      />
+
+      {!activeGroup && cmp ? (
+        <View style={styles.leadMore}>
+          <Lede>{`${formatMoney(avgPerMonth, currency)} a month on average`}</Lede>
+        </View>
+      ) : null}
+
+      <SectionTitle
+        title={activeGroup ? "Categories" : "Groups"}
+        detail={comparable ? (sortBy === "change" ? "By change" : undefined) : undefined}
+      />
+      {rows.length > 0 ? (
+        <ComparisonBars rows={rows} currency={currency} />
+      ) : (
+        <EmptyState
+          icon="chart.bar"
+          title="No spending in this period"
+          message="Try widening the date range or account filter."
+        />
+      )}
+
+      {activeGroup ? null : (
+      <List style={styles.afterChart}>
+        <Item
+          icon="list.bullet"
+          title="All Transactions"
+          subtitle={formatPeriodDates(report)}
+          chevron
+          onPress={() =>
+            go(transactionsUrl(reportEntryDrill("spending", report, accountIds)))
           }
         />
-        {rows.length > 0 ? (
-          <Surface>
-            <ComparisonBars rows={rows} currency={currency} />
-          </Surface>
-        ) : (
-          <EmptyState
-            icon="chart.bar"
-            title="No spending in this period"
-            message="Try widening the date range or account filter."
-          />
-        )}
-      </View>
+      </List>
+      )}
     </View>
   );
 }
@@ -646,62 +584,41 @@ function IncomeExpensesView({
         {
           label: "View Income",
           onPress: () =>
-            go(
-              transactionsUrl(
-                reportEntryDrill("income", period, accountIds),
-              ),
-            ),
+            go(transactionsUrl(reportEntryDrill("income", period, accountIds))),
         },
         {
           label: "View Expenses",
           onPress: () =>
-            go(
-              transactionsUrl(
-                reportEntryDrill("spending", period, accountIds),
-              ),
-            ),
+            go(transactionsUrl(reportEntryDrill("spending", period, accountIds))),
         },
       ],
     });
   };
 
   return (
-    <View style={{ gap: 20 }}>
-      <Surface>
-        <View style={styles.cardHead}>
-          <View style={styles.headTop}>
-            <Text style={styles.kicker}>
-              {activeMonth
-                ? formatMonth(activeMonth.month).toUpperCase()
-                : formatPeriodDates(report).toUpperCase()}
-            </Text>
-            {activeMonth ? (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => setScrubIdx(null)}
-                hitSlop={8}
-              >
-                <Text style={styles.linkSm}>Reset</Text>
-              </Pressable>
-            ) : null}
-          </View>
-          <TabularText
-            style={[
-              styles.heroNum,
-              shownNet >= 0 ? { color: C.green } : { color: C.red },
-            ]}
-          >
-            {formatMoney(shownNet, currency, { signed: true })}
-          </TabularText>
-          <Text style={styles.subLine}>
-            {shownRate !== null
-              ? `Savings rate ${formatPercent(shownRate)}`
-              : "Net savings"}
-          </Text>
-        </View>
+    <View>
+      <ReportLead
+        overline={
+          activeMonth
+            ? `Net in ${formatMonth(activeMonth.month)}`
+            : `Net, ${formatPeriodDates(report)}`
+        }
+        figure={formatMoney(shownNet, currency, { signed: true })}
+        currency={currency}
+        figureColor={shownNet < 0 ? tone.negative : undefined}
+        sentence={
+          shownRate === null
+            ? "No income in this period"
+            : shownRate >= 0
+              ? `Kept ${formatPercent(shownRate)} of income`
+              : `Spent ${formatPercent(-shownRate)} more than came in`
+        }
+        onClear={activeMonth ? () => setScrubIdx(null) : undefined}
+      />
 
-        {report.months.length > 0 ? (
-          <View style={styles.chartPad}>
+      {report.months.length > 0 ? (
+        <>
+          <View style={styles.chart}>
             <GroupedColumnsChart
               months={report.months}
               currency={currency}
@@ -709,46 +626,34 @@ function IncomeExpensesView({
               onActiveIndexChange={setScrubIdx}
             />
           </View>
-        ) : null}
-
-        <Hairline />
-        <View style={styles.biStats}>
-          <View style={styles.biCell}>
-            <Text style={styles.biLabel}>Income</Text>
-            <TabularText style={[styles.biVal, { color: C.green }]}>
-              {formatMoney(shownInc, currency)}
-            </TabularText>
-          </View>
-          <View style={[styles.biCell, styles.biBorder]}>
-            <Text style={styles.biLabel}>Expenses</Text>
-            <TabularText style={styles.biVal}>
-              {formatMoney(shownExp, currency)}
-            </TabularText>
-          </View>
-        </View>
-      </Surface>
-
-      {report.months.length > 0 ? (
-        <Group title="By Month">
-          {[...report.months].reverse().map((m) => (
-            <Row
-              key={m.month}
-              title={formatMonth(m.month)}
-              subtitle={`In ${formatMoney(m.income, currency)}   Out ${formatMoney(m.expenses, currency)}`}
-              value={
-                <TabularText
-                  style={[
-                    styles.valBold,
-                    m.net >= 0 ? { color: C.green } : { color: C.red },
-                  ]}
-                >
-                  {formatMoney(m.net, currency, { signed: true })}
-                </TabularText>
-              }
-              onPress={() => openMonthMenu(m.month)}
+          <List style={styles.afterChart}>
+            <Item
+              leading={<View style={[styles.swatch, { backgroundColor: tone.positive }]} />}
+              title="Income"
+              value={formatMoney(shownInc, currency)}
             />
-          ))}
-        </Group>
+            <Item
+              leading={<View style={[styles.swatch, { backgroundColor: C.label }]} />}
+              title="Expenses"
+              value={formatMoney(shownExp, currency)}
+            />
+          </List>
+
+          <SectionTitle title="By Month" />
+          <List>
+            {[...report.months].reverse().map((m) => (
+              <Item
+                key={m.month}
+                title={formatMonth(m.month)}
+                subtitle={`${formatMoney(m.income, currency)} in, ${formatMoney(m.expenses, currency)} out`}
+                value={formatMoney(m.net, currency, { signed: true })}
+                valueTone={moneyTone(m.net)}
+                chevron
+                onPress={() => openMonthMenu(m.month)}
+              />
+            ))}
+          </List>
+        </>
       ) : (
         <EmptyState
           icon="arrow.up.arrow.down"
@@ -802,40 +707,21 @@ function CashFlowView({
   const shown = active ?? totals;
 
   return (
-    <View style={{ gap: 20 }}>
-      <Surface>
-        <View style={styles.cardHead}>
-          <View style={styles.headTop}>
-            <Text style={styles.kicker}>
-              {active
-                ? formatMonth(active.month).toUpperCase()
-                : formatPeriodDates(report).toUpperCase()}
-            </Text>
-            {active ? (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => setScrubIdx(null)}
-                hitSlop={8}
-              >
-                <Text style={styles.linkSm}>Reset</Text>
-              </Pressable>
-            ) : null}
-          </View>
-          <TabularText
-            style={[
-              styles.heroNum,
-              shown.net >= 0 ? { color: C.green } : { color: C.red },
-            ]}
-          >
-            {formatMoney(shown.net, currency, { signed: true })}
-          </TabularText>
-          <Text style={styles.subLine}>
-            {`${formatMoney(shown.starting, currency)} → ${formatMoney(shown.ending, currency)}`}
-          </Text>
-        </View>
+    <View>
+      <ReportLead
+        overline={
+          active ? `Net in ${formatMonth(active.month)}` : `Net, ${formatPeriodDates(report)}`
+        }
+        figure={formatMoney(shown.net, currency, { signed: true })}
+        currency={currency}
+        figureColor={shown.net < 0 ? tone.negative : undefined}
+        sentence={`${formatMoney(shown.starting, currency)} to ${formatMoney(shown.ending, currency)} in cash`}
+        onClear={active ? () => setScrubIdx(null) : undefined}
+      />
 
-        {report.months.length > 0 ? (
-          <View style={styles.chartPad}>
+      {report.months.length > 0 ? (
+        <>
+          <View style={styles.chart}>
             <DivergingBarsChart
               months={report.months}
               currency={currency}
@@ -843,58 +729,36 @@ function CashFlowView({
               onActiveIndexChange={setScrubIdx}
             />
           </View>
-        ) : null}
-
-        <Hairline />
-        <View style={styles.biStats}>
-          <View style={styles.biCell}>
-            <Text style={styles.biLabel}>Inflow</Text>
-            <TabularText style={[styles.biVal, { color: C.green }]}>
-              {formatMoney(shown.inflow, currency)}
-            </TabularText>
-          </View>
-          <View style={[styles.biCell, styles.biBorder]}>
-            <Text style={styles.biLabel}>Outflow</Text>
-            <TabularText style={styles.biVal}>
-              {formatMoney(shown.outflow, currency)}
-            </TabularText>
-          </View>
-          <View style={[styles.biCell, styles.biBorder]}>
-            <Text style={styles.biLabel}>Transfers</Text>
-            <TabularText style={styles.biVal}>
-              {formatMoney(shown.transfers, currency, { signed: true })}
-            </TabularText>
-          </View>
-        </View>
-      </Surface>
-
-      {report.months.length > 0 ? (
-        <Group title="By Month">
-          {[...report.months].reverse().map((m) => (
-            <Row
-              key={m.month}
-              title={formatMonth(m.month)}
-              subtitle={`In ${formatMoney(m.inflow, currency)}   Out ${formatMoney(m.outflow, currency)}`}
-              value={
-                <TabularText
-                  style={[
-                    styles.valBold,
-                    m.net >= 0 ? { color: C.green } : { color: C.red },
-                  ]}
-                >
-                  {formatMoney(m.net, currency, { signed: true })}
-                </TabularText>
-              }
-              onPress={() =>
-                go(
-                  transactionsUrl(
-                    reportEntryDrill("cash", monthPeriod(report, m.month), accountIds),
-                  ),
-                )
-              }
+          <List style={styles.afterChart}>
+            <Item title="Money In" value={formatMoney(shown.inflow, currency)} />
+            <Item title="Money Out" value={formatMoney(shown.outflow, currency)} />
+            <Item
+              title="Transfers"
+              value={formatMoney(shown.transfers, currency, { signed: true })}
             />
-          ))}
-        </Group>
+          </List>
+
+          <SectionTitle title="By Month" />
+          <List>
+            {[...report.months].reverse().map((m) => (
+              <Item
+                key={m.month}
+                title={formatMonth(m.month)}
+                subtitle={`${formatMoney(m.inflow, currency)} in, ${formatMoney(m.outflow, currency)} out`}
+                value={formatMoney(m.net, currency, { signed: true })}
+                valueTone={moneyTone(m.net)}
+                chevron
+                onPress={() =>
+                  go(
+                    transactionsUrl(
+                      reportEntryDrill("cash", monthPeriod(report, m.month), accountIds),
+                    ),
+                  )
+                }
+              />
+            ))}
+          </List>
+        </>
       ) : (
         <EmptyState
           icon="water.waves"
@@ -921,6 +785,7 @@ export function ReportScreen({
   const currency = settings.currency || "GBP";
   const [showDateSheet, setShowDateSheet] = useState(false);
   const [showAccountsSheet, setShowAccountsSheet] = useState(false);
+  const [sortBy, setSortBy] = useState<"amount" | "change">("amount");
 
   const accountsQ = useRead<Account[]>("/accounts");
   const allAccounts = accountsQ.data ?? [];
@@ -964,24 +829,56 @@ export function ReportScreen({
     go(reportUrl(reportId, next), { replace: true });
   };
 
+  const comparable =
+    reportId === "spending" && spendQ.data ? canCompareSpending(spendQ.data) : false;
+
+  useBar({
+    title: REPORT_TITLES[reportId],
+    items: [
+      "space",
+      {
+        key: "range",
+        label: `Date range, ${rangeLabel(search)}`,
+        icon: "calendar",
+        on: Boolean(search.range && search.range !== "12m"),
+        onPress: () => setShowDateSheet(true),
+      },
+      {
+        key: "accounts",
+        label: `Accounts, ${accountsLabel(search.accounts, eligibleAccounts)}`,
+        icon: "building.columns",
+        on: selectedIds.length > 0,
+        onPress: () => setShowAccountsSheet(true),
+      },
+      {
+        key: "sort",
+        label: sortBy === "amount" ? "Sort by change" : "Sort by amount",
+        icon: "arrow.up.arrow.down",
+        on: sortBy === "change",
+        hidden: !comparable,
+        onPress: () => {
+          haptic.select();
+          setSortBy((s) => (s === "amount" ? "change" : "amount"));
+        },
+      },
+    ],
+  });
+
+  const filtered =
+    Boolean(search.range && search.range !== "12m") || selectedIds.length > 0;
+
   return (
-    <Page title={REPORT_TITLES[reportId]}>
-      <FilterStrip>
-        <FilterButton
-          label="Date range"
-          icon="calendar"
-          value={rangeLabel(search)}
-          active={Boolean(search.range && search.range !== "12m")}
-          onPress={() => setShowDateSheet(true)}
-        />
-        <FilterButton
-          label="Accounts"
-          icon="building.columns"
-          value={accountsLabel(search.accounts, eligibleAccounts)}
-          active={selectedIds.length > 0}
-          onPress={() => setShowAccountsSheet(true)}
-        />
-      </FilterStrip>
+    <Page>
+      {filtered ? (
+        <Text style={styles.scope} numberOfLines={1}>
+          {[
+            search.range && search.range !== "12m" ? rangeLabel(search) : null,
+            selectedIds.length > 0 ? accountsLabel(search.accounts, eligibleAccounts) : null,
+          ]
+            .filter(Boolean)
+            .join(", ")}
+        </Text>
+      ) : null}
 
       {ineligibleSelection ? (
         <EmptyState
@@ -999,15 +896,13 @@ export function ReportScreen({
           retry={() => void activeQ.refetch()}
         />
       ) : reportId === "net-worth" && nwQ.data ? (
-        <NetWorthView
-          report={nwQ.data}
-          currency={currency}
-        />
+        <NetWorthView report={nwQ.data} currency={currency} />
       ) : reportId === "spending" && spendQ.data ? (
         <SpendingView
           report={spendQ.data}
           accountIds={search.accounts}
           currency={currency}
+          sortBy={sortBy}
         />
       ) : reportId === "income-expenses" && ieQ.data ? (
         <IncomeExpensesView
@@ -1078,90 +973,54 @@ export function ReportScreen({
 }
 
 const styles = StyleSheet.create({
-  wideSplit: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 20,
-  },
-  cardHead: {
-    paddingHorizontal: 18,
-    paddingTop: 16,
-    paddingBottom: 10,
-    gap: 4,
-  },
-  headTop: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  kicker: {
-    fontSize: 12,
-    fontWeight: "600",
-    letterSpacing: 0.4,
-    color: C.secondary,
-  },
-  heroNum: {
-    fontSize: 32,
-    fontWeight: "700",
-    letterSpacing: -0.8,
-    color: C.label,
-  },
-  subLine: {
-    fontSize: 14,
-    color: C.secondary,
-  },
-  linkSm: {
-    fontSize: 14,
-    fontWeight: "500",
-    color: C.tint,
-  },
-  chartPad: {
-    paddingHorizontal: 12,
-    paddingBottom: 10,
-  },
-  biStats: {
-    flexDirection: "row",
-  },
-  biCell: {
-    flex: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
+  lead: {
+    paddingHorizontal: MARGIN,
+    paddingTop: 2,
     gap: 2,
   },
-  biBorder: {
-    borderLeftWidth: StyleSheet.hairlineWidth,
-    borderLeftColor: C.separator,
+  leadMore: {
+    paddingHorizontal: MARGIN,
   },
-  biLabel: {
-    fontSize: 12,
-    color: C.secondary,
+  overlineRow: {
+    flexDirection: "row",
+    alignItems: "baseline",
+    justifyContent: "space-between",
+    gap: 12,
   },
-  biVal: {
-    fontSize: 16,
-    fontWeight: "600",
-    color: C.label,
+  clear: {
+    fontSize: 15,
+    color: C.tint,
   },
-  val: {
-    fontSize: 16,
-    color: C.secondary,
+  scope: {
+    fontSize: 15,
+    color: support,
+    paddingHorizontal: MARGIN,
+    paddingBottom: 10,
   },
-  valBold: {
-    fontSize: 16,
-    fontWeight: "600",
-    color: C.label,
+  chart: {
+    paddingHorizontal: MARGIN,
+    paddingTop: 18,
   },
-  backBanner: {
+  afterChart: {
+    marginTop: 14,
+  },
+  swatch: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+  },
+  back: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    paddingHorizontal: 16,
-    paddingVertical: 13,
+    gap: 4,
+    alignSelf: "flex-start",
+    paddingHorizontal: MARGIN - 4,
+    paddingVertical: 6,
+    minHeight: 44,
   },
-  backBannerTitle: {
-    flex: 1,
-    textAlign: "right",
-    fontSize: 15,
-    fontWeight: "600",
-    color: C.label,
+  backText: {
+    fontSize: 17,
+    color: C.tint,
   },
+  dim: { opacity: 0.5 },
 });

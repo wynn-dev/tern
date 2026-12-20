@@ -58,7 +58,7 @@ import type {
   SpendingReport,
   Subscriptions,
 } from "./types";
-import { Figure, Item, List, MARGIN, SectionTitle, tone, type as typeScale } from "../design";
+import { Figure, Item, List, MARGIN, SectionTitle, support, tone, type as typeScale } from "../design";
 import {
   Column,
   InlineLoad,
@@ -701,6 +701,7 @@ export function HomeScreen({ through }: { through?: string }) {
   };
 
   useBar({
+    title: "Home",
     items: [
       "space",
       {
@@ -717,7 +718,7 @@ export function HomeScreen({ through }: { through?: string }) {
   });
 
   return (
-    <Page title="Home">
+    <Page>
       {accountsQ.isLoading ? (
         <InlineLoad />
       ) : accountsQ.error ? (
@@ -777,7 +778,7 @@ const styles = StyleSheet.create({
   },
   legendText: {
     fontSize: 12,
-    color: C.secondary,
+    color: support,
   },
   section: {},
   actionText: {
@@ -799,7 +800,7 @@ const styles = StyleSheet.create({
   planUsed: {
     flex: 1,
     fontSize: 17,
-    color: C.secondary,
+    color: support,
     fontVariant: ["tabular-nums"],
   },
   planStrong: {
@@ -819,7 +820,7 @@ const styles = StyleSheet.create({
   },
   footNote: {
     fontSize: 13,
-    color: C.secondary,
+    color: support,
   },
   empty: {
     paddingHorizontal: 24,
@@ -837,7 +838,7 @@ const styles = StyleSheet.create({
   emptyBody: {
     fontSize: 17,
     lineHeight: 23,
-    color: C.secondary,
+    color: support,
     textAlign: "center",
     maxWidth: 320,
   },

@@ -28,7 +28,7 @@ import {
 import { BAR_TEXT_MAX, C, GROUP_RADIUS } from "@/components/theme";
 import { haptic } from "@/lib/haptics";
 import { useSizeClass } from "@/lib/useSizeClass";
-import { tone as tone_, MARGIN } from "../design";
+import { tone as tone_, MARGIN, support } from "../design";
 import { Button, Group, Row, Sheet, useMoney } from "../native";
 import { formatDate, fromPickerDate, pickerDate } from "./format";
 
@@ -789,12 +789,12 @@ const styles = StyleSheet.create({
   lede: {
     fontSize: 15,
     lineHeight: 20,
-    color: C.secondary,
+    color: support,
   },
   overline: {
     fontSize: 15,
     fontWeight: "500",
-    color: C.secondary,
+    color: support,
   },
   column: {
     width: "100%",
@@ -811,7 +811,7 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 15,
     fontWeight: "600",
-    color: C.secondary,
+    color: support,
   },
   linkText: {
     fontSize: 15,
@@ -872,7 +872,7 @@ const styles = StyleSheet.create({
   filterText: {
     fontSize: 15,
     fontWeight: "500",
-    color: C.secondary,
+    color: support,
   },
   filterTextActive: {
     color: C.label,
@@ -892,7 +892,7 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 14,
     lineHeight: 19,
-    color: C.secondary,
+    color: support,
   },
   emptyBox: {
     paddingHorizontal: 32,
@@ -909,7 +909,7 @@ const styles = StyleSheet.create({
   emptyMessage: {
     fontSize: 15,
     lineHeight: 20,
-    color: C.secondary,
+    color: support,
     textAlign: "center",
   },
   emptyAction: {
@@ -931,11 +931,11 @@ const styles = StyleSheet.create({
   },
   choiceSub: {
     fontSize: 14,
-    color: C.secondary,
+    color: support,
   },
   choiceValue: {
     fontSize: 17,
-    color: C.secondary,
+    color: support,
     fontVariant: ["tabular-nums"],
   },
   pickerWrap: {
