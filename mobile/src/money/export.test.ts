@@ -42,3 +42,12 @@ test("an export lives in the app's cache only while the share sheet is open, sha
   clearExports(left.io);
   expect(left.present()).toBe(false);
 });
+
+test("a suspension during the temporary write cancels sharing and removes the export", async () => {
+  const { io, log, present } = fakeIO();
+  await shareExport(async () => new Uint8Array(1), "database", new AbortController().signal, io,
+    () => !log.some(event => event.startsWith("write")));
+  expect(log.some(event => event.startsWith("write"))).toBe(true);
+  expect(log.some(event => event.startsWith("share"))).toBe(false);
+  expect(present()).toBe(false);
+});

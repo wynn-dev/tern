@@ -1,11 +1,31 @@
 import { expect, test } from "bun:test";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { createFind } from "./find";
-import { moneySession } from "./session";
+import { moneySession, refreshMoney } from "./session";
 import { transport, type Access } from "./transport";
 
 const server = "https://phone.example.test:8543/tern";
 const linked = { state: "linked", role: "owner", context: "synthetic" } as const;
 const edit = { method: "PATCH", body: { notes: "Lunch" } } as const;
+
+test("a refresh replaces earlier reads, even if a stale reply arrives last, without replaying consent", async () => {
+  const client = new QueryClient();
+  const stale = Promise.withResolvers<number>();
+  const consent = Promise.withResolvers<number>();
+  const queryKey = ["/accounts"];
+  let requests = 0;
+  const observer = new QueryObserver(client, { queryKey, initialData: 1, queryFn: () => ++requests === 1 ? stale.promise : Promise.resolve(3) });
+  const stop = observer.subscribe(() => {});
+  const pending = client.fetchQuery({ queryKey: ["bank-return", "test"], queryFn: () => consent.promise });
+  await refreshMoney(client);
+  stale.resolve(2);
+  consent.resolve(4);
+  expect(await pending).toBe(4);
+  expect(requests).toBe(2);
+  expect(client.getQueryData(queryKey)).toBe(3);
+  stop();
+  client.clear();
+});
 
 async function fixture() {
   let access: Access = linked;

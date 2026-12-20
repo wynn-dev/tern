@@ -17,7 +17,7 @@ import { Insights } from "./insights";
 import { discard, Load, MoneyContext } from "./native";
 import type { Role } from "./operation";
 import { location, type Place, type Where } from "./sections";
-import { moneySession } from "./session";
+import { moneySession, refreshMoney } from "./session";
 import { Preferences } from "./Settings";
 import { exportIO } from "./share";
 import { Transactions } from "./Transactions";
@@ -42,11 +42,7 @@ export function Surface(props: Props) {
 }
 
 function Ledger({ find, context, role, open, onBack, onFind, onSections, client }: Props & { client: QueryClient }) {
-  const refresh = useCallback(async () => {
-    const sections = { predicate: ({ queryKey }: { queryKey: readonly unknown[] }) => queryKey[0] !== "bank-return" };
-    await client.cancelQueries(sections);
-    await client.invalidateQueries(sections);
-  }, [client]);
+  const refresh = useCallback(() => refreshMoney(client), [client]);
   const session = useMemo(() => moneySession(find, context, role, refresh), [find, context, role, refresh]);
   const { api, active, ready, signal } = session;
   const suspended = useStore(find.store, state => !!state.suspended);
@@ -93,7 +89,10 @@ function Ledger({ find, context, role, open, onBack, onFind, onSections, client 
   useLayoutEffect(() => {
     const where = location(path);
     if (!open) moneyArrive(grant, where.page ?? where.section, false);
-    onSections({ ...where, nested: path.includes("#"), go: to => go(to, { discarded: dirty.current.size > 0 }) });
+    onSections({ ...where, nested: path.includes("#"), go: to => {
+      if (path === to && dismissDetail && !dirty.current.size) dismissDetail();
+      else go(to, { discarded: dirty.current.size > 0 });
+    } });
     onBack(stack.length > 1 || dismissDetail ? back : null);
   }, [onSections, onBack, path, stack, go, back, grant, open, dismissDetail]);
   const swipe = usePanGesture({
@@ -166,11 +165,9 @@ function Ledger({ find, context, role, open, onBack, onFind, onSections, client 
   if (!settings.data || !format) return <Load error={settings.error} retry={settings.refetch} />;
   const share = (kind: "transactions" | "database") => {
     if (!owner || !active()) return;
-    void shareExport(async () => {
-      const bytes = await find.api.export(context, kind, signal, session.guard());
-      await ready();
-      return bytes;
-    }, kind, signal, { ...exportIO, say: notify });
+    const allowed = session.guard();
+    void shareExport(() => find.api.export(context, kind, signal, allowed), kind, signal,
+      { ...exportIO, say: notify }, () => allowed(role));
   };
   const Pill = isLiquidGlassAvailable() ? GlassView : View;
   return <GestureDetector gesture={swipe}>

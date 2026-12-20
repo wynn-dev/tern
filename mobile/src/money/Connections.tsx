@@ -114,6 +114,7 @@ function Banking() {
   const query = useRead<EnableBankingStatus>(banking);
   const [keys, edit] = useState(false);
   const [country, select] = useState("");
+  const [names] = useState(() => Intl.DisplayNames && new Intl.DisplayNames("en", { type: "region" }));
   const [bank, choose] = useState("");
   const banks = useRead<Bank[]>(country ? `${banking}/banks?country=${country}` : null);
   const { run, busy } = useAction();
@@ -129,7 +130,7 @@ function Banking() {
     {status.links.map(link => <LinkedBank key={link.id} link={link} status={status} map={mapping === link.id} />)}
     {status.links.length > 1 && <Button disabled={busy} title="Sync All Banks" onPress={() => run(async () => notify(synced(await api<SyncResult>(`${banking}/sync`, { method: "POST" }))))} />}
     {app?.active && app.redirectRegistered && <Group title="Connect a bank" footer={banks.data && !banks.data.length ? "No banks available in this country." : undefined}>
-      <Picker title="Country" value={country} choices={app.countries.map(id => ({ id, name: id }))} set={value => { select(value); choose(""); }} />
+      <Picker title="Country" value={country} choices={app.countries.map(id => ({ id, name: names?.of(id) ?? id })).sort((first, second) => first.name.localeCompare(second.name))} set={value => { select(value); choose(""); }} />
       {country && (banks.data ? <Picker title="Bank" value={bank} choices={banks.data.map(item => ({ id: item.name, name: item.name, detail: `${item.maxAccessDays} days of access` }))} set={choose} /> : <Load error={banks.error} retry={banks.refetch} />)}
       {!!bank && <Button title="Continue to Bank" onPress={start} disabled={busy} />}
     </Group>}

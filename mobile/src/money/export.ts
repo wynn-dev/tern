@@ -25,21 +25,21 @@ let busy = false;
  * phone keeps it just for the share sheet (Save to Files, AirDrop, Mail), then
  * deletes it, whatever was chosen.
  */
-export async function shareExport(get: () => Promise<Uint8Array>, kind: ExportKind, signal: AbortSignal, on: ExportIO) {
+export async function shareExport(get: () => Promise<Uint8Array>, kind: ExportKind, signal: AbortSignal, on: ExportIO, active = () => true) {
   if (busy) return;
   busy = true;
   clearExports(on);
   try {
     on.say("Preparing the export…");
     const bytes = await get();
-    if (signal.aborted) return;
+    if (signal.aborted || !active()) return;
     on.folder().create({ intermediates: true, idempotent: true });
     const file = on.file(exportName(kind));
     await file.write(bytes);
-    if (signal.aborted) return;
+    if (signal.aborted || !active()) return;
     await on.share(file.uri);
   } catch {
-    if (!signal.aborted) on.fail("Tern couldn’t prepare the export. Check that you’re connected to Tern, then try again.");
+    if (!signal.aborted && active()) on.fail("Tern couldn’t prepare the export. Check that you’re connected to Tern, then try again.");
   } finally {
     clearExports(on);
     busy = false;

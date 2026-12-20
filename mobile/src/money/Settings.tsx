@@ -13,13 +13,20 @@ import { useCategories, usePayees } from "./Entry";
 import { Button, Field, Group, Heading, IconButton, Load, Page, Row, Sheet, useMoney, useRead } from "./native";
 import { location } from "./sections";
 
-const locales = "en-GB en-US en-IE en-AU en-CA de-DE de-AT de-CH fr-FR fr-BE fr-CH nl-NL nl-BE es-ES it-IT pt-PT pt-BR sv-SE da-DK nb-NO fi-FI pl-PL cs-CZ hu-HU ro-RO el-GR ja-JP".split(" ");
+const regions: Record<string, string> = {
+  "en-GB": "United Kingdom", "en-US": "United States", "en-IE": "Ireland", "en-AU": "Australia", "en-CA": "Canada",
+  "de-DE": "Germany", "de-AT": "Austria", "de-CH": "Switzerland (German)", "fr-FR": "France", "fr-BE": "Belgium (French)",
+  "fr-CH": "Switzerland (French)", "nl-NL": "Netherlands", "nl-BE": "Belgium (Dutch)", "es-ES": "Spain", "it-IT": "Italy",
+  "pt-PT": "Portugal", "pt-BR": "Brazil", "sv-SE": "Sweden", "da-DK": "Denmark", "nb-NO": "Norway", "fi-FI": "Finland",
+  "pl-PL": "Poland", "cs-CZ": "Czechia", "hu-HU": "Hungary", "ro-RO": "Romania", "el-GR": "Greece", "ja-JP": "Japan",
+};
+const zoneName = (zone: string) => zone.split("/").at(-1)!.replaceAll("_", " ");
 
 export function Preferences() {
   const { path, owner, settings, go, share } = useMoney();
   const [editing, show] = useState<"format" | "starter" | "rates">();
-  const setup = useRead<SetupStatus>(owner ? "/setup" : null);
   const page = location(path).page;
+  const setup = useRead<SetupStatus>(owner && page === "/settings?section=general" ? "/setup" : null);
   if (page === "/settings?section=payees") return <Payees />;
   if (page === "/settings?section=rules") return <Rules />;
   if (page === "/settings?section=connections" && owner) return <Connections />;
@@ -33,8 +40,8 @@ export function Preferences() {
     <Group title="Money and time" footer={!owner ? "Manage connections, preferences and exports on your computer." : undefined}>
       <Row title="Budget currency" value={settings.currency} onPress={owner ? () => show("format") : undefined} />
       {owner && <Row title="Exchange rates" onPress={() => show("rates")} />}
-      <Row title="Region" value={settings.locale || "en-GB"} onPress={owner ? () => show("format") : undefined} />
-      <Row title="Time zone" value={settings.timeZone || settings.effectiveTimeZone || "Automatic"} onPress={owner ? () => show("format") : undefined} />
+      <Row title="Region" value={regions[settings.locale || "en-GB"] ?? settings.locale} onPress={owner ? () => show("format") : undefined} />
+      <Row title="Time zone" value={zoneName(settings.timeZone || settings.effectiveTimeZone || "Automatic")} onPress={owner ? () => show("format") : undefined} />
       {owner && <Row title="Bank and assistant address" subtitle={settings.publicUrl || "Automatic"} onPress={() => show("format")} />}
     </Group>
     {owner && setup.data && (setup.data.categoriesReplaceable || !setup.data.accounts || !setup.data.mcpTokens) && <Group title="Setup">
@@ -58,6 +65,8 @@ function Format({ fixed, close }: { fixed: boolean; close(): void }) {
   const [currency, setCurrency] = useState(settings.currency);
   const [locale, setLocale] = useState(settings.locale);
   const [timeZone, zone] = useState(settings.timeZone);
+  const [zones] = useState(() => Intl.supportedValuesOf?.("timeZone")?.map(id => ({ id, name: zoneName(id), detail: id })));
+  const [choices] = useState(() => Object.entries(regions).map(([id, name]) => ({ id, name, detail: new Intl.NumberFormat(id).format(12345.67) })));
   const [publicUrl, address] = useState(settings.publicUrl);
   const body = { currency, locale, timeZone, publicUrl };
   const patch = Object.fromEntries(Object.entries(body).filter(([key, value]) => settings[key as keyof typeof body] !== value));
@@ -66,8 +75,10 @@ function Format({ fixed, close }: { fixed: boolean; close(): void }) {
   }}>
     <Group footer={fixed ? "Your budget currency is fixed once you have transactions." : undefined}>
       {fixed ? <Row title="Currency" value={currency} /> : <Picker title="Currency" value={currency} choices={currencies} set={setCurrency} />}
-      <Picker title="Region" value={locale || "en-GB"} choices={locales.map(id => ({ id, name: id, detail: new Intl.NumberFormat(id).format(12345.67) }))} set={setLocale} />
-      <Field label="Time zone" value={timeZone} placeholder={settings.effectiveTimeZone || "Automatic"} autoCapitalize="none" autoCorrect={false} onChangeText={zone} />
+      <Picker title="Region" value={locale || "en-GB"} fallback={locale} choices={choices} set={setLocale} />
+      {zones?.length ? <Picker title="Time zone" value={timeZone} fallback={zoneName(timeZone)} set={zone}
+        choices={[{ id: "", name: "Automatic" }, { id: "UTC", name: "UTC" }, ...zones.filter(item => item.id !== "UTC")]} /> :
+        <Field label="Time zone" value={timeZone} placeholder={settings.effectiveTimeZone || "Automatic"} autoCapitalize="none" autoCorrect={false} onChangeText={zone} />}
       <Button title="Use iPhone Time Zone" onPress={() => zone(Intl.DateTimeFormat().resolvedOptions().timeZone)} />
     </Group>
     <Group title="Bank and assistant address" footer="Use the address that banks and assistants can reach. Leave blank for the default.">

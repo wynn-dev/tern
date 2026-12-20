@@ -1,8 +1,15 @@
+import type { QueryClient, QueryFilters } from "@tanstack/react-query";
 import type { Pairing } from "@/lib/session";
 import { protectedServer, transport } from "./transport";
 import type { createFind } from "./find";
 import type { Api } from "./data";
 import type { Role } from "./operation";
+
+export async function refreshMoney(client: QueryClient) {
+  const sections: QueryFilters = { predicate: query => query.queryKey[0] !== "bank-return" };
+  await client.cancelQueries(sections);
+  await client.invalidateQueries(sections);
+}
 
 export function endMoneyAccess(pairing: Pairing | null) {
   if (!pairing?.token || !pairing.deviceId || !protectedServer(pairing.server)) return;
