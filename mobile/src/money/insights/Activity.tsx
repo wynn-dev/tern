@@ -644,7 +644,10 @@ export function ActivityScreen({
                       />
                       <View style={{ flex: 1, gap: 2 }}>
                         <Text style={styles.entryTitle}>
-                          {runSummary(item.entries)}
+                          {(() => {
+                            const s = runSummary(item.entries);
+                            return s ? s[0].toUpperCase() + s.slice(1) : s;
+                          })()}
                         </Text>
                         <Text numberOfLines={1} style={styles.entryMeta}>
                           {`${actorLabel}   ${formatTime(item.entries[0].at)}`}

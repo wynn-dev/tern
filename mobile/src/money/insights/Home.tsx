@@ -204,10 +204,6 @@ function NeedsYouBlock({ data }: { data: HomeData }) {
     () => data.overspent.reduce((sum, c) => sum + Math.abs(c.available), 0),
     [data.overspent],
   );
-  const overspentNames = useMemo(
-    () => data.overspent.slice(0, 3).map((c) => c.name).join(", "),
-    [data.overspent],
-  );
   const hasAnything =
     data.connIssues.length > 0 ||
     data.attentionGroups.length > 0 ||
@@ -257,7 +253,6 @@ function NeedsYouBlock({ data }: { data: HomeData }) {
 
       {data.uncategorizedCount > 0 ? (
         <Row
-          icon="tray"
           title="Uncategorized"
           value={
             <TabularText style={styles.rowAmount}>
@@ -270,7 +265,6 @@ function NeedsYouBlock({ data }: { data: HomeData }) {
 
       {data.overspent.length === 1 ? (
         <Row
-          icon="exclamationmark.circle"
           title={data.overspent[0].name}
           subtitle="Over plan"
           value={
@@ -284,9 +278,7 @@ function NeedsYouBlock({ data }: { data: HomeData }) {
         />
       ) : data.overspent.length > 1 ? (
         <Row
-          icon="exclamationmark.circle"
           title={`${data.overspent.length} over plan`}
-          subtitle={overspentNames}
           value={
             <TabularText style={[styles.rowAmount, { color: C.red }]}>
               {formatMoney(overspentTotal, data.currency)}
