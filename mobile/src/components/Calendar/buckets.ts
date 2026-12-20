@@ -176,9 +176,22 @@ export function clampRenderRange(cur: RenderRange | null, lo: number, hi: number
   return rLo === cur.lo && rHi === cur.hi ? cur : { lo: rLo, hi: rHi };
 }
 
-/** Expands the mounted day slice outward by `step` days on each unfinished side toward `[lo, hi)`. */
+/**
+ * Expands the mounted day slice outward by at most `step` total columns toward `[lo, hi)`,
+ * preferring the side with more remaining unmounted buffer (ties favor forward/right), so
+ * incremental expansion mounts a single column per frame instead of 2–6 columns at once.
+ */
 export function stepRenderRange(cur: RenderRange, lo: number, hi: number, step: number): RenderRange {
-  const nextLo = Math.max(lo, cur.lo - step);
-  const nextHi = Math.min(hi, cur.hi + step);
+  let nextLo = cur.lo;
+  let nextHi = cur.hi;
+  let left = Math.max(1, step);
+  while (left > 0) {
+    const remRight = Math.max(0, hi - nextHi);
+    const remLeft = Math.max(0, nextLo - lo);
+    if (remRight === 0 && remLeft === 0) break;
+    if (remRight >= remLeft) nextHi++;
+    else nextLo--;
+    left--;
+  }
   return nextLo === cur.lo && nextHi === cur.hi ? cur : { lo: nextLo, hi: nextHi };
 }

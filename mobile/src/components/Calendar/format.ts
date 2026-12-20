@@ -153,3 +153,28 @@ export function cachedEventSteps(span: { start: number; end: number; all_day?: n
   if (span.all_day) return STEPS_ALL_DAY;
   return span.end - span.start <= 15 * 60_000 ? STEPS_SHORT : STEPS_FULL;
 }
+
+const opaqueTintCache = new Map<string, string>();
+
+/**
+ * Pre-blends `tint(hex, alpha)` over iOS systemBackground (#ffffff light / #000000 dark)
+ * so EventChip can paint an opaque backgroundColor directly on its container instead of
+ * mounting a second full-size alpha-blended child view per chip.
+ */
+export function opaqueTint(hex: string, alpha: number, dark: boolean): string {
+  const key = `${hex}|${alpha}|${dark ? 1 : 0}`;
+  let hit = opaqueTintCache.get(key);
+  if (hit !== undefined) return hit;
+  let h = hex.replace("#", "");
+  if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+  const n = Number.parseInt(h.slice(0, 6), 16);
+  const r = Number.isFinite(n) ? (n >> 16) & 255 : 142;
+  const g = Number.isFinite(n) ? (n >> 8) & 255 : 142;
+  const b = Number.isFinite(n) ? n & 255 : 147;
+  const bg = dark ? 0 : 255;
+  const inv = 1 - alpha;
+  hit = `rgb(${Math.round(r * alpha + bg * inv)},${Math.round(g * alpha + bg * inv)},${Math.round(b * alpha + bg * inv)})`;
+  if (opaqueTintCache.size > 256) opaqueTintCache.clear();
+  opaqueTintCache.set(key, hit);
+  return hit;
+}
