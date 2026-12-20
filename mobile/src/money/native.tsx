@@ -123,7 +123,18 @@ export function Page({ title, action, children, bare }: Partial<HeadingProps> & 
   </ScrollView>;
 }
 
-export function Group({ title, footer, children }: Content & { title?: string; footer?: string }) {
+/** Rows inside a plain group sit at the page's margin, straight on the page, as design.tsx's lists do. */
+const Plain = createContext(false);
+
+export function Group({ title, footer, children, plain }: Content & { title?: string; footer?: string; plain?: boolean }) {
+  if (plain) return <Plain value>
+    {title ? <Text accessibilityRole="header" style={[styles.caption, { marginHorizontal: 20, marginTop: 22, marginBottom: 2 }]}>{title}</Text> : null}
+    {Children.toArray(children).map((child, index) => <Fragment key={typeof child === "object" && "key" in child ? child.key : index}>
+      {index > 0 && <View style={[styles.line, { marginLeft: 20 }]} />}
+      {child}
+    </Fragment>)}
+    {footer ? <Text style={[styles.foot, { marginHorizontal: 20, marginTop: 8 }]}>{footer}</Text> : null}
+  </Plain>;
   return <View style={{ gap: 7 }}>
     {title ? <Text accessibilityRole="header" style={styles.caption}>{title}</Text> : null}
     <View style={styles.group}>
@@ -140,6 +151,8 @@ type Action = { title: string; icon?: Icon; onPress?: () => void; disabled?: boo
 export function Row({ title, subtitle, icon, color, value, children, onPress, disabled }: Content & Action & {
   subtitle?: string; color?: ColorValue; value?: ReactNode;
 }) {
+  const plain = useContext(Plain);
+  const frame = plain ? [styles.row, styles.plainRow] : styles.row;
   const body = <>
     {icon && <SymbolView name={icon} tintColor={color ?? C.label} size={20} style={{ width: 25 }} />}
     <View style={{ flex: 1, gap: 2 }}>
@@ -151,8 +164,8 @@ export function Row({ title, subtitle, icon, color, value, children, onPress, di
     {onPress && <SymbolView name="chevron.right" size={13} weight="semibold" tintColor={C.tertiary} />}
   </>;
   return onPress ? <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress}
-    style={({ pressed }) => [styles.row, pressed && { backgroundColor: C.selected }, disabled && styles.dim]}>{body}</Pressable> :
-    <View style={styles.row}>{body}</View>;
+    style={({ pressed }) => [frame, pressed && { backgroundColor: C.selected }, disabled && styles.dim]}>{body}</Pressable> :
+    <View style={frame}>{body}</View>;
 }
 
 export function Field({ label, style, ...input }: TextInputProps & { label: string }) {
@@ -192,8 +205,8 @@ export function discard(leave: () => void) {
   ]);
 }
 
-export function Sheet({ title, onClose, onSave, onNext, saveLabel, dirty, disabled, children, list, visible = true, onDismiss }: Content & {
-  visible?: boolean; onDismiss?: () => void;
+export function Sheet({ title, onClose, onSave, onNext, saveLabel, dirty, disabled, children, list, plain, visible = true, onDismiss }: Content & {
+  visible?: boolean; onDismiss?: () => void; plain?: boolean;
   title: string; onClose(): void; onSave?: () => void | Promise<void>; onNext?: () => Promise<void>; saveLabel?: string; dirty?: boolean; disabled?: boolean; list?: boolean;
 }) {
   const { suspended } = useMoney();
@@ -214,7 +227,7 @@ export function Sheet({ title, onClose, onSave, onNext, saveLabel, dirty, disabl
     finally { saving.current = false; setBusy(false); }
   };
   return <Modal visible={visible} onDismiss={onDismiss} presentationStyle="pageSheet" animationType="slide" allowSwipeDismissal={!dirty && !busy && !suspended} onRequestClose={close}>
-    <View style={styles.screen}>
+    <View style={plain ? styles.plain : styles.screen}>
       <View onAccessibilityEscape={close} pointerEvents={suspended ? "none" : "auto"} accessibilityElementsHidden={suspended}
         style={{ flex: 1, paddingLeft: left, paddingRight: right, opacity: suspended ? 0 : 1 }}>
         <View style={styles.bar}>
@@ -232,7 +245,7 @@ export function Sheet({ title, onClose, onSave, onNext, saveLabel, dirty, disabl
             const field = TextInput.State.currentlyFocusedInput();
             if (field) form.current?.scrollResponderScrollNativeHandleToKeyboard(field, event.nativeEvent.layout.y + 20, true);
           }}
-          contentContainerStyle={[styles.page, { paddingBottom: 52 }]}>{children}
+          contentContainerStyle={[styles.page, plain && { paddingHorizontal: 0 }, { paddingBottom: 52 }]}><Plain value={!!plain}>{children}</Plain>
           {onNext && <Button title="Save and Next" disabled={disabled || busy} onPress={() => save(onNext)} />}
         </ScrollView>}
       </View>
@@ -250,6 +263,7 @@ const styles = StyleSheet.create({
   foot: { fontSize: 13, color: C.secondary, marginHorizontal: 16 },
   group: { backgroundColor: C.cell, borderRadius: GROUP_RADIUS, borderCurve: "continuous", overflow: "hidden" },
   line: { height: StyleSheet.hairlineWidth, marginLeft: 18, backgroundColor: C.separator },
+  plainRow: { paddingHorizontal: 20, minHeight: 52 },
   row: { paddingHorizontal: 18, paddingVertical: 8, minHeight: 50, flexDirection: "row", gap: 10, alignItems: "center" },
   text: { fontSize: 17, color: C.label },
   amount: { fontSize: 17, color: C.label, fontVariant: ["tabular-nums"], flexShrink: 1 },

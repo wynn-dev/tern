@@ -1,7 +1,7 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { SymbolView } from "expo-symbols";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActionSheetIOS, ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 import Swipeable from "react-native-gesture-handler/ReanimatedSwipeable";
 import Animated, { useAnimatedReaction, useSharedValue, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -14,7 +14,8 @@ import { Entry, EntryEditor, PayeePicker, useCategories, useDeleteEntries } from
 import { transactionDay } from "./format";
 import { Import } from "./Import";
 import { checkEntries, filters, takesCategory, transactionTitle } from "./ledger";
-import { Amount, Button, Group, Heading, IconButton, Load, Row, Sheet, useMoney, useRead } from "./native";
+import { ContextMenu, DayHeader, EntryMark, Item, MARGIN, TextAction, tone, type, type MenuAction } from "./design";
+import { Amount, Button, Group, Load, Row, Sheet, useBar, useMoney, useRead } from "./native";
 
 const scopes = { cash: "Net cash flow", income: "Income", goal: "Goal spending", spending: "Spending", budget: "Budget activity" };
 
@@ -101,16 +102,7 @@ export function Register({ accounts, account }: { accounts: Account[]; account?:
     setFilter(value); show(undefined); select(null); open(undefined); pin(undefined);
   };
   const toggle = (id: number) => select(previous => previous?.includes(id) ? previous.filter(key => key !== id) : [...previous ?? [], id]);
-  const options = () => {
-    if (!isActive()) return;
-    const items = ["Select Entries", "Review Uncategorized", ...(owner ? ["Import CSV"] : []), "Cancel"];
-    ActionSheetIOS.showActionSheetWithOptions({ options: items, cancelButtonIndex: items.length - 1 }, index => {
-      if (!isActive()) return;
-      if (index === 0) select([]);
-      if (index === 1) { setText(""); apply({ uncategorized: true, accountId: scoped }); show("review"); }
-      if (items[index] === "Import CSV") show("csv");
-    });
-  };
+  const review = () => { setText(""); apply({ uncategorized: true, accountId: scoped }); show("review"); };
   const link = () => action.run(async () => {
     const [first, second] = selected;
     if (selected.some(item => item.transferId || item.startingBalance) || first.accountId === second.accountId || first.amount * second.amount >= 0 ||
@@ -132,39 +124,74 @@ export function Register({ accounts, account }: { accounts: Account[]; account?:
   const more = () => { if (!page.isFetching && page.hasNextPage) void page.fetchNextPage(); };
   const totals = summary?.sums.map(sum => format(filter.scope && filter.scope !== "income" && filter.scope !== "cash" ? -sum.amount : sum.amount, sum.currency, !filter.scope));
   const add = () => accounts.some(item => !item.closed) ? show("add") : go("/accounts?add=choose");
+  // the day's net beside its heading, from what's loaded, when the day's entries share one currency (transfers and
+  // opening balances aside: they move money, they don't spend it)
+  const days = useMemo(() => {
+    const net = new Map<string, { currency?: string; amount: number; mixed: boolean }>();
+    for (const row of rows) {
+      if (row.transferId || row.startingBalance) continue;
+      const unit = accounts.find(item => item.id === row.accountId)?.currency;
+      const day = net.get(row.date) ?? { currency: unit, amount: 0, mixed: false };
+      net.set(row.date, { currency: day.currency, amount: day.amount + row.amount, mixed: day.mixed || day.currency !== unit });
+    }
+    return net;
+  }, [rows, accounts]);
+  // a wide list (unfolded, nothing open beside it) sets each day's date in a column of its own, as a statement does;
+  // folded, the day heads its rows with its net, so names and amounts keep the width
+  const [listWidth, setListWidth] = useState(0);
+  const statement = listWidth >= 520;
+  // the bar is the register's while it shows; folded, an open entry takes it over
+  useBar(detail != null && !wide ? null : selection ? {
+    title: `${count.format(selected.length)} Selected`,
+    items: [
+      { key: "all", label: "Select All Loaded", icon: "checklist", onPress: () => select(rows.map(row => row.id)) },
+      "space",
+      { key: "category", label: "Assign Category", icon: "tag", disabled: !selected.length, onPress: () => show("category") },
+      { key: "link", label: "Link as Transfer", icon: "link", hidden: selected.length !== 2, disabled: action.busy, onPress: link },
+      { key: "delete", label: "Delete", icon: "trash", disabled: !selected.length, onPress: () => remove(selected, () => select(null)) },
+      "space",
+      { key: "done", label: "Done", icon: "checkmark", prominent: true, onPress: () => select(null) },
+    ],
+  } : {
+    title: account?.name ?? "Transactions",
+    items: [
+      { key: "more", label: "Ledger Options", icon: "ellipsis", items: [
+        { key: "select", label: "Select Entries", icon: "checkmark.circle", onPress: () => select([]) },
+        { key: "review", label: "Review Uncategorized", icon: "tag", onPress: review },
+        { key: "csv", label: "Import CSV", icon: "square.and.arrow.down", hidden: !owner, onPress: () => show("csv") },
+      ] },
+      "space",
+      { key: "add", label: "Add Transaction", icon: "plus", onPress: add },
+    ],
+  });
+  const scope = filter.scope ? scopes[filter.scope] : filter.uncategorized ? "Uncategorized" : active ? "Filtered" : null;
   return <View style={styles.root} onLayout={event => setWide(event.nativeEvent.layout.width >= 580)}>
-    <View style={[styles.register, !!detail && !wide && { display: "none" }]}>
-      <View style={styles.top}>
-        <Heading title={selection ? `${count.format(selected.length)} Selected` : account?.name ?? "Transactions"} action={selection ?
-          <IconButton title="Cancel Selection" icon="xmark" onPress={() => select(null)} /> : <View style={styles.actions}>
-            <IconButton title="Ledger Options" icon="ellipsis" onPress={options} />
-            <IconButton title="Add Transaction" icon="plus" onPress={add} />
-          </View>} />
-        {selection ? <View style={styles.actions}>
-          <IconButton title="Select Loaded Entries" icon="checkmark.circle" onPress={() => select(rows.map(row => row.id))} />
-          <IconButton title="Assign Category" icon="tag" disabled={!selected.length} onPress={() => show("category")} />
-          {selected.length === 2 && <IconButton title="Link as Transfer" icon="link" disabled={action.busy} onPress={link} />}
-          <IconButton title="Delete" icon="trash" disabled={!selected.length} onPress={() => remove(selected, () => select(null))} />
-        </View> : <View style={styles.actions}>
-          <View style={{ flex: 1 }}><Search value={text} onChange={value => { setText(value); pin(undefined); list.current?.scrollToOffset({ offset: 0, animated: false }); }} hint={wide && detail ? "Search" : "Payee, category or amount"} /></View>
-          <IconButton title="Filters" icon={active ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle"} onPress={() => show("filter")} />
-        </View>}
-        {summary && <View style={styles.summary}>
-          <Text style={styles.caption}>{filter.scope ? scopes[filter.scope] : filter.uncategorized ? "Uncategorized" : "Net"} ({count.format(summary.total)})</Text>
-          <Text style={[styles.caption, { flexShrink: 1, textAlign: "right" }]}>{totals?.join(", ")}</Text>
-          {active && <Pressable hitSlop={10} accessibilityRole="button" accessibilityLabel="Clear Filters" onPress={() => apply({})}><SymbolView name="xmark.circle.fill" tintColor={C.secondary} size={17} /></Pressable>}
-        </View>}
-      </View>
+    <View style={[styles.register, !!detail && !wide && { display: "none" }]} onLayout={event => setListWidth(event.nativeEvent.layout.width)}>
       <FlatList ref={list} data={rows} keyExtractor={row => String(row.id)} initialNumToRender={13} windowSize={7}
         contentContainerStyle={{ paddingBottom: bottom + 32 }} automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled"
         onEndReached={more} onEndReachedThreshold={0.75} refreshing={page.isRefetching} onRefresh={refresh}
-        ListHeaderComponent={match.error && pinned ? <Load error={match.error} retry={match.refetch} /> :
-          linked && !selection && !rows.some(row => row.id === pinned) ? <Row title="Linked Entry" subtitle={transactionTitle(linked)} onPress={() => view(linked)} /> : undefined}
-        ListEmptyComponent={page.isPending ? <Load /> : !page.error ? <View style={{ margin: 28, gap: 12, alignItems: "center" }}>
-          <Text style={styles.primary}>{active || text ? "No Matches" : "No Transactions Yet"}</Text>
-          <Button title={active || text ? "Clear Search and Filters" : "Add Transaction"} onPress={() => { if (active || text) { setText(""); apply({}); } else add(); }} />
+        ListHeaderComponent={<>
+          {!selection && <View style={styles.top}>
+            <View style={{ flex: 1 }}><Search value={text} onChange={value => { setText(value); pin(undefined); list.current?.scrollToOffset({ offset: 0, animated: false }); }} hint={wide && detail ? "Search" : "Payee, category or amount"} /></View>
+            {/* filters sit with the search they narrow, as Mail's do, and fill in while any is on */}
+            <Pressable accessibilityRole="button" accessibilityLabel={active ? "Filters, On" : "Filters"} hitSlop={8} onPress={() => show("filter")}
+              style={({ pressed }) => [styles.filter, active && { backgroundColor: C.tint }, pressed && { opacity: 0.5 }]}>
+              <SymbolView name="line.3.horizontal.decrease" size={17} weight="semibold" tintColor={active ? "white" : C.label} />
+            </Pressable>
+          </View>}
+          {summary && (<View style={styles.summary}>
+            <Text numberOfLines={2} style={[type.footnote, { flex: 1 }]}>{scope ? `${scope}, ` : ""}{count.format(summary.total)} {summary.total === 1 ? "entry" : "entries"}{totals?.length ? `, net ${totals.join(", ")}` : ""}</Text>
+            {active && <Pressable hitSlop={10} accessibilityRole="button" accessibilityLabel="Clear Filters" onPress={() => apply({})}><Text style={[type.footnote, { color: C.tint }]}>Clear</Text></Pressable>}
+          </View>)}
+          {match.error && pinned ? <Load error={match.error} retry={match.refetch} /> :
+            linked && !selection && !rows.some(row => row.id === pinned) ? <Item title="Linked Entry" subtitle={transactionTitle(linked)} onPress={() => view(linked)} /> : null}
+        </>}
+        ListEmptyComponent={page.isPending ? <Load /> : !page.error ? <View style={styles.empty}>
+          <Text style={type.title}>{active || text ? "No Matches" : "No Transactions Yet"}</Text>
+          <Text style={[type.subhead, { textAlign: "center" }]}>{active || text ? "Nothing here fits this search and these filters." : "Add one, import a CSV or connect a bank."}</Text>
+          <TextAction align="center" title={active || text ? "Clear Search and Filters" : "Add Transaction"} onPress={() => { if (active || text) { setText(""); apply({}); } else add(); }} />
         </View> : undefined}
-        ListFooterComponent={page.error ? <Load error={page.error} retry={page.refetch} /> : page.isFetchingNextPage ? <ActivityIndicator /> : undefined}
+        ListFooterComponent={page.error ? <Load error={page.error} retry={page.refetch} /> : page.isFetchingNextPage ? <ActivityIndicator style={{ margin: 16 }} /> : undefined}
         renderItem={({ item, index }) => {
           const label = item.transferId ? item.categoryName ?? "Transfer" : item.categoryName ?? (takesCategory(accounts, item.accountId) ? "Uncategorized" : "");
           const selectedRow = selection ? selection.includes(item.id) : item.id === (detail ?? pinned);
@@ -173,7 +200,13 @@ export function Register({ accounts, account }: { accounts: Account[]; account?:
           const unit = currency(item.accountId);
           const erase = () => remove([item], () => open(undefined));
           const subtitle = !label || filter.uncategorized || filter.categoryIds?.length === 1 ? item.accountName : label;
-          const line = <Pressable accessibilityRole="button" accessibilityState={{ selected: selectedRow }} onLongPress={() => toggle(item.id)} onPress={() => view(item)}
+          const income = item.amount > 0 && !item.transferId;
+          const first = rows[index - 1]?.date !== item.date;
+          const lastOfDay = rows[index + 1]?.date !== item.date;
+          const day = days.get(item.date);
+          const when = new Date(fromIsoDay(item.date));
+          const monthChange = statement && rows[index - 1]?.date.slice(0, 7) !== item.date.slice(0, 7);
+          const line = <Pressable accessibilityRole="button" accessibilityState={{ selected: selectedRow }} onLongPress={selection ? () => toggle(item.id) : undefined} onPress={() => view(item)}
             accessibilityLabel={[name, format(item.amount, unit, true), pending && "Pending", label, item.accountName,
               item.balance != null && `Balance ${format(item.balance, unit)}`].filter(Boolean).join(", ")}
             accessibilityActions={selection ? [] : [{ name: "edit", label: "Edit" }, { name: "select", label: "Select" }, { name: "delete", label: "Delete" }]}
@@ -182,23 +215,40 @@ export function Register({ accounts, account }: { accounts: Account[]; account?:
               if (actionName === "select") toggle(item.id);
               if (actionName === "delete") erase();
             }}
-            style={({ pressed }) => [styles.line, (pressed || selectedRow) && styles.selected]}>
-            {selection && <SymbolView name={selectedRow ? "checkmark.circle.fill" : "circle"} tintColor={selectedRow ? C.tint : C.tertiary} size={21} />}
-            <View style={styles.label}>
-              <Text style={styles.primary} numberOfLines={1}>{name}</Text>
-              <View style={styles.subtitle}>
-                {pending && <SymbolView name="clock" tintColor={C.label} size={14} />}
-                <Text style={[styles.secondary, selectedRow && { opacity: 0.84 }]} numberOfLines={1}>{subtitle}</Text>
+            style={({ pressed }) => [styles.ruled, (pressed || selectedRow) && { backgroundColor: C.selected }]}>
+            {selection && <SymbolView name={selectedRow ? "checkmark.circle.fill" : "circle"} tintColor={selectedRow ? C.tint : C.tertiary} size={22} style={{ alignSelf: "center" }} />}
+            {statement && <View style={styles.gutter}>{first && <>
+              <Text allowFontScaling={false} style={styles.dayNumber}>{when.getDate()}</Text>
+              <Text allowFontScaling={false} style={styles.weekday}>{when.toLocaleDateString(settings.locale || undefined, { weekday: "short" })}</Text>
+            </>}</View>}
+            <View style={{ justifyContent: "center", paddingVertical: 10 }}>
+              <EntryMark category={label} transfer={!!item.transferId} uncategorized={label === "Uncategorized"} />
+            </View>
+            <View style={[styles.label, !lastOfDay && styles.rule]}>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={styles.payee} numberOfLines={1}>{name}</Text>
+                <View style={styles.subtitle}>
+                  {pending && <SymbolView name="clock" tintColor={C.secondary} size={13} />}
+                  <Text style={[type.subhead, { flexShrink: 1 }]} numberOfLines={1}>{subtitle}</Text>
+                </View>
+              </View>
+              <View style={styles.numbers}>
+                <Text numberOfLines={1} style={[type.figure, income && { color: tone.positive }]}>{format(item.amount, unit, true)}</Text>
+                {item.balance != null && <Text numberOfLines={1} style={[type.subhead, { fontVariant: ["tabular-nums"] }]}>{format(item.balance, unit)}</Text>}
               </View>
             </View>
-            <View style={styles.numbers}>
-              <Amount amount={item.amount} currency={currency(item.accountId)} signed style={{ fontWeight: "500", color: item.amount > 0 && !item.transferId ? C.green : C.label }} />
-              {item.balance != null && <Amount amount={item.balance} currency={currency(item.accountId)} style={styles.secondary} />}
-            </View>
           </Pressable>;
+          const menu = (): MenuAction[][] => [
+            [{ id: "edit", title: "Edit", icon: "pencil", onSelected: () => show(item) },
+              { id: "select", title: "Select", icon: "checkmark.circle", onSelected: () => select([item.id]) }],
+            [{ id: "delete", title: "Delete", icon: "trash", destructive: true, onSelected: erase }],
+          ];
           return <>
-            {rows[index - 1]?.date !== item.date && <Text style={styles.date}>{transactionDay(item.date)}</Text>}
-            {selection ? line : <SwipeRow edit={() => show(item)} erase={erase}>{line}</SwipeRow>}
+            {monthChange && <Text accessibilityRole="header" style={styles.month}>{when.toLocaleDateString(settings.locale || undefined, { month: "long", year: "numeric" })}</Text>}
+            {!statement && first && <DayHeader title={transactionDay(item.date)} detail={day && !day.mixed && day.amount ? format(day.amount, day.currency, true) : undefined} />}
+            {selection ? line : <SwipeRow edit={() => show(item)} erase={erase}>
+              <ContextMenu id={`entry-${item.id}`} actions={menu}>{line}</ContextMenu>
+            </SwipeRow>}
           </>;
         }} />
     </View>
@@ -309,16 +359,23 @@ function Review({ rows, accounts, busy, error, retry, more, close }: {
 
 const styles = StyleSheet.create({
   root: { flex: 1, flexDirection: "row" }, register: { flex: 1, backgroundColor: C.bg },
-  top: { paddingHorizontal: 16, paddingTop: 10, gap: 8 }, actions: { flexDirection: "row", alignItems: "center", flexWrap: "wrap" },
-  summary: { flexDirection: "row", alignItems: "center", gap: 12, justifyContent: "space-between", minHeight: 28 },
-  caption: { color: C.label, opacity: 0.7, fontSize: 15, fontVariant: ["tabular-nums"], flexShrink: 1 },
-  date: { fontSize: 15, fontWeight: "600", color: C.label, opacity: 0.72, paddingHorizontal: 18, paddingTop: 18, paddingBottom: 6 },
-  line: { minHeight: 65, marginHorizontal: 8, paddingHorizontal: 10, paddingVertical: 10, gap: 12, flexDirection: "row", alignItems: "center", backgroundColor: C.bg,
-    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
-  selected: { backgroundColor: C.selected, borderRadius: 12, borderBottomColor: "transparent" },
-  label: { flex: 1, gap: 3 }, primary: { fontSize: 17, fontWeight: "500", color: C.label },
+  top: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingTop: 4, paddingBottom: 4 },
+  filter: { width: 38, height: 38, borderRadius: 19, alignItems: "center", justifyContent: "center", backgroundColor: C.fill }, actions: { flexDirection: "row", alignItems: "center", flexWrap: "wrap" },
+  summary: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: MARGIN, paddingTop: 4, minHeight: 24 },
+  statement: { paddingHorizontal: MARGIN, paddingTop: 10, paddingBottom: 4, gap: 2 },
+  empty: { margin: 32, gap: 8, alignItems: "center" },
+  line: { minHeight: 64, paddingLeft: MARGIN, paddingRight: MARGIN, paddingVertical: 10, gap: 12, flexDirection: "row", alignItems: "center", backgroundColor: C.bg },
+  ruled: { minHeight: 62, paddingLeft: MARGIN, gap: 12, flexDirection: "row", alignItems: "stretch", backgroundColor: C.bg },
+  gutter: { width: 40, alignItems: "center", paddingTop: 10, marginLeft: -6 },
+  dayNumber: { fontSize: 24, fontWeight: "300", color: C.label, fontVariant: ["tabular-nums"], lineHeight: 28 },
+  weekday: { fontSize: 12, fontWeight: "600", color: C.secondary, textTransform: "uppercase", letterSpacing: 0.4 },
+  month: { fontSize: 28, fontWeight: "700", letterSpacing: -0.6, color: C.label, paddingHorizontal: MARGIN, paddingTop: 22, paddingBottom: 6 },
+  rule: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
+  label: { flex: 1, flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 10, paddingRight: MARGIN },
+  payee: { fontSize: 17, fontWeight: "500", letterSpacing: -0.4, color: C.label },
+  primary: { fontSize: 17, fontWeight: "500", color: C.label },
   subtitle: { flexDirection: "row", alignItems: "center", gap: 5 },
-  secondary: { fontSize: 15, color: C.label, opacity: 0.7, flexShrink: 1 }, numbers: { maxWidth: "48%", alignItems: "flex-end", gap: 3 },
+  numbers: { maxWidth: "48%", alignItems: "flex-end", gap: 2 },
   swipe: { flexDirection: "row", alignItems: "center", gap: 9, paddingHorizontal: 12 },
   edit: { justifyContent: "center", alignItems: "center", width: 48, height: 48, borderRadius: 24, backgroundColor: C.label },
   detail: { flex: 1, borderLeftWidth: StyleSheet.hairlineWidth, borderColor: C.separator },
