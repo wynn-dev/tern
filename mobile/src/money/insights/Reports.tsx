@@ -60,6 +60,7 @@ import {
   Surface,
   TabularText,
   useMenu,
+  useThemeInk,
 } from "./ui";
 
 const GROUP_LABELS: Record<AccountGroup, string> = {
@@ -394,6 +395,7 @@ function SpendingView({
   currency: string;
 }) {
   const { go } = useMoney();
+  const ink = useThemeInk();
   const [openGroupId, setOpenGroupId] = useState<number | "uncat" | null>(null);
   const [sortBy, setSortBy] = useState<"amount" | "change">("amount");
 
@@ -509,7 +511,7 @@ function SpendingView({
                 <Text
                   style={[
                     styles.subLine,
-                    diff <= 0 ? { color: C.green } : { color: C.orange },
+                    diff <= 0 ? { color: ink.green } : { color: ink.orange },
                   ]}
                 >
                   {`${formatMoney(diff, currency, { signed: true })}${

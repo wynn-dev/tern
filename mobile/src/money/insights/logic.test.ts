@@ -11,6 +11,8 @@ import {
   describeBudgetChange,
   describeSyncResult,
   foldRuns,
+  homePaceSummary,
+  homePlanSummary,
   isPlanDraftDirty,
   monthPeriod,
   perMonth,
@@ -23,12 +25,14 @@ import {
   runSummary,
   spendingComparison,
   spendingDrivers,
+  spendingPaceDomain,
   wealthComposition,
 } from "./logic";
 import type {
   ActivityEntry,
   BudgetMonth,
   HistoryLine,
+  SpendingByDay,
   SpendingReport,
   Subscriptions,
 } from "./types";
@@ -314,6 +318,123 @@ describe("insights domain logic", () => {
     expect(isPlanDraftDirty("0", 0, "GBP")).toBe(false);
     expect(isPlanDraftDirty("500", 500, "JPY")).toBe(false);
     expect(isPlanDraftDirty("501", 500, "JPY")).toBe(true);
+  });
+
+  it("reconciles Dec 2026 Home spending, monthly plan, category shortfalls, refunds, and month-end x-axis", () => {
+    // Regression example from real Dec 20 2026 unfolded Home data:
+    // - All on-budget spending (1–20 Dec, incl. uncategorized): €4,856.18 vs Nov 1–20 €4,841.16 (+€15.02)
+    // - Whole-month budgeted/categorized spending: €4,704.23 vs €3,718.00 planned (€986.23 over)
+    // - Difference (€151.95) is uncategorized spending excluded from budget activity
+    // - 4 individual overspent categories sum to €1,323.88 (distinct from net €986.23 plan variance
+    //   because other categories hold positive carryover/surplus)
+    const decDays = Array.from({ length: 20 }, (_, i) => (i === 19 ? 485618 : (i + 1) * 20000));
+    const novDays = Array.from({ length: 30 }, (_, i) => (i === 19 ? 484116 : (i + 1) * 19500));
+    const byDay: SpendingByDay = {
+      current: { month: "2026-12", days: decDays },
+      previous: { month: "2026-11", days: novDays },
+    };
+
+    const pace = homePaceSummary(byDay, decDays.length, "2025-01-01");
+    expect(pace.current).toBe(485618);
+    expect(pace.previous).toBe(484116);
+    expect(pace.delta).toBe(1502);
+    expect(pace.comparable).toBe(true);
+    expect(pace.tone).toBe("warn");
+    expect(pace.isNetRefund).toBe(false);
+    expect(pace.periodLabel).toBe("1–20 Dec");
+    expect(pace.priorPeriodLabel).toBe("1–20 Nov");
+
+    // X-axis must end on 31 Dec (not 30 Dec from Nov's 30 days), and clip Jan 31 in Feb.
+    const decDomain = spendingPaceDomain(byDay);
+    expect(decDomain.monthDays).toBe(31);
+    expect(decDomain.startDate).toBe("2026-12-01");
+    expect(decDomain.midDate).toBe("2026-12-16");
+    expect(decDomain.endDate).toBe("2026-12-31");
+    expect(decDomain.previousDays).toHaveLength(30);
+
+    const febDomain = spendingPaceDomain({
+      current: { month: "2026-02", days: [1000, 2000] },
+      previous: { month: "2026-01", days: Array.from({ length: 31 }, (_, i) => (i + 1) * 100) },
+    });
+    expect(febDomain.monthDays).toBe(28);
+    expect(febDomain.endDate).toBe("2026-02-28");
+    expect(febDomain.previousDays).toHaveLength(28);
+
+    const leapFebDomain = spendingPaceDomain({
+      current: { month: "2024-02", days: [1000] },
+      previous: { month: "2024-01", days: Array.from({ length: 31 }, (_, i) => (i + 1) * 100) },
+    });
+    expect(leapFebDomain.monthDays).toBe(29);
+    expect(leapFebDomain.endDate).toBe("2024-02-29");
+    expect(leapFebDomain.previousDays).toHaveLength(29);
+
+    const decBudget: BudgetMonth = {
+      month: "2026-12",
+      firstMonth: "2025-01",
+      income: 350000,
+      budgeted: 371800,
+      activity: -470423,
+      available: 1981731,
+      overspent: 132388,
+      lastMonthOverspent: 0,
+      toBudget: -2928738,
+      goal: null,
+      groups: [
+        {
+          id: 1,
+          name: "Bills & Everyday",
+          budgeted: 371800,
+          activity: -470423,
+          available: 1981731,
+          categories: [
+            { id: 1, name: "Rent", hidden: false, outsideGoal: false, budgeted: 125000, activity: -125000, available: 2000 },
+            { id: 2, name: "Utilities", hidden: false, outsideGoal: false, budgeted: 11000, activity: -10713, available: 19680 },
+            { id: 3, name: "Shopping", hidden: false, outsideGoal: false, budgeted: 18000, activity: -95453, available: -77453 },
+            { id: 4, name: "Holidays", hidden: false, outsideGoal: false, budgeted: 0, activity: -31798, available: -31798 },
+            { id: 5, name: "Dining out", hidden: false, outsideGoal: false, budgeted: 25000, activity: -40578, available: -15578 },
+            { id: 6, name: "Transport", hidden: false, outsideGoal: false, budgeted: 10000, activity: -17559, available: -7559 },
+          ],
+        },
+      ],
+    };
+
+    const plan = homePlanSummary(decBudget, "2026-12-20");
+    expect(plan.kind).toBe("budget");
+    expect(plan.used).toBe(470423);
+    expect(plan.target).toBe(371800);
+    expect(plan.variance).toBe(98623);
+    expect(plan.over).toBe(true);
+    expect(plan.meterRatio).toBe(1);
+    expect(plan.elapsedDay).toBe(20);
+    expect(plan.monthDays).toBe(31);
+    expect(plan.elapsedRatio).toBeCloseTo(20 / 31, 4);
+    expect(plan.overspentCount).toBe(4);
+    expect(plan.overspentTotal).toBe(132388);
+    // Uncategorized delta between all-spending (€4,856.18) and budgeted activity (€4,704.23):
+    expect(pace.current - plan.used).toBe(15195);
+
+    // Negative/refund handling: net refunds produce negative `used`, 0 meter width, and `isNetRefund: true`.
+    const refundPace = homePaceSummary(
+      {
+        current: { month: "2026-12", days: [-12500] },
+        previous: { month: "2026-11", days: [30000] },
+      },
+      1,
+      "2025-01-01",
+    );
+    expect(refundPace.isNetRefund).toBe(true);
+    expect(refundPace.delta).toBe(-42500);
+    expect(refundPace.tone).toBe("good");
+
+    const refundPlan = homePlanSummary(
+      { ...decBudget, budgeted: 100000, activity: 25000, overspent: 0 },
+      "2026-12-10",
+    );
+    expect(refundPlan.used).toBe(-25000);
+    expect(refundPlan.variance).toBe(-125000);
+    expect(refundPlan.over).toBe(false);
+    expect(refundPlan.meterRatio).toBe(0);
+    expect(refundPlan.elapsedDay).toBe(10);
   });
 
   it("contains zero middle-dot separators or Florin branding in insights UI files", () => {

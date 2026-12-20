@@ -12,11 +12,14 @@ import {
 } from "./routes";
 
 describe("insights routes", () => {
-  it("parses and builds Home routes with concept and through params", () => {
-    expect(parseInsightsRoute("/")).toEqual({ kind: "home", through: undefined, concept: undefined });
-    expect(parseInsightsRoute(homeUrl({ concept: "b", through: "2026-05-12" }))).toEqual({
+  it("parses and builds Home routes with optional through date", () => {
+    expect(parseInsightsRoute("/")).toEqual({ kind: "home", through: undefined });
+    expect(parseInsightsRoute(homeUrl({ through: "2026-05-12" }))).toEqual({
       kind: "home",
-      concept: "b",
+      through: "2026-05-12",
+    });
+    expect(parseInsightsRoute("/?concept=c&through=2026-05-12")).toEqual({
+      kind: "home",
       through: "2026-05-12",
     });
   });

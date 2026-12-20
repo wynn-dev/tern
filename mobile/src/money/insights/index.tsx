@@ -62,12 +62,7 @@ export function Insights() {
 
   switch (route.kind) {
     case "home":
-      return (
-        <HomeScreen
-          concept={route.concept ?? "a"}
-          through={route.through}
-        />
-      );
+      return <HomeScreen through={route.through} />;
     case "budget":
       return <BudgetScreen month={route.month} search={route.search} />;
     case "reports":

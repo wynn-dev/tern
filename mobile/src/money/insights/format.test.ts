@@ -32,10 +32,16 @@ describe("insights format", () => {
     expect(formatMoney(12345, "GBP")).toBe("£123.45");
     expect(formatMoney(-12345, "GBP")).toBe("−£123.45");
     expect(formatMoney(12345, "GBP", { signed: true })).toBe("+£123.45");
+    expect(formatMoney(-12345, "GBP", { signed: true })).toBe("−£123.45");
+    expect(formatMoney(0, "GBP", { signed: true })).toBe("£0.00");
+    expect(formatMoney(71798, "EUR", { signed: true })).toBe("+€717.98");
+    expect(formatMoney(150000, "EUR", { compact: true, signed: true })).toBe("+€1.5k");
     expect(formatMoney(500, "JPY")).toContain("500");
     expect(formatLeft(-450, "GBP")).toBe("£4.50 over");
     expect(formatLeft(450, "GBP")).toBe("£4.50");
     expect(formatPercent(0.246, { signed: true })).toBe("+25%");
+    expect(formatPercent(-0.246, { signed: true })).toBe("−25%");
+    expect(formatPercent(0, { signed: true })).toBe("0%");
   });
 
   it("parses and formats decimal amounts safely", () => {

@@ -21,13 +21,11 @@ import Svg, {
 import { C } from "@/components/theme";
 import { haptic } from "@/lib/haptics";
 import {
-  addDays,
-  firstDay,
   formatDate,
   formatMoney,
   formatMonthShort,
 } from "./format";
-import { renewalDayWeight, type Renewal } from "./logic";
+import { renewalDayWeight, spendingPaceDomain, type Renewal } from "./logic";
 import type { SpendingByDay, Subscriptions } from "./types";
 import { useThemeInk } from "./ui";
 
@@ -172,38 +170,53 @@ export function SpendingPaceChart({
   const plotH = Math.max(40, height - padTop - padBottom);
   const baseY = padTop + plotH;
 
-  const totalDays = Math.max(data.current.days.length, data.previous.days.length, 1);
-  const startDate = firstDay(data.current.month);
+  const domain = useMemo(() => spendingPaceDomain(data), [data]);
+  const totalDays = domain.monthDays;
+  const maxScrubDay = Math.max(1, domain.currentDays.length);
 
-  const { maxVal, currentPts, priorPts } = useMemo(() => {
+  const { minVal, maxVal, currentPts, priorPts } = useMemo(() => {
+    let rawMin = 0;
     let rawMax = goalAmount && goalAmount > 0 ? goalAmount : 0;
-    for (const v of data.current.days) rawMax = Math.max(rawMax, v);
-    for (const v of data.previous.days) rawMax = Math.max(rawMax, v);
-    const maxV = niceMax(rawMax);
+    for (const v of domain.currentDays) {
+      rawMin = Math.min(rawMin, v);
+      rawMax = Math.max(rawMax, v);
+    }
+    for (const v of domain.previousDays) {
+      rawMin = Math.min(rawMin, v);
+      rawMax = Math.max(rawMax, v);
+    }
+    const minV = rawMin < 0 ? -niceMax(-rawMin) : 0;
+    const maxV = rawMax > 0 ? niceMax(rawMax) : rawMin < 0 ? 0 : 100;
+    const span = maxV - minV || 100;
     const xAt = (i: number) =>
       totalDays <= 1 ? padLeft : padLeft + (i / (totalDays - 1)) * plotW;
-    const yAt = (v: number) => baseY - (Math.max(0, v) / maxV) * plotH;
+    const yAt = (v: number) => baseY - ((v - minV) / span) * plotH;
 
-    const cPts = data.current.days.map((v, i) => ({ x: xAt(i), y: yAt(v), index: i }));
-    const pPts = data.previous.days.map((v, i) => ({ x: xAt(i), y: yAt(v), index: i }));
-    return { maxVal: maxV, currentPts: cPts, priorPts: pPts };
-  }, [data, goalAmount, totalDays, plotW, plotH, baseY]);
+    const cPts = domain.currentDays.map((v, i) => ({ x: xAt(i), y: yAt(v), index: i }));
+    const pPts = domain.previousDays.map((v, i) => ({ x: xAt(i), y: yAt(v), index: i }));
+    return { minVal: minV, maxVal: maxV, currentPts: cPts, priorPts: pPts };
+  }, [domain, goalAmount, totalDays, plotW, plotH, baseY]);
 
   const responder = useScrubResponder({
     count: totalDays,
     padLeft,
     plotWidth: plotW,
-    onIndex: (idx) => onActiveDayChange(idx + 1),
+    onIndex: (idx) => onActiveDayChange(Math.min(maxScrubDay, idx + 1)),
   });
 
+  const span = maxVal - minVal || 100;
   const xAt = (i: number) =>
     totalDays <= 1 ? padLeft : padLeft + (i / (totalDays - 1)) * plotW;
-  const yAt = (v: number) => baseY - (Math.max(0, v) / maxVal) * plotH;
+  const yAt = (v: number) => baseY - ((v - minVal) / span) * plotH;
+  const zeroY = yAt(0);
 
-  const activeIdx = activeDay !== null ? Math.max(0, Math.min(totalDays - 1, activeDay - 1)) : null;
+  const activeIdx =
+    activeDay !== null
+      ? Math.max(0, Math.min(maxScrubDay - 1, activeDay - 1))
+      : null;
   const activeX = activeIdx !== null ? xAt(activeIdx) : null;
-  const activeCurrent = activeIdx !== null ? data.current.days[activeIdx] : undefined;
-  const activePrevious = activeIdx !== null ? data.previous.days[activeIdx] : undefined;
+  const activeCurrent = activeIdx !== null ? domain.currentDays[activeIdx] : undefined;
+  const activePrevious = activeIdx !== null ? domain.previousDays[activeIdx] : undefined;
   const lastCurrentPt = currentPts[currentPts.length - 1] ?? null;
 
   const goalY =
@@ -211,9 +224,10 @@ export function SpendingPaceChart({
       ? yAt(goalAmount)
       : null;
 
-  const firstLabel = formatDate(startDate);
-  const midLabel = formatDate(addDays(startDate, Math.floor((totalDays - 1) / 2)));
-  const lastLabel = formatDate(addDays(startDate, totalDays - 1));
+  const firstLabel = formatDate(domain.startDate);
+  const midLabel = formatDate(domain.midDate);
+  const lastLabel = formatDate(domain.endDate);
+  const yTicks = minVal < 0 ? [0, 0.5, 1] : [0.5, 1];
 
   return (
     <Pressable
@@ -245,9 +259,9 @@ export function SpendingPaceChart({
           );
         })}
 
-        {[0.5, 1].map((t) => {
+        {yTicks.map((t) => {
           const y = baseY - t * plotH;
-          const val = Math.round(maxVal * t);
+          const val = Math.round(minVal + span * t);
           return (
             <SvgText
               key={`y-${t}`}
@@ -260,6 +274,17 @@ export function SpendingPaceChart({
             </SvgText>
           );
         })}
+
+        {minVal < 0 && maxVal > 0 ? (
+          <Line
+            x1={padLeft}
+            y1={zeroY}
+            x2={padLeft + plotW}
+            y2={zeroY}
+            stroke={ink.tertiary}
+            strokeWidth={1}
+          />
+        ) : null}
 
         {goalY !== null && goalAmount ? (
           <>
@@ -296,7 +321,7 @@ export function SpendingPaceChart({
         ) : null}
 
         {currentPts.length > 1 ? (
-          <Path d={areaPath(currentPts, baseY)} fill="url(#paceFill)" />
+          <Path d={areaPath(currentPts, zeroY)} fill="url(#paceFill)" />
         ) : null}
         {currentPts.length > 1 ? (
           <Path
@@ -681,7 +706,7 @@ export function ComparisonBars({
               </View>
               <Text
                 numberOfLines={1}
-                style={[styles.barAmount, isRefund && { color: C.green }]}
+                style={[styles.barAmount, isRefund && { color: ink.green }]}
               >
                 {formatMoney(row.amount, currency)}
               </Text>

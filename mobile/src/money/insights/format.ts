@@ -117,7 +117,9 @@ export function formatMoney(cents: number, currency: string, options: MoneyOptio
       signDisplay: signed ? "exceptZero" : "auto",
     });
     const base = fmt.format(scaled).replace(/-/g, MINUS);
-    return suffix ? base.replace(/(\d)(?=[^\d]*$)/, `$1${suffix}`) : base;
+    const withSuffix = suffix ? base.replace(/(\d)(?=[^\d]*$)/, `$1${suffix}`) : base;
+    // Hermes iOS ICU ignores signDisplay: "exceptZero" — guarantee "+" for positive signed values.
+    return signed && cents > 0 && !withSuffix.startsWith("+") ? `+${withSuffix}` : withSuffix;
   }
 
   const key = `money:${currency}:${signed}:${symbol}:${whole}`;
@@ -128,7 +130,8 @@ export function formatMoney(cents: number, currency: string, options: MoneyOptio
     ...(whole ? { minimumFractionDigits: 0, maximumFractionDigits: 0 } : {}),
     signDisplay: signed ? "exceptZero" : "auto",
   });
-  return fmt.format(major).replace(/-/g, MINUS);
+  const out = fmt.format(major).replace(/-/g, MINUS);
+  return signed && cents > 0 && !out.startsWith("+") ? `+${out}` : out;
 }
 
 export function formatLeft(available: number, currency: string): string {
@@ -137,13 +140,14 @@ export function formatLeft(available: number, currency: string): string {
 
 export function formatPercent(ratio: number, options: { signed?: boolean; digits?: number } = {}): string {
   const { signed = false, digits = 0 } = options;
-  return numberFormat(`percent:${signed}:${digits}`, {
+  const out = numberFormat(`percent:${signed}:${digits}`, {
     style: "percent",
     maximumFractionDigits: digits,
     signDisplay: signed ? "exceptZero" : "auto",
   })
     .format(ratio)
     .replace(/-/g, MINUS);
+  return signed && ratio > 0 && !out.startsWith("+") ? `+${out}` : out;
 }
 
 export function formatQuantity(value: number, digits = 4): string {

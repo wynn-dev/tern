@@ -56,5 +56,3 @@ export type {
 
 export const CADENCES = ["weekly", "monthly", "quarterly", "yearly"] as const;
 export const ACTIVITY_KINDS = ["transactions", "budget", "accounts", "categories", "settings"] as const;
-
-export type HomeConcept = "a" | "b" | "c";
