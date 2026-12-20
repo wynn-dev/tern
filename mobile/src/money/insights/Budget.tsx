@@ -882,7 +882,7 @@ export function BudgetScreen({
   month: string;
   search: BudgetSearch;
 }) {
-  const { go, settings, api, notify } = useMoney();
+  const { go, settings, api, notify, refresh } = useMoney();
   const openMenu = useMenu();
   const client = useQueryClient();
   const wide = useWideLayout();
@@ -997,11 +997,7 @@ export function BudgetScreen({
     leaveInspector(() => go(budgetUrl(nextMonth), { replace: true }));
   };
 
-  const invalidate = () =>
-    Promise.all([
-      client.invalidateQueries({ queryKey: [budgetPath] }),
-      client.invalidateQueries(),
-    ]);
+  const invalidate = () => refresh();
 
   const patchLocal = (fn: (m: BudgetMonth) => BudgetMonth) => {
     const prev = client.getQueryData<BudgetMonth>([budgetPath]);
