@@ -1,5 +1,7 @@
 import { SymbolView, type SymbolViewProps } from "expo-symbols";
-import { Children, Fragment, isValidElement, type ReactNode } from "react";
+// UIKit's own context menu, the one Mail's rows use: the row lifts under a finger held on it and its actions open beside it
+import { NativeLinkPreview, NativeLinkPreviewAction } from "expo-router/build/link/preview/native";
+import { Children, Fragment, isValidElement, useState, type ReactNode } from "react";
 import { DynamicColorIOS, Pressable, StyleSheet, Text, View, type ColorValue, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
 import { C } from "@/components/theme";
 import { haptic } from "@/lib/haptics";
@@ -159,7 +161,27 @@ export function Share({ ratio, color = C.label, style }: { ratio: number; color?
   return <View style={[styles.track, style]}><View style={{ width, height: "100%", borderRadius: 2, backgroundColor: color }} /></View>;
 }
 
+export type MenuAction = { id: string; title: string; icon?: Symbol; destructive?: boolean; disabled?: boolean; onSelected(): void };
+
+/**
+ * A long press's menu on a row, as Mail's rows have: the row lifts and its actions show beside it. The actions only
+ * mount once it opens, so a long list of rows carries no native menu items while it scrolls.
+ */
+export function ContextMenu({ id, actions, children, enabled = true }: { id: string; actions: () => MenuAction[][]; children: ReactNode; enabled?: boolean }) {
+  const [open, setOpen] = useState(false);
+  if (!enabled) return <>{children}</>;
+  return <NativeLinkPreview previewActivationPath={undefined} disableForceFlatten style={styles.contents}
+    onWillPreviewOpen={() => setOpen(true)} onPreviewDidClose={() => setOpen(false)}>
+    {children}
+    {(open ? actions() : []).map((group, index) => <NativeLinkPreviewAction key={index} identifier={`${id}:g${index}`} title="" displayInline onSelected={() => {}}>
+      {group.map(item => <NativeLinkPreviewAction key={item.id} identifier={`${id}:${item.id}`} title={item.title} icon={item.icon}
+        destructive={item.destructive} disabled={item.disabled} onSelected={item.onSelected} />)}
+    </NativeLinkPreviewAction>)}
+  </NativeLinkPreview>;
+}
+
 const styles = StyleSheet.create({
+  contents: { display: "contents" },
   sectionTitle: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: MARGIN, paddingTop: 28, paddingBottom: 6, minHeight: 44 },
   hairline: { height: StyleSheet.hairlineWidth, backgroundColor: C.separator },
   item: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 52, paddingVertical: 10, paddingHorizontal: MARGIN },
