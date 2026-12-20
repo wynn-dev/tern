@@ -25,6 +25,7 @@ import {
 import {
   canCompareSpending,
   collectConnectionIssues,
+  describeSyncResult,
   groupAttentionItems,
   planProgress,
   renewalSummary,
@@ -38,10 +39,12 @@ import {
   type EnableBankingStatus,
   type IbkrStatus,
   type SnapTradeStatus,
+  type SyncAnswer,
 } from "./logic";
 import {
   actionUrl,
   budgetUrl,
+  homeUrl,
   reportUrl,
   subscriptionsUrl,
   transactionsUrl,
@@ -67,6 +70,7 @@ import {
   SegmentedControl,
   Surface,
   TabularText,
+  useMenu,
   useWideLayout,
 } from "./ui";
 
@@ -795,11 +799,11 @@ function ConceptB({ data }: { data: HomeData }) {
       >
         <Text style={styles.kicker}>NET WORTH</Text>
         {hasFxGap && nativeTotals[0] ? (
-          <TabularText style={styles.briefNumber}>
+          <TabularText minimumFontScale={0.7} style={styles.briefNumber}>
             {formatMoney(nativeTotals[0].total, nativeTotals[0].currency)}
           </TabularText>
         ) : nw ? (
-          <TabularText style={styles.briefNumber}>
+          <TabularText minimumFontScale={0.7} style={styles.briefNumber}>
             {formatMoney(nwLatest, data.currency)}
           </TabularText>
         ) : (
@@ -844,7 +848,7 @@ function ConceptB({ data }: { data: HomeData }) {
         style={({ pressed }) => [styles.briefCell, pressed && styles.dim]}
       >
         <Text style={styles.kicker}>SPENT</Text>
-        <TabularText style={styles.briefNumber}>
+        <TabularText minimumFontScale={0.7} style={styles.briefNumber}>
           {data.spendingByDay ? formatMoney(spentNow, data.currency) : "—"}
         </TabularText>
         <Text
@@ -1220,7 +1224,8 @@ export function HomeScreen({
   concept: HomeConcept;
   through?: string;
 }) {
-  const { go, owner, settings, api, followBank, notify, refresh } = useMoney();
+  const { go, owner, settings, api, followBank, notify, refresh, suspended } = useMoney();
+  const openMenu = useMenu();
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
   const today = todayIso();
@@ -1263,6 +1268,7 @@ export function HomeScreen({
   const hasAccounts = (accountsQ.data?.length ?? 0) > 0;
 
   const onConnectionAction = async (issue: ConnectionIssue) => {
+    if (suspended) return;
     if (issue.settingsProvider && !issue.postPath) {
       go(`/settings?section=connections#${issue.settingsProvider}`);
       return;
@@ -1270,17 +1276,15 @@ export function HomeScreen({
     if (!issue.postPath) return;
     setBusyKey(issue.key);
     try {
-      const answer = await api<{ url?: string; flow?: string; error?: string }>(
-        issue.postPath,
-        { method: "POST", body: issue.postBody },
-      );
+      const answer = await api<SyncAnswer>(issue.postPath, {
+        method: "POST",
+        body: issue.postBody,
+      });
       if (answer?.url) {
         await followBank({ url: answer.url, flow: answer.flow });
-      } else if (answer?.error) {
-        notify(answer.error);
       } else {
-        notify(`Updated ${issue.name}`);
         await refresh();
+        notify(describeSyncResult(answer, issue.name));
       }
     } catch (err) {
       notify(err instanceof Error ? err.message : "Action failed");
@@ -1290,22 +1294,22 @@ export function HomeScreen({
   };
 
   const onAttentionAction = async (action: AttentionAction, key: string) => {
+    if (suspended) return;
     if ("to" in action) {
       go(actionUrl(action));
       return;
     }
     setBusyKey(key);
     try {
-      const answer = await api<{ url?: string; flow?: string; error?: string }>(
-        action.post,
-        { method: "POST", body: action.body },
-      );
+      const answer = await api<SyncAnswer>(action.post, {
+        method: "POST",
+        body: action.body,
+      });
       if (answer?.url) {
         await followBank({ url: answer.url, flow: answer.flow });
-      } else if (answer?.error) {
-        notify(answer.error);
       } else {
         await refresh();
+        notify(describeSyncResult(answer));
       }
     } catch (err) {
       notify(err instanceof Error ? err.message : "Action failed");
@@ -1370,7 +1374,31 @@ export function HomeScreen({
         />
       }
     >
-      <Text style={styles.dateline}>{formatMonth(month)}</Text>
+      <Pressable
+        accessibilityRole="text"
+        onLongPress={() => {
+          haptic.select();
+          openMenu({
+            title: "Home Layout Preview",
+            options: [
+              {
+                label: "Concept A: Pace & Pulse",
+                onPress: () => go(homeUrl({ concept: "a", through }), { replace: true }),
+              },
+              {
+                label: "Concept B: Financial Brief",
+                onPress: () => go(homeUrl({ concept: "b", through }), { replace: true }),
+              },
+              {
+                label: "Concept C: Today’s Focus",
+                onPress: () => go(homeUrl({ concept: "c", through }), { replace: true }),
+              },
+            ],
+          });
+        }}
+      >
+        <Text style={styles.dateline}>{formatMonth(month)}</Text>
+      </Pressable>
 
       {accountsQ.isLoading ? (
         <InlineLoad />

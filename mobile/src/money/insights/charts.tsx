@@ -93,24 +93,26 @@ function useScrubResponder({
   const paramsRef = useRef({ count, padLeft, plotWidth, onIndex, onEnd });
   paramsRef.current = { count, padLeft, plotWidth, onIndex, onEnd };
 
-  const resolve = (x: number) => {
+  const resolve = useCallback((x: number, force = false) => {
     const { count: n, padLeft: left, plotWidth: pw, onIndex: emit } = paramsRef.current;
     if (n <= 0 || pw <= 0) return;
     const ratio = Math.max(0, Math.min(1, (x - left) / pw));
     const idx = n === 1 ? 0 : Math.round(ratio * (n - 1));
-    if (lastRef.current !== idx) {
+    if (force || lastRef.current !== idx) {
       lastRef.current = idx;
       haptic.select();
       emit(idx);
     }
-  };
+  }, []);
 
-  return useMemo(
+  const responder = useMemo(
     () =>
       PanResponder.create({
-        onStartShouldSetPanResponder: () => true,
+        // Never steal touch-down from vertical ScrollView momentum scrolling.
+        onStartShouldSetPanResponder: () => false,
         onMoveShouldSetPanResponder: (_, g) =>
-          Math.abs(g.dx) > 4 && Math.abs(g.dx) > Math.abs(g.dy),
+          Math.abs(g.dx) > 6 && Math.abs(g.dx) > Math.abs(g.dy) * 1.25,
+        onPanResponderTerminationRequest: () => false,
         onPanResponderGrant: (e) => {
           lastRef.current = null;
           resolve(e.nativeEvent.locationX);
@@ -127,8 +129,17 @@ function useScrubResponder({
           paramsRef.current.onEnd?.();
         },
       }),
-    [],
+    [resolve],
   );
+
+  const onPress = useCallback(
+    (e: { nativeEvent: { locationX: number } }) => {
+      resolve(e.nativeEvent.locationX, true);
+    },
+    [resolve],
+  );
+
+  return { panHandlers: responder.panHandlers, onPress };
 }
 
 // ---------------------------------------------------------------------------
@@ -205,8 +216,12 @@ export function SpendingPaceChart({
   const lastLabel = formatDate(addDays(startDate, totalDays - 1));
 
   return (
-    <View onLayout={onLayout} {...responder.panHandlers}>
-      <Svg width={width} height={height}>
+    <Pressable
+      onLayout={onLayout}
+      onPress={responder.onPress}
+      {...responder.panHandlers}
+    >
+      <Svg width={width} height={height} pointerEvents="none">
         <Defs>
           <LinearGradient id="paceFill" x1="0" y1="0" x2="0" y2="1">
             <Stop offset="0%" stopColor={ink.accent} stopOpacity={ink.dark ? 0.16 : 0.1} />
@@ -363,7 +378,7 @@ export function SpendingPaceChart({
           </SvgText>
         ) : null}
       </Svg>
-    </View>
+    </Pressable>
   );
 }
 
@@ -484,8 +499,12 @@ export function NetWorthTrendChart({
   const last = points[points.length - 1];
 
   return (
-    <View onLayout={onLayout} {...responder.panHandlers}>
-      <Svg width={width} height={height}>
+    <Pressable
+      onLayout={onLayout}
+      onPress={responder.onPress}
+      {...responder.panHandlers}
+    >
+      <Svg width={width} height={height} pointerEvents="none">
         <Defs>
           <LinearGradient id="nwTrend" x1="0" y1="0" x2="0" y2="1">
             <Stop offset="0%" stopColor={ink.accent} stopOpacity={ink.dark ? 0.18 : 0.1} />
@@ -590,7 +609,7 @@ export function NetWorthTrendChart({
           </SvgText>
         ) : null}
       </Svg>
-    </View>
+    </Pressable>
   );
 }
 
@@ -776,8 +795,12 @@ export function GroupedColumnsChart({
   const step = Math.max(1, Math.ceil(months.length / 6));
 
   return (
-    <View onLayout={onLayout} {...responder.panHandlers}>
-      <Svg width={width} height={height}>
+    <Pressable
+      onLayout={onLayout}
+      onPress={responder.onPress}
+      {...responder.panHandlers}
+    >
+      <Svg width={width} height={height} pointerEvents="none">
         {[0, 0.5, 1].map((t) => {
           const y = baseY - t * plotH;
           return (
@@ -857,7 +880,7 @@ export function GroupedColumnsChart({
           );
         })}
       </Svg>
-    </View>
+    </Pressable>
   );
 }
 
@@ -919,8 +942,12 @@ export function DivergingBarsChart({
   const step = Math.max(1, Math.ceil(months.length / 6));
 
   return (
-    <View onLayout={onLayout} {...responder.panHandlers}>
-      <Svg width={width} height={height}>
+    <Pressable
+      onLayout={onLayout}
+      onPress={responder.onPress}
+      {...responder.panHandlers}
+    >
+      <Svg width={width} height={height} pointerEvents="none">
         <Line
           x1={padLeft}
           y1={zeroY}
@@ -998,7 +1025,7 @@ export function DivergingBarsChart({
           );
         })}
       </Svg>
-    </View>
+    </Pressable>
   );
 }
 
@@ -1062,8 +1089,12 @@ export function HistoryBarsChart({
   });
 
   return (
-    <View onLayout={onLayout} {...responder.panHandlers}>
-      <Svg width={width} height={height}>
+    <Pressable
+      onLayout={onLayout}
+      onPress={responder.onPress}
+      {...responder.panHandlers}
+    >
+      <Svg width={width} height={height} pointerEvents="none">
         <Line
           x1={padLeft}
           y1={zeroY}
@@ -1121,7 +1152,7 @@ export function HistoryBarsChart({
           );
         })}
       </Svg>
-    </View>
+    </Pressable>
   );
 }
 

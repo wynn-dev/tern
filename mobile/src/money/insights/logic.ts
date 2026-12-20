@@ -275,6 +275,19 @@ export function collectConnectionIssues(
 
   if (snaptrade?.configured) {
     const anyAccountError = snaptrade.accounts.some((a) => a.lastError);
+    if (snaptrade.accounts.length === 0 && snaptrade.lastError) {
+      const said = snaptradeProblem(snaptrade.lastError);
+      out.push({
+        key: "snaptrade",
+        name: "SnapTrade",
+        problem: said.problem,
+        tone: "negative",
+        actionLabel: said.settingsLabel ?? "Retry",
+        postPath: said.settingsLabel ? undefined : "/connections/snaptrade/sync",
+        settingsProvider: said.settingsLabel ? "snaptrade" : undefined,
+        wait: null,
+      });
+    }
     for (const account of snaptrade.accounts) {
       const error = account.lastError ?? (anyAccountError ? null : snaptrade.lastError);
       if (!error) continue;
@@ -293,6 +306,56 @@ export function collectConnectionIssues(
   }
 
   return out.sort((a, b) => (a.tone === b.tone ? 0 : a.tone === "negative" ? -1 : 1));
+}
+
+export type SyncAnswer = {
+  url?: string;
+  flow?: string;
+  error?: string | null;
+  lastError?: string | null;
+  added?: number;
+  updated?: number;
+  matched?: number;
+  removed?: number;
+  accounts?: {
+    name?: string;
+    value?: number | null;
+    asOf?: string | null;
+    lastError?: string | null;
+  }[];
+};
+
+/**
+ * Formats bank/broker sync outcomes honestly: reports top-level errors,
+ * per-account partial failures, and stale/missing valuations rather than
+ * claiming success from a job timestamp alone.
+ */
+export function describeSyncResult(answer: SyncAnswer | null | undefined, label?: string): string {
+  if (!answer) return label ? `Checked ${label}` : "Sync finished";
+  if (answer.error) return firstSentence(answer.error, 120);
+  if (answer.lastError) return firstSentence(answer.lastError, 120);
+  if (Array.isArray(answer.accounts)) {
+    const failed = answer.accounts.filter((a) => Boolean(a.lastError));
+    if (failed.length === 1) {
+      const who = failed[0].name ? `${failed[0].name.replace(/\s\u00b7\s/g, ", ")}: ` : "";
+      return `${who}${firstSentence(failed[0].lastError!, 100)}`;
+    }
+    if (failed.length > 1) {
+      return `${failed.length} accounts failed to sync`;
+    }
+    if (answer.accounts.length > 0 && answer.accounts.every((a) => a.value == null || !a.asOf)) {
+      return "Still waiting for a valuation";
+    }
+    return "Check the latest account values";
+  }
+  if (typeof answer.added === "number") {
+    const parts: string[] = [];
+    if (answer.added > 0) parts.push(`${answer.added} added`);
+    if ((answer.updated ?? 0) > 0) parts.push(`${answer.updated} updated`);
+    if ((answer.removed ?? 0) > 0) parts.push(`${answer.removed} pending removed`);
+    return parts.length > 0 ? parts.join(", ") : label ? `${label} is up to date` : "Up to date";
+  }
+  return label ? `Checked ${label}` : "Sync finished";
 }
 
 // ---------------------------------------------------------------- Budget logic
