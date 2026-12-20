@@ -1,16 +1,17 @@
 import { SymbolView } from "expo-symbols";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { haptic } from "@/lib/haptics";
 import { C } from "@/components/theme";
 import type { HistoryLine } from "../../../money/src/shared/activity";
 import type { Account, CategoryGroup, NewTransaction, Page as Result, Payee, Transaction, TransactionPage } from "../../../money/src/shared/types";
-import { ChoiceSheet, confirm, DateRow, Picker, SegmentedControl, SwitchRow, useAction, useDebounce } from "./Controls";
+import { ChoiceSheet, confirm, DateRow, Picker, SwitchRow, useAction, useDebounce } from "./Controls";
 import { decimal, minor, search, today } from "./data";
 import { transactionDay } from "./format";
 import { sourceName } from "./insights/logic";
 import { changes, checkEntries, deletion, takesCategory, transactionTitle } from "./ledger";
-import { EntryMark, Figure, Hero, Item, List, SectionTitle, TextAction, tone, type } from "./design";
+import { EntryMark, Figure, Hero, Item, List, positiveFill, SectionTitle, support, TextAction, tone, type } from "./design";
 import { Button, Field, Group, Load, Page, Row, Sheet, useBar, useMoney, useRead } from "./native";
 
 export function usePayees(text: string) {
@@ -106,11 +107,35 @@ export function EntryEditor({ row: original, accounts, accountId, close, next }:
     after();
   };
   const canCategorize = account && takesCategory(accounts, account.id, draft.transferId);
-  return <Sheet title={row ? "Edit Transaction" : "New Transaction"} dirty={JSON.stringify(initial) !== JSON.stringify(draft)}
+  const flip = () => { haptic.select(); change({ incoming: !draft.incoming }); };
+  const ink = draft.incoming ? tone.positive : C.label;
+  const category = categories.items.find(item => item.id === draft.categoryId)?.name ?? (draft.categoryId != null ? row?.categoryName : undefined);
+  return <Sheet plain title={row ? "Edit Transaction" : "New Transaction"} dirty={JSON.stringify(initial) !== JSON.stringify(draft)}
     onClose={close} onSave={() => save(close)} onNext={next && (() => save(next))}>
-    <SegmentedControl values={["Money Out", "Money In"]} selectedIndex={Number(draft.incoming)} onChange={event => change({ incoming: !!event.nativeEvent.selectedSegmentIndex })} />
-    <Group>
-      <Field label={account?.currency ?? "Amount"} keyboardType="decimal-pad" value={draft.value} placeholder="0" onChangeText={value => change({ value })} style={styles.figure} />
+    <View style={styles.lead}>
+      <EntryMark category={other ? "" : category ?? ""} transfer={!!other} uncategorized={!other && !category} size={52} />
+      <Text numberOfLines={2} style={[styles.name, !draft.payee.name && !other && { color: support }]}>{other ? `${draft.incoming ? "From" : "To"} ${other.name}` : draft.payee.name || "No payee"}</Text>
+      <View style={styles.amount}>
+        <Pressable accessibilityRole="button" accessibilityLabel={draft.incoming ? "Money in" : "Money out"} accessibilityHint={`Switches to money ${draft.incoming ? "out" : "in"}`}
+          onPress={flip} hitSlop={10} style={({ pressed }) => [styles.sign, { backgroundColor: draft.incoming ? positiveFill : C.fill }, pressed && { opacity: 0.5 }]}>
+          <SymbolView name={draft.incoming ? "plus" : "minus"} size={20} weight="bold" tintColor={ink} />
+        </Pressable>
+        <TextInput accessibilityLabel={`Amount in ${account?.currency ?? ""}`} keyboardType="decimal-pad" autoFocus={!row}
+          value={draft.value} placeholder="0" placeholderTextColor={C.tertiary} onChangeText={value => change({ value })} selectionColor={C.tint}
+          style={[styles.figure, { color: ink, fontSize: Math.max(28, Math.min(52, Math.round(52 * 8 / Math.max(8, draft.value.length + 1)))) }]} maxFontSizeMultiplier={1.3} />
+        <Text style={[type.title, { color: support, fontWeight: "500" }]}>{account?.currency}</Text>
+      </View>
+      <Text accessibilityElementsHidden style={type.subhead}>{draft.incoming ? `Money in to ${account?.name ?? "the account"}` : `Money out of ${account?.name ?? "the account"}`}</Text>
+    </View>
+    <Group plain>
+      {!other && <Row title="Payee" value={draft.payee.name || "None"} onPress={() => show(true)} />}
+      {(canCategorize || draft.categoryId != null) && <Picker title="Category" choices={[{ id: null, name: "None" }, ...categories.items.filter(item => !item.hidden || item.id === draft.categoryId)]}
+        value={draft.categoryId} fallback={row?.categoryName ?? "Choose"} set={categoryId => change({ categoryId })} />}
+      {categories.error && <Load error={categories.error} retry={categories.refetch} />}
+      {canCategorize && recent?.categoryId && recent.categoryId !== draft.categoryId && <Row icon="clock.arrow.circlepath" color={C.tint} title={`Use ${recent.categoryName}, as last time`}
+        onPress={() => { haptic.select(); change({ categoryId: recent.categoryId }); }} />}
+    </Group>
+    <Group plain footer={row?.transferKept && other ? "The other entry keeps its own date, status and notes." : undefined}>
       <Picker title="Account" value={draft.accountId ?? null} choices={accounts.filter(item => !item.closed || item.id === draft.accountId)}
         set={id => {
           if (!id || id === draft.accountId) return;
@@ -118,23 +143,16 @@ export function EntryEditor({ row: original, accounts, accountId, close, next }:
           change({ accountId: id, transferId: id === draft.transferId ? null : draft.transferId,
             ...(currency !== account?.currency && { value: "", received: "" }) });
         }} />
-      <DateRow title="Date" value={draft.date} set={date => change({ date })} />
-      <SwitchRow title="Pending" value={draft.pending} set={pending => change({ pending })} />
-    </Group>
-    <Group footer={row?.transferKept && other ? "The other entry keeps its own date, status and notes." : undefined}>
       {!row?.startingBalance && <Picker title={draft.incoming ? "Transfer from" : "Transfer to"} value={draft.transferId}
         choices={[{ id: null, name: "None" }, ...accounts.filter(item => item.id !== draft.accountId && (!item.closed || item.id === draft.transferId))]}
         set={transferId => { if (transferId !== draft.transferId) change({ transferId, received: "", categoryId: null }); }} />}
       {fx && <Field label={other.currency} keyboardType="decimal-pad" value={draft.received} placeholder="Amount" onChangeText={received => change({ received })} />}
       {fx && quote.data?.amount != null && <Button title={`Use estimate: ${decimal(quote.data.amount, other.currency)} ${other.currency}`}
         onPress={() => change({ received: decimal(quote.data!.amount!, other.currency) })} />}
-      {!other && <Row title="Payee" value={draft.payee.name || "None"} onPress={() => show(true)} />}
-      {(canCategorize || draft.categoryId != null) && <Picker title="Category" choices={[{ id: null, name: "None" }, ...categories.items.filter(item => !item.hidden || item.id === draft.categoryId)]}
-        value={draft.categoryId} fallback={row?.categoryName ?? "Choose"} set={categoryId => change({ categoryId })} />}
-      {categories.error && <Load error={categories.error} retry={categories.refetch} />}
-      {canCategorize && recent?.categoryId && <Button title={`Use ${recent.categoryName}`} onPress={() => change({ categoryId: recent.categoryId })} />}
+      <DateRow title="Date" value={draft.date} set={date => change({ date })} />
+      <SwitchRow title="Pending" value={draft.pending} set={pending => change({ pending })} />
     </Group>
-    <Group><Field label="Notes" value={draft.notes} multiline onChangeText={notes => change({ notes })} /></Group>
+    <Group plain title="Notes"><Field label="" accessibilityLabel="Notes" value={draft.notes} placeholder="Add a note" multiline onChangeText={notes => change({ notes })} /></Group>
     {picking && <PayeePicker create onClose={() => show(false)} pick={payee => change({ payee: { id: payee.id, name: payee.name } })} />}
   </Sheet>;
 }
@@ -200,5 +218,8 @@ const styles = StyleSheet.create({
   pending: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 6, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, backgroundColor: C.fill },
   name: { color: C.label, fontWeight: "600", fontSize: 20, textAlign: "center" },
   day: { color: C.label, opacity: 0.72, fontSize: 15 },
-  figure: { fontSize: 34, letterSpacing: -0.8, fontWeight: "600", fontVariant: ["tabular-nums"] },
+  figure: { fontSize: 52, letterSpacing: -1.2, fontWeight: "600", fontVariant: ["tabular-nums"], minWidth: 40, flexShrink: 1, padding: 0 },
+  lead: { alignItems: "center", gap: 6, paddingHorizontal: 20, paddingTop: 8, paddingBottom: 10 },
+  amount: { flexDirection: "row", alignItems: "center", gap: 10, paddingTop: 2 },
+  sign: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
 });

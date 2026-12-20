@@ -3,6 +3,7 @@ import { FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Circle, Line, Polyline } from "react-native-svg";
 import { C } from "@/components/theme";
+import { haptic } from "@/lib/haptics";
 import { dayLabel, fromIsoDay, isoDay } from "@/lib/calendar";
 import type { Account, AccountType, AccountValue, Holding, NewAccount } from "../../../money/src/shared/types";
 import { AccountConnection } from "./Connections";
@@ -262,6 +263,7 @@ function History({ points, account, snapshots }: { points: AccountValue[]; accou
   const [start, opening] = useState<string>();
   const [end, closing] = useState<string>();
   const [width, measure] = useState(300);
+  const [scrubbing, scrub] = useState(false);
   if (points.length < 2) return null;
   const current = today(settings);
   const min = range === 2 ? current.slice(0, 4) + "-01-01" : monthsAgo(current, [1, 3, 0, 12, 0][range]);
@@ -271,8 +273,13 @@ function History({ points, account, snapshots }: { points: AccountValue[]; accou
   const low = Math.min(...shown.map(item => item.value));
   const high = Math.max(...shown.map(item => item.value));
   const axis = timeAxis(shown);
-  const pointX = (index: number) => 6 + axis[index] * (width - 12);
+  const pointX = (index: number) => 2 + axis[index] * (width - 4);
   const pointY = (value: number) => high === low ? 65 : 118 - 106 * (value - low) / (high - low);
+  const pick = (touch: number) => {
+    const index = axis.reduce((nearest, _, index) => Math.abs(pointX(index) - touch) < Math.abs(pointX(nearest) - touch) ? index : nearest, 0);
+    const date = shown[Math.max(index, 1)].date;
+    if (date !== end) { haptic.select(); closing(date); }
+  };
   const options = shown.map(item => ({ id: item.date, name: transactionDay(item.date), detail: format(item.value, account.currency) }));
   const from = new Date(fromIsoDay(first?.date ?? current));
   const date = (item: AccountValue) => dayLabel(fromIsoDay(item.date), { day: "numeric", month: "short", year: item.date.slice(0, 4) === current.slice(0, 4) ? undefined : "numeric" });
@@ -280,20 +287,21 @@ function History({ points, account, snapshots }: { points: AccountValue[]; accou
     <SegmentedControl style={{ marginHorizontal: MARGIN }} values={snapshots ? ["1M", "3M", "YTD", "1Y", "All"] : ["1M", "3M", "YTD", "1Y"]} selectedIndex={range}
       onChange={event => { setRange(event.nativeEvent.selectedSegmentIndex); opening(undefined); closing(undefined); }} />
     {first && last && first.date < last.date ? <>
-      <Pressable accessibilityRole="adjustable" accessibilityLabel={`Balance from ${first.date}, ${format(first.value, account.currency)} to`} accessibilityValue={{ text: `${last.date} ${format(last.value, account.currency)}` }}
+      <View accessible accessibilityRole="adjustable" accessibilityLabel={`Balance from ${first.date}, ${format(first.value, account.currency)} to`} accessibilityValue={{ text: `${last.date} ${format(last.value, account.currency)}` }}
         accessibilityActions={[{ name: "increment" }, { name: "decrement" }]} onAccessibilityAction={event => closing(shown[Math.max(1, Math.min(shown.length - 1, shown.indexOf(last) + (event.nativeEvent.actionName === "increment" ? 1 : -1)))].date)}
-        onLayout={event => measure(event.nativeEvent.layout.width)} onPress={event => {
-          const touch = event.nativeEvent.locationX;
-          const index = axis.reduce((nearest, _, index) => Math.abs(pointX(index) - touch) < Math.abs(pointX(nearest) - touch) ? index : nearest, 0);
-          closing(shown[Math.max(index, 1)].date);
-        }}>
+        onLayout={event => measure(event.nativeEvent.layout.width)} style={{ marginHorizontal: MARGIN, paddingVertical: 6 }}
+        onStartShouldSetResponder={() => true} onResponderTerminationRequest={() => false}
+        onResponderGrant={event => { scrub(true); pick(event.nativeEvent.locationX); }} onResponderMove={event => pick(event.nativeEvent.locationX)}
+        onResponderRelease={() => scrub(false)} onResponderTerminate={() => scrub(false)}>
         <Svg width={width} height={130} pointerEvents="none">
-          <Line x1={6} x2={width - 6} y1={pointY(first.value)} y2={pointY(first.value)} stroke={C.separator} strokeDasharray="4 4" />
-          <Polyline points={shown.map((item, index) => `${pointX(index)},${pointY(item.value)}`).join(" ")} fill="none" stroke={C.label} strokeWidth={2.5} strokeLinejoin="round" />
-          {[first, last].map(item => <Line key={item.date} x1={pointX(shown.indexOf(item))} x2={pointX(shown.indexOf(item))} y1={pointY(item.value)} y2={129} stroke={C.tint} strokeWidth={1} />)}
-          {[first, last].map(item => <Circle key={item.date} cx={pointX(shown.indexOf(item))} cy={pointY(item.value)} r={5} fill={C.tint} />)}
+          <Line x1={0} x2={width} y1={pointY(first.value)} y2={pointY(first.value)} stroke={C.separator} strokeDasharray="3 5" />
+          <Polyline points={shown.map((item, index) => `${pointX(index)},${pointY(item.value)}`).join(" ")} fill="none" stroke={C.label} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+          {(scrubbing || end) && <>
+            <Line x1={pointX(shown.indexOf(last))} x2={pointX(shown.indexOf(last))} y1={0} y2={130} stroke={C.secondary} strokeWidth={1} />
+            <Circle cx={pointX(shown.indexOf(last))} cy={pointY(last.value)} r={4.5} fill={C.label} stroke={C.bg} strokeWidth={2} />
+          </>}
         </Svg>
-      </Pressable>
+      </View>
       <Group plain>
         <Picker title="Opening" subtitle={date(first)} display={format(first.value, account.currency)} choices={options.filter(item => item.id < last.date)} value={first.date} set={opening} />
         <Picker title="Closing" subtitle={date(last)} display={format(last.value, account.currency)} choices={options.filter(item => item.id > first.date)} value={last.date} set={closing} />
