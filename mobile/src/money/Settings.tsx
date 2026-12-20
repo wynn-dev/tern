@@ -106,23 +106,34 @@ const starters = [
   { name: "Everyday", categories: ["Groceries", "Eating out", "Transport", "Household"] },
   { name: "Lifestyle", categories: ["Shopping", "Entertainment", "Health", "Subscriptions"] },
   { name: "Savings", categories: ["Emergency fund", "Holidays"] },
-];
+].map(group => ({ name: group.name, categories: group.categories.map(name => ({ name, included: true })) }));
 
 function Starter({ close }: { close(): void }) {
   const { api } = useMoney();
   const [groups, edit] = useState(starters);
   const { busy, run } = useAction();
+  const selected = groups.map(group => ({ name: group.name, categories: group.categories
+    .filter(item => item.included).map(item => item.name.trim()).filter(Boolean) })).filter(group => group.categories.length);
+  const update = (item: { name: string; included: boolean }, patch: Partial<typeof item>) => edit(groups.map(group => ({ ...group,
+    categories: group.categories.map(other => other === item ? { ...item, ...patch } : other) })));
   const submit = () => run(async () => {
-    const selected = groups.map(group => ({ name: group.name, categories: group.categories.map(name => name.trim()).filter(Boolean) })).filter(group => group.categories.length);
     await api("/setup/categories", { method: "POST", body: { groups: selected } }); close();
   });
   return <Sheet title="Starter Categories" onClose={close} dirty={groups !== starters} disabled={busy}
     onSave={() => confirm("Replace Starter Categories?", "Empty names will be left out. This replaces your current starter groups.", "Replace", submit)}>
     {groups.map(group => <Group key={group.name} title={group.name}>
-      {group.categories.map((value, index) => <Field key={index} label="" accessibilityLabel="Category" value={value} placeholder="Leave out"
-        onChangeText={text => edit(groups.map(item => item === group ? { ...item, categories: item.categories.map((name, at) => at === index ? text : name) } : item))} />)}
+      {group.categories.map((item, index) => <View key={index} style={styles.actions}>
+        <Pressable accessibilityRole="checkbox" accessibilityLabel={`Use ${item.name || group.name + " category"}`}
+          accessibilityState={{ checked: item.included }} onPress={() => update(item, { included: !item.included })}
+          style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
+          <SymbolView name={item.included ? "checkmark.circle.fill" : "circle"} size={22} tintColor={item.included ? C.label : C.secondary} />
+        </Pressable>
+        <View style={{ flex: 1 }}><Field label="" accessibilityLabel={`${group.name} category name`} value={item.name} placeholder="Category"
+          style={!item.included && { color: C.secondary, textDecorationLine: "line-through" }} onChangeText={name => update(item, { name })} /></View>
+      </View>)}
     </Group>)}
-    <Button title="Start Empty" onPress={() => edit(groups.map(group => ({ ...group, categories: group.categories.map(() => "") })))} />
+    <Button title={selected.length ? "Start Empty" : "Use All"} onPress={() => edit(groups.map(group => ({ ...group,
+      categories: group.categories.map(item => ({ ...item, included: !selected.length })) })))} />
   </Sheet>;
 }
 
