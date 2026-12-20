@@ -1,0 +1,169 @@
+import { SymbolView, type SymbolViewProps } from "expo-symbols";
+import { Children, Fragment, isValidElement, type ReactNode } from "react";
+import { DynamicColorIOS, Pressable, StyleSheet, Text, View, type ColorValue, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
+import { C } from "@/components/theme";
+import { haptic } from "@/lib/haptics";
+import { digits } from "./data";
+
+/**
+ * Money's look on iPhone, shared by every section: quiet ground (the system background, not grey with white boxes), one
+ * large figure where a page has one, plain lists with hairlines inset to the text, section titles that are links, and
+ * colour only where it means something (money in, overspent). Insights and the ledger screens both build from here.
+ */
+
+/** Colour that carries meaning, each tuned to read as text on both grounds (the system green is too light to read). */
+export const tone = {
+  positive: DynamicColorIOS({ light: "#1B7A33", dark: "#32D74B" }),
+  negative: DynamicColorIOS({ light: "#C70014", dark: "#FF6961" }),
+  warning: DynamicColorIOS({ light: "#B84A00", dark: "#FFB340" }),
+  neutral: C.label,
+  quiet: C.secondary,
+} as const;
+export type Tone = keyof typeof tone;
+
+/** The type scale: SF throughout, figures tabular so columns of amounts line up. */
+export const type = StyleSheet.create({
+  display: { fontSize: 46, fontWeight: "600", letterSpacing: -1.4, color: C.label, fontVariant: ["tabular-nums"] },
+  largeTitle: { fontSize: 34, fontWeight: "700", letterSpacing: -0.8, color: C.label },
+  title: { fontSize: 22, fontWeight: "700", letterSpacing: -0.5, color: C.label },
+  headline: { fontSize: 17, fontWeight: "600", letterSpacing: -0.4, color: C.label },
+  body: { fontSize: 17, letterSpacing: -0.4, color: C.label },
+  figure: { fontSize: 17, fontWeight: "500", letterSpacing: -0.4, color: C.label, fontVariant: ["tabular-nums"] },
+  subhead: { fontSize: 15, letterSpacing: -0.2, color: C.secondary },
+  footnote: { fontSize: 13, color: C.secondary },
+});
+
+/** The page's side margin, as iOS 26's lists and large titles sit. */
+export const MARGIN = 20;
+
+/**
+ * An amount split where its minor units start, so a figure can set the cents smaller ("€17,954" then ".14"). A currency
+ * without minor units, or a figure the locale writes another way, stays whole.
+ */
+export function splitFigure(text: string, currency: string) {
+  const scale = digits(currency);
+  if (!scale) return { major: text, minor: "" };
+  const match = new RegExp(`^(.*\\d)([.,٫]\\d{${scale}})(\\D*)$`).exec(text);
+  return match ? { major: match[1], minor: match[2] + match[3] } : { major: text, minor: "" };
+}
+
+type FigureProps = {
+  text: string; currency: string; size?: number; weight?: TextStyle["fontWeight"]; color?: ColorValue;
+  /** Cents at this share of the size; 1 keeps them as large as the rest. */
+  cents?: number; style?: StyleProp<TextStyle>; label?: string;
+};
+
+/** A figure set as one: the whole amount large, its cents smaller on the same baseline, tabular, never wrapped. */
+export function Figure({ text, currency, size = 46, weight = "600", color = C.label, cents = 0.6, style, label }: FigureProps) {
+  const { major, minor } = splitFigure(text, currency);
+  return <Text accessibilityLabel={label ?? text} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}
+    style={[{ fontSize: size, fontWeight: weight, color, letterSpacing: -size * 0.03, fontVariant: ["tabular-nums"] }, style]}>
+    {major}{minor ? <Text style={{ fontSize: Math.round(size * cents), letterSpacing: -size * cents * 0.02 }}>{minor}</Text> : null}
+  </Text>;
+}
+
+/**
+ * A page's lead: what the figure is, the figure, and one plain sentence that makes it mean something. Nothing boxed.
+ */
+export function Hero({ caption, children, line, lineTone = "quiet", align = "left", style }: {
+  caption?: string; children: ReactNode; line?: ReactNode; lineTone?: Tone; align?: "left" | "center"; style?: StyleProp<ViewStyle>;
+}) {
+  const center = align === "center";
+  return <View accessible style={[{ gap: 2, alignItems: center ? "center" : "flex-start", paddingHorizontal: MARGIN, paddingTop: 4, paddingBottom: 14 }, style]}>
+    {caption ? <Text style={[type.subhead, { fontWeight: "500" }]}>{caption}</Text> : null}
+    {children}
+    {line ? <Text style={[type.subhead, { color: tone[lineTone], textAlign: center ? "center" : "left" }]}>{line}</Text> : null}
+  </View>;
+}
+
+/**
+ * A section's title, the way Health and Fitness title theirs: a heading that is itself the way in, with a chevron when
+ * it leads somewhere, and an optional quiet figure at its end.
+ */
+export function SectionTitle({ title, detail, onPress, style }: { title: string; detail?: string; onPress?: () => void; style?: StyleProp<ViewStyle> }) {
+  const body = <>
+    <Text accessibilityRole="header" numberOfLines={1} style={[type.title, { flexShrink: 1 }]}>{title}</Text>
+    {onPress ? <SymbolView name="chevron.right" size={15} weight="bold" tintColor={C.tertiary} style={{ marginTop: 3 }} /> : null}
+    <View style={{ flex: 1 }} />
+    {detail ? <Text numberOfLines={1} style={[type.subhead, { fontVariant: ["tabular-nums"] }]}>{detail}</Text> : null}
+  </>;
+  const frame: StyleProp<ViewStyle> = [styles.sectionTitle, style];
+  return onPress ? <Pressable accessibilityRole="button" accessibilityHint="Opens it" onPress={() => { haptic.select(); onPress(); }}
+    style={({ pressed }) => [frame, pressed && { opacity: 0.5 }]}>{body}</Pressable> : <View style={frame}>{body}</View>;
+}
+
+/** A plain list: rows straight on the page, hairlines inset to the text, none above the first or under the last. */
+export function List({ children, inset = MARGIN, style }: { children?: ReactNode; inset?: number; style?: StyleProp<ViewStyle> }) {
+  const items = Children.toArray(children).filter(Boolean);
+  return <View style={style}>
+    {items.map((child, index) => <Fragment key={isValidElement(child) && child.key != null ? child.key : index}>
+      {index > 0 && <View style={[styles.hairline, { marginLeft: inset }]} />}
+      {child}
+    </Fragment>)}
+  </View>;
+}
+
+type Symbol = SymbolViewProps["name"];
+
+/**
+ * One row of a plain list: a title with an optional line under it, and a value at its end (an amount, a word). Tapping
+ * it opens what it names; a row that only states something isn't a button.
+ */
+export function Item({ title, subtitle, value, valueTone = "neutral", detail, icon, iconTint, leading, trailing, onPress, onLongPress,
+  selected, disabled, chevron, label, hint, style, titleStyle, lines = 1 }: {
+  title: string; subtitle?: ReactNode; value?: ReactNode; valueTone?: Tone; detail?: ReactNode; icon?: Symbol; iconTint?: ColorValue;
+  leading?: ReactNode; trailing?: ReactNode; onPress?: () => void; onLongPress?: () => void; selected?: boolean; disabled?: boolean;
+  chevron?: boolean; label?: string; hint?: string; style?: StyleProp<ViewStyle>; titleStyle?: StyleProp<TextStyle>; lines?: number;
+}) {
+  const body = <>
+    {leading}
+    {icon ? <SymbolView name={icon} size={20} tintColor={iconTint ?? C.label} style={styles.icon} /> : null}
+    <View style={{ flex: 1, gap: 2 }}>
+      <Text numberOfLines={lines} style={[type.body, titleStyle]}>{title}</Text>
+      {typeof subtitle === "string" ? <Text numberOfLines={2} style={type.subhead}>{subtitle}</Text> : subtitle}
+    </View>
+    {value != null || detail != null ? <View style={{ alignItems: "flex-end", gap: 2, maxWidth: "55%" }}>
+      {typeof value === "string" || typeof value === "number" ? <Text numberOfLines={1} style={[type.figure, { color: tone[valueTone] }]}>{value}</Text> : value}
+      {typeof detail === "string" ? <Text numberOfLines={1} style={[type.subhead, { fontVariant: ["tabular-nums"] }]}>{detail}</Text> : detail}
+    </View> : null}
+    {trailing}
+    {onPress && chevron !== false ? <SymbolView name="chevron.right" size={13} weight="semibold" tintColor={C.tertiary} /> : null}
+  </>;
+  const frame: StyleProp<ViewStyle> = [styles.item, style];
+  return onPress || onLongPress ? <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityHint={hint} accessibilityState={{ selected, disabled }}
+    disabled={disabled} onPress={onPress} onLongPress={onLongPress} delayLongPress={350}
+    style={({ pressed }) => [frame, (pressed || selected) && { backgroundColor: C.selected }, disabled && { opacity: 0.4 }]}>{body}</Pressable> :
+    <View accessible accessibilityLabel={label} style={frame}>{body}</View>;
+}
+
+/** A line of quiet text under a list or section: what a figure covers, why something is off. */
+export function Note({ children, style }: { children: ReactNode; style?: StyleProp<TextStyle> }) {
+  return <Text style={[type.footnote, { paddingHorizontal: MARGIN, paddingTop: 8 }, style]}>{children}</Text>;
+}
+
+/** A plain-text action in the tint, for the one thing a page or empty state asks you to do. */
+export function TextAction({ title, onPress, destructive, disabled, align = "left", icon }: {
+  title: string; onPress(): void; destructive?: boolean; disabled?: boolean; align?: "left" | "center"; icon?: Symbol;
+}) {
+  const color = destructive ? tone.negative : C.tint;
+  return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} hitSlop={6}
+    style={({ pressed }) => [styles.textAction, align === "center" && { justifyContent: "center" }, (pressed || disabled) && { opacity: 0.4 }]}>
+    {icon ? <SymbolView name={icon} size={18} tintColor={color} style={styles.icon} /> : null}
+    <Text style={[type.body, { color }]}>{title}</Text>
+  </Pressable>;
+}
+
+/** A thin share bar under a row: how much of a whole this is, in the row's own ink, on a faint track. */
+export function Share({ ratio, color = C.label, style }: { ratio: number; color?: ColorValue; style?: StyleProp<ViewStyle> }) {
+  const width = `${Math.max(0, Math.min(1, Number.isFinite(ratio) ? ratio : 0)) * 100}%` as const;
+  return <View style={[styles.track, style]}><View style={{ width, height: "100%", borderRadius: 2, backgroundColor: color }} /></View>;
+}
+
+const styles = StyleSheet.create({
+  sectionTitle: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: MARGIN, paddingTop: 28, paddingBottom: 6, minHeight: 44 },
+  hairline: { height: StyleSheet.hairlineWidth, backgroundColor: C.separator },
+  item: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 52, paddingVertical: 10, paddingHorizontal: MARGIN },
+  icon: { width: 26, height: 22 },
+  textAction: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 48, paddingHorizontal: MARGIN },
+  track: { height: 3, borderRadius: 2, backgroundColor: C.fill, overflow: "hidden" },
+});
