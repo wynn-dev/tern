@@ -1,6 +1,5 @@
 import { operation, type Reply, type Role } from "./operation";
 import { serverUrl } from "@/lib/pairing";
-import type { Pairing } from "@/lib/session";
 import type { CalEvent, Thread } from "@/lib/types";
 
 export type Access =
@@ -61,9 +60,7 @@ export function exportName(kind: ExportKind, now = new Date()) {
   return kind === "database" ? `money-${date}.db` : `money-transactions-${date}.csv`;
 }
 
-const applications = new WeakMap<Pairing, { context: string; html: string }>();
-
-export function transport(server: string, request: Request, refused: () => void, token: string | null, denied = new Set<string>(), pairing?: Pairing | null) {
+export function transport(server: string, request: Request, refused: () => void, token: string | null, denied = new Set<string>()) {
   const protectedAddress = protectedServer(server);
   let verified: Extract<Access, { state: "linked" }> | undefined;
   async function read(path: string, signal: AbortSignal, body?: object, money = true, wait?: number): Promise<unknown> {
@@ -71,7 +68,7 @@ export function transport(server: string, request: Request, refused: () => void,
     const ctl = new AbortController();
     const stop = () => ctl.abort();
     signal.addEventListener("abort", stop);
-    const timeout = setTimeout(stop, wait ?? (path === "/api/money/app" ? 12000 : 5000));
+    const timeout = setTimeout(stop, wait ?? 5000);
     try {
       const response = await request(server + path, {
         method: body ? "POST" : "GET", credentials: "omit", redirect: "error", cache: "no-store", signal: ctl.signal,
@@ -94,10 +91,7 @@ export function transport(server: string, request: Request, refused: () => void,
         return { status: response.status, body };
       }
       if (!response.ok) throw new Error();
-      const app = path === "/api/money/app";
-      if (app && (!/^text\/plain(?:;|$)/i.test(response.headers?.get("content-type") ?? "") ||
-          !response.headers?.get("cache-control")?.includes("no-store"))) throw new Error();
-      const data: unknown = app ? await response.text?.() : await response.json();
+      const data: unknown = await response.json();
       if (ctl.signal.aborted) throw new Error();
       return data;
     } catch {
@@ -128,24 +122,13 @@ export function transport(server: string, request: Request, refused: () => void,
       if (!(bytes instanceof Uint8Array) || denied.has(context)) throw new Error("Unavailable");
       return bytes;
     },
-    async app(context: string, signal: AbortSignal) {
-      if (!token || !protectedAddress || !context || denied.has(context) || signal.aborted) throw new Error("Unavailable");
-      const cached = pairing && applications.get(pairing);
-      if (cached?.context === context && verified?.context === context) return cached.html;
-      const html = await read("/api/money/app", signal, { context });
-      if (typeof html !== "string" || !html || html.length > 8 * 1024 * 1024 || denied.has(context)) throw new Error("Unavailable");
-      if (pairing && verified?.context === context) applications.set(pairing, { context, html });
-      return html;
-    },
     async logout() {
       verified = undefined;
-      if (pairing) applications.delete(pairing);
       if (token) await read("/api/logout", new AbortController().signal, {});
     },
     async unlink(context: string, signal: AbortSignal) {
       if (!token || !context) throw new Error("Unavailable");
       denied.add(context);
-      if (pairing) applications.delete(pairing);
       const answer = access(await read("/api/money/unlink", signal, { context }));
       return answer.state === "unlinked";
     },

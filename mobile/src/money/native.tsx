@@ -149,8 +149,8 @@ export function discard(leave: () => void) {
   ]);
 }
 
-export function Sheet({ title, onClose, onSave, saveLabel, dirty, disabled, children }: Content & {
-  title: string; onClose(): void; onSave?: () => void | Promise<void>; saveLabel?: string; dirty?: boolean; disabled?: boolean;
+export function Sheet({ title, onClose, onSave, saveLabel, dirty, disabled, children, list }: Content & {
+  title: string; onClose(): void; onSave?: () => void | Promise<void>; saveLabel?: string; dirty?: boolean; disabled?: boolean; list?: boolean;
 }) {
   const { suspended } = useMoney();
   const { left, right } = useSheetInsets();
@@ -182,8 +182,8 @@ export function Sheet({ title, onClose, onSave, saveLabel, dirty, disabled, chil
           </Pressable> : <View style={styles.icon} />}
         </View>
         {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
-        <ScrollView keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets
-          contentContainerStyle={[styles.page, { paddingLeft: 16, paddingRight: 16, paddingBottom: 52 }]}>{children}</ScrollView>
+        {list ? children : <ScrollView keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets
+          contentContainerStyle={[styles.page, { paddingBottom: 52 }]}>{children}</ScrollView>}
       </View>
     </View>
   </Modal>;
