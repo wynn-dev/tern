@@ -1513,8 +1513,8 @@ export function BudgetScreen({
         <View style={{ gap: 20 }}>
           {summaryCard}
           <View style={styles.wideSplit}>
-            <View style={{ flex: 1.05, minWidth: 0 }}>{mainColumn}</View>
-            <View style={{ flex: 0.95, minWidth: 0 }}>
+            <View style={{ flex: 1.05, flexBasis: 0, minWidth: 0 }}>{mainColumn}</View>
+            <View style={{ flex: 0.95, flexBasis: 0, minWidth: 0 }}>
               {selectedPair ? (
                 <View style={{ gap: 12 }}>
                   <SectionHeader title={selectedPair.category.name} />
