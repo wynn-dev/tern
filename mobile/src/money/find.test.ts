@@ -217,6 +217,29 @@ test("temporary inactivity conceals the same editor until the latest check succe
   expect(state().editor).toBe(editor);
 });
 
+test("covering a clean workspace keeps its place hidden until the same grant returns, never a discarded draft", async () => {
+  let status = linked;
+  const find = createFind(transport(server, async () => response(status), () => {}, "synthetic-phone"), "money");
+  await find.resume();
+  const saved = find.store.getState().screen;
+  find.editor({ editorId: null, dirty: false });
+  find.cover();
+  expect(find.store.getState().suspended).toBe(true);
+  await find.resume();
+  expect(find.store.getState().screen).toBe(saved);
+  expect(find.store.getState().suspended).toBe(false);
+  find.cover();
+  status = { ...linked, context: "different" };
+  await find.resume();
+  expect(find.store.getState().screen).not.toBe(saved);
+  expect(find.store.getState().editor).toBeUndefined();
+  find.editor({ editorId: null, dirty: true });
+  find.cover();
+  expect(find.store.getState().access).toBeUndefined();
+  expect(find.store.getState().editor).toBeUndefined();
+  find.exit();
+});
+
 test("a suspended editor is destroyed on a failed check, changed grant, logout or route exit", async () => {
   for (const change of ["unavailable", "revoked", "linked", "logout", "cover"]) {
     const { find, state, run, status } = fixture();

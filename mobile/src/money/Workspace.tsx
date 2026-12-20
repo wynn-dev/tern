@@ -150,7 +150,7 @@ export function Workspace({ start }: { start: "money" | "find" }) {
         {!server ? <Empty icon="lock" title="Pair with Tern First" line={PAIR_FIRST} /> : !active && !suspended ? null :
           screen.kind === "mail" ? <Reader standalone account={screen.account} thread={screen.thread} /> :
           screen.kind === "find" ? <Results find={find} /> :
-          access?.state === "linked" && focused ? <Surface key={`${access.role}:${access.context}`} context={access.context} role={access.role} find={find} open={screen.id} onBack={onBack} onFind={openFind} onSections={setSections} /> :
+          access?.state === "linked" ? <Surface key={`${access.role}:${access.context}`} context={access.context} role={access.role} find={find} open={screen.id} onBack={onBack} onFind={openFind} onSections={setSections} /> :
           <Closed access={access} retry={find.refresh} server={server} />}
         </View>
       </View>

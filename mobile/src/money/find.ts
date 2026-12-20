@@ -150,8 +150,10 @@ export function createFind(api: ReturnType<typeof transport>, start: "money" | "
       input.stop();
       query?.abort();
       check?.abort();
-      if (get().screen.kind === "money") clear();
-      else set({ results: {} });
+      const { screen, access, editor } = get();
+      if (screen.kind !== "money") set({ results: {} });
+      else if (start === "money" && access?.state === "linked" && editor?.dirty === false) set({ suspended: true });
+      else clear();
     },
     exit() { active = false; clear(); },
     async unlink(context: string) {
