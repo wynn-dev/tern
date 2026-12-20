@@ -10,7 +10,7 @@ import { currencies } from "./Accounts";
 import { Connections } from "./Connections";
 import { confirm, Picker, Search, useAction } from "./Controls";
 import { useCategories, usePayees } from "./Entry";
-import { type } from "./design";
+import { Item, type } from "./design";
 import { Button, Field, Group, Load, Page, Row, Sheet, useBar, useMoney, useRead } from "./native";
 import { location } from "./sections";
 
@@ -216,15 +216,18 @@ function Rules() {
   const [editing, edit] = useState<Rule | "new">();
   const [preview, show] = useState<ApplyRulesResult>();
   const action = useAction();
-  return <Page title="Rules" bar={owner ? ["space", { key: "add", label: "Add Rule", icon: "plus", onPress: () => edit("new") }] : undefined}>
+  return <Page title="Rules" bar={owner ? [
+    { key: "apply", label: "Apply to Existing Transactions", icon: "wand.and.stars", hidden: !query.data?.length, disabled: action.busy, onPress: () => action.run(async () => {
+      show(await api<ApplyRulesResult>("/rules/apply", { method: "POST", body: { dryRun: true } }));
+    }) },
+    "space", { key: "add", label: "Add Rule", icon: "plus", onPress: () => edit("new") }] : undefined}>
     {!query.data ? <Load error={query.error} retry={query.refetch} /> : <Group footer="Rules run in order. A later match overrides an earlier one.">
       {!query.data.length && <Row title="No Rules Yet" />}
-      {query.data.map(rule => <Row key={rule.id} title={rule.pattern} subtitle={[rule.payee, rule.categoryName, rule.transferAccountName].filter(Boolean).join(", ")}
+      {query.data.map(rule => <Item key={rule.id} title={[rule.payee && /\$\d/.test(rule.payee) ? "Payee from the bank text" : rule.payee, rule.categoryName, rule.transferAccountName].filter(Boolean).join(", ") || "No change"}
+        subtitle={<Text numberOfLines={2} style={[type.footnote, { fontFamily: "Menlo", fontSize: 13 }]}>{rule.pattern}</Text>}
+        label={`${[rule.payee && /\$\d/.test(rule.payee) ? "Payee from the bank text" : rule.payee, rule.categoryName, rule.transferAccountName].filter(Boolean).join(", ")}, matches ${rule.pattern}`}
         onPress={owner ? () => edit(rule) : undefined} />)}
     </Group>}
-    {owner && !!query.data?.length && <Button title="Apply to Existing Transactions" disabled={action.busy} onPress={() => action.run(async () => {
-      show(await api<ApplyRulesResult>("/rules/apply", { method: "POST", body: { dryRun: true } }));
-    })} />}
     {preview && <Sheet title="Preview" saveLabel="Apply" disabled={!preview.changed} onClose={() => show(undefined)} onSave={async () => {
       const result = await api<ApplyRulesResult>("/rules/apply", { method: "POST", body: {} });
       show(undefined); notify(`${result.changed} transactions updated`);

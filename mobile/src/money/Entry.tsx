@@ -32,14 +32,16 @@ export function PayeePicker({ onClose, pick, create, exclude }: {
   const choose = (value: { id: number | null; name: string }) => { pick(value); onClose(); };
   return <ChoiceSheet title="Payee" onClose={onClose} selected={[]} choices={query.items.filter(item => item.id !== exclude)}
     search={{ value: text, set }} more={query.more} pick={id => choose(query.items.find(item => item.id === id)!)}
-    header={<>{!exclude && <Button title="No Payee" onPress={() => choose({ id: null, name: "" })} />}
-      {create && !!text.trim() && <Button title={`Use “${text.trim()}”`} onPress={() => choose({ id: null, name: text.trim() })} />}</>}
+    header={<View style={{ paddingBottom: 4 }}>
+      {create && !!text.trim() && <TextAction icon="plus.circle.fill" title={`Use “${text.trim()}”`} onPress={() => choose({ id: null, name: text.trim() })} />}
+      {!exclude && <TextAction icon="xmark.circle" title="No Payee" onPress={() => choose({ id: null, name: "" })} />}
+    </View>}
     footer={(query.isFetching || query.error) && <Load error={query.error} retry={query.refetch} />} />;
 }
 
 export function useCategories() {
   const query = useRead<CategoryGroup[]>("/categories");
-  const items = query.data?.flatMap(group => group.categories.map(item => ({ ...item, detail: group.name }))) ?? [];
+  const items = query.data?.flatMap(group => group.categories.map(item => ({ ...item, detail: group.name, leading: <EntryMark category={item.name} size={30} /> }))) ?? [];
   return { ...query, items };
 }
 
@@ -129,7 +131,7 @@ export function EntryEditor({ row: original, accounts, accountId, close, next }:
     </View>
     <Group plain>
       {!other && <Row title="Payee" value={draft.payee.name || "None"} onPress={() => show(true)} />}
-      {(canCategorize || draft.categoryId != null) && <Picker title="Category" choices={[{ id: null, name: "None" }, ...categories.items.filter(item => !item.hidden || item.id === draft.categoryId)]}
+      {(canCategorize || draft.categoryId != null) && <Picker title="Category" choices={[{ id: null, name: "None", leading: <EntryMark category="" uncategorized size={30} /> }, ...categories.items.filter(item => !item.hidden || item.id === draft.categoryId)]}
         value={draft.categoryId} fallback={row?.categoryName ?? "Choose"} set={categoryId => change({ categoryId })} />}
       {categories.error && <Load error={categories.error} retry={categories.refetch} />}
       {canCategorize && recent?.categoryId && recent.categoryId !== draft.categoryId && <Row icon="clock.arrow.circlepath" color={C.tint} title={`Use ${recent.categoryName}, as last time`}

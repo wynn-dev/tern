@@ -317,7 +317,7 @@ function BatchCategory({ rows: selection, accounts, reload, close, done }: { row
   if (rows.some(row => !takesCategory(accounts, row.accountId, row.transferAccountId))) {
     return <Sheet title="Category" onClose={close}><Text style={styles.primary}>Select only on-budget entries that take a category.</Text></Sheet>;
   }
-  return <ChoiceSheet title="Category" onClose={close} choices={[{ id: null, name: "Uncategorized" }, ...categories.items.filter(item => !item.hidden)]}
+  return <ChoiceSheet title="Category" onClose={close} choices={[{ id: null, name: "Uncategorized", leading: <EntryMark category="" uncategorized size={30} /> }, ...categories.items.filter(item => !item.hidden)]}
     selected={[]} pick={categoryId => run(async () => {
       checkEntries(rows, await reload());
       await api("/transactions", { method: "PATCH", body: { ids: rows.map(row => row.id), patch: { categoryId } } });

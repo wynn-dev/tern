@@ -157,7 +157,7 @@ export function Row({ title, subtitle, icon, color, value, children, onPress, di
   const plain = useContext(Plain);
   const frame = plain ? [styles.row, styles.plainRow] : styles.row;
   const body = <>
-    {icon && <SymbolView name={icon} tintColor={color ?? C.label} size={20} style={{ width: 25 }} />}
+    {icon && <SymbolView name={icon} tintColor={color ?? C.label} size={20} style={{ width: 25 }} accessibilityElementsHidden importantForAccessibility="no" />}
     <View style={{ flex: 1, gap: 2 }}>
       <Text style={[styles.text, color != null && { color }]}>{title}</Text>
       {subtitle ? <Text style={styles.secondary}>{subtitle}</Text> : null}
@@ -166,7 +166,8 @@ export function Row({ title, subtitle, icon, color, value, children, onPress, di
     {children}
     {onPress && <SymbolView name="chevron.right" size={13} weight="semibold" tintColor={C.tertiary} />}
   </>;
-  return onPress ? <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress}
+  const label = [title, subtitle, typeof value === "string" || typeof value === "number" ? String(value) : undefined].filter(Boolean).join(", ");
+  return onPress ? <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} onPress={() => { Keyboard.dismiss(); onPress(); }}
     style={({ pressed }) => [frame, pressed && { backgroundColor: C.selected }, disabled && styles.dim]}>{body}</Pressable> :
     <View style={frame}>{body}</View>;
 }
@@ -231,6 +232,7 @@ export function Sheet({ title, onClose, onSave, onNext, saveLabel, dirty, disabl
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const keyboard = useKeyboardUp();
+  const inset = (onSave && saveLabel ? 96 : 64) + (keyboard ? 48 : 0);
   useDirty(!!dirty || busy);
   const close = () => { if (!saving.current && !suspended) dirty ? discard(onClose) : onClose(); };
   const save = async (submit: () => void | Promise<void>) => {
@@ -248,7 +250,10 @@ export function Sheet({ title, onClose, onSave, onNext, saveLabel, dirty, disabl
         style={{ flex: 1, paddingLeft: left, paddingRight: right, opacity: suspended ? 0 : 1 }}>
         <View style={styles.bar}>
           <IconButton title={onSave ? "Cancel" : "Close"} icon="xmark" onPress={close} disabled={busy} />
-          <Text accessibilityRole="header" numberOfLines={1} maxFontSizeMultiplier={BAR_TEXT_MAX} style={styles.barTitle}>{title}</Text>
+          <View pointerEvents="none" style={[styles.barCentre, { left: inset, right: inset }]}>
+            <Text accessibilityRole="header" numberOfLines={1} maxFontSizeMultiplier={BAR_TEXT_MAX} style={styles.barTitle}>{title}</Text>
+          </View>
+          <View style={styles.fill} />
           {keyboard && <IconButton title="Hide Keyboard" icon="keyboard.chevron.compact.down" onPress={Keyboard.dismiss} />}
           {busy ? <ActivityIndicator style={styles.icon} /> : onSave ? <Pressable accessibilityRole="button" accessibilityLabel={saveLabel ?? "Save"}
             onPress={() => save(onSave)} disabled={disabled} style={({ pressed }) => [styles.save, (disabled || pressed) && styles.dim]}>
@@ -289,7 +294,9 @@ const styles = StyleSheet.create({
   dim: { opacity: 0.4 },
   icon: { width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: 22 },
   bar: { paddingHorizontal: 14, paddingVertical: 12, flexDirection: "row", alignItems: "center", gap: 8 },
-  barTitle: { flex: 1, textAlign: "center", color: C.label, fontSize: 17, fontWeight: "600" },
+  barCentre: { position: "absolute", top: 0, bottom: 0, alignItems: "center", justifyContent: "center" },
+  barTitle: { textAlign: "center", color: C.label, fontSize: 17, fontWeight: "600" },
+  fill: { flex: 1 },
   save: { paddingHorizontal: 12, alignItems: "center", justifyContent: "center", minHeight: 44, borderRadius: 22, backgroundColor: C.label },
   saveLabel: { color: C.bg, fontWeight: "600", fontSize: 16 },
   error: { marginHorizontal: 24, marginBottom: 8, fontSize: 15, color: C.red },
