@@ -12,7 +12,7 @@ import { resetFormatters } from "./format";
 import { haptic } from "./haptics";
 import { sizeClass } from "./layout";
 import { nextAfter, patchList, rowIn, type Page } from "./lists";
-import { classifyEventBatch, createSelfEchoTracker } from "./liveSync";
+import { bumpCalendarGeneration, classifyEventBatch, createSelfEchoTracker, RESUME_INVALIDATE_KEYS } from "./liveSync";
 import { readLocal, writeLocal } from "./local";
 import { searchScope } from "./mailboxes";
 import type { PairingOffer } from "./pairing";
@@ -489,7 +489,6 @@ export function useLiveEvents() {
     let opened = false;
     // Tern went unanswered since the stream last opened (or before it ever did): what's on screen is stale or a failure
     let missed = !useConnection.getState().online;
-    let backgroundedAt = 0;
     let live = false;
     let ended = false;
     // a stream that goes quiet without an error is asked about: Tern answering gets a fresh stream (and a refresh,
@@ -513,8 +512,10 @@ export function useLiveEvents() {
       if (decision.invalidateLists) void queryClient.invalidateQueries({ queryKey: ["threads"] });
       if (decision.invalidateAccounts) void queryClient.invalidateQueries({ queryKey: ["accounts"] });
       // a calendar sync changes no mail; new mail can be an invite, or an update to one
-      if (decision.invalidateCalendar) void queryClient.invalidateQueries({ queryKey: ["calendar"] });
-      else if (decision.invalidateInvites) void queryClient.invalidateQueries({ queryKey: ["calendar", "invites"] });
+      if (decision.invalidateCalendar) {
+        bumpCalendarGeneration();
+        void queryClient.invalidateQueries({ queryKey: ["calendar"] });
+      } else if (decision.invalidateInvites) void queryClient.invalidateQueries({ queryKey: ["calendar", "invites"] });
     };
     // while Tern doesn't answer, ask it again, less often each time; an answer flips `online` and reopens below
     const probe = () => {
@@ -554,21 +555,20 @@ export function useLiveEvents() {
         quiet.heard();
         live = true;
         useConnection.getState().report(true);
-        // After an offline gap, refresh everything. On a quick app-switch resume while online, refresh active mail
-        // lists and accounts without tearing down Calendar, Widgets, Contacts, or closed threads unnecessarily.
+        // After an offline gap, refresh everything. On a quick app-switch resume while online, the SSE stream
+        // was closed while backgrounded, so invalidate lists, accounts, open threads, and calendar queries
+        // (active observers refetch immediately; inactive caches mark stale without eager refetches).
         if (missed) {
+          bumpCalendarGeneration();
           void queryClient.invalidateQueries();
           for (const l of reopenListeners) l();
         } else if (opened) {
-          const awayMs = backgroundedAt ? Date.now() - backgroundedAt : 0;
-          void queryClient.invalidateQueries({ queryKey: ["threads"] });
-          void queryClient.invalidateQueries({ queryKey: ["accounts"] });
-          if (awayMs > 30_000) void queryClient.invalidateQueries({ queryKey: ["calendar"] });
+          bumpCalendarGeneration();
+          for (const queryKey of RESUME_INVALIDATE_KEYS) void queryClient.invalidateQueries({ queryKey });
           for (const l of reopenListeners) l();
         } else void queryClient.invalidateQueries({ predicate: (q) => q.state.status === "error" });
         opened = true;
         missed = false;
-        backgroundedAt = 0;
       });
       es.addEventListener("error", (e) => {
         if (e.type !== "error") return;
@@ -606,7 +606,6 @@ export function useLiveEvents() {
         void api.syncAll().catch(() => {});
         if (!useConnection.getState().online) probe();
       } else if (s === "background") {
-        backgroundedAt = Date.now();
         es?.close();
         quiet.stop();
         live = false;

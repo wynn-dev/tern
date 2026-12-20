@@ -1,9 +1,9 @@
 import { calendarKeys } from "./calendar-data";
 import { api, queryClient } from "./client";
 import { useConnection } from "./connection";
-import { calendarWarmSpan, runBounded, sliceEventsForRange } from "./liveSync";
+import { calendarWarmSpan, runBounded, seedCalendarSlicesIfFresh } from "./liveSync";
 import { useSession } from "./session";
-import type { CalEvent, Thread } from "./types";
+import type { Thread } from "./types";
 
 const THREAD_FRESH_MS = 60_000;
 const CALENDAR_FRESH_MS = 60_000;
@@ -105,17 +105,18 @@ export function warmCalendar(day: number): Promise<void> {
         );
       }
       if (needEvents) {
+        const [wFrom, wTo] = span.widget;
+        const targets = [
+          ...span.weeks.map(([from, to]) => ({ key: calendarKeys.events(from, to), from, to })),
+          { key: calendarKeys.events(wFrom, wTo), from: wFrom, to: wTo },
+        ];
         jobs.push(
-          api.events(span.from, span.to).then((res) => {
-            if (useSession.getState().pairing?.token !== token) return;
-            const fetchedAt = Date.now();
-            const all: CalEvent[] = res.events;
-            for (const [from, to] of span.weeks) {
-              queryClient.setQueryData(calendarKeys.events(from, to), { events: sliceEventsForRange(all, from, to) }, { updatedAt: fetchedAt });
-            }
-            const [wFrom, wTo] = span.widget;
-            queryClient.setQueryData(calendarKeys.events(wFrom, wTo), { events: sliceEventsForRange(all, wFrom, wTo) }, { updatedAt: fetchedAt });
-          }),
+          seedCalendarSlicesIfFresh(
+            queryClient,
+            targets,
+            () => api.events(span.from, span.to),
+            () => useSession.getState().pairing?.token === token,
+          ),
         );
       }
       await Promise.all(jobs);

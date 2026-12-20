@@ -1,3 +1,4 @@
+import type { QueryClient } from "@tanstack/react-query";
 import { addDays, DAY, startOfWeek } from "./calendar";
 import type { CalEvent, TernEvent } from "./types";
 
@@ -5,6 +6,14 @@ import type { CalEvent, TernEvent } from "./types";
  * Pure coordination helpers for live SSE sync, self-echo suppression, and background cache warm-up.
  * Kept free of React Native so unit tests exercise the exact logic.
  */
+
+/**
+ * Query roots invalidated when the SSE stream reopens after a background pause while online.
+ * TanStack Query refetches active observers immediately (e.g. an open Inbox, an already-open
+ * `["thread", a, t]`, or an active Calendar/Widget observer) and marks inactive queries stale
+ * so they revalidate on next visit, without tearing down closed threads or unrelated caches.
+ */
+export const RESUME_INVALIDATE_KEYS = [["threads"], ["accounts"], ["thread"], ["calendar"]] as const;
 
 export const SELF_ECHO_TTL_MS = 5_000;
 /** Six weeks around today: 2 weeks back and 4 weeks forward, covering folded (3-col), unfolded (5-col, buf=10), and widget (2d) in one request. */
@@ -165,4 +174,75 @@ export async function runBounded<T>(items: readonly T[], concurrency: number, ru
     }
   };
   await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, worker));
+}
+
+export type CalendarSliceTarget = { key: readonly unknown[]; from: number; to: number };
+
+let calendarGeneration = 0;
+
+/** Bumps a monotonic counter whenever SSE or app resume invalidates calendar data, even if no calendar query exists yet. */
+export function bumpCalendarGeneration() {
+  return ++calendarGeneration;
+}
+
+/**
+ * Fetches a wide calendar range once and seeds individual week/widget slices ONLY when no newer
+ * calendar edit, SSE invalidation, or targeted week fetch landed while the wide read was in flight.
+ * Stamps seeded slices with `startedAt` (when the read began) so any subsequent write wins.
+ */
+export async function seedCalendarSlicesIfFresh(
+  qc: QueryClient,
+  targets: readonly CalendarSliceTarget[],
+  fetchWide: () => Promise<{ events: CalEvent[] }>,
+  isStillValid: () => boolean = () => true,
+  now: () => number = Date.now,
+): Promise<{ events: CalEvent[]; seeded: number; aborted: boolean }> {
+  const startedAt = now();
+  const startGen = calendarGeneration;
+  const prev = targets.map(({ key }) => {
+    const s = qc.getQueryState(key);
+    return {
+      updateCount: s?.dataUpdateCount ?? 0,
+      isInvalidated: Boolean(s?.isInvalidated),
+    };
+  });
+
+  let calendarChangedInFlight = false;
+  const unsub = qc.getQueryCache().subscribe((event) => {
+    const qk = event.query.queryKey;
+    if (!Array.isArray(qk) || qk[0] !== "calendar") return;
+    const isEvents = qk.length === 1 || qk[1] === "events";
+    if (event.type === "updated") {
+      const act = event.action.type;
+      if (act === "invalidate" || (isEvents && (act === "success" || act === "setState"))) {
+        calendarChangedInFlight = true;
+      }
+    } else if (event.type === "removed" && isEvents) {
+      calendarChangedInFlight = true;
+    }
+  });
+
+  let res: { events: CalEvent[] };
+  try {
+    res = await fetchWide();
+  } finally {
+    unsub();
+  }
+
+  if (!isStillValid() || calendarChangedInFlight || calendarGeneration !== startGen) {
+    return { events: res.events, seeded: 0, aborted: true };
+  }
+
+  let seeded = 0;
+  for (let i = 0; i < targets.length; i++) {
+    const { key, from, to } = targets[i];
+    const s = qc.getQueryState(key);
+    if (s?.fetchStatus === "fetching") continue;
+    if ((s?.dataUpdateCount ?? 0) !== prev[i].updateCount) continue;
+    if ((s?.dataUpdatedAt ?? 0) >= startedAt) continue;
+    if (s?.isInvalidated && !prev[i].isInvalidated) continue;
+    qc.setQueryData(key, { events: sliceEventsForRange(res.events, from, to) }, { updatedAt: startedAt });
+    seeded++;
+  }
+  return { events: res.events, seeded, aborted: false };
 }
