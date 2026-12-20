@@ -5,6 +5,7 @@ import { queryClient, threadsKey, useThread, useThreads } from "./client";
 import { subjectOf } from "./format";
 import { neighbours, traversalRows, type Page } from "./lists";
 import { stillListed } from "./mailboxes";
+import { prefetchThreads } from "./prefetch";
 import { threadKey, type Thread } from "./types";
 import { useShallow } from "zustand/react/shallow";
 import { useUi, type Order, type Selected } from "./ui";
@@ -66,6 +67,13 @@ export function useNeighbours(sel: Selected | null) {
   useEffect(() => {
     if (n.last && hasNextPage && !isFetchingNextPage) void fetchNextPage();
   }, [n.last, hasNextPage, isFetchingNextPage, fetchNextPage]);
+  // Quietly prefetch prev/next neighbours while reading so chevron navigation and post-archive auto-advance are instant.
+  const nearKey = `${n.prev ? threadKey(n.prev) : ""}|${n.next ? threadKey(n.next) : ""}`;
+  useEffect(() => {
+    const items = [n.next, n.prev].filter((t): t is Thread => !!t);
+    if (!items.length) return;
+    return prefetchThreads(items, { limit: 2, concurrency: 2, delayMs: 250 });
+  }, [nearKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // worked out at the tap from where the reader is now, not at the last render: a second tap before the next thread
   // has drawn goes on one more
   const go = (way: "up" | "down") => {

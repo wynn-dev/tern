@@ -1,14 +1,27 @@
 import { keepPreviousData, useQueries, useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { haptic } from "./haptics";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, AppState } from "react-native";
+import { createWeekBatcher } from "../components/Calendar/buckets";
 import { addDays, answeredText, notedText, calendarKey, DEFAULT_COLUMNS, DEFAULT_HOUR, eventKey, HOUR_MAX, HOUR_MIN, nearestColumns, time, undoEdit, weeksOf, changedText, useCal, type Posture } from "./calendar";
 import { calendarKeys, deleteEvent, freshEvents, holdForUndo, respondToEvent, respondToInvite, updateEvent } from "./calendar-data";
 import { api, queryClient, useAccounts, useToast } from "./client";
+import { useConnection } from "./connection";
 import { readLocal, writeLocal } from "./local";
 import type { CalEvent, Calendar, EventEdit, Invite, Response, Scope } from "./types";
 
 /** The calendar's data, from Tern's API (the web app's src/web/lib/calendar.ts asks for the same). */
+
+const fetchWeekCoalesced = createWeekBatcher((from, to) => api.events(from, to));
+
+const weekQueryOptions = (w: number) => {
+  const wEnd = addDays(w, 7);
+  return {
+    queryKey: calendarKeys.events(w, wEnd),
+    queryFn: () => fetchWeekCoalesced(w, wEnd),
+    staleTime: 15_000,
+  };
+};
 
 export function useCalendars() {
   return useQuery({ queryKey: calendarKeys.calendars, queryFn: () => api.calendars(), staleTime: 30_000 });
@@ -19,10 +32,11 @@ export function useCalendarMap() {
   return useMemo(() => new Map((data?.calendars ?? []).map((c) => [calendarKey(c), c] as const)), [data]);
 }
 
-export function useEvents(from: number, to: number) {
+export function useEvents(from: number, to: number, enabled = true) {
   return useQuery({
     queryKey: calendarKeys.events(from, to),
     queryFn: () => api.events(from, to),
+    enabled,
     staleTime: 15_000,
     // the days before stay up while the next ones load: no flash of an empty grid
     placeholderData: keepPreviousData,
@@ -30,29 +44,87 @@ export function useEvents(from: number, to: number) {
 }
 
 /**
- * The events of every week the grid has drawn (as it scrolls sideways, a week at a time): each week is its own list,
- * so a day scrolled to fetches only the week that's new, and the ones before stay up while it loads.
+ * The events of every week the grid has drawn (as it scrolls sideways, a week at a time): each week is its own cache
+ * entry, missing/stale weeks requested together coalesce into one range fetch, and the returned `events` reference stays
+ * stable whenever the underlying weekly data arrays haven't changed.
  */
 export function useWeeks(from: number, to: number) {
-  const weeks = weeksOf(from, to);
-  return useQueries({
-    queries: weeks.map((w) => ({ queryKey: calendarKeys.events(w, addDays(w, 7)), queryFn: () => api.events(w, addDays(w, 7)), staleTime: 15_000 })),
-    combine: combineWeeks,
-  });
+  const weeks = useMemo(() => weeksOf(from, to), [from, to]);
+  const queries = useMemo(() => weeks.map(weekQueryOptions), [weeks]);
+  const results = useQueries({ queries });
+  const cache = useRef<{ refs: (CalEvent[] | undefined)[]; events: CalEvent[] }>({ refs: [], events: [] });
+
+  let same = results.length === cache.current.refs.length;
+  if (same) {
+    for (let i = 0; i < results.length; i++) {
+      if (results[i].data?.events !== cache.current.refs[i]) {
+        same = false;
+        break;
+      }
+    }
+  }
+  if (!same) {
+    const refs = new Array<CalEvent[] | undefined>(results.length);
+    const seen = new Map<string, CalEvent>();
+    for (let i = 0; i < results.length; i++) {
+      const list = results[i].data?.events;
+      refs[i] = list;
+      if (list) {
+        for (let j = 0; j < list.length; j++) {
+          const e = list[j];
+          seen.set(eventKey(e), e);
+        }
+      }
+    }
+    cache.current = { refs, events: seen.size ? [...seen.values()] : [] };
+  }
+
+  let loading = false;
+  let fetching = false;
+  let error: Error | null = null;
+  for (let i = 0; i < results.length; i++) {
+    const q = results[i] as UseQueryResult<{ events: CalEvent[] }>;
+    if (q.isFetching) {
+      fetching = true;
+      if (!q.data) loading = true;
+    }
+    if (!error && q.isError && !q.data) error = q.error;
+  }
+
+  return {
+    events: cache.current.events,
+    loading,
+    error,
+    fetching,
+    refetch: () => Promise.all(results.map((q) => q.refetch())),
+  };
 }
 
-// one function for every render: react-query keeps what it made while the weeks' lists stay the same
-function combineWeeks(qs: UseQueryResult<{ events: CalEvent[] }>[]) {
-  const seen = new Map<string, CalEvent>();
-  for (const q of qs) for (const e of q.data?.events ?? []) seen.set(eventKey(e), e);
-  const failed = qs.find((q) => q.isError && !q.data);
-  return {
-    events: [...seen.values()],
-    loading: qs.some((q) => q.isFetching && !q.data),
-    error: failed?.error ?? null,
-    fetching: qs.some((q) => q.isFetching),
-    refetch: () => Promise.all(qs.map((q) => q.refetch())),
-  };
+/**
+ * Quietly warms 1 week before and 2 weeks after the active range once the view has been settled briefly,
+ * so forward swipes hit memory with zero network requests and prefetch never competes with opening or active gestures.
+ */
+export function usePrefetchAdjacentWeeks(from: number, to: number, ready: boolean) {
+  useEffect(() => {
+    if (!ready || to <= from || !useConnection.getState().online) return;
+    const id = setTimeout(() => {
+      if (!useConnection.getState().online) return;
+      const weeks = weeksOf(from, to);
+      if (!weeks.length) return;
+      const targets = [
+        addDays(weeks[0], -7),
+        addDays(weeks[weeks.length - 1], 7),
+        addDays(weeks[weeks.length - 1], 14),
+      ];
+      for (const w of targets) {
+        const opts = weekQueryOptions(w);
+        if (!queryClient.getQueryData(opts.queryKey)) {
+          void queryClient.prefetchQuery(opts).catch(() => {});
+        }
+      }
+    }, 350);
+    return () => clearTimeout(id);
+  }, [from, to, ready]);
 }
 
 // how many days the grid shows and how tall an hour is, folded and unfolded: the person's choice, kept on the phone
@@ -74,12 +146,14 @@ export function useInvites(account: string, thread: string) {
 /** Accounts that haven't given Tern their calendar (their mail works all the same), and ones whose calendar has trouble. */
 export function useCalendarAccounts() {
   const { data } = useAccounts();
-  const list = data?.accounts ?? [];
-  return {
-    accounts: list,
-    without: list.filter((a) => a.calendar && !a.calendar.granted),
-    broken: list.filter((a) => a.calendar?.granted && a.calendar.status === "error" && a.calendar.error),
-  };
+  return useMemo(() => {
+    const list = data?.accounts ?? [];
+    return {
+      accounts: list,
+      without: list.filter((a) => a.calendar && !a.calendar.granted),
+      broken: list.filter((a) => a.calendar?.granted && a.calendar.status === "error" && a.calendar.error),
+    };
+  }, [data]);
 }
 
 // an alert, not the toast: the event sheet, quick add and the calendars list sit over the screen the toast is on

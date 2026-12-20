@@ -42,14 +42,24 @@ export const useSession = create<SessionState>((set) => ({
     }
     // the app's updates come from the paired Tern (a reinstall keeps the Keychain's pairing but not where updates come from)
     pointUpdatesAt(pairing);
+    if (pairing) {
+      // Paired launch only needs `pairing` to render the cached inbox immediately; load the secondary
+      // `LAST` address list in the background instead of holding the splash screen for a second Keychain read.
+      set({ loaded: true, pairing, last: [pairing.server] });
+      void SecureStore.getItemAsync(LAST, opts)
+        .then((raw) => {
+          const saved = raw ? (JSON.parse(raw) as string[]).filter((u) => typeof u === "string") : [];
+          if (saved.length) set((s) => (s.pairing?.server === pairing!.server ? { last: saved } : s));
+        })
+        .catch(() => {});
+      return;
+    }
     let last: string[] = [];
     try {
       const raw = await SecureStore.getItemAsync(LAST, opts);
       last = raw ? (JSON.parse(raw) as string[]).filter((u) => typeof u === "string") : [];
     } catch {}
-    // paired before addresses were kept: the pairing's own is the one to offer once it ends
-    if (!last.length && pairing) last = [pairing.server];
-    set({ loaded: true, pairing, last });
+    set({ loaded: true, pairing: null, last });
   },
   async save(p, urls = []) {
     await SecureStore.setItemAsync(KEY, JSON.stringify(p), opts);

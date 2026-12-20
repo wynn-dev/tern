@@ -15,6 +15,7 @@ let slot = 0;
 const states: unknown[] = [];
 const refs: { current: unknown }[] = [];
 const hooks = {
+  memo: (component: unknown) => component,
   useRef: (init: unknown) => (refs[slot] ??= { current: init }, refs[slot++]),
   useState: (init: unknown) => {
     const i = slot++;
@@ -27,6 +28,7 @@ const hooks = {
 };
 mock.module("react", () => ({ ...realReact, ...hooks, default: { ...realReact, ...hooks } }));
 mock.module("react-native", () => ({
+  Dimensions: { get: () => ({ fontScale: 1, width: 390, height: 844 }) },
   PlatformColor: (n: string) => n,
   Linking: { openURL: async () => {} },
   ActivityIndicator: Host("ActivityIndicator"), Modal, Pressable: Host("Pressable"), Text: Host("Text"), View: Host("View"),

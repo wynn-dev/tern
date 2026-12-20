@@ -1,0 +1,150 @@
+import type { Account, AccountValue, Holding, NewTransaction, Transaction, TransactionFilter, TransactionPage, TransactionPatch } from "../../../money/src/shared/types";
+import type { Api } from "./data";
+import { operation, type Role } from "./operation";
+
+export const grouping = ["Type", "Budget", "Currency"] as const;
+
+export function timeAxis(points: AccountValue[]) {
+  const dates = points.map(item => Date.parse(item.date));
+  const days = dates[dates.length - 1] - dates[0];
+  return dates.map(date => days ? (date - dates[0]) / days : 0);
+}
+
+export function subtotal(accounts: Account[], native: boolean) {
+  const balances = accounts.map(account => native ? account.balance : account.budgetBalance).filter(amount => amount != null);
+  return { amount: balances.length ? balances.reduce((sum, amount) => sum + amount, 0) : null, missing: accounts.length - balances.length };
+}
+
+export function accountGroups(accounts: Account[], group: typeof grouping[number]) {
+  const active = accounts.filter(account => !account.closed);
+  const result = group === "Budget" ? [true, false].map(budget => ({
+    title: budget ? "On budget" : "Tracking only", items: active.filter(item => item.onBudget === budget),
+  })) : group === "Currency" ? [...new Set(active.map(item => item.currency))].sort().map(currency => ({
+    title: currency, items: active.filter(item => item.currency === currency),
+  })) : [
+    { title: "Cash", items: active.filter(item => ["checking", "savings", "cash"].includes(item.type)) },
+    { title: "Liabilities", items: active.filter(item => ["credit", "loan"].includes(item.type)) },
+    { title: "Investments", items: active.filter(item => item.type === "investment") },
+  ];
+  result.push({ title: "Closed", items: accounts.filter(item => item.closed) });
+  return result.filter(group => group.items.length);
+}
+
+export function holdingSummary(holdings: Pick<Holding, "asOf" | "value">[], valuation?: AccountValue) {
+  const date = holdings[0]?.asOf;
+  if (!date || holdings.some(item => item.asOf !== date)) return null;
+  const total = holdings.reduce((sum, item) => sum + item.value, 0);
+  return { total, date, difference: valuation?.date === date ? valuation.value - total : null };
+}
+
+export function transactionTitle(row: Transaction) {
+  if (row.transferAccountName) return `${row.amount <= 0 ? "To" : "From"} ${row.transferAccountName}`;
+  return row.payeeName || row.importedPayee || (row.startingBalance ? "Starting balance" : "Transaction");
+}
+
+export function filters(path: string): TransactionFilter {
+  const params = new URLSearchParams(path.split("?")[1]);
+  const ids = (key: string) => params.get(key)?.split(",").map(Number).filter(value => Number.isSafeInteger(value) && value > 0);
+  const scope = params.get("scope");
+  const status = params.get("status");
+  return {
+    accountId: ids("accountId")?.[0], accountIds: ids("accountIds"), categoryIds: ids("categoryIds") ?? ids("categoryId"),
+    change: ids("change")?.[0], payeeId: ids("payeeId")?.[0], search: params.get("search") ?? undefined,
+    from: params.get("from") || undefined, to: params.get("to") || undefined, uncategorized: params.get("uncategorized") === "true",
+    status: status === "pending" || status === "cleared" ? status : undefined,
+    scope: scope === "cash" || scope === "goal" || scope === "budget" || scope === "income" || scope === "spending" ? scope : undefined,
+  };
+}
+
+export function takesCategory(accounts: Account[], source: number, target?: number | null) {
+  return !!accounts.find(account => account.id === source)?.onBudget && (!target || accounts.find(account => account.id === target)?.onBudget === false);
+}
+
+export function checkEntries(originals: Transaction[], current: Transaction[]) {
+  const entries = new Map(current.map(entry => [entry.id, entry]));
+  for (const original of originals) {
+    const entry = entries.get(original.id);
+    const fields = Object.keys(original) as (keyof Transaction)[];
+    if (!entry || fields.some(field => field !== "balance" && field !== "createdInChange" && entry[field] !== original[field])) {
+      throw new Error("An entry changed. Check the latest details before trying again.");
+    }
+  }
+}
+
+export function changes(row: Transaction, input: NewTransaction): TransactionPatch {
+  const patch: TransactionPatch = {};
+  if (input.accountId !== row.accountId) patch.accountId = input.accountId;
+  if (input.date !== row.date) patch.date = input.date;
+  if (input.amount !== row.amount) patch.amount = input.amount;
+  if (input.notes !== row.notes) patch.notes = input.notes;
+  if (input.status !== row.status) patch.status = input.status;
+  if (input.categoryId !== row.categoryId) patch.categoryId = input.categoryId;
+  if (!input.transferAccountId && input.payeeName) patch.payeeName = input.payeeName;
+  else if (!input.transferAccountId && input.payeeId !== row.payeeId) patch.payeeId = input.payeeId;
+  if ((input.transferAccountId ?? null) !== row.transferAccountId) patch.transferAccountId = input.transferAccountId ?? null;
+  if (input.transferAmount != null && (input.transferAmount !== row.transferAmount || patch.transferAccountId || patch.accountId)) patch.transferAmount = input.transferAmount;
+  return patch;
+}
+
+function manual(row: Transaction) {
+  return !row.startingBalance && !row.transferKept && row.importedId == null && row.importedPayee == null && row.bookedDate == null;
+}
+
+export async function deletion(api: Api, rows: Transaction[], role: Role) {
+  const selected = new Map(rows.map(row => [row.id, row]));
+  if (!rows.length || selected.size !== rows.length) throw new Error("The selection changed. Refresh and try again.");
+  const outside = rows.filter(row => row.transferId && !selected.has(row.transferId));
+  const mirrors = new Map<number, Transaction>();
+  const read = (id: number) => api<Transaction>(`/transactions/${id}`);
+  for (const entry of outside) {
+    if (entry.transferKept) continue;
+    const other = await read(entry.transferId!);
+    if (other.id !== entry.transferId || other.transferId !== entry.id) throw new Error("This transfer changed. Refresh and try again.");
+    mirrors.set(other.id, other);
+  }
+  const extra = mirrors.size;
+  const count = selected.size + extra;
+  const seen = new Set<number>();
+  const body: NewTransaction[] = [];
+  let restorable = rows.every(manual);
+  for (const entry of rows) {
+    if (!restorable || seen.has(entry.id)) continue;
+    let row = entry;
+    if (entry.transferId) {
+      const other = selected.get(entry.transferId) ?? mirrors.get(entry.transferId)!;
+      if (other.id !== entry.transferId || other.transferId !== entry.id) throw new Error("This transfer changed. Refresh and try again.");
+      seen.add(other.id);
+      restorable = manual(other) && other.date === entry.date && other.status === entry.status && other.notes === entry.notes &&
+        other.accountId === entry.transferAccountId && other.amount === entry.transferAmount && other.transferAmount === entry.amount;
+      if (other.categoryId != null) row = other;
+    }
+    body.push({ accountId: row.accountId, date: row.date, amount: row.amount, categoryId: row.categoryId, notes: row.notes, status: row.status,
+      ...(row.transferId ? { transferAccountId: row.transferAccountId!, transferAmount: row.transferAmount! } : { payeeId: row.payeeId }) });
+  }
+  const undo = restorable && operation({ path: "/transactions", method: "POST", body }, role) ?
+    async () => { await api("/transactions", { method: "POST", body }); } : undefined;
+  const message = [rows.length === 1 ? `${transactionTitle(rows[0])} in ${rows[0].accountName}` : `${rows.length} selected`,
+    extra ? `Also deletes ${extra} matching transfer ${extra === 1 ? "entry" : "entries"}.` : "",
+    outside.length > extra ? "Separately recorded entries stay, unlinked." : "",
+    rows.some(row => /^(er|h|pend):/.test(row.importedId ?? "")) ? "Deleted bank entries won’t return on sync." : "",
+    !undo ? "This can’t be undone." : ""].filter(Boolean).join("\n");
+  const commit = async (reload?: () => Promise<Transaction[]>) => {
+    const current = rows.length > 1 && reload ? await reload() : await Promise.all(rows.map(row => read(row.id)));
+    checkEntries(rows, current);
+    for (const other of mirrors.values()) checkEntries([other], [await read(other.id)]);
+    await api("/transactions", { method: "DELETE", body: { ids: [...selected.keys()] } });
+  };
+  return { commit, count, undo, message };
+}
+
+export async function undoImport(api: Api, change: number) {
+  const ids = new Set<number>();
+  for (let offset = 0, total = Infinity; offset < total;) {
+    const page = await api<TransactionPage>(`/transactions?change=${change}&limit=200&offset=${offset}`);
+    if (!page.items.length && page.total > offset) throw new Error("Couldn’t read this import. Try again.");
+    for (const row of page.items) if (row.createdInChange === true) ids.add(row.id);
+    offset += page.items.length;
+    total = page.total;
+  }
+  if (ids.size) await api("/transactions", { method: "DELETE", body: { ids: [...ids] } });
+}

@@ -176,6 +176,28 @@ test("a periodic check cannot cancel a transaction tap or open stale results", a
   }
 });
 
+test("Find remembers position but not results on Back and resets on a new scope, query or grant", async () => {
+  const { find, run, state, status } = fixture();
+  await find.resume();
+  await run();
+  find.remember(460);
+  await find.open(hit.id);
+  find.remember(0);
+  expect(state().results).toEqual({});
+  find.back();
+  await tick();
+  expect(find.position()).toBe(460);
+  find.scope("money");
+  expect(find.position()).toBe(0);
+  find.remember(32);
+  await run("other");
+  expect(find.position()).toBe(0);
+  find.remember(100);
+  status({ ...linked, context: "other" });
+  await find.refresh();
+  expect(find.position()).toBe(0);
+});
+
 test("temporary inactivity conceals the same editor until the latest check succeeds", async () => {
   const { find, state, run } = fixture();
   await find.resume(); await run(); await find.open(hit.id);
@@ -193,6 +215,29 @@ test("temporary inactivity conceals the same editor until the latest check succe
   expect(state().suspended).toBeFalsy();
   expect(state().screen).toBe(screen);
   expect(state().editor).toBe(editor);
+});
+
+test("covering a clean workspace keeps its place hidden until the same grant returns, never a discarded draft", async () => {
+  let status = linked;
+  const find = createFind(transport(server, async () => response(status), () => {}, "synthetic-phone"), "money");
+  await find.resume();
+  const saved = find.store.getState().screen;
+  find.editor({ editorId: null, dirty: false });
+  find.cover();
+  expect(find.store.getState().suspended).toBe(true);
+  await find.resume();
+  expect(find.store.getState().screen).toBe(saved);
+  expect(find.store.getState().suspended).toBe(false);
+  find.cover();
+  status = { ...linked, context: "different" };
+  await find.resume();
+  expect(find.store.getState().screen).not.toBe(saved);
+  expect(find.store.getState().editor).toBeUndefined();
+  find.editor({ editorId: null, dirty: true });
+  find.cover();
+  expect(find.store.getState().access).toBeUndefined();
+  expect(find.store.getState().editor).toBeUndefined();
+  find.exit();
 });
 
 test("a suspended editor is destroyed on a failed check, changed grant, logout or route exit", async () => {

@@ -1,0 +1,275 @@
+import { SymbolView } from "expo-symbols";
+import { useState } from "react";
+import { FlatList, Pressable, StyleSheet, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { C } from "@/components/theme";
+import type { FxStatus } from "../../../money/src/shared/jobs";
+import type { SetupStatus } from "../../../money/src/shared/setup";
+import type { Account, ApplyRulesResult, Payee, Rule, RuleInput, RuleTest } from "../../../money/src/shared/types";
+import { currencies } from "./Accounts";
+import { Connections } from "./Connections";
+import { confirm, Picker, Search, useAction } from "./Controls";
+import { useCategories, usePayees } from "./Entry";
+import { Button, Field, Group, Heading, IconButton, Load, Page, Row, Sheet, useMoney, useRead } from "./native";
+import { location } from "./sections";
+
+const regions: Record<string, string> = {
+  "en-GB": "United Kingdom", "en-US": "United States", "en-IE": "Ireland", "en-AU": "Australia", "en-CA": "Canada",
+  "de-DE": "Germany", "de-AT": "Austria", "de-CH": "Switzerland (German)", "fr-FR": "France", "fr-BE": "Belgium (French)",
+  "fr-CH": "Switzerland (French)", "nl-NL": "Netherlands", "nl-BE": "Belgium (Dutch)", "es-ES": "Spain", "it-IT": "Italy",
+  "pt-PT": "Portugal", "pt-BR": "Brazil", "sv-SE": "Sweden", "da-DK": "Denmark", "nb-NO": "Norway", "fi-FI": "Finland",
+  "pl-PL": "Poland", "cs-CZ": "Czechia", "hu-HU": "Hungary", "ro-RO": "Romania", "el-GR": "Greece", "ja-JP": "Japan",
+};
+const zoneName = (zone: string) => zone.split("/").at(-1)!.replaceAll("_", " ");
+
+export function Preferences() {
+  const { path, owner, settings, go, share } = useMoney();
+  const [editing, show] = useState<"format" | "starter" | "rates">();
+  const page = location(path).page;
+  const setup = useRead<SetupStatus>(owner && page === "/settings?section=general" ? "/setup" : null);
+  if (page === "/settings?section=payees") return <Payees />;
+  if (page === "/settings?section=rules") return <Rules />;
+  if (page === "/settings?section=connections" && owner) return <Connections />;
+  const close = () => show(undefined);
+  return <Page title="Settings">
+    <Group>
+      {owner && <Row title="Connections" icon="link" onPress={() => go("/settings?section=connections")} />}
+      <Row title="Payees" icon="person.2" onPress={() => go("/settings?section=payees")} />
+      <Row title="Rules" icon="wand.and.stars" onPress={() => go("/settings?section=rules")} />
+    </Group>
+    <Group title="Money and time" footer={!owner ? "Manage connections, preferences and exports on your computer." : undefined}>
+      <Row title="Budget currency" value={settings.currency} onPress={owner ? () => show("format") : undefined} />
+      {owner && <Row title="Exchange rates" onPress={() => show("rates")} />}
+      <Row title="Region" value={regions[settings.locale || "en-GB"] ?? settings.locale} onPress={owner ? () => show("format") : undefined} />
+      <Row title="Time zone" value={zoneName(settings.timeZone || settings.effectiveTimeZone || "Automatic")} onPress={owner ? () => show("format") : undefined} />
+      {owner && <Row title="Bank and assistant address" subtitle={settings.publicUrl || "Automatic"} onPress={() => show("format")} />}
+    </Group>
+    {owner && setup.data && (setup.data.categoriesReplaceable || !setup.data.accounts || !setup.data.mcpTokens) && <Group title="Setup">
+      {!setup.data.accounts && <Row title="Add Account" onPress={() => go("/accounts?add=choose")} />}
+      {setup.data.categoriesReplaceable && <Row title="Starter Categories" onPress={() => show("starter")} />}
+      {!setup.data.mcpTokens && <Row title="Connect an Assistant" onPress={() => go("/settings?section=connections#mcp")} />}
+    </Group>}
+    {setup.error && <Load error={setup.error} retry={setup.refetch} />}
+    {owner && <Group title="Export">
+      <Row title="Transactions" value="CSV" icon="square.and.arrow.up" onPress={() => share("transactions")} />
+      <Row title="Entire Ledger" value="SQLite" icon="square.and.arrow.up" onPress={() => share("database")} />
+    </Group>}
+    {editing === "format" && <Format fixed={setup.data?.currencyFixed !== false} close={close} />}
+    {editing === "starter" && <Starter close={close} />}
+    {editing === "rates" && <Rates close={close} />}
+  </Page>;
+}
+
+function Format({ fixed, close }: { fixed: boolean; close(): void }) {
+  const { settings, api } = useMoney();
+  const [currency, setCurrency] = useState(settings.currency);
+  const [locale, setLocale] = useState(settings.locale);
+  const [timeZone, zone] = useState(settings.timeZone);
+  const [zones] = useState(() => Intl.supportedValuesOf?.("timeZone")?.map(id => ({ id, name: zoneName(id), detail: id })));
+  const [choices] = useState(() => Object.entries(regions).map(([id, name]) => ({ id, name, detail: new Intl.NumberFormat(id).format(12345.67) })));
+  const [publicUrl, address] = useState(settings.publicUrl);
+  const body = { currency, locale, timeZone, publicUrl };
+  const patch = Object.fromEntries(Object.entries(body).filter(([key, value]) => settings[key as keyof typeof body] !== value));
+  return <Sheet title="Money and Time" onClose={close} dirty={!!Object.keys(patch).length} onSave={async () => {
+    if (Object.keys(patch).length) await api("/settings", { method: "PATCH", body: patch }); close();
+  }}>
+    <Group footer={fixed ? "Your budget currency is fixed once you have transactions." : undefined}>
+      {fixed ? <Row title="Currency" value={currency} /> : <Picker title="Currency" value={currency} choices={currencies} set={setCurrency} />}
+      <Picker title="Region" value={locale || "en-GB"} fallback={locale} choices={choices} set={setLocale} />
+      {zones?.length ? <Picker title="Time zone" value={timeZone} fallback={zoneName(timeZone)} set={zone}
+        choices={[{ id: "", name: "Automatic" }, { id: "UTC", name: "UTC" }, ...zones.filter(item => item.id !== "UTC")]} /> :
+        <Field label="Time zone" value={timeZone} placeholder={settings.effectiveTimeZone || "Automatic"} autoCapitalize="none" autoCorrect={false} onChangeText={zone} />}
+      <Button title="Use iPhone Time Zone" onPress={() => zone(Intl.DateTimeFormat().resolvedOptions().timeZone)} />
+    </Group>
+    <Group title="Bank and assistant address" footer="Use the address that banks and assistants can reach. Leave blank for the default.">
+      <Field label="" accessibilityLabel="Public address" value={publicUrl} placeholder="https://" autoCapitalize="none" autoCorrect={false} keyboardType="url" onChangeText={address} />
+    </Group>
+  </Sheet>;
+}
+
+function Rates({ close }: { close(): void }) {
+  const rates = useRead<FxStatus>("/fx/status");
+  const { api } = useMoney();
+  const { busy, run } = useAction();
+  return <Sheet title="Exchange Rates" onClose={close}>
+    {!rates.data ? <Load error={rates.error} retry={rates.refetch} /> : <>
+      <Group footer={rates.data.job.lastError ?? "European Central Bank"}>
+        <Button title={busy ? "Refreshing…" : "Refresh Rates"} disabled={busy} onPress={() => run(async () => { await api("/fx/refresh", { method: "POST" }); })} />
+      </Group>
+      <Group>{rates.data.currencies.map(item => <Row key={item.currency} title={item.currency} value={item.latestDate ?? "No rate"} />)}</Group>
+    </>}
+  </Sheet>;
+}
+
+const starters = [
+  { name: "Bills", categories: ["Rent", "Utilities", "Phone & internet", "Insurance"] },
+  { name: "Everyday", categories: ["Groceries", "Eating out", "Transport", "Household"] },
+  { name: "Lifestyle", categories: ["Shopping", "Entertainment", "Health", "Subscriptions"] },
+  { name: "Savings", categories: ["Emergency fund", "Holidays"] },
+].map(group => ({ name: group.name, categories: group.categories.map(name => ({ name, included: true })) }));
+
+function Starter({ close }: { close(): void }) {
+  const { api } = useMoney();
+  const [groups, edit] = useState(starters);
+  const { busy, run } = useAction();
+  const selected = groups.map(group => ({ name: group.name, categories: group.categories
+    .filter(item => item.included).map(item => item.name.trim()).filter(Boolean) })).filter(group => group.categories.length);
+  const update = (item: { name: string; included: boolean }, patch: Partial<typeof item>) => edit(groups.map(group => ({ ...group,
+    categories: group.categories.map(other => other === item ? { ...item, ...patch } : other) })));
+  const submit = () => run(async () => {
+    await api("/setup/categories", { method: "POST", body: { groups: selected } }); close();
+  });
+  return <Sheet title="Starter Categories" onClose={close} dirty={groups !== starters} disabled={busy}
+    onSave={() => confirm("Replace Starter Categories?", "Empty names will be left out. This replaces your current starter groups.", "Replace", submit)}>
+    {groups.map(group => <Group key={group.name} title={group.name}>
+      {group.categories.map((item, index) => <View key={index} style={styles.actions}>
+        <Pressable accessibilityRole="checkbox" accessibilityLabel={`Use ${item.name || group.name + " category"}`}
+          accessibilityState={{ checked: item.included }} onPress={() => update(item, { included: !item.included })}
+          style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
+          <SymbolView name={item.included ? "checkmark.circle.fill" : "circle"} size={22} tintColor={item.included ? C.label : C.secondary} />
+        </Pressable>
+        <View style={{ flex: 1 }}><Field label="" accessibilityLabel={`${group.name} category name`} value={item.name} placeholder="Category"
+          style={!item.included && { color: C.secondary, textDecorationLine: "line-through" }} onChangeText={name => update(item, { name })} /></View>
+      </View>)}
+    </Group>)}
+    <Button title={selected.length ? "Start Empty" : "Use All"} onPress={() => edit(groups.map(group => ({ ...group,
+      categories: group.categories.map(item => ({ ...item, included: !selected.length })) })))} />
+  </Sheet>;
+}
+
+function Payees() {
+  const { bottom } = useSafeAreaInsets();
+  const [text, set] = useState("");
+  const query = usePayees(text);
+  const [picked, select] = useState<Payee[] | null>(null);
+  const [editing, edit] = useState<Payee | "new" | "merge">();
+  const toggle = (item: Payee) => select(previous => previous?.some(other => other.id === item.id) ? previous.filter(other => other.id !== item.id) : [...previous ?? [], item]);
+  return <View style={styles.list}>
+    <Heading title="Payees" action={picked ? <View style={styles.actions}>
+      <Button title="Merge" disabled={picked.length < 2} onPress={() => edit("merge")} />
+      <IconButton title="Cancel" icon="xmark" onPress={() => select(null)} />
+    </View> : <View style={styles.actions}>
+      <IconButton title="Select Payees" icon="checkmark.circle" onPress={() => select([])} />
+      <IconButton title="New Payee" icon="plus" onPress={() => edit("new")} />
+    </View>} />
+    <Search value={text} onChange={set} />
+    <FlatList data={query.items} keyExtractor={item => String(item.id)} contentContainerStyle={{ paddingBottom: bottom + 32 }}
+      onEndReached={query.more} keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled"
+      refreshing={query.isRefetching} onRefresh={query.refetch}
+      ListEmptyComponent={query.isPending ? <Load /> : <Row title={text ? "No Matches" : "No Payees Yet"} />}
+      ListFooterComponent={query.error ? <Load error={query.error} retry={query.refetch} /> : undefined}
+      renderItem={({ item }) => <Pressable accessibilityRole="button" onLongPress={() => toggle(item)} onPress={() => picked ? toggle(item) : edit(item)}
+        style={({ pressed }) => [styles.payee, pressed && { backgroundColor: C.selected }]}>
+        {picked && <SymbolView name={picked.some(other => other.id === item.id) ? "checkmark.circle.fill" : "circle"} tintColor={C.tint} size={20} />}
+        <Text style={styles.text}>{item.name}</Text><Text style={styles.secondary}>{item.transactionCount}</Text>
+      </Pressable>} />
+    {editing === "merge" && picked ? <Merge items={picked} close={() => edit(undefined)} done={() => { edit(undefined); select(null); }} /> :
+      editing && editing !== "merge" && <PayeeEditor item={editing === "new" ? undefined : editing} close={() => edit(undefined)} />}
+  </View>;
+}
+
+function Merge({ items, close, done }: { items: Payee[]; close(): void; done(): void }) {
+  const [into, set] = useState(items[0].id);
+  const { api } = useMoney();
+  return <Sheet title="Merge Payees" saveLabel="Merge" onClose={close} onSave={async () => {
+    await api(`/payees/${into}/merge`, { method: "POST", body: { ids: items.filter(item => item.id !== into).map(item => item.id) } }); done();
+  }}>
+    <Group footer="Transactions move to this payee. The other names are removed. This can’t be undone."><Picker title="Keep" value={into} choices={items} set={set} /></Group>
+    <Group title="Remove">{items.filter(item => item.id !== into).map(item => <Row key={item.id} title={item.name} value={item.transactionCount} />)}</Group>
+  </Sheet>;
+}
+
+function PayeeEditor({ item, close }: { item?: Payee; close(): void }) {
+  const { api, notify, go } = useMoney();
+  const [name, rename] = useState(item?.name ?? "");
+  const [category, assign] = useState(item?.defaultCategoryId ?? null);
+  const categories = useCategories();
+  const { run } = useAction();
+  const create = async (label: string, defaultCategoryId: number | null) => {
+    const payee = await api<Payee>("/payees", { method: "POST", body: { name: label } });
+    if (defaultCategoryId) await api(`/payees/${payee.id}`, { method: "PATCH", body: { defaultCategoryId } });
+  };
+  const dirty = name !== (item?.name ?? "") || category !== (item?.defaultCategoryId ?? null);
+  return <Sheet title={item ? "Payee" : "New Payee"} dirty={dirty} onClose={close} disabled={!name.trim()} onSave={async () => {
+    if (item) await api(`/payees/${item.id}`, { method: "PATCH", body: { ...(name !== item.name && { name: name.trim() }), ...(category !== item.defaultCategoryId && { defaultCategoryId: category }) } });
+    else await create(name.trim(), category);
+    close();
+  }}>
+    <Group>
+      <Field label="Name" value={name} onChangeText={rename} />
+      <Picker title="Default category" value={category} choices={[{ id: null, name: "None" }, ...categories.items]} set={assign} />
+      {item && <Row title="Transactions" disabled={dirty} value={item.transactionCount} onPress={() => { close(); go(`/transactions?payeeId=${item.id}`); }} />}
+    </Group>
+    {item && !item.transactionCount && <Button title="Delete Payee" destructive onPress={() => confirm(`Delete ${item.name}?`, "This removes the unused payee.", "Delete", () => run(async () => {
+      await api(`/payees/${item.id}`, { method: "DELETE" }); close(); notify("Payee deleted", () => create(item.name, item.defaultCategoryId));
+    }))} />}
+  </Sheet>;
+}
+
+function Rules() {
+  const { owner, api, notify } = useMoney();
+  const query = useRead<Rule[]>("/rules");
+  const [editing, edit] = useState<Rule | "new">();
+  const [preview, show] = useState<ApplyRulesResult>();
+  const action = useAction();
+  return <Page title="Rules" action={owner && <IconButton title="Add Rule" icon="plus" onPress={() => edit("new")} />}>
+    {!query.data ? <Load error={query.error} retry={query.refetch} /> : <Group footer="Rules run in order. A later match overrides an earlier one.">
+      {!query.data.length && <Row title="No Rules Yet" />}
+      {query.data.map(rule => <Row key={rule.id} title={rule.pattern} subtitle={[rule.payee, rule.categoryName, rule.transferAccountName].filter(Boolean).join(", ")}
+        onPress={owner ? () => edit(rule) : undefined} />)}
+    </Group>}
+    {owner && !!query.data?.length && <Button title="Apply to Existing Transactions" disabled={action.busy} onPress={() => action.run(async () => {
+      show(await api<ApplyRulesResult>("/rules/apply", { method: "POST", body: { dryRun: true } }));
+    })} />}
+    {preview && <Sheet title="Preview" saveLabel="Apply" disabled={!preview.changed} onClose={() => show(undefined)} onSave={async () => {
+      const result = await api<ApplyRulesResult>("/rules/apply", { method: "POST", body: {} });
+      show(undefined); notify(`${result.changed} transactions updated`);
+    }}>
+      <Group title={`${preview.changed} entries would change`} footer="Manual edits stay in place.">
+        <Row title="Payees set" value={preview.payeesSet} /><Row title="Categories set" value={preview.categoriesSet} />
+        <Row title="Transfers linked" value={preview.transfersLinked} /><Row title="Transfers created" value={preview.transfersCreated} />
+        <Row title="Unused payees removed" value={preview.payeesRemoved} />
+      </Group>
+    </Sheet>}
+    {editing && <RuleEditor item={editing === "new" ? undefined : editing} count={query.data?.length ?? 0} close={() => edit(undefined)} />}
+  </Page>;
+}
+
+function RuleEditor({ item, count, close }: { item?: Rule; count: number; close(): void }) {
+  const { api, notify } = useMoney();
+  const [initial] = useState(() => ({ pattern: item?.pattern ?? "", payee: item?.payee ?? "", categoryId: item?.categoryId ?? null,
+    transferAccountId: item?.transferAccountId ?? null, position: item?.position ?? count + 1 }));
+  const [draft, set] = useState(initial);
+  const [test, result] = useState<RuleTest>();
+  const accounts = useRead<Account[]>("/accounts");
+  const categories = useCategories();
+  const { run, busy } = useAction();
+  const save = async (input: RuleInput) => { await api("/rules", { method: "POST", body: { rules: [input] } }); };
+  return <Sheet title={item ? "Edit Rule" : "New Rule"} onClose={close} dirty={draft !== initial}
+    disabled={busy || !draft.pattern.trim() || !(draft.payee.trim() || draft.categoryId || draft.transferAccountId)}
+    onSave={async () => { await save({ ...draft, id: item?.id, payee: draft.payee.trim() || null }); close(); }}>
+    <Group title="Match bank text">
+      <Field label="Pattern" value={draft.pattern} autoCapitalize="none" autoCorrect={false} onChangeText={pattern => { result(undefined); set({ ...draft, pattern }); }} />
+      <Picker title="Order" value={draft.position} choices={Array.from({ length: item ? count : count + 1 }, (_, index) => ({ id: index + 1, name: String(index + 1) }))} set={position => set({ ...draft, position })} />
+    </Group>
+    <Group title="Then">
+      <Field label="Payee" value={draft.payee} onChangeText={payee => { result(undefined); set({ ...draft, payee }); }} />
+      <Picker title="Category" value={draft.categoryId} choices={[{ id: null, name: "None" }, ...categories.items]} set={categoryId => set({ ...draft, categoryId })} />
+      <Picker title="Transfer to" value={draft.transferAccountId} choices={[{ id: null, name: "None" }, ...accounts.data ?? []]} set={transferAccountId => set({ ...draft, transferAccountId })} />
+    </Group>
+    <Button title="Test Pattern" disabled={!draft.pattern || busy} onPress={() => run(async () => {
+      result(await api<RuleTest>("/rules/test", { method: "POST", body: { pattern: draft.pattern, payee: draft.payee || undefined } }));
+    })} />
+    {test && <Group title={`${test.matches} matches`}>{test.examples.map((example, index) => <Row key={index} title={example.bankText} subtitle={example.payee ?? undefined} />)}</Group>}
+    {item && <Button title="Delete Rule" destructive onPress={() => confirm("Delete Rule?", item.pattern, "Delete", () => run(async () => {
+      await api(`/rules/${item.id}`, { method: "DELETE" }); close(); notify("Rule deleted", () => save({ ...initial, payee: item.payee }));
+    }))} />}
+  </Sheet>;
+}
+
+const styles = StyleSheet.create({
+  list: { flex: 1, paddingHorizontal: 16, paddingTop: 10, gap: 12, backgroundColor: C.bg },
+  actions: { flexDirection: "row", alignItems: "center" },
+  payee: { flexDirection: "row", gap: 12, alignItems: "center", minHeight: 52, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: C.separator },
+  text: { fontSize: 17, color: C.label, flex: 1 }, secondary: { color: C.secondary, fontSize: 15 },
+});

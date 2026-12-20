@@ -1,0 +1,223 @@
+import { useQuery } from "@tanstack/react-query";
+import { SymbolView, type SymbolViewProps } from "expo-symbols";
+import { Children, createContext, Fragment, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { ActivityIndicator, Alert, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View,
+  type ColorValue, type ScrollViewInstance, type StyleProp, type TextInputProps, type TextStyle } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { BAR_TEXT_MAX, C, GROUP_RADIUS } from "@/components/theme";
+import { haptic } from "@/lib/haptics";
+import { useSheetInsets } from "@/lib/useSheetInsets";
+import type { Settings } from "../../../money/src/shared/types";
+import type { Api, formatter } from "./data";
+import type { ExportKind } from "./transport";
+
+type Money = {
+  path: string;
+  go(path: string, opts?: { replace?: boolean }): void;
+  back(): void;
+  detailBack(action: (() => void) | null): void;
+  find(): void;
+  owner: boolean;
+  settings: Settings;
+  refresh(): Promise<void>;
+  api: Api;
+  followBank(answer: { url: string; flow?: string }): Promise<void>;
+  share(kind: ExportKind): void;
+  notify(message: string, undo?: () => void | Promise<void>): void;
+  mark(id: symbol, dirty: boolean): void;
+  format: ReturnType<typeof formatter>;
+  active(): boolean;
+  suspended: boolean;
+};
+
+export const MoneyContext = createContext<Money | null>(null);
+export function useMoney() {
+  const money = useContext(MoneyContext);
+  if (!money) throw new Error("Money isn’t open.");
+  return money;
+}
+
+export function useRead<T>(path: string | null, opts?: { refetchInterval?: number }) {
+  const { api, suspended } = useMoney();
+  return useQuery<T>({ queryKey: [path], enabled: !!path && !suspended,
+    queryFn: ({ signal }) => api<T>(path!, undefined, signal), refetchInterval: opts?.refetchInterval });
+}
+
+export function useDirty(dirty: boolean) {
+  const { mark } = useMoney();
+  useLayoutEffect(() => {
+    if (!dirty) return;
+    const id = Symbol();
+    mark(id, true);
+    return () => mark(id, false);
+  }, [dirty, mark]);
+}
+
+export function useAmount() { return useMoney().format; }
+export function Amount({ amount, currency, signed, style }: { amount: number; currency?: string; signed?: boolean; style?: StyleProp<TextStyle> }) {
+  const format = useAmount();
+  return <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={[styles.amount, style]}>{format(amount, currency, signed)}</Text>;
+}
+
+type Content = { children?: ReactNode };
+type HeadingProps = { title: string; action?: ReactNode };
+type Icon = SymbolViewProps["name"];
+
+export function Heading({ title, action }: HeadingProps) {
+  return <View style={styles.heading}>
+    <Text accessibilityRole="header" numberOfLines={title.length > 18 ? 2 : 1} adjustsFontSizeToFit minimumFontScale={0.62} style={styles.title}>{title}</Text>
+    {action}
+  </View>;
+}
+
+export function Page({ title, action, children }: HeadingProps & Content) {
+  const { refresh } = useMoney();
+  const [busy, setBusy] = useState(false);
+  const { bottom } = useSafeAreaInsets();
+  return <ScrollView style={styles.screen} keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled"
+    refreshControl={<RefreshControl refreshing={busy} onRefresh={() => { setBusy(true); void refresh().finally(() => setBusy(false)); }} />}
+    contentContainerStyle={[styles.page, { paddingBottom: bottom + 32 }]}>
+    <Heading title={title} action={action} />
+    {children}
+  </ScrollView>;
+}
+
+export function Group({ title, footer, children }: Content & { title?: string; footer?: string }) {
+  return <View style={{ gap: 7 }}>
+    {title ? <Text accessibilityRole="header" style={styles.caption}>{title}</Text> : null}
+    <View style={styles.group}>
+      {Children.toArray(children).map((child, index) => <Fragment key={typeof child === "object" && "key" in child ? child.key : index}>
+        {index > 0 && <View style={styles.line} />}
+        {child}
+      </Fragment>)}
+    </View>
+    {footer ? <Text style={styles.foot}>{footer}</Text> : null}
+  </View>;
+}
+
+type Action = { title: string; icon?: Icon; onPress?: () => void; disabled?: boolean };
+export function Row({ title, subtitle, icon, color, value, children, onPress, disabled }: Content & Action & {
+  subtitle?: string; color?: ColorValue; value?: ReactNode;
+}) {
+  const body = <>
+    {icon && <SymbolView name={icon} tintColor={color ?? C.label} size={20} style={{ width: 25 }} />}
+    <View style={{ flex: 1, gap: 2 }}>
+      <Text style={[styles.text, color != null && { color }]}>{title}</Text>
+      {subtitle ? <Text style={styles.secondary}>{subtitle}</Text> : null}
+    </View>
+    {typeof value === "string" || typeof value === "number" ? <Text style={styles.value}>{value}</Text> : value}
+    {children}
+    {onPress && <SymbolView name="chevron.right" size={13} weight="semibold" tintColor={C.tertiary} />}
+  </>;
+  return onPress ? <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress}
+    style={({ pressed }) => [styles.row, pressed && { backgroundColor: C.selected }, disabled && styles.dim]}>{body}</Pressable> :
+    <View style={styles.row}>{body}</View>;
+}
+
+export function Field({ label, style, ...input }: TextInputProps & { label: string }) {
+  return <View style={[styles.row, input.multiline && { flexDirection: "column", alignItems: "stretch" }]}>
+    {label && <Text style={styles.text}>{label}</Text>}
+    <TextInput accessibilityLabel={label} placeholderTextColor={C.tertiary} clearButtonMode="while-editing" {...input}
+      style={[styles.text, { flex: 1, minHeight: 34, textAlign: input.multiline || !label ? "left" : "right" }, input.multiline && { minHeight: 80 }, style]} />
+  </View>;
+}
+
+export function Button({ title, icon, onPress, destructive, disabled }: Action & { destructive?: boolean }) {
+  const color = destructive ? C.red : C.tint;
+  return <Pressable accessibilityRole="button" onPress={onPress} disabled={disabled}
+    style={({ pressed }) => [styles.row, { justifyContent: "center" }, (pressed || disabled) && styles.dim]}>
+    {icon && <SymbolView name={icon} size={18} tintColor={color} />}
+    <Text style={[styles.text, { color }]}>{title}</Text>
+  </Pressable>;
+}
+
+export function IconButton({ title, icon, onPress, disabled }: Omit<Action, "icon"> & { icon: Icon }) {
+  return <Pressable accessibilityLabel={title} accessibilityRole="button" disabled={disabled} onPress={onPress}
+    style={({ pressed }) => [styles.icon, pressed && { backgroundColor: C.fill }, disabled && styles.dim]}>
+    <SymbolView name={icon} size={21} weight="medium" tintColor={C.label} />
+  </Pressable>;
+}
+
+export function Load({ error, retry }: { error?: Error | null; retry?: () => void }) {
+  return <View style={{ padding: 28, gap: 12, alignItems: "center" }}>{error ? <>
+    <Text style={styles.secondary}>{error.message}</Text>
+    {retry && <Button title="Try Again" onPress={retry} />}
+  </> : <ActivityIndicator />}</View>;
+}
+
+export function discard(leave: () => void) {
+  Alert.alert("Discard Changes?", "Your changes haven’t been saved.", [
+    { text: "Keep Editing", style: "cancel" }, { text: "Discard Changes", style: "destructive", onPress: leave },
+  ]);
+}
+
+export function Sheet({ title, onClose, onSave, onNext, saveLabel, dirty, disabled, children, list, visible = true, onDismiss }: Content & {
+  visible?: boolean; onDismiss?: () => void;
+  title: string; onClose(): void; onSave?: () => void | Promise<void>; onNext?: () => Promise<void>; saveLabel?: string; dirty?: boolean; disabled?: boolean; list?: boolean;
+}) {
+  const { suspended } = useMoney();
+  const { left, right } = useSheetInsets();
+  const form = useRef<ScrollViewInstance>(null);
+  const saving = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useDirty(!!dirty || busy);
+  const close = () => { if (!saving.current && !suspended) dirty ? discard(onClose) : onClose(); };
+  const save = async (submit: () => void | Promise<void>) => {
+    if (saving.current || suspended || disabled) return;
+    saving.current = true;
+    setBusy(true);
+    setError("");
+    try { await submit(); }
+    catch (reason) { haptic.error(); setError(reason instanceof Error ? reason.message : "Couldn’t save. Try again."); }
+    finally { saving.current = false; setBusy(false); }
+  };
+  return <Modal visible={visible} onDismiss={onDismiss} presentationStyle="pageSheet" animationType="slide" allowSwipeDismissal={!dirty && !busy && !suspended} onRequestClose={close}>
+    <View style={styles.screen}>
+      <View onAccessibilityEscape={close} pointerEvents={suspended ? "none" : "auto"} accessibilityElementsHidden={suspended}
+        style={{ flex: 1, paddingLeft: left, paddingRight: right, opacity: suspended ? 0 : 1 }}>
+        <View style={styles.bar}>
+          <IconButton title={onSave ? "Cancel" : "Close"} icon="xmark" onPress={close} disabled={busy} />
+          <Text accessibilityRole="header" numberOfLines={1} maxFontSizeMultiplier={BAR_TEXT_MAX} style={styles.barTitle}>{title}</Text>
+          {busy ? <ActivityIndicator style={styles.icon} /> : onSave ? <Pressable accessibilityRole="button" accessibilityLabel={saveLabel ?? "Save"}
+            onPress={() => save(onSave)} disabled={disabled} style={({ pressed }) => [styles.save, (disabled || pressed) && styles.dim]}>
+            {saveLabel ? <Text style={styles.saveLabel} maxFontSizeMultiplier={BAR_TEXT_MAX}>{saveLabel}</Text> :
+              <SymbolView name="checkmark" size={20} weight="semibold" tintColor={C.bg} />}
+          </Pressable> : <View style={styles.icon} />}
+        </View>
+        {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+        {list ? children : <ScrollView ref={form} automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled"
+          onLayout={event => {
+            const field = TextInput.State.currentlyFocusedInput();
+            if (field) form.current?.scrollResponderScrollNativeHandleToKeyboard(field, event.nativeEvent.layout.y + 20, true);
+          }}
+          contentContainerStyle={[styles.page, { paddingBottom: 52 }]}>{children}
+          {onNext && <Button title="Save and Next" disabled={disabled || busy} onPress={() => save(onNext)} />}
+        </ScrollView>}
+      </View>
+    </View>
+  </Modal>;
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: C.groupedBg },
+  page: { paddingHorizontal: 16, paddingTop: 10, gap: 20 },
+  heading: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44 },
+  title: { color: C.label, fontWeight: "700", fontSize: 34, letterSpacing: -0.8, flex: 1 },
+  caption: { fontSize: 15, fontWeight: "600", color: C.secondary, marginHorizontal: 16 },
+  foot: { fontSize: 13, color: C.secondary, marginHorizontal: 16 },
+  group: { backgroundColor: C.cell, borderRadius: GROUP_RADIUS, borderCurve: "continuous", overflow: "hidden" },
+  line: { height: StyleSheet.hairlineWidth, marginLeft: 18, backgroundColor: C.separator },
+  row: { paddingHorizontal: 18, paddingVertical: 8, minHeight: 50, flexDirection: "row", gap: 10, alignItems: "center" },
+  text: { fontSize: 17, color: C.label },
+  amount: { fontSize: 17, color: C.label, fontVariant: ["tabular-nums"], flexShrink: 1 },
+  value: { fontSize: 17, color: C.label, opacity: 0.75, textAlign: "right", maxWidth: "60%" },
+  secondary: { fontSize: 15, color: C.label, opacity: 0.72 },
+  dim: { opacity: 0.4 },
+  icon: { width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: 22 },
+  bar: { paddingHorizontal: 14, paddingVertical: 12, flexDirection: "row", alignItems: "center", gap: 8 },
+  barTitle: { flex: 1, textAlign: "center", color: C.label, fontSize: 17, fontWeight: "600" },
+  save: { paddingHorizontal: 12, alignItems: "center", justifyContent: "center", minHeight: 44, borderRadius: 22, backgroundColor: C.label },
+  saveLabel: { color: C.bg, fontWeight: "600", fontSize: 16 },
+  error: { marginHorizontal: 24, marginBottom: 8, fontSize: 15, color: C.red },
+});

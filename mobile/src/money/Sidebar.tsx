@@ -12,14 +12,14 @@ export const sidebarWidth = (width: number, fontScale = 1) => Math.round(Math.mi
  * does on the computer; its row is the way back out of them. Each row is a button VoiceOver reads with its state; the
  * column is Tern's, not Money's, so it stays put while Money loads a page.
  */
-export function Sidebar({ where, bottom, onGo }: { where: Where; bottom: number; onGo: (to: Place) => void }) {
+export function Sidebar({ where, bottom, owner, onGo }: { where: Where; bottom: number; owner: boolean; onGo: (to: Place) => void }) {
   const { width, fontScale } = useWindowDimensions();
   return (
     <View style={[styles.column, { width: sidebarWidth(width, fontScale) }]}>
       <ScrollView contentContainerStyle={{ paddingTop: 8, paddingBottom: bottom + 16 }}>
         {SECTIONS.map(s => {
           const open = s.to === where.section;
-          const pages = open ? pagesOf(s.to) : [];
+          const pages = open ? pagesOf(s.to, owner) : [];
           // the section's row is filled when Money shows the section itself; inside one of its pages, that page is
           const on = open && !(pages.length && where.page);
           return (

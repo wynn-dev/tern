@@ -5,6 +5,12 @@ import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, renameSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createFind } from "../mobile/src/money/find";
+import { checkEntries, deletion, undoImport } from "../mobile/src/money/ledger";
+import { moneySession } from "../mobile/src/money/session";
+import { transport } from "../mobile/src/money/transport";
+import type { CsvPreview } from "../money/src/shared/import";
+import type { ImportResult, Transaction, TransactionPage } from "../money/src/shared/types";
 import { configPath, loadConfig, saveConfig } from "../money/src/server/config";
 import { createMcpToken, listActivity, updateSettings, useMcpToken } from "../money/src/server/data";
 import { closeDatabase } from "../money/src/server/db";
@@ -138,6 +144,76 @@ test("the old URL and token still speak finance-only streamable HTTP after a res
   moveHome("money");
   expect(useMcpToken(token)).toBeNull();
   expect(useMcpToken(created.token)?.name).toBe("New client");
+});
+
+test("paired iPhone edits survive concurrent finance-only reads, Find and exports; Undo respects import provenance", async () => {
+  const port = await availablePort();
+  saveConfig({ ...loadConfig(), port });
+  const { token } = createMcpToken("person", "Budget bot");
+  listener = startMoneyCompatibility();
+  const account = await owner("POST", "/accounts", { name: "Current", type: "checking" });
+  const phone = transport("http://localhost", (url, init) => app.request(url, {
+    ...init, headers: { ...init.headers, host: "localhost" },
+  }, { requestIP: () => ({ address: "127.0.0.1" }) }), () => find.exit(), devices.get("original")!);
+  const find = createFind(phone, "money");
+  await find.resume();
+  const grant = find.store.getState().access;
+  if (grant?.state !== "linked" || grant.role !== "owner") throw new Error("Phone not linked");
+  const session = moneySession(find, grant.context, grant.role, () => {});
+  const stop = session.watch();
+  const { api, signal } = session;
+  const client = new Client({ name: "synthetic", version: "1" });
+  try {
+    await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), {
+      requestInit: { headers: { authorization: `Bearer ${token}` } },
+    }));
+    const entry = await api<Transaction>("/transactions", { method: "POST", body: {
+      accountId: account.id, payeeName: "Museum", date: "2026-04-04", amount: -600, status: "pending",
+    } });
+    find.editor({ editorId: entry.id, dirty: true });
+    const [accounts, transactions, result, csvBytes, database] = await Promise.all([
+      client.callTool({ name: "list_accounts", arguments: {} }),
+      client.callTool({ name: "search_transactions", arguments: {} }),
+      phone.search("money", "Museum", signal, grant.context),
+      phone.export(grant.context, "transactions", signal, session.guard()),
+      phone.export(grant.context, "database", signal, session.guard()),
+    ]);
+    expect(accounts.isError).not.toBe(true);
+    expect(transactions.isError).not.toBe(true);
+    expect(result.money?.[0].id).toBe(entry.id);
+    expect(new TextDecoder().decode(csvBytes)).toContain("Museum");
+    expect(new TextDecoder().decode(database.slice(0, 16))).toContain("SQLite");
+    expect(find.store.getState().editor).toEqual({ id: entry.id, dirty: true });
+    await api(`/transactions/${entry.id}`, { method: "PATCH", body: { notes: "Tickets" } });
+    find.editor({ editorId: entry.id, dirty: false });
+    const csv = "Date,Payee,Amount\n2026-04-02,Cinema,-4.50";
+    const path = `/accounts/${account.id}/import`;
+    const { mapping } = await api<CsvPreview>(`${path}-preview`, { method: "POST", body: { csv } });
+    const resultImport = await api<ImportResult>(path, { method: "POST", body: { csv, mapping, fileName: "sample.csv" } });
+    expect(resultImport.added).toBe(1);
+    await undoImport(api, resultImport.change!);
+    const { items } = await api<TransactionPage>("/transactions");
+    expect(items).toMatchObject([{ id: entry.id, notes: "Tickets" }]);
+    const plan = await deletion(api, items, grant.role);
+    expect(() => checkEntries([entry], items)).toThrow("entry changed");
+    await plan.commit();
+    await plan.undo!();
+    expect((await owner("GET", "/transactions")).items).toMatchObject([{ notes: "Tickets", status: "pending", amount: -600 }]);
+    const other = await owner("POST", "/accounts", { name: "Savings", type: "savings", currency: "USD" });
+    const transfer = await api<Transaction>("/transactions", { method: "POST", body: {
+      accountId: account.id, transferAccountId: other.id, date: "2026-04-04", amount: -500, transferAmount: 579, status: "pending",
+    } });
+    const pair = await deletion(api, [transfer], grant.role);
+    await pair.commit();
+    await pair.undo!();
+    const restored = (await api<TransactionPage>("/transactions")).items.filter(row => row.transferId);
+    expect(restored).toHaveLength(2);
+    expect(restored.map(row => row.amount).sort()).toEqual([-500, 579]);
+    expect(restored.every(row => row.status === "pending" && !row.transferKept)).toBe(true);
+  } finally {
+    stop();
+    await client.close();
+  }
 });
 
 test("bank callback only stages the code; the initiating owner can finish once and sync the adopted mapping", async () => {

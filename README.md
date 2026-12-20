@@ -156,6 +156,19 @@ Use the protected address for **sign-in itself** as well as for Money. For headl
 
 ### Use Money on your iPhone
 
+Tap **Money** beside Mail and Calendar. Choose a section from the list button, or use the sidebar on an unfolded Duo. In **Transactions**, tap an entry for its history, swipe left to edit or delete it, or press and hold to select several. Unfold to see the list and the selected entry together.
+
+<details>
+<summary>Home, transactions and account history on iPhone Duo (example data)</summary>
+
+![Money Home with spending pace, a budget summary and items needing attention](shots/duo-money-home.jpg)
+
+![Transactions beside the selected entry, and a brokerage account with its three-month history](shots/duo-money-register.png)
+
+</details>
+
+Money edits stay in memory until you save or discard them. After you leave the app, Tern checks your access again before showing an unfinished edit. If it can’t verify the same access, it clears the draft.
+
 In Tern on the computer running it, or in a browser already authorized to manage Money, open **Settings → Phone**. Use Tailscale or HTTPS on your iPhone.
 
 - **New personal phone:** choose **Pair a phone** and scan the QR. On personal sign-in this includes full Money access, including settings. Otherwise Money pairing covers reading and editing the ledger only. Check the scope before scanning. For a phone that shouldn't see your ledger, choose **Mail and Calendar only** instead.
@@ -249,6 +262,8 @@ bun run dev:web        # Vite on :5173, proxies /api to :7420
 bun test
 bun run typecheck
 ```
+
+For iPhone performance checks, run `bun run build:money` first so earlier phones get the full embedded UI. Then start `./scripts/run-mobile-perf-fixture.sh`. It creates a private temporary home with synthetic mail, events and a ledger, and serves it on loopback only. The simulator can use port `17420` directly or `17421` with 60 ms round-trip latency, 10 ms jitter and 25 Mbps simulated bandwidth. The printed pairing endpoint issues one-time links for this fixture only. On the proxy port, `POST /__perf/reset` resets counters and `GET /__perf/stats` reports calls and bytes by route. Mail actions change only the temporary database. Stop with Ctrl-C to remove the fixture.
 
 To test `install.sh` or the updater without a release, build a binary, serve it with its checksums and `build.json`, and point the script (or a running Tern, through the same variable) at that server:
 

@@ -1,9 +1,10 @@
 import type { ComponentProps } from "react";
 import { Pressable, StyleSheet, Text, useWindowDimensions, View, type Insets, type LayoutChangeEvent, type ViewStyle } from "react-native";
 import Animated from "react-native-reanimated";
-import { busyOnly, colorOf, fitsLine, RESPONSE_WORD, time, tint, title, titleFit, whenText } from "@/lib/calendar";
+import { busyOnly, colorOf, fitsLine, RESPONSE_WORD, tint, title, titleFit } from "@/lib/calendar";
 import type { CalEvent, Calendar } from "@/lib/types";
 import { C } from "../theme";
+import { fastTime, fastWhenText } from "./format";
 
 /**
  * How far the grid's text follows a larger text size: its hours, days and chips sit in boxes of fixed points, so past
@@ -16,7 +17,7 @@ export const GRID_TEXT_MAX = 1.3;
  * (and where) when there's room. One that's over keeps its text readable, in grey on a paler tint. Your answer shows in it: an outline only while you haven't answered, fainter for a maybe, struck
  * through for a no.
  */
-export function EventChip({ e, cal, past, style, onPress, lines, titleStyle, onTextLayout, width, hitSlop, hidden, actions, onAction }: {
+type Props = {
   e: CalEvent; cal?: Calendar; past: boolean; style: ViewStyle; onPress: () => void; /** Lines of text it has room for. */ lines: number;
   /**
    * Moves the text along the chip: an all-day bar's title keeps to the days on screen as they scroll, and a timed
@@ -31,20 +32,35 @@ export function EventChip({ e, cal, past, style, onPress, lines, titleStyle, onT
   hidden?: boolean;
   /** VoiceOver's actions rotor: moving and resizing it without a drag (lib/a11y). */
   actions?: { name: string; label: string }[]; onAction?: (name: string) => void;
-}) {
+  /** Shared fontScale from DayGrid so each chip avoids its own Dimensions subscription. */
+  fontScale?: number;
+};
+
+export function EventChip(props: Props) {
+  if (props.fontScale !== undefined) return <EventChipInner {...props} fontScale={props.fontScale} />;
+  return <EventChipWithDimensions {...props} />;
+}
+
+function EventChipWithDimensions(props: Props) {
+  const { fontScale } = useWindowDimensions();
+  return <EventChipInner {...props} fontScale={fontScale} />;
+}
+
+function EventChipInner({ e, cal, past, style, onPress, lines, titleStyle, onTextLayout, width, hitSlop, hidden, actions, onAction, fontScale }: Props & { fontScale: number }) {
   const color = colorOf(e, cal);
   const r = e.self_response;
   const busy = busyOnly(e, cal);
   const unanswered = r === "needsAction";
-  const { fontScale } = useWindowDimensions();
   // the chip's room for a line: its width less its padding
   const room = width ? width - 13 : 0;
   const scale = Math.min(fontScale, GRID_TEXT_MAX);
+  const startLabel = lines > 1 && !e.all_day ? fastTime(e.start) : "";
   // the start time under the title, when there's a line for it and it fits whole: "20:…" says nothing, and the title
   // has that line instead
-  const timed = lines > 1 && !e.all_day && (!width || fitsLine(time(e.start), room, styles.time.fontSize, scale));
+  const timed = !!startLabel && (!width || fitsLine(startLabel, room, styles.time.fontSize, scale));
   const titleLines = Math.max(1, lines - (timed ? 1 : 0));
-  const fit = width ? titleFit(title(e), room, styles.title.fontSize, scale, titleLines) : null;
+  const heading = title(e);
+  const fit = width ? titleFit(heading, room, styles.title.fontSize, scale, titleLines) : null;
   const titleText = [styles.title, past && { color: C.secondary }, r === "declined" && styles.struck, fit && fit.size !== styles.title.fontSize && { fontSize: fit.size, lineHeight: fit.size + 2.5 }];
   const name = fit?.lines ? (
     // too narrow for a word: whole words a line at a time, each cut short where it must be
@@ -57,13 +73,13 @@ export function EventChip({ e, cal, past, style, onPress, lines, titleStyle, onT
     </View>
   ) : (
     <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={titleText} numberOfLines={titleLines}>
-      {title(e)}
+      {heading}
     </Text>
   );
   const when =
     timed ? (
       <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={styles.time} numberOfLines={1}>
-        {time(e.start)}
+        {startLabel}
         {r === "tentative" ? " · Maybe" : unanswered ? " · Not answered" : ""}
         {e.location ? ` · ${e.location}` : ""}
       </Text>
@@ -75,7 +91,7 @@ export function EventChip({ e, cal, past, style, onPress, lines, titleStyle, onT
       accessibilityElementsHidden={hidden}
       importantForAccessibility={hidden ? "no-hide-descendants" : "auto"}
       accessibilityRole="button"
-      accessibilityLabel={[title(e), whenText(e, true), r && r !== "accepted" ? RESPONSE_WORD[r] : null, e.location, cal?.name].filter(Boolean).join(", ")}
+      accessibilityLabel={[heading, fastWhenText(e, true), r && r !== "accepted" ? RESPONSE_WORD[r] : null, e.location, cal?.name].filter(Boolean).join(", ")}
       accessibilityActions={actions?.length ? actions : undefined}
       onAccessibilityAction={onAction ? (ev) => onAction(ev.nativeEvent.actionName) : undefined}
       style={({ pressed }) => [

@@ -1,181 +1,206 @@
-import { useEffect, useRef, useState } from "react";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect";
 import * as WebBrowser from "expo-web-browser";
-import { ActivityIndicator, Alert, Keyboard, StyleSheet, useWindowDimensions, View } from "react-native";
-import { KeyboardController } from "react-native-keyboard-controller";
-import { WebView } from "react-native-webview";
+import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { AccessibilityInfo, Alert, Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
+import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useStore } from "zustand";
 import { C } from "@/components/theme";
-import type { createFind } from "./find";
+import { moneyArrive } from "@/lib/places";
+import type { Settings } from "../../../money/src/shared/types";
+import { Accounts } from "./Accounts";
+import { externalPage, formatter } from "./data";
 import { shareExport } from "./export";
-import { exportIO } from "./share";
-import { deliver, localDocument, ownerMessage, requestSequence, wrapper, type Scheme } from "./frame";
+import type { createFind } from "./find";
+import { Insights } from "./insights";
+import { discard, Load, MoneyContext } from "./native";
 import type { Role } from "./operation";
-import { hostChannel, type Place, type Where } from "./sections";
+import { location, type Place, type Where } from "./sections";
+import { moneySession, refreshMoney } from "./session";
+import { Preferences } from "./Settings";
+import { exportIO } from "./share";
+import { Transactions } from "./Transactions";
 
 type Props = {
   find: ReturnType<typeof createFind>;
   context: string;
   role: Role;
-  /** A ledger client's code in `tern money list`, for Money's owner instructions. */
-  code?: string;
   open?: number;
-  onBack: (handler: (() => void) | null) => void;
-  onFind: () => void;
-  /** Tern's resolved theme: Money opens in it and follows it. */
-  scheme: Scheme;
-  /**
-   * Where Money is, and how to go to another of its places, once Money says (an older Money never does, and keeps
-   * its own navigation); null again when it closes.
-   */
-  onSections: (sections: (Where & { go: (to: Place) => void }) | null) => void;
+  onBack(handler: (() => void) | null): void;
+  onFind(): void;
+  onSections(sections: (Where & { go(to: Place): void; nested: boolean }) | null): void;
 };
 
-// An owner's import can carry a large file; a ledger client's edits stay small.
-const largest = { ledger: 65536, owner: 33 * 1024 * 1024 };
+type Notice = { message: string; undo?: () => void | Promise<void> };
 
-/** Asks before leaving for a bank's or broker's page, which opens over Tern; Money waits for the answer. */
-function leaveFor(url: URL) {
-  Alert.alert(`Continue to ${url.hostname}?`, "Your bank or broker opens over Tern. When it’s done, close it to come back to Money.", [
-    { text: "Cancel", style: "cancel" },
-    { text: "Continue", isPreferred: true, onPress: () => void WebBrowser.openBrowserAsync(url.href, { presentationStyle: WebBrowser.WebBrowserPresentationStyle.PAGE_SHEET }) },
-  ]);
+export function Surface(props: Props) {
+  const [client] = useState(() => new QueryClient({ defaultOptions: { queries: {
+    retry: false, staleTime: 15_000, gcTime: 120_000, networkMode: "always", refetchOnWindowFocus: false,
+  } } }));
+  return <QueryClientProvider client={client}><Ledger {...props} client={client} /></QueryClientProvider>;
 }
 
-export function Surface({ find, context, role, code, open, onBack, onFind, scheme, onSections }: Props) {
-  const web = useRef<WebView<{}>>(null);
-  const { width } = useWindowDimensions();
-  const previousWidth = useRef(width);
-  useEffect(() => {
-    if (previousWidth.current !== width) void KeyboardController.dismiss();
-    previousWidth.current = width;
-    // a fold with no keyboard up still resizes Money: it measures again, from the whole page
-    if (!Keyboard.isVisible()) web.current?.injectJavaScript(deliver({ type: "viewport", keyboard: false }));
-  }, [width]);
-  // Money's page measures what the keyboard leaves of it as the keyboard moves, and a fold that dismisses it mid-way
-  // can leave it measuring the keyboard still there; Tern knows, and says so once it has settled
-  useEffect(() => {
-    const tell = (keyboard: boolean) => () => web.current?.injectJavaScript(deliver({ type: "viewport", keyboard }));
-    const shown = Keyboard.addListener("keyboardDidShow", tell(true));
-    const hidden = Keyboard.addListener("keyboardDidHide", tell(false));
-    return () => { shown.remove(); hidden.remove(); };
-  }, []);
-  const [source, setSource] = useState<{ html: string }>();
-  const [ready, setReady] = useState(false);
-  const listener = useRef<((raw: string) => void) | null>(null);
-  const fail = useRef<(() => void) | null>(null);
-  // the theme Money opens in, and a way to tell it of a change once it has said it can take one (`section`)
-  const theme = useRef(scheme);
-  theme.current = scheme;
-  const retheme = useRef<((value: Scheme) => void) | null>(null);
-  useEffect(() => retheme.current?.(scheme), [scheme]);
-  useEffect(() => {
-    const ctl = new AbortController();
-    const { signal } = ctl;
-    let resume: (() => void) | undefined;
-    let held: Promise<void> | undefined;
-    const active = async () => {
-      if (find.store.getState().suspended) await (held ??= new Promise<void>(resolve => { resume = resolve; }));
-      return !signal.aborted && !find.store.getState().suspended;
-    };
-    const send = (message: object) => { if (!signal.aborted) web.current?.injectJavaScript(deliver(message)); };
-    const close = () => {
-      if (signal.aborted) return;
-      clearTimeout(timer);
-      send({ type: "close" });
-      ctl.abort();
-      resume?.();
-      onBack(null);
-      onSections(null);
-      retheme.current = null;
-      listener.current = null;
-      fail.current = null;
-    };
-    const error = () => {
-      if (signal.aborted) return;
-      close();
-      find.unavailable();
-    };
-    const timer = setTimeout(error, 15000);
-    fail.current = error;
-    const unwatch = find.store.subscribe(({ screen, access, suspended }, previous) => {
-      if (screen.kind !== "money" || screen.id !== open || access?.state !== "linked" || access.context !== context || access.role !== role) close();
-      else if (suspended !== previous.suspended) {
-        send({ type: "suspend", value: !!suspended });
-        if (!suspended) {
-          resume?.();
-          held = undefined;
-          resume = undefined;
-        }
-      }
+function Ledger({ find, context, role, open, onBack, onFind, onSections, client }: Props & { client: QueryClient }) {
+  const refresh = useCallback(() => refreshMoney(client), [client]);
+  const session = useMemo(() => moneySession(find, context, role, refresh), [find, context, role, refresh]);
+  const { active, ready, signal } = session;
+  const suspended = useStore(find.store, state => !!state.suspended);
+  const api = useMemo(() => session.forActivation(), [session, suspended]);
+  const grant = `${role}:${context}`;
+  const [initial] = useState(() => open ? `/transactions/${open}` : moneyArrive(grant, "/", true) ?? "/");
+  const serial = useRef(0);
+  const [stack, setStack] = useState([{ path: initial, key: 0 }]);
+  const { path } = stack[stack.length - 1];
+  const [dismissDetail, setDismissDetail] = useState<(() => void) | null>(null);
+  const detailBack = useCallback((action: (() => void) | null) => setDismissDetail(() => action), []);
+  const [notice, setNotice] = useState<Notice>();
+  const [pendingBank, waitForBank] = useState<{ flow: string; expires: number }>();
+  const { bottom } = useSafeAreaInsets();
+  const dirty = useRef(new Set<symbol>());
+  const mark = useCallback((key: symbol, edited: boolean) => {
+    if (edited) dirty.current.add(key);
+    else dirty.current.delete(key);
+    find.editor({ editorId: open ?? null, dirty: dirty.current.size > 0 });
+  }, [find, open]);
+  useLayoutEffect(() => {
+    const close = session.watch();
+    mark(Symbol(), false);
+    return () => { close(); client.clear(); onBack(null); onSections(null); };
+  }, [session, client, mark, onBack, onSections]);
+  const go = useCallback((to: string, opts?: { replace?: boolean; discarded?: boolean }) => {
+    if (!active()) return;
+    Keyboard.dismiss();
+    const key = ++serial.current;
+    setStack(previous => {
+      if (opts?.replace) return [...previous.slice(0, -1), { ...previous[previous.length - 1], path: to }];
+      const history = opts?.discarded ? previous.slice(0, -1) : previous;
+      const index = history.findIndex(item => item.path === to);
+      return index >= 0 ? history.slice(0, index + 1) : [...history, { key, path: to }];
     });
-    let tag: string | undefined;
-    let connected = false;
-    let host: ReturnType<typeof hostChannel> | undefined;
-    const acceptId = requestSequence();
-    let pending = 0;
-    listener.current = async raw => {
-      if (signal.aborted || raw.length > largest[role]) return;
-      try {
-        const envelope = JSON.parse(raw);
-        const data = envelope?.data;
-        if (!tag && data?.type === "wrapper" && typeof envelope.tag === "string") { tag = envelope.tag; return; }
-        if (!tag || envelope?.tag !== tag) return;
-        if (!connected && data?.type === "ready") {
-          connected = true;
-          clearTimeout(timer);
-          if (find.store.getState().suspended) send({ type: "suspend", value: true });
-          setReady(true);
-          return;
-        }
-        if (!connected) return;
-        const owner = ownerMessage(data, role);
-        if (owner?.type === "external") return leaveFor(owner.url);
-        if (owner?.type === "export") return void shareExport(() => find.api.export(context, owner.kind, signal), owner.kind, signal, exportIO);
-        switch (data?.type) {
-          case "navigation":
-            find.editor(data);
-            onBack(data.canGoBack === true ? () => send({ type: "back" }) : null);
-            {
-              const where = host?.navigated(data, theme.current);
-              if (!host || !where) break;
-              retheme.current = host.theme;
-              onSections({ ...where, go: host.go });
-            }
-            break;
-          case "find": onFind(); break;
-          case "error": error(); break;
-          case "request": {
-            const id = data.id;
-            if (!acceptId(id) || pending >= 32) return error();
-            pending++;
-            try {
-              if (!await active()) return;
-              const result = await find.api.operation(context, data, signal);
-              if (await active()) send({ type: "response", id, ...result });
-            } finally { pending--; }
-            break;
-          }
-        }
-      } catch { error(); }
-    };
-    void find.api.app(context, signal).then(html => {
-      if (signal.aborted) return;
-      host = hostChannel(send, theme.current);
-      setSource({ html: wrapper(html, open, role, code, host.scheme) });
-    }).catch(error);
-    return () => { unwatch(); close(); };
-  }, [find, context, role, code, open, onBack, onFind, onSections]);
-  return (
-    <View style={styles.root}>
-      {source ? <WebView ref={web} source={source} incognito sharedCookiesEnabled={false} cacheEnabled={false}
-        webviewDebuggingEnabled={false} allowsLinkPreview={false} allowsBackForwardNavigationGestures={false}
-        javaScriptCanOpenWindowsAutomatically={false} onOpenWindow={() => {}} onFileDownload={() => {}}
-        originWhitelist={["*"]} onShouldStartLoadWithRequest={r => localDocument(r.url)}
-        onMessage={e => listener.current?.(e.nativeEvent.data)} onContentProcessDidTerminate={() => fail.current?.()}
-        onError={() => fail.current?.()} onHttpError={() => fail.current?.()} renderError={() => <View />}
-        automaticallyAdjustContentInsets={false} contentInsetAdjustmentBehavior="never" style={styles.web} /> : null}
-      {!ready ? <ActivityIndicator style={StyleSheet.absoluteFill} accessibilityLabel="Opening Money" /> : null}
+  }, [active]);
+  const back = useCallback(() => {
+    if (!active()) return;
+    Keyboard.dismiss();
+    if (dismissDetail) dismissDetail();
+    else if (stack.length > 1) setStack(stack.slice(0, -1));
+    else if (open) find.back();
+    else go("/", { replace: true });
+  }, [active, stack, open, find, go, dismissDetail]);
+  useLayoutEffect(() => {
+    const where = location(path);
+    if (!open) moneyArrive(grant, where.page ?? where.section, false);
+    onSections({ ...where, nested: path.includes("#"), go: to => {
+      if (path === to && dismissDetail && !dirty.current.size) dismissDetail();
+      else go(to, { discarded: dirty.current.size > 0 });
+    } });
+    onBack(stack.length > 1 || dismissDetail ? back : null);
+  }, [onSections, onBack, path, stack, go, back, grant, open, dismissDetail]);
+  const swipe = usePanGesture({
+    enabled: !suspended && (stack.length > 1 || !!open || !!dismissDetail), runOnJS: true,
+    hitSlop: { left: 0, width: 24 }, activeOffsetX: 16, failOffsetY: [-12, 12],
+    onDeactivate: event => {
+      if (!event.canceled && (event.translationX > 80 || event.velocityX > 600)) find.navigate(back, discard);
+    },
+  });
+  const settings = useQuery({ queryKey: ["/settings"], enabled: !suspended,
+    queryFn: ({ signal }) => api<Settings>("/settings", undefined, signal) });
+  useEffect(() => {
+    if (initial === "/") session.prefetchHome(client);
+  }, [client, initial, session]);
+  useEffect(() => {
+    if (!active()) return;
+    const paths = open ? ["/accounts", `/transactions/${open}`, `/activity/transactions/${open}`] : initial === "/" ?
+      ["/accounts", "/attention", "/reports/spending-by-day", "/subscriptions", "/transactions?uncategorized=true&limit=1"] : ["/accounts"];
+    for (const route of paths) void client.prefetchQuery({ queryKey: [route], queryFn: ({ signal }) => api(route, undefined, signal) });
+  }, [active, api, client, open, initial]);
+  const hidden = useRef(false);
+  useEffect(() => {
+    if (!suspended && hidden.current && active()) void refresh();
+    hidden.current = suspended;
+  }, [active, refresh, suspended]);
+  const format = useMemo(() => settings.data && formatter(settings.data), [settings.data]);
+  const notify = useCallback((message: string, undo?: Notice["undo"]) => {
+    if (active()) setNotice({ message, undo });
+  }, [active]);
+  useEffect(() => {
+    if (suspended) { setNotice(undefined); return; }
+    if (!notice) return;
+    AccessibilityInfo.announceForAccessibility(notice.message);
+    const timer = setTimeout(() => setNotice(undefined), notice.undo ? 6000 : 3500);
+    return () => clearTimeout(timer);
+  }, [notice, suspended]);
+  const owner = role === "owner";
+  const followBank = useCallback(async (answer: { url: string; flow?: string }) => {
+    const url = externalPage(answer.url);
+    if (!owner || !url || !active()) throw new Error("Can’t open this page.");
+    const confirmed = await new Promise<boolean>(resolve => Alert.alert(`Continue to ${url.hostname}?`, "Close the bank or broker page to return to Money.", [
+      { text: "Cancel", style: "cancel", onPress: () => resolve(false) },
+      { text: "Continue", onPress: () => resolve(true) },
+    ]));
+    if (!confirmed || !active() || !await find.refresh() || !active()) return;
+    await WebBrowser.openBrowserAsync(url.href, { presentationStyle: WebBrowser.WebBrowserPresentationStyle.PAGE_SHEET });
+    await ready();
+    if (answer.flow) {
+      waitForBank({ flow: answer.flow, expires: Date.now() + 30 * 60_000 });
+      notify("Waiting for bank confirmation");
+    }
+    await refresh();
+  }, [owner, active, find, ready, refresh, notify]);
+  const bank = useQuery({ queryKey: ["bank-return", pendingBank?.flow], enabled: !!pendingBank && !suspended,
+    refetchInterval: 2000, gcTime: 0, queryFn: ({ signal }) => api<{ link?: number; linked?: number; linkError?: string }>(
+      `/connections/enable-banking/result?flow=${encodeURIComponent(pendingBank!.flow)}`, undefined, signal) });
+  useEffect(() => {
+    if (!pendingBank || !active() || suspended) return;
+    const result = bank.data;
+    const expired = Date.now() >= pendingBank.expires;
+    if (!result?.link && !result?.linked && !result?.linkError && !expired && !bank.error) return;
+    waitForBank(undefined);
+    if (result?.linkError || expired || bank.error) {
+      notify(result?.linkError || "Bank link not confirmed. Try again in Connections.");
+      return;
+    }
+    void refresh();
+    if (result?.linked) notify("Bank access renewed");
+    if (result?.link) {
+      if (dirty.current.size) notify("Choose bank accounts in Connections");
+      else go(`/settings?section=connections&map=${result.link}#enable-banking`);
+    }
+  }, [pendingBank, bank.data, bank.dataUpdatedAt, bank.error, suspended, active, go, notify, refresh]);
+  if (!settings.data || !format) return <Load error={settings.error} retry={settings.refetch} />;
+  const share = (kind: "transactions" | "database") => {
+    if (!owner || !active()) return;
+    const allowed = session.guard();
+    void shareExport(() => find.api.export(context, kind, signal, allowed), kind, signal,
+      { ...exportIO, say: notify }, () => allowed(role));
+  };
+  const Pill = isLiquidGlassAvailable() ? GlassView : View;
+  return <GestureDetector gesture={swipe}>
+    <View style={{ flex: 1 }}>
+      {stack.map(({ path: route, key }, index) => {
+        const section = location(route).section;
+        const Screen = section === "/accounts" ? Accounts : section === "/transactions" ? Transactions : section === "/settings" ? Preferences : Insights;
+        return <Activity key={key} mode={index === stack.length - 1 ? "visible" : "hidden"}>
+          <MoneyContext value={{ path: route, go, back, detailBack, find: onFind, owner, settings: settings.data!, api, refresh, share, format, notify, followBank, mark, active, suspended }}>
+            <Screen />
+          </MoneyContext>
+        </Activity>;
+      })}
+      {notice && <View pointerEvents="box-none" style={[styles.float, { bottom: bottom + 12 }]}>
+        <Pill style={[styles.pill, !isLiquidGlassAvailable() && { backgroundColor: C.cell }]}>
+          <Text style={{ color: C.label, fontSize: 16, flexShrink: 1 }}>{notice.message}</Text>
+          {notice.undo && <Pressable accessibilityRole="button" onPress={async () => {
+            if (!active()) return;
+            setNotice(undefined);
+            try { await notice.undo?.(); } catch { notify("Couldn’t undo the change."); }
+          }}><Text style={{ color: C.tint, fontSize: 17, fontWeight: "600", padding: 12 }}>Undo</Text></Pressable>}
+        </Pill>
+      </View>}
     </View>
-  );
+  </GestureDetector>;
 }
-// the WebView's own ground is the screen's, so nothing white shows through in dark before Money paints
-const styles = StyleSheet.create({ root: { flex: 1 }, web: { flex: 1, backgroundColor: C.bg } });
+
+const styles = StyleSheet.create({
+  float: { position: "absolute", alignItems: "center", left: 16, right: 16 },
+  pill: { flexDirection: "row", alignItems: "center", minHeight: 50, paddingHorizontal: 20, borderRadius: 28, gap: 8, overflow: "hidden" },
+});
