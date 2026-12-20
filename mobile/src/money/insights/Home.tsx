@@ -3,11 +3,11 @@ import { useMemo, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { C } from "@/components/theme";
 import { haptic } from "@/lib/haptics";
+import { homeReads } from "../data";
 import { Group, IconButton, Page, Row, useMoney, useRead } from "../native";
 import { NetWorthSparkline, SpendingPaceChart } from "./charts";
 import {
   addDays,
-  currentMonth,
   firstDay,
   formatDate,
   formatMoney,
@@ -761,14 +761,14 @@ export function HomeScreen({ through }: { through?: string }) {
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
   const today = todayIso();
-  const month = currentMonth();
+  const month = today.slice(0, 7);
   const monthStart = firstDay(month);
-  const nwFrom = addDays(today, -90);
   const currency = settings.currency || "GBP";
+  const reads = useMemo(() => homeReads(today, owner), [today, owner]);
 
   // Fire all Home reads in parallel on mount (no waterfall behind /accounts).
-  const accountsQ = useRead<Account[]>("/accounts");
-  const spendingByDayQ = useRead<SpendingByDay>("/reports/spending-by-day");
+  const accountsQ = useRead<Account[]>(reads.accounts);
+  const spendingByDayQ = useRead<SpendingByDay>(reads.spendingByDay);
   const period = useMemo(
     () =>
       spendingByDayQ.data
@@ -777,24 +777,20 @@ export function HomeScreen({ through }: { through?: string }) {
     [spendingByDayQ.data, through, monthStart, today],
   );
   const spendingQ = useRead<SpendingReport>(
-    `/reports/spending?from=${period.from}&to=${period.to}`,
+    period.from === monthStart && period.to === today
+      ? reads.spending
+      : `/reports/spending?from=${period.from}&to=${period.to}`,
   );
-  const budgetQ = useRead<BudgetMonth>(`/budget/${month}`);
-  const netWorthQ = useRead<NetWorthReport>(
-    `/reports/net-worth?from=${nwFrom}&to=${today}&step=week`,
-  );
-  const subsQ = useRead<Subscriptions>("/subscriptions");
-  const attentionQ = useRead<Attention>("/attention");
-  const uncatQ = useRead<{ total: number }>(
-    "/transactions?uncategorized=true&limit=1",
-  );
+  const budgetQ = useRead<BudgetMonth>(reads.budget);
+  const netWorthQ = useRead<NetWorthReport>(reads.netWorth);
+  const subsQ = useRead<Subscriptions>(reads.subscriptions);
+  const attentionQ = useRead<Attention>(reads.attention);
+  const uncatQ = useRead<{ total: number }>(reads.uncategorized);
 
   // Owner-only connections (404s are harmless when unconfigured).
-  const ebQ = useRead<EnableBankingStatus>(
-    owner ? "/connections/enable-banking" : null,
-  );
-  const ibkrQ = useRead<IbkrStatus>(owner ? "/connections/ibkr" : null);
-  const snapQ = useRead<SnapTradeStatus>(owner ? "/connections/snaptrade" : null);
+  const ebQ = useRead<EnableBankingStatus>(reads.enableBanking);
+  const ibkrQ = useRead<IbkrStatus>(reads.ibkr);
+  const snapQ = useRead<SnapTradeStatus>(reads.snapTrade);
 
   const hasAccounts = (accountsQ.data?.length ?? 0) > 0;
 
