@@ -217,7 +217,7 @@ function GoalSheet({
                 .then(onClose)
                 .catch((err) => {
                   Alert.alert(
-                    "Couldn’t remove goal",
+                    "Couldn’t Remove Goal",
                     err instanceof Error ? err.message : "Try again.",
                   );
                 })
