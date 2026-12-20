@@ -240,6 +240,23 @@ export function SpendingPaceChart({
   const activePrevious = activeIdx !== null ? domain.previousDays[activeIdx] : undefined;
   const lastCurrentPt = currentPts[currentPts.length - 1] ?? null;
 
+  // The gap between this month and last, up to the day shown: red where this month is ahead, green where behind.
+  // Scrubbing fills it in day by day, so the comparison the sentence above states is drawn as you move.
+  const gapTo = Math.min(activeIdx ?? currentPts.length - 1, priorPts.length - 1);
+  const gap = useMemo(() => {
+    let over = "";
+    let under = "";
+    for (let i = 0; i < gapTo; i++) {
+      const c0 = currentPts[i], c1 = currentPts[i + 1], p0 = priorPts[i], p1 = priorPts[i + 1];
+      if (!c0 || !c1 || !p0 || !p1) break;
+      const quad = `M${c0.x},${c0.y}L${c1.x},${c1.y}L${p1.x},${p1.y}L${p0.x},${p0.y}Z`;
+      // Smaller y is more spending.
+      if (c0.y + c1.y < p0.y + p1.y - 0.5) over += quad;
+      else if (c0.y + c1.y > p0.y + p1.y + 0.5) under += quad;
+    }
+    return { over, under };
+  }, [currentPts, priorPts, gapTo]);
+
   const goalY =
     goalAmount && goalAmount > 0 && goalAmount <= maxVal
       ? yAt(goalAmount)
@@ -309,12 +326,15 @@ export function SpendingPaceChart({
           </>
         ) : null}
 
+        {gap.over ? <Path d={gap.over} fill={ink.red} fillOpacity={ink.dark ? 0.24 : 0.14} /> : null}
+        {gap.under ? <Path d={gap.under} fill={ink.green} fillOpacity={ink.dark ? 0.24 : 0.14} /> : null}
+
         {priorPts.length > 1 ? (
           <Path
             d={polylinePath(priorPts)}
             fill="none"
             stroke={ink.prior}
-            strokeWidth={1.5}
+            strokeWidth={2}
             strokeLinecap="round"
             strokeLinejoin="round"
           />
@@ -367,17 +387,17 @@ export function SpendingPaceChart({
               <Circle
                 cx={activeX}
                 cy={yAt(activePrevious)}
-                r={3}
-                fill={ink.prior}
+                r={4}
+                fill={ink.dark ? "#000000" : "#FFFFFF"}
+                stroke={ink.prior}
+                strokeWidth={2}
               />
             ) : null}
             {activeCurrent !== undefined ? (
-              <Circle
-                cx={activeX}
-                cy={yAt(activeCurrent)}
-                r={4.5}
-                fill={ink.accent}
-              />
+              <>
+                <Circle cx={activeX} cy={yAt(activeCurrent)} r={10} fill={ink.accent} opacity={0.14} />
+                <Circle cx={activeX} cy={yAt(activeCurrent)} r={4.5} fill={ink.accent} />
+              </>
             ) : null}
           </>
         ) : null}

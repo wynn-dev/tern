@@ -65,7 +65,7 @@ const LIGHT_INK: ThemeInk = {
   red: "#C70014",
   orange: "#B84A00",
   indigo: "#5856D6",
-  prior: "rgba(60, 60, 67, 0.32)",
+  prior: "rgba(60, 60, 67, 0.42)",
   track: "rgba(120, 120, 128, 0.14)",
   fill: "rgba(17, 17, 17, 0.08)",
 };
@@ -84,7 +84,7 @@ const DARK_INK: ThemeInk = {
   red: "#FF5E57",
   orange: "#FFB340",
   indigo: "#5E5CE6",
-  prior: "rgba(235, 235, 245, 0.32)",
+  prior: "rgba(235, 235, 245, 0.56)",
   track: "rgba(120, 120, 128, 0.28)",
   fill: "rgba(255, 255, 255, 0.10)",
 };

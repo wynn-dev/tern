@@ -197,7 +197,7 @@ export function homePaceSummary(
 
 /**
  * Home's one plain sentence under the spending figure: how spending so far compares
- * with the same day last month ("€15.02 more than by 20 Nov").
+ * with the same days last month ("€15.02 above 1–20 Nov").
  */
 export function paceSentence(
   pace: HomePaceSummary,
@@ -207,13 +207,14 @@ export function paceSentence(
   if (!pace.comparable || pace.previous === null || pace.delta === null) {
     return { text: `No ${pace.previousMonthShort} spending to compare yet` };
   }
-  // "by 21 Nov" stays on one line when the sentence wraps.
-  const by = formatDate(addDays(firstDay(previousMonth), pace.day - 1)).replace(/ /g, "\u00A0");
-  if (pace.delta === 0) return { text: `Same as by\u00A0${by}` };
+  void previousMonth;
+  // "1–21 Nov" stays on one line when the sentence wraps.
+  const period = pace.priorPeriodLabel.replace(/ /g, "\u00A0").replace("–", "\u2060–\u2060");
+  if (pace.delta === 0) return { text: `Same as ${period}` };
   const amount = formatMoney(Math.abs(pace.delta), currency);
   return pace.delta < 0
-    ? { text: `${amount} less than by\u00A0${by}`, tone: "good" }
-    : { text: `${amount} more than by\u00A0${by}`, tone: "warn" };
+    ? { text: `${amount} below ${period}`, tone: "good" }
+    : { text: `${amount} above ${period}`, tone: "warn" };
 }
 
 export type HomePlanSummary = {
