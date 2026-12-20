@@ -111,16 +111,6 @@ export function bucketWindowEvents(events: readonly CalEvent[], from: number, to
   return { byDay, allDay };
 }
 
-/** Fast pointer equality check for two event lists (used to preserve per-day DayLayout across week loads). */
-export function sameEventList(a: readonly CalEvent[] | undefined, b: readonly CalEvent[] | undefined): boolean {
-  if (a === b) return true;
-  if (!a || !b || a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i]) return false;
-  }
-  return true;
-}
-
 type KeyedEvent = { e: CalEvent; spanStart: number };
 const byKeyedTime = (a: KeyedEvent, b: KeyedEvent) =>
   a.spanStart - b.spanStart || b.e.all_day - a.e.all_day || a.e.start - b.e.start || a.e.end - b.e.end || a.e.summary.localeCompare(b.e.summary);
@@ -156,42 +146,4 @@ export function buildAgendaSections(from: number, to: number, events: readonly C
     }
   }
   return sections;
-}
-
-export type RenderRange = { lo: number; hi: number };
-
-/**
- * Synchronously bounds the currently mounted day slice `[cur.lo, cur.hi)` inside the target `stripWindow` `[lo, hi)`,
- * always guaranteeing the visible days + 1 neighbor each side `[first - 1, first + columns + 1)` are mounted on frame 1
- * while leaving newly added far off-screen buffer columns to mount incrementally via `stepRenderRange`.
- */
-export function clampRenderRange(cur: RenderRange | null, lo: number, hi: number, first: number, columns: number): RenderRange {
-  const coreLo = Math.max(lo, first - 1);
-  const coreHi = Math.min(hi, first + columns + 1);
-  if (!cur || cur.hi <= lo || cur.lo >= hi) {
-    return { lo: coreLo, hi: coreHi };
-  }
-  const rLo = Math.min(Math.max(lo, cur.lo), coreLo);
-  const rHi = Math.max(Math.min(hi, cur.hi), coreHi);
-  return rLo === cur.lo && rHi === cur.hi ? cur : { lo: rLo, hi: rHi };
-}
-
-/**
- * Expands the mounted day slice outward by at most `step` total columns toward `[lo, hi)`,
- * preferring the side with more remaining unmounted buffer (ties favor forward/right), so
- * incremental expansion mounts a single column per frame instead of 2–6 columns at once.
- */
-export function stepRenderRange(cur: RenderRange, lo: number, hi: number, step: number): RenderRange {
-  let nextLo = cur.lo;
-  let nextHi = cur.hi;
-  let left = Math.max(1, step);
-  while (left > 0) {
-    const remRight = Math.max(0, hi - nextHi);
-    const remLeft = Math.max(0, nextLo - lo);
-    if (remRight === 0 && remLeft === 0) break;
-    if (remRight >= remLeft) nextHi++;
-    else nextLo--;
-    left--;
-  }
-  return nextLo === cur.lo && nextHi === cur.hi ? cur : { lo: nextLo, hi: nextHi };
 }

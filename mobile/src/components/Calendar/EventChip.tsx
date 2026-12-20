@@ -1,10 +1,10 @@
-import { memo, type ComponentProps } from "react";
+import type { ComponentProps } from "react";
 import { Pressable, StyleSheet, Text, useWindowDimensions, View, type Insets, type LayoutChangeEvent, type ViewStyle } from "react-native";
 import Animated from "react-native-reanimated";
 import { busyOnly, colorOf, fitsLine, RESPONSE_WORD, tint, title, titleFit } from "@/lib/calendar";
 import type { CalEvent, Calendar } from "@/lib/types";
 import { C } from "../theme";
-import { fastTime, fastWhenText, opaqueTint } from "./format";
+import { fastTime, fastWhenText } from "./format";
 
 /**
  * How far the grid's text follows a larger text size: its hours, days and chips sit in boxes of fixed points, so past
@@ -12,20 +12,18 @@ import { fastTime, fastWhenText, opaqueTint } from "./format";
  */
 export const GRID_TEXT_MAX = 1.3;
 
+/**
+ * An event on the grid: its calendar's colour as a tint and a bar down its side, the title first and then the time
+ * (and where) when there's room. One that's over keeps its text readable, in grey on a paler tint. Your answer shows in it: an outline only while you haven't answered, fainter for a maybe, struck
+ * through for a no.
+ */
 type Props = {
-  e: CalEvent;
-  cal?: Calendar;
-  past: boolean;
-  style: ViewStyle;
-  onPress: () => void;
-  /** Lines of text it has room for. */
-  lines: number;
+  e: CalEvent; cal?: Calendar; past: boolean; style: ViewStyle; onPress: () => void; /** Lines of text it has room for. */ lines: number;
   /**
    * Moves the text along the chip: an all-day bar's title keeps to the days on screen as they scroll, and a timed
    * event's text to the top of the view while its start is scrolled above it. `onTextLayout` gives the text's height.
    */
-  titleStyle?: ComponentProps<typeof Animated.View>["style"];
-  onTextLayout?: (ev: LayoutChangeEvent) => void;
+  titleStyle?: ComponentProps<typeof Animated.View>["style"]; onTextLayout?: (ev: LayoutChangeEvent) => void;
   /** Its width, when it's narrow enough that a word might not fit a line (lib/calendar.ts titleFit). */
   width?: number;
   /** Taps a little above and below it count: a short event still answers a finger (lib/calendar.ts chipSlop). */
@@ -33,36 +31,26 @@ type Props = {
   /** Left out of what VoiceOver reads: drawn off screen. */
   hidden?: boolean;
   /** VoiceOver's actions rotor: moving and resizing it without a drag (lib/a11y). */
-  actions?: { name: string; label: string }[];
-  onAction?: (name: string) => void;
-  /** Passed from DayGrid so hundreds of chips don't each subscribe to Dimensions. */
+  actions?: { name: string; label: string }[]; onAction?: (name: string) => void;
+  /** Shared fontScale from DayGrid so each chip avoids its own Dimensions subscription. */
   fontScale?: number;
-  /** Passed from DayGrid so chips can pre-blend an opaque tint without an extra child View. */
-  dark?: boolean;
 };
 
-/**
- * An event on the grid: its calendar's colour as a tint and a bar down its side, the title first and then the time
- * (and where) when there's room. One that's over keeps its text readable, in grey on a paler tint. Your answer shows
- * in it: an outline only while you haven't answered, fainter for a maybe, struck through for a no.
- */
-export const EventChip = memo(function EventChip(props: Props) {
-  if (props.fontScale === undefined) return <EventChipWithWindow {...props} />;
-  return <EventChipInner {...props} fontScale={props.fontScale} />;
-});
+export function EventChip(props: Props) {
+  if (props.fontScale !== undefined) return <EventChipInner {...props} fontScale={props.fontScale} />;
+  return <EventChipWithDimensions {...props} />;
+}
 
-function EventChipWithWindow(props: Props) {
+function EventChipWithDimensions(props: Props) {
   const { fontScale } = useWindowDimensions();
   return <EventChipInner {...props} fontScale={fontScale} />;
 }
 
-function EventChipInner({ e, cal, past, style, onPress, lines, titleStyle, onTextLayout, width, hitSlop, hidden, actions, onAction, fontScale, dark }: Props & { fontScale: number }) {
+function EventChipInner({ e, cal, past, style, onPress, lines, titleStyle, onTextLayout, width, hitSlop, hidden, actions, onAction, fontScale }: Props & { fontScale: number }) {
   const color = colorOf(e, cal);
   const r = e.self_response;
   const busy = busyOnly(e, cal);
   const unanswered = r === "needsAction";
-  const tintAlpha = (r === "tentative" || busy ? 0.12 : r === "declined" ? 0.08 : 0.22) * (past ? 0.6 : 1);
-  const opaqueBg = !unanswered && dark !== undefined ? opaqueTint(color, tintAlpha, dark) : undefined;
   // the chip's room for a line: its width less its padding
   const room = width ? width - 13 : 0;
   const scale = Math.min(fontScale, GRID_TEXT_MAX);
@@ -88,14 +76,14 @@ function EventChipInner({ e, cal, past, style, onPress, lines, titleStyle, onTex
       {heading}
     </Text>
   );
-  const when = timed ? (
-    <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={styles.time} numberOfLines={1}>
-      {startLabel}
-      {r === "tentative" ? " · Maybe" : unanswered ? " · Not answered" : ""}
-      {e.location ? ` · ${e.location}` : ""}
-    </Text>
-  ) : null;
-  const a11yLabel = [heading, fastWhenText(e, true), r && r !== "accepted" ? RESPONSE_WORD[r] : null, e.location, cal?.name].filter(Boolean).join(", ");
+  const when =
+    timed ? (
+      <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={styles.time} numberOfLines={1}>
+        {startLabel}
+        {r === "tentative" ? " · Maybe" : unanswered ? " · Not answered" : ""}
+        {e.location ? ` · ${e.location}` : ""}
+      </Text>
+    ) : null;
   return (
     <Pressable
       onPress={onPress}
@@ -103,12 +91,11 @@ function EventChipInner({ e, cal, past, style, onPress, lines, titleStyle, onTex
       accessibilityElementsHidden={hidden}
       importantForAccessibility={hidden ? "no-hide-descendants" : "auto"}
       accessibilityRole="button"
-      accessibilityLabel={a11yLabel}
+      accessibilityLabel={[heading, fastWhenText(e, true), r && r !== "accepted" ? RESPONSE_WORD[r] : null, e.location, cal?.name].filter(Boolean).join(", ")}
       accessibilityActions={actions?.length ? actions : undefined}
       onAccessibilityAction={onAction ? (ev) => onAction(ev.nativeEvent.actionName) : undefined}
       style={({ pressed }) => [
         styles.chip,
-        opaqueBg !== undefined && { backgroundColor: opaqueBg },
         // not answered yet: an outline only (a dashed border takes one width all round on iOS)
         unanswered && { borderColor: color, borderStyle: "dashed", borderWidth: 1 },
         r === "declined" && { opacity: 0.55 },
@@ -116,10 +103,8 @@ function EventChipInner({ e, cal, past, style, onPress, lines, titleStyle, onTex
         style,
       ]}
     >
-      {/* when dark mode is known, the tint is pre-blended onto the opaque chip container to save 1 UIView + alpha blend per chip */}
-      {!unanswered && opaqueBg === undefined ? (
-        <View style={[StyleSheet.absoluteFill, { backgroundColor: tint(color, tintAlpha) }]} />
-      ) : null}
+      {/* the tint, over an opaque chip: one beside or over another never shows the other through */}
+      <View style={[StyleSheet.absoluteFill, { backgroundColor: unanswered ? "transparent" : tint(color, (r === "tentative" || busy ? 0.12 : r === "declined" ? 0.08 : 0.22) * (past ? 0.6 : 1)) }]} />
       <View style={[styles.bar, { backgroundColor: color }, (unanswered || past) && { opacity: 0.5 }]} />
       {titleStyle ? (
         <Animated.View style={titleStyle} onLayout={onTextLayout}>
