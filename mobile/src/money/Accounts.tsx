@@ -30,7 +30,10 @@ export function Accounts() {
   const account = all.find(item => item.id === id);
   if (account && path.endsWith("/holdings")) return <Holdings account={account} />;
   if (account && register) return <Register accounts={all} account={account} />;
-  if (id && !account) return <Page title="Account"><Group><Button title="Back to Accounts" onPress={back} /></Group></Page>;
+  if (id && !account) return accounts.isFetching ? <Load /> : <Page title="Account Unavailable">
+    {accounts.error && <Load error={accounts.error} retry={accounts.refetch} />}
+    <Button title="Go Back" onPress={back} />
+  </Page>;
   const active = all.filter(item => !item.closed);
   const known = active.filter(item => item.budgetBalance != null);
   const split = width >= 585;
@@ -73,7 +76,8 @@ function AddAccount({ step, set, close }: { step: string; set(value: string): vo
   const [type, select] = useState<AccountType>("checking");
   const [balance, enter] = useState("");
   const [negative, negate] = useState(false);
-  const [date, choose] = useState(() => today(settings));
+  const [initialDate] = useState(() => today(settings));
+  const [date, choose] = useState(initialDate);
   const [budget, include] = useState(true);
   const connect = (provider: string) => { close(); go(`/settings?section=connections#${provider}`); };
   if (step === "choose" || step === "bank") return <Sheet title="Add Account" onClose={close}>
@@ -95,7 +99,7 @@ function AddAccount({ step, set, close }: { step: string; set(value: string): vo
     const created = await api<Account>("/accounts", { method: "POST", body });
     close(); go(`/accounts/${created.id}${schwab ? "?import=schwab" : ""}`);
   };
-  return <Sheet title={schwab ? "Schwab Account" : "New Account"} onClose={close} dirty={!!name || !!balance || type !== "checking" || currency !== settings.currency} onSave={save} disabled={!name.trim()}>
+  return <Sheet title={schwab ? "Schwab Account" : "New Account"} onClose={close} dirty={!!name || !!balance || type !== "checking" || currency !== settings.currency || !budget || negative || date !== initialDate} onSave={save} disabled={!name.trim()}>
     <Group footer={schwab ? "A USD investment account for your exported files." : undefined}>
       <Field label="Name" autoFocus placeholder="Account name" value={name} onChangeText={rename} />
       {!schwab && <Picker title="Type" value={type} choices={(Object.keys(types) as AccountType[]).map(id => ({ id, name: types[id] }))}
@@ -117,7 +121,7 @@ function AccountDetail({ account, accounts }: { account: Account; accounts: Acco
   const route = `/accounts/${account.id}`;
   const investment = account.type === "investment";
   const values = useRead<AccountValue[]>(`${route}/values`);
-  const balances = useRead<AccountValue[]>(values.data && !values.data.length ? `${route}/balances` : null);
+  const balances = useRead<AccountValue[]>(!values.data?.length ? `${route}/balances` : null);
   const latest = values.data?.at(-1);
   const series = latest ? values : balances;
   const close = () => show(undefined);
@@ -145,6 +149,7 @@ function AccountDetail({ account, accounts }: { account: Account; accounts: Acco
 function EditAccount({ account, close }: { account: Account; close(): void }) {
   const { api, notify, go } = useMoney();
   const [name, set] = useState(account.name);
+  const counts = useRead<{ total: number }>(`/transactions?accountId=${account.id}&limit=1`);
   const { busy, run } = useAction();
   const route = `/accounts/${account.id}`;
   const toggle = async (closed: boolean) => { await api(route, { method: "PATCH", body: { closed } }); };
@@ -157,7 +162,7 @@ function EditAccount({ account, close }: { account: Account; close(): void }) {
         await toggle(!account.closed); close(); notify(account.closed ? "Account reopened" : "Account closed", () => toggle(account.closed));
       })} />
       <Button title="Delete Account" destructive disabled={busy} onPress={() => confirm(`Delete ${account.name}?`,
-        "This deletes its transactions. Transfers in other accounts become ordinary entries. This can’t be undone.", "Delete", () => run(async () => {
+        `${counts.data ? `This deletes ${counts.data.total} ${counts.data.total === 1 ? "transaction" : "transactions"}.` : "This deletes its transactions."} Transfers in other accounts become ordinary entries. This can’t be undone.`, "Delete", () => run(async () => {
           await api(route, { method: "DELETE" }); close(); go("/accounts");
         }))} />
     </Group>
@@ -166,9 +171,10 @@ function EditAccount({ account, close }: { account: Account; close(): void }) {
 
 function RecordValue({ account, close }: { account: Account; close(): void }) {
   const { settings, api } = useMoney();
-  const [date, set] = useState(today(settings));
-  const [text, enter] = useState(decimal(account.balance, account.currency));
-  return <Sheet title="Record Value" onClose={close} dirty onSave={async () => {
+  const [initial] = useState(() => ({ date: today(settings), text: decimal(account.balance, account.currency) }));
+  const [date, set] = useState(initial.date);
+  const [text, enter] = useState(initial.text);
+  return <Sheet title="Record Value" onClose={close} dirty={date !== initial.date || text !== initial.text} onSave={async () => {
     const value = minor(text, account.currency);
     if (value == null) throw new Error("Enter an account value.");
     await api(`/accounts/${account.id}/values`, { method: "PUT", body: { date, value } }); close();

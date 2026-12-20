@@ -1,7 +1,7 @@
 import Segments, { type SegmentedControlProps } from "@react-native-segmented-control/segmented-control";
 import { SymbolView } from "expo-symbols";
-import { type ComponentType, type ReactNode } from "react";
-import { ActivityIndicator, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { useRef, type ComponentType, type ReactNode } from "react";
+import { ActivityIndicator, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type ScrollViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useStore } from "zustand";
 import { openEvents } from "@/app/calendar";
@@ -61,6 +61,8 @@ function Hit({ name, line, end, onPress }: { name: string; line: string; end?: s
 
 export function Results({ find }: { find: ReturnType<typeof createFind> }) {
   const { text, results, access, scope } = useStore(find.store);
+  const list = useRef<ScrollViewInstance>(null);
+  const restore = useRef({ offset: find.position(), scope, text });
   const q = text.trim();
   const index = scopes.indexOf(scope);
   const { bottom } = useSafeAreaInsets();
@@ -75,7 +77,17 @@ export function Results({ find }: { find: ReturnType<typeof createFind> }) {
         </View>
         <SegmentedControl values={labels} selectedIndex={index} onChange={e => find.scope(scopes[e.nativeEvent.selectedSegmentIndex])} />
       </View>
-      <ScrollView automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.list, { paddingBottom: bottom + 18 }]}>
+      <ScrollView ref={list} automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled"
+        onScroll={event => find.remember(event.nativeEvent.contentOffset.y)} scrollEventThrottle={64}
+        onContentSizeChange={() => {
+          const saved = restore.current;
+          if (!saved.offset || scope !== saved.scope || text !== saved.text ||
+            ((scope === "all" || scope === "mail") && results.mail === undefined) ||
+            ((scope === "all" || scope === "calendar") && results.calendar === undefined) ||
+            ((scope === "all" || scope === "money") && access?.state === "linked" && results.money === undefined)) return;
+          list.current?.scrollTo({ y: saved.offset, animated: false });
+          saved.offset = 0;
+        }} contentContainerStyle={[styles.list, { paddingBottom: bottom + 18 }]}>
         {!q ? <Text style={styles.hint}>{scope === "all" ? "Search all mail and calendars, plus Money when linked." : `Only ${labels[index]} will be searched.`} Find doesn’t save searches.</Text> : null}
         {q && (scope === "all" || scope === "mail") ? <Section name="Mail" icon="envelope.fill" rows={results.mail === null ? null : results.mail?.map(t => (
           <Hit key={threadKey(t)} name={subjectOf(t.subject)} line={participantsLine(t)} end={listDate(t.last_date)} onPress={() => find.read(t.account_id, t.thread_id)} />
@@ -87,8 +99,8 @@ export function Results({ find }: { find: ReturnType<typeof createFind> }) {
           empty={moneyNotice(access)} retry={access?.state === "unavailable" ? find.refresh : undefined} rows={results.money?.map(t => (
             <Hit key={t.id} name={t.title} line={transactionDay(t.date)} end={amountText(t)} onPress={() => void find.open(t.id)} />
           ))} /> : null}
-        {q && (scope === "all" || scope === "calendar") ? <Text style={styles.hint}>Shown calendars · past 30 days to next 365 days · nearest 10</Text> : null}
-        {q && (scope === "all" || scope === "mail") ? <Text style={styles.hint}>Mail · latest 10, excluding Spam and Trash</Text> : null}
+        {q && (scope === "all" || scope === "calendar") ? <Text style={styles.hint}>Nearest 10 events, from 30 days ago to a year ahead</Text> : null}
+        {q && (scope === "all" || scope === "mail") ? <Text style={styles.hint}>Latest 10 emails, excluding Spam and Trash</Text> : null}
       </ScrollView>
     </View>
   );

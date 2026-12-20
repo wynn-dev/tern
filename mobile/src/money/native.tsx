@@ -4,7 +4,9 @@ import { Children, createContext, Fragment, useContext, useLayoutEffect, useRef,
 import { ActivityIndicator, Alert, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View,
   type ColorValue, type StyleProp, type TextInputProps, type TextStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { BAR_TEXT_MAX, C, GROUP_RADIUS } from "@/components/theme";
+import { haptic } from "@/lib/haptics";
 import { useSheetInsets } from "@/lib/useSheetInsets";
 import type { Settings } from "../../../money/src/shared/types";
 import type { Api, formatter } from "./data";
@@ -14,6 +16,7 @@ type Money = {
   path: string;
   go(path: string, opts?: { replace?: boolean }): void;
   back(): void;
+  detailBack(action: (() => void) | null): void;
   find(): void;
   owner: boolean;
   settings: Settings;
@@ -63,7 +66,7 @@ type Icon = SymbolViewProps["name"];
 
 export function Heading({ title, action }: HeadingProps) {
   return <View style={styles.heading}>
-    <Text accessibilityRole="header" style={styles.title}>{title}</Text>
+    <Text accessibilityRole="header" numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.76} style={styles.title}>{title}</Text>
     {action}
   </View>;
 }
@@ -149,8 +152,8 @@ export function discard(leave: () => void) {
   ]);
 }
 
-export function Sheet({ title, onClose, onSave, saveLabel, dirty, disabled, children, list }: Content & {
-  title: string; onClose(): void; onSave?: () => void | Promise<void>; saveLabel?: string; dirty?: boolean; disabled?: boolean; list?: boolean;
+export function Sheet({ title, onClose, onSave, onNext, saveLabel, dirty, disabled, children, list }: Content & {
+  title: string; onClose(): void; onSave?: () => void | Promise<void>; onNext?: () => Promise<void>; saveLabel?: string; dirty?: boolean; disabled?: boolean; list?: boolean;
 }) {
   const { suspended } = useMoney();
   const { left, right } = useSheetInsets();
@@ -159,13 +162,13 @@ export function Sheet({ title, onClose, onSave, saveLabel, dirty, disabled, chil
   const [error, setError] = useState("");
   useDirty(!!dirty || busy);
   const close = () => { if (!saving.current && !suspended) dirty ? discard(onClose) : onClose(); };
-  const save = async () => {
-    if (saving.current || suspended || !onSave) return;
+  const save = async (submit: () => void | Promise<void>) => {
+    if (saving.current || suspended || disabled) return;
     saving.current = true;
     setBusy(true);
     setError("");
-    try { await onSave(); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : "Couldn’t save. Try again."); }
+    try { await submit(); }
+    catch (reason) { haptic.error(); setError(reason instanceof Error ? reason.message : "Couldn’t save. Try again."); }
     finally { saving.current = false; setBusy(false); }
   };
   return <Modal presentationStyle="pageSheet" animationType="slide" allowSwipeDismissal={!dirty && !busy && !suspended} onRequestClose={close}>
@@ -176,14 +179,16 @@ export function Sheet({ title, onClose, onSave, saveLabel, dirty, disabled, chil
           <IconButton title={onSave ? "Cancel" : "Close"} icon="xmark" onPress={close} disabled={busy} />
           <Text accessibilityRole="header" numberOfLines={1} maxFontSizeMultiplier={BAR_TEXT_MAX} style={styles.barTitle}>{title}</Text>
           {busy ? <ActivityIndicator style={styles.icon} /> : onSave ? <Pressable accessibilityRole="button" accessibilityLabel={saveLabel ?? "Save"}
-            onPress={save} disabled={disabled} style={({ pressed }) => [styles.save, (disabled || pressed) && styles.dim]}>
+            onPress={() => save(onSave)} disabled={disabled} style={({ pressed }) => [styles.save, (disabled || pressed) && styles.dim]}>
             {saveLabel ? <Text style={styles.saveLabel} maxFontSizeMultiplier={BAR_TEXT_MAX}>{saveLabel}</Text> :
               <SymbolView name="checkmark" size={20} weight="semibold" tintColor={C.bg} />}
           </Pressable> : <View style={styles.icon} />}
         </View>
         {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
-        {list ? children : <ScrollView keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets
-          contentContainerStyle={[styles.page, { paddingBottom: 52 }]}>{children}</ScrollView>}
+        {list ? children : <KeyboardAwareScrollView keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled" bottomOffset={22}
+          contentContainerStyle={[styles.page, { paddingBottom: 52 }]}>{children}
+          {onNext && <Button title="Save and Next" disabled={disabled || busy} onPress={() => save(onNext)} />}
+        </KeyboardAwareScrollView>}
       </View>
     </View>
   </Modal>;

@@ -68,7 +68,7 @@ export async function deletion(api: Api, rows: Transaction[], role: Role) {
   }
   const undo = restorable && operation({ path: "/transactions", method: "POST", body }, role) ?
     async () => { await api("/transactions", { method: "POST", body }); } : undefined;
-  const message = [rows.length === 1 ? transactionTitle(rows[0]) : `${rows.length} selected`,
+  const message = [rows.length === 1 ? `${transactionTitle(rows[0])} in ${rows[0].accountName}` : `${rows.length} selected`,
     extra ? `Also deletes ${extra} matching transfer ${extra === 1 ? "entry" : "entries"}.` : "",
     outside.length > extra ? "Separately recorded entries stay, unlinked." : "",
     rows.some(row => /^(er|h|pend):/.test(row.importedId ?? "")) ? "Deleted bank entries won’t return on sync." : "",
