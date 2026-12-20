@@ -1,8 +1,9 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { SymbolView } from "expo-symbols";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActionSheetIOS, ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 import Swipeable from "react-native-gesture-handler/ReanimatedSwipeable";
+import Animated, { useAnimatedReaction, useSharedValue, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { C } from "@/components/theme";
 import { fromIsoDay, isoDay } from "@/lib/calendar";
@@ -17,6 +18,29 @@ import { Amount, Button, Group, Heading, IconButton, Load, Row, Sheet, useMoney,
 
 const scopes = { cash: "Net cash flow", income: "Income", goal: "Goal spending", spending: "Spending", budget: "Budget activity" };
 
+function SwipeActions({ translation, inset, edit, erase }: {
+  translation: SharedValue<number>; inset: SharedValue<number>; edit(): void; erase(): void;
+}) {
+  useAnimatedReaction(() => translation.value, offset => { inset.value = Math.max(0, -offset); });
+  return <View accessibilityElementsHidden style={styles.swipe}>
+    <Pressable style={styles.edit} accessibilityRole="button" accessibilityLabel="Edit" onPress={edit}>
+      <SymbolView name="pencil" size={21} weight="medium" tintColor={C.bg} />
+    </Pressable>
+    <Pressable style={[styles.edit, { backgroundColor: C.red }]} accessibilityRole="button" accessibilityLabel="Delete" onPress={erase}>
+      <SymbolView name="trash" size={19} weight="medium" tintColor="white" />
+    </Pressable>
+  </View>;
+}
+
+function SwipeRow({ children, edit, erase }: { children: ReactNode; edit(): void; erase(): void }) {
+  const inset = useSharedValue(0);
+  return <Swipeable overshootRight={false} childrenContainerStyle={{ backgroundColor: C.bg }}
+    renderRightActions={(_, translation, swipe) => <SwipeActions translation={translation} inset={inset}
+      edit={() => { swipe.close(); edit(); }} erase={() => { swipe.close(); erase(); }} />}>
+    <Animated.View style={{ paddingLeft: inset }}>{children}</Animated.View>
+  </Swipeable>;
+}
+
 export function Transactions() {
   const { path, back } = useMoney();
   const id = Number(path.split("?")[0].split("/")[2]);
@@ -28,7 +52,8 @@ export function Transactions() {
 }
 
 export function Register({ accounts, account }: { accounts: Account[]; account?: Account }) {
-  const { path, api, go, detailBack, owner, format, notify, suspended, active: isActive, refresh } = useMoney();
+  const { path, api, go, detailBack, owner, format, settings, notify, suspended, active: isActive, refresh } = useMoney();
+  const count = useMemo(() => new Intl.NumberFormat(settings.locale || "en-GB"), [settings.locale]);
   const { bottom } = useSafeAreaInsets();
   const [filter, setFilter] = useState(() => filters(path));
   const [text, setText] = useState(filter.search ?? "");
@@ -110,7 +135,7 @@ export function Register({ accounts, account }: { accounts: Account[]; account?:
   return <View style={styles.root} onLayout={event => setWide(event.nativeEvent.layout.width >= 580)}>
     <View style={[styles.register, !!detail && !wide && { display: "none" }]}>
       <View style={styles.top}>
-        <Heading title={selection ? `${selected.length} Selected` : account?.name ?? "Transactions"} action={selection ?
+        <Heading title={selection ? `${count.format(selected.length)} Selected` : account?.name ?? "Transactions"} action={selection ?
           <IconButton title="Cancel Selection" icon="xmark" onPress={() => select(null)} /> : <View style={styles.actions}>
             <IconButton title="Ledger Options" icon="ellipsis" onPress={options} />
             <IconButton title="Add Transaction" icon="plus" onPress={add} />
@@ -125,7 +150,7 @@ export function Register({ accounts, account }: { accounts: Account[]; account?:
           <IconButton title="Filters" icon={active ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle"} onPress={() => show("filter")} />
         </View>}
         {summary && <View style={styles.summary}>
-          <Text style={styles.caption}>{filter.scope ? scopes[filter.scope] : filter.uncategorized ? "Uncategorized" : "Net"} ({summary.total.toLocaleString()})</Text>
+          <Text style={styles.caption}>{filter.scope ? scopes[filter.scope] : filter.uncategorized ? "Uncategorized" : "Net"} ({count.format(summary.total)})</Text>
           <Text style={[styles.caption, { flexShrink: 1, textAlign: "right" }]}>{totals?.join(", ")}</Text>
           {active && <Pressable hitSlop={10} accessibilityRole="button" accessibilityLabel="Clear Filters" onPress={() => apply({})}><SymbolView name="xmark.circle.fill" tintColor={C.secondary} size={17} /></Pressable>}
         </View>}
@@ -148,41 +173,32 @@ export function Register({ accounts, account }: { accounts: Account[]; account?:
           const unit = currency(item.accountId);
           const erase = () => remove([item], () => open(undefined));
           const subtitle = !label || filter.uncategorized || filter.categoryIds?.length === 1 ? item.accountName : label;
+          const line = <Pressable accessibilityRole="button" accessibilityState={{ selected: selectedRow }} onLongPress={() => toggle(item.id)} onPress={() => view(item)}
+            accessibilityLabel={[name, format(item.amount, unit, true), pending && "Pending", label, item.accountName,
+              item.balance != null && `Balance ${format(item.balance, unit)}`].filter(Boolean).join(", ")}
+            accessibilityActions={selection ? [] : [{ name: "edit", label: "Edit" }, { name: "select", label: "Select" }, { name: "delete", label: "Delete" }]}
+            onAccessibilityAction={({ nativeEvent: { actionName } }) => {
+              if (actionName === "edit") show(item);
+              if (actionName === "select") toggle(item.id);
+              if (actionName === "delete") erase();
+            }}
+            style={({ pressed }) => [styles.line, (pressed || selectedRow) && styles.selected]}>
+            {selection && <SymbolView name={selectedRow ? "checkmark.circle.fill" : "circle"} tintColor={selectedRow ? C.tint : C.tertiary} size={21} />}
+            <View style={styles.label}>
+              <Text style={styles.primary} numberOfLines={1}>{name}</Text>
+              <View style={styles.subtitle}>
+                {pending && <SymbolView name="clock" tintColor={C.label} size={14} />}
+                <Text style={[styles.secondary, selectedRow && { opacity: 0.84 }]} numberOfLines={1}>{subtitle}</Text>
+              </View>
+            </View>
+            <View style={styles.numbers}>
+              <Amount amount={item.amount} currency={currency(item.accountId)} signed style={{ fontWeight: "500", color: item.amount > 0 && !item.transferId ? C.green : C.label }} />
+              {item.balance != null && <Amount amount={item.balance} currency={currency(item.accountId)} style={styles.secondary} />}
+            </View>
+          </Pressable>;
           return <>
             {rows[index - 1]?.date !== item.date && <Text style={styles.date}>{transactionDay(item.date)}</Text>}
-            <Swipeable enabled={!selection} overshootRight={false} childrenContainerStyle={{ backgroundColor: C.bg }} renderRightActions={(_, __, swipe) =>
-              <View accessibilityElementsHidden style={styles.swipe}>
-                <Pressable style={styles.edit} accessibilityRole="button" accessibilityLabel="Edit" onPress={() => { swipe.close(); show(item); }}>
-                  <SymbolView name="pencil" size={21} weight="medium" tintColor={C.bg} />
-                </Pressable>
-                <Pressable style={[styles.edit, { backgroundColor: C.red }]} accessibilityRole="button" accessibilityLabel="Delete" onPress={() => { swipe.close(); erase(); }}>
-                  <SymbolView name="trash" size={19} weight="medium" tintColor="white" />
-                </Pressable>
-              </View>}>
-              <Pressable accessibilityRole="button" accessibilityState={{ selected: selectedRow }} onLongPress={() => toggle(item.id)} onPress={() => view(item)}
-                accessibilityLabel={[name, format(item.amount, unit, true), pending && "Pending", label, item.accountName,
-                  item.balance != null && `Balance ${format(item.balance, unit)}`].filter(Boolean).join(", ")}
-                accessibilityActions={selection ? [] : [{ name: "edit", label: "Edit" }, { name: "select", label: "Select" }, { name: "delete", label: "Delete" }]}
-                onAccessibilityAction={({ nativeEvent: { actionName } }) => {
-                  if (actionName === "edit") show(item);
-                  if (actionName === "select") toggle(item.id);
-                  if (actionName === "delete") erase();
-                }}
-                style={({ pressed }) => [styles.line, (pressed || selectedRow) && styles.selected]}>
-                {selection && <SymbolView name={selectedRow ? "checkmark.circle.fill" : "circle"} tintColor={selectedRow ? C.tint : C.tertiary} size={21} />}
-                <View style={styles.label}>
-                  <Text style={styles.primary} numberOfLines={1}>{name}</Text>
-                  <View style={styles.subtitle}>
-                    {pending && <SymbolView name="clock" tintColor={C.label} size={14} />}
-                    <Text style={[styles.secondary, selectedRow && { opacity: 0.84 }]} numberOfLines={1}>{subtitle}</Text>
-                  </View>
-                </View>
-                <View style={styles.numbers}>
-                  <Amount amount={item.amount} currency={currency(item.accountId)} signed style={{ fontWeight: "500", color: item.amount > 0 && !item.transferId ? C.green : C.label }} />
-                  {item.balance != null && <Amount amount={item.balance} currency={currency(item.accountId)} style={styles.secondary} />}
-                </View>
-              </Pressable>
-            </Swipeable>
+            {selection ? line : <SwipeRow edit={() => show(item)} erase={erase}>{line}</SwipeRow>}
           </>;
         }} />
     </View>
