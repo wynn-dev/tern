@@ -64,7 +64,7 @@ import {
   SectionHeader,
   Surface,
   TabularText,
-  showMenu,
+  useMenu,
   useWideLayout,
 } from "./ui";
 
@@ -891,6 +891,7 @@ export function BudgetScreen({
   search: BudgetSearch;
 }) {
   const { go, settings, api, notify } = useMoney();
+  const openMenu = useMenu();
   const client = useQueryClient();
   const wide = useWideLayout();
   const currency = settings.currency || "GBP";
@@ -1097,7 +1098,7 @@ export function BudgetScreen({
 
   const openOptionsMenu = () => {
     if (!data) return;
-    showMenu({
+    openMenu({
       title: formatMonth(month),
       options: [
         {
@@ -1281,7 +1282,7 @@ export function BudgetScreen({
             <Pressable
               accessibilityRole="button"
               onPress={() =>
-                showMenu({
+                openMenu({
                   title: group.name,
                   options: [
                     {

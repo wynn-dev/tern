@@ -25,6 +25,7 @@ import {
 import {
   canCompareSpending,
   collectConnectionIssues,
+  describeSyncResult,
   groupAttentionItems,
   planProgress,
   renewalSummary,
@@ -38,6 +39,7 @@ import {
   type EnableBankingStatus,
   type IbkrStatus,
   type SnapTradeStatus,
+  type SyncAnswer,
 } from "./logic";
 import {
   actionUrl,
@@ -66,9 +68,9 @@ import {
   NoticeRow,
   SectionHeader,
   SegmentedControl,
-  showMenu,
   Surface,
   TabularText,
+  useMenu,
   useWideLayout,
 } from "./ui";
 
@@ -1222,7 +1224,8 @@ export function HomeScreen({
   concept: HomeConcept;
   through?: string;
 }) {
-  const { go, owner, settings, api, followBank, notify, refresh } = useMoney();
+  const { go, owner, settings, api, followBank, notify, refresh, suspended } = useMoney();
+  const openMenu = useMenu();
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
   const today = todayIso();
@@ -1265,6 +1268,7 @@ export function HomeScreen({
   const hasAccounts = (accountsQ.data?.length ?? 0) > 0;
 
   const onConnectionAction = async (issue: ConnectionIssue) => {
+    if (suspended) return;
     if (issue.settingsProvider && !issue.postPath) {
       go(`/settings?section=connections#${issue.settingsProvider}`);
       return;
@@ -1272,17 +1276,15 @@ export function HomeScreen({
     if (!issue.postPath) return;
     setBusyKey(issue.key);
     try {
-      const answer = await api<{ url?: string; flow?: string; error?: string }>(
-        issue.postPath,
-        { method: "POST", body: issue.postBody },
-      );
+      const answer = await api<SyncAnswer>(issue.postPath, {
+        method: "POST",
+        body: issue.postBody,
+      });
       if (answer?.url) {
         await followBank({ url: answer.url, flow: answer.flow });
-      } else if (answer?.error) {
-        notify(answer.error);
       } else {
-        notify(`Updated ${issue.name}`);
         await refresh();
+        notify(describeSyncResult(answer, issue.name));
       }
     } catch (err) {
       notify(err instanceof Error ? err.message : "Action failed");
@@ -1292,22 +1294,22 @@ export function HomeScreen({
   };
 
   const onAttentionAction = async (action: AttentionAction, key: string) => {
+    if (suspended) return;
     if ("to" in action) {
       go(actionUrl(action));
       return;
     }
     setBusyKey(key);
     try {
-      const answer = await api<{ url?: string; flow?: string; error?: string }>(
-        action.post,
-        { method: "POST", body: action.body },
-      );
+      const answer = await api<SyncAnswer>(action.post, {
+        method: "POST",
+        body: action.body,
+      });
       if (answer?.url) {
         await followBank({ url: answer.url, flow: answer.flow });
-      } else if (answer?.error) {
-        notify(answer.error);
       } else {
         await refresh();
+        notify(describeSyncResult(answer));
       }
     } catch (err) {
       notify(err instanceof Error ? err.message : "Action failed");
@@ -1376,7 +1378,7 @@ export function HomeScreen({
         accessibilityRole="text"
         onLongPress={() => {
           haptic.select();
-          showMenu({
+          openMenu({
             title: "Home Layout Preview",
             options: [
               {

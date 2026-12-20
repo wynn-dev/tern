@@ -1,7 +1,7 @@
 import DateTimePicker from "@react-native-community/datetimepicker";
 import Segments, { type SegmentedControlProps } from "@react-native-segmented-control/segmented-control";
 import { SymbolView, type SymbolViewProps } from "expo-symbols";
-import { useState, type ComponentType, type ReactNode } from "react";
+import { useCallback, useRef, useState, type ComponentType, type ReactNode } from "react";
 import {
   ActionSheetIOS,
   ActivityIndicator,
@@ -20,7 +20,7 @@ import {
 import { BAR_TEXT_MAX, C, GROUP_RADIUS } from "@/components/theme";
 import { haptic } from "@/lib/haptics";
 import { useSizeClass } from "@/lib/useSizeClass";
-import { Button, Group, Row, Sheet } from "../native";
+import { Button, Group, Row, Sheet, useMoney } from "../native";
 import { formatDate, fromPickerDate, pickerDate } from "./format";
 
 export type ThemeInk = {
@@ -396,13 +396,17 @@ export function InlineLoad({
   );
 }
 
+export type MenuSpec = {
+  title?: string;
+  options: { label: string; destructive?: boolean; onPress: () => void }[];
+};
+
 export function showMenu({
   title,
   options,
-}: {
-  title?: string;
-  options: { label: string; destructive?: boolean; onPress: () => void }[];
-}) {
+  isSuspended,
+}: MenuSpec & { isSuspended?: () => boolean }) {
+  if (isSuspended?.()) return false;
   if (Platform.OS === "ios") {
     const destructiveIndex = options.findIndex((o) => o.destructive);
     ActionSheetIOS.showActionSheetWithOptions(
@@ -413,6 +417,7 @@ export function showMenu({
         destructiveButtonIndex: destructiveIndex >= 0 ? destructiveIndex : undefined,
       },
       (index) => {
+        if (isSuspended?.()) return;
         const picked = options[index];
         if (picked) picked.onPress();
       },
@@ -420,6 +425,16 @@ export function showMenu({
     return true;
   }
   return false;
+}
+
+export function useMenu() {
+  const { suspended } = useMoney();
+  const suspendedRef = useRef(suspended);
+  suspendedRef.current = suspended;
+  return useCallback(
+    (spec: MenuSpec) => showMenu({ ...spec, isSuspended: () => suspendedRef.current }),
+    [],
+  );
 }
 
 export type ChoiceItem<T extends string = string> = {

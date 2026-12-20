@@ -59,7 +59,7 @@ import {
   SectionHeader,
   Surface,
   TabularText,
-  showMenu,
+  useMenu,
   useWideLayout,
 } from "./ui";
 
@@ -645,6 +645,7 @@ function IncomeExpensesView({
   currency: string;
 }) {
   const { go } = useMoney();
+  const openMenu = useMenu();
   const [scrubIdx, setScrubIdx] = useState<number | null>(null);
 
   const totals = useMemo(() => {
@@ -672,7 +673,7 @@ function IncomeExpensesView({
 
   const openMonthMenu = (month: string) => {
     const period = monthPeriod(report, month);
-    showMenu({
+    openMenu({
       title: formatMonth(month),
       options: [
         {

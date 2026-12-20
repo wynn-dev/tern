@@ -9,6 +9,7 @@ import {
   collectConnectionIssues,
   combinedSubscriptionTotal,
   describeBudgetChange,
+  describeSyncResult,
   foldRuns,
   monthPeriod,
   perMonth,
@@ -277,6 +278,29 @@ describe("insights domain logic", () => {
     expect(issues).toHaveLength(2);
     expect(issues[0].name).toBe("Monzo");
     expect(issues[1].settingsProvider).toBe("ibkr");
+
+    expect(
+      describeSyncResult({ error: "Bank session expired." }, "Monzo"),
+    ).toBe("Bank session expired");
+    expect(
+      describeSyncResult({ lastError: "Flex token invalid." }, "Interactive Brokers"),
+    ).toBe("Flex token invalid");
+    expect(
+      describeSyncResult({
+        accounts: [
+          { name: "Schwab", value: 10000, asOf: "2026-05-10", lastError: null },
+          { name: "Vanguard", value: null, asOf: null, lastError: "Broker rate limited." },
+        ],
+      }),
+    ).toBe("Vanguard: Broker rate limited");
+    expect(
+      describeSyncResult({
+        accounts: [{ name: "IBKR", value: null, asOf: null, lastError: null }],
+      }),
+    ).toBe("Still waiting for a valuation");
+    expect(
+      describeSyncResult({ added: 3, updated: 1, matched: 2, removed: 0 }, "Monzo"),
+    ).toBe("3 added, 1 updated");
   });
 
   it("contains zero middle-dot separators or Florin branding in insights UI files", () => {
