@@ -833,6 +833,29 @@ export function renewalDayWeight(data: Subscriptions, renewals: Renewal[]): numb
   );
 }
 
+/**
+ * A day's renewals as one amount. One currency sums as it is; several convert into the page's currency when every
+ * rate is known; otherwise the page's (or the first) currency leads and the rest stay apart in `others`.
+ */
+export function renewalDayTotal(data: Subscriptions, renewals: Renewal[]): {
+  amount: number; currency: string; converted: boolean; others: { currency: string; amount: number }[];
+} {
+  const sums = new Map<string, number>();
+  for (const { subscription: s } of renewals) sums.set(s.currency, (sums.get(s.currency) ?? 0) + s.amount);
+  if (sums.size > 1 && combinedSubscriptionTotal(data)) {
+    let amount = 0;
+    for (const [currency, sum] of sums) amount += sum * subscriptionScaleOf(data, currency);
+    return { amount: Math.round(amount), currency: data.currency, converted: true, others: [] };
+  }
+  const currency = sums.has(data.currency) || sums.size === 0 ? data.currency : [...sums.keys()][0];
+  return {
+    amount: sums.get(currency) ?? 0,
+    currency,
+    converted: false,
+    others: [...sums].filter(([code]) => code !== currency).map(([code, amount]) => ({ currency: code, amount })),
+  };
+}
+
 export function currencyChoices(current: string, budget: string, accounts: readonly string[]): string[] {
   return [...new Set([current, budget, ...accounts, ...CURRENCIES].filter(Boolean))];
 }

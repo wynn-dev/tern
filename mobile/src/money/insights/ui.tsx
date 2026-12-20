@@ -28,7 +28,7 @@ import {
 import { BAR_TEXT_MAX, C, GROUP_RADIUS } from "@/components/theme";
 import { haptic } from "@/lib/haptics";
 import { useSizeClass } from "@/lib/useSizeClass";
-import { tone as tone_, MARGIN, support } from "../design";
+import { Figure, tone as tone_, MARGIN, support } from "../design";
 import { Button, Group, Row, Sheet, useMoney } from "../native";
 import { formatDate, fromPickerDate, pickerDate } from "./format";
 
@@ -756,6 +756,55 @@ export function Overline({ children }: { children: ReactNode }) {
   );
 }
 
+/**
+ * A page's lead: what the figure is, the figure, one sentence. While a chart pins a point, `onClear` shows a link
+ * back to the whole view.
+ */
+export function Lead({
+  overline,
+  figure,
+  currency,
+  figureColor,
+  sentence,
+  sentenceTone,
+  clearLabel = "Whole Period",
+  clearHint = "Show the whole period",
+  onClear,
+}: {
+  overline: string;
+  figure: string;
+  currency: string;
+  figureColor?: ColorValue;
+  sentence?: ReactNode;
+  sentenceTone?: "good" | "warn" | "bad";
+  clearLabel?: string;
+  clearHint?: string;
+  onClear?: () => void;
+}) {
+  return (
+    <View style={styles.lead}>
+      <View style={styles.overlineRow}>
+        <Overline>{overline}</Overline>
+        {onClear ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={clearHint}
+            hitSlop={10}
+            onPress={() => {
+              haptic.select();
+              onClear();
+            }}
+          >
+            <Text style={styles.clear}>{clearLabel}</Text>
+          </Pressable>
+        ) : null}
+      </View>
+      <Figure text={figure} currency={currency} color={figureColor} />
+      {sentence ? <Lede tone={sentenceTone}>{sentence}</Lede> : null}
+    </View>
+  );
+}
+
 /** Keeps unfolded content in one readable column instead of a dashboard grid. */
 // Plain body for a Sheet opened with `list`: systemBackground, no inset boxes,
 // so a sheet reads like the page it came from.
@@ -791,6 +840,9 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     color: support,
   },
+  lead: { paddingHorizontal: MARGIN, paddingTop: 2, gap: 2 },
+  overlineRow: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 12 },
+  clear: { fontSize: 15, color: C.tint },
   overline: {
     fontSize: 15,
     fontWeight: "500",

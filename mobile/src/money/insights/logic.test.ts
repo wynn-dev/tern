@@ -26,6 +26,7 @@ import {
   perMonth,
   planProgress,
   previewMove,
+  renewalDayTotal,
   renewalSummary,
   reportEntryDrill,
   reportQuery,
@@ -229,6 +230,23 @@ describe("insights domain logic", () => {
     expect(summary.monthly).toBeNull();
     expect(summary.separateTotals).toHaveLength(2);
     expect(summary.upcoming[0].name).toBe("iCloud+");
+  });
+
+  it("totals a renewal day in one currency, converting only when every rate is known", () => {
+    const gbp = { id: 1, name: "iCloud+", amount: 899, currency: "GBP", cadence: "monthly" as const, anchor: "2026-05-20",
+      active: true, source: "manual" as const, accountName: null, charges: [], nextRenewal: "2026-05-20" };
+    const usd = { ...gbp, id: 2, name: "Tool", amount: 1000, currency: "USD" };
+    const day = [{ date: "2026-05-20", subscription: gbp }, { date: "2026-05-20", subscription: usd }];
+    const base = { today: "2026-05-01", currency: "GBP", subscriptions: [gbp, usd], suggestions: [] };
+    const unknown = { ...base, totals: [
+      { currency: "GBP", monthly: 899, yearly: 10788, converted: { monthly: 899, yearly: 10788 } },
+      { currency: "USD", monthly: 1000, yearly: 12000, converted: null },
+    ] };
+    expect(renewalDayTotal(unknown, day)).toEqual({ amount: 899, currency: "GBP", converted: false, others: [{ currency: "USD", amount: 1000 }] });
+    const known = { ...base, totals: [unknown.totals[0], { ...unknown.totals[1], converted: { monthly: 800, yearly: 9600 } }] };
+    expect(renewalDayTotal(known, day)).toEqual({ amount: 1699, currency: "GBP", converted: true, others: [] });
+    expect(renewalDayTotal(known, [day[1]])).toEqual({ amount: 1000, currency: "USD", converted: false, others: [] });
+    expect(renewalDayTotal(known, [])).toEqual({ amount: 0, currency: "GBP", converted: false, others: [] });
   });
 
   it("preserves exact date ranges and account filters in report drills", () => {

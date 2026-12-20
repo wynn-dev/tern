@@ -48,7 +48,7 @@ mock.module(`${root}/money/native.tsx`, () => ({
 }));
 mock.module(`${root}/money/design.tsx`, () => ({
   Figure: "Figure", Item: "Item", List: "List", SectionTitle: "SectionTitle", Share: "Share", TextAction: "TextAction",
-  Note: "Note", tone: {}, type: {}, MARGIN: 20, support: "#5B5B62",
+  Note: "Note", tone: {}, type: {}, MARGIN: 20, support: "#5B5B62", ContextMenu: "ContextMenu", DayHeader: "DayHeader",
 }));
 function barAction(key: string) {
   const item = bar.items?.find(entry => typeof entry !== "string" && entry.key === key);

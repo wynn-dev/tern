@@ -58,6 +58,7 @@ import {
   DateRangeSheet,
   EmptyState,
   InlineLoad,
+  Lead,
   Lede,
   NoticeRow,
   Overline,
@@ -95,50 +96,6 @@ function accountsLabel(selected: number[] | undefined, eligible: Account[]): str
 }
 
 // ---------------------------------------------------------------------------
-// Shared report lead: what the period is, one figure, one sentence.
-// ---------------------------------------------------------------------------
-
-function ReportLead({
-  overline,
-  figure,
-  currency,
-  figureColor,
-  sentence,
-  sentenceTone,
-  onClear,
-}: {
-  overline: string;
-  figure: string;
-  currency: string;
-  figureColor?: ColorValue;
-  sentence?: ReactNode;
-  sentenceTone?: "good" | "warn" | "bad";
-  onClear?: () => void;
-}) {
-  return (
-    <View style={styles.lead}>
-      <View style={styles.overlineRow}>
-        <Overline>{overline}</Overline>
-        {onClear ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Show the whole period"
-            hitSlop={10}
-            onPress={() => {
-              haptic.select();
-              onClear();
-            }}
-          >
-            <Text style={styles.clear}>Whole Period</Text>
-          </Pressable>
-        ) : null}
-      </View>
-      <Figure text={figure} currency={currency} color={figureColor} />
-      {sentence ? <Lede tone={sentenceTone}>{sentence}</Lede> : null}
-    </View>
-  );
-}
-
 const moneyTone = (amount: number): "positive" | "negative" =>
   amount >= 0 ? "positive" : "negative";
 
@@ -239,7 +196,7 @@ function NetWorthView({
           <Text style={[typeScale.title, { color: C.label }]}>Missing FX rates</Text>
         </View>
       ) : (
-        <ReportLead
+        <Lead
           overline={
             scrubbing && shownPt
               ? formatDate(shownPt.date)
@@ -483,7 +440,7 @@ function SpendingView({
         </Pressable>
       ) : null}
 
-      <ReportLead
+      <Lead
         overline={activeGroup ? activeGroup.name : formatPeriodDates(report)}
         figure={formatMoney(activeGroup ? activeGroup.amount : report.total, currency)}
         currency={currency}
@@ -597,7 +554,7 @@ function IncomeExpensesView({
 
   return (
     <View>
-      <ReportLead
+      <Lead
         overline={
           activeMonth
             ? `Net in ${formatMonth(activeMonth.month)}`
@@ -708,7 +665,7 @@ function CashFlowView({
 
   return (
     <View>
-      <ReportLead
+      <Lead
         overline={
           active ? `Net in ${formatMonth(active.month)}` : `Net, ${formatPeriodDates(report)}`
         }
