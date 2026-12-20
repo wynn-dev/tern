@@ -14,6 +14,8 @@ import {
   formatQuantity,
   lastDay,
   localiseAmounts,
+  planText,
+  readPlan,
   renewalDates,
   today,
 } from "./format";
@@ -362,6 +364,18 @@ export function describeSyncResult(answer: SyncAnswer | null | undefined, label?
 
 export function budgetCarry(row: Pick<BudgetCategory, "available" | "budgeted" | "activity">): number {
   return row.available - row.budgeted - row.activity;
+}
+
+export function isPlanDraftDirty(
+  draft: string | undefined,
+  budgeted: number,
+  currency: string,
+): boolean {
+  if (draft === undefined) return false;
+  const baseline = planText(budgeted, currency).trim();
+  if (draft.trim() === baseline) return false;
+  const parsed = readPlan(draft, currency);
+  return parsed === null || parsed !== budgeted;
 }
 
 export function budgetShortfalls(month: BudgetMonth): BudgetCategory[] {
