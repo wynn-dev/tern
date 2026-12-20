@@ -6,7 +6,7 @@ import { mkdtempSync, renameSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFind } from "../mobile/src/money/find";
-import { deletion, undoImport } from "../mobile/src/money/ledger";
+import { checkEntries, deletion, undoImport } from "../mobile/src/money/ledger";
 import { moneySession } from "../mobile/src/money/session";
 import { transport } from "../mobile/src/money/transport";
 import type { CsvPreview } from "../money/src/shared/import";
@@ -195,9 +195,22 @@ test("paired iPhone edits survive concurrent finance-only reads, Find and export
     const { items } = await api<TransactionPage>("/transactions");
     expect(items).toMatchObject([{ id: entry.id, notes: "Tickets" }]);
     const plan = await deletion(api, items, grant.role);
+    expect(() => checkEntries([entry], items)).toThrow("entry changed");
+    checkEntries(items, [await api<Transaction>(`/transactions/${entry.id}`)]);
     await api("/transactions", { method: "DELETE", body: { ids: plan.ids } });
     await plan.undo!();
     expect((await owner("GET", "/transactions")).items).toMatchObject([{ notes: "Tickets", status: "pending", amount: -600 }]);
+    const other = await owner("POST", "/accounts", { name: "Savings", type: "savings", currency: "USD" });
+    const transfer = await api<Transaction>("/transactions", { method: "POST", body: {
+      accountId: account.id, transferAccountId: other.id, date: "2026-04-04", amount: -500, transferAmount: 579, status: "pending",
+    } });
+    const pair = await deletion(api, [transfer], grant.role);
+    await api("/transactions", { method: "DELETE", body: { ids: pair.ids } });
+    await pair.undo!();
+    const restored = (await api<TransactionPage>("/transactions")).items.filter(row => row.transferId);
+    expect(restored).toHaveLength(2);
+    expect(restored.map(row => row.amount).sort()).toEqual([-500, 579]);
+    expect(restored.every(row => row.status === "pending" && !row.transferKept)).toBe(true);
   } finally {
     stop();
     await client.close();

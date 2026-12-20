@@ -12,7 +12,7 @@ import { search, today } from "./data";
 import { Entry, EntryEditor, PayeePicker, useCategories, useDeleteEntries } from "./Entry";
 import { transactionDay } from "./format";
 import { Import } from "./Import";
-import { filters, takesCategory, transactionTitle } from "./ledger";
+import { checkEntries, filters, takesCategory, transactionTitle } from "./ledger";
 import { Amount, Button, Group, Heading, IconButton, Load, Row, Sheet, useMoney, useRead } from "./native";
 
 const scopes = { cash: "Net cash flow", income: "Income", goal: "Goal spending", spending: "Spending", budget: "Budget activity" };
@@ -67,7 +67,8 @@ export function Register({ accounts, account }: { accounts: Account[]; account?:
   }, [detail, detailBack]);
   const summary = page.data?.pages[0];
   const selected = rows.filter(row => selection?.includes(row.id));
-  const next = typeof panel === "object" && rows.findIndex(row => row.id === panel.id) >= 0 ? rows[rows.findIndex(row => row.id === panel.id) + 1] : undefined;
+  const index = typeof panel === "object" ? rows.findIndex(row => row.id === panel.id) : -1;
+  const next = index >= 0 && rows[index + 1]?.id !== rows[index].transferId ? rows[index + 1] : undefined;
   const currency = (id: number) => accounts.find(item => item.id === id)?.currency;
   const apply = (value: TransactionFilter) => {
     list.current?.scrollToOffset({ offset: 0, animated: false });
@@ -90,9 +91,12 @@ export function Register({ accounts, account }: { accounts: Account[]; account?:
       (currency(first.accountId) === currency(second.accountId) && first.amount + second.amount !== 0)) {
       throw new Error("Choose two ordinary entries in different accounts. Money out must match money in, unless the currencies differ.");
     }
-    await api("/transactions/link", { method: "POST", body: { pairs: [[first.id, second.id]] } });
+    const readPair = () => Promise.all(selected.map(row => api<Transaction>(`/transactions/${row.id}`)));
+    checkEntries(selected, await readPair());
+    const [linked] = await api<Transaction[][]>("/transactions/link", { method: "POST", body: { pairs: [[first.id, second.id]] } });
     select(null);
     notify("Linked as a transfer", async () => {
+      checkEntries(linked, await readPair());
       for (const row of selected) await api(`/transactions/${row.id}`, { method: "PATCH", body: {
         ...(row === first && { transferAccountId: null }), payeeId: row.payeeId, categoryId: row.categoryId,
       } });
