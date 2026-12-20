@@ -8,7 +8,7 @@ import { ChoiceSheet, confirm, DateRow, Picker, SegmentedControl, SwitchRow, use
 import { decimal, minor, search, today } from "./data";
 import { transactionDay } from "./format";
 import { sourceName } from "./insights/logic";
-import { changes, deletion, takesCategory, transactionTitle } from "./ledger";
+import { changes, checkEntries, deletion, takesCategory, transactionTitle } from "./ledger";
 import { Amount, Button, Field, Group, IconButton, Load, Page, Row, Sheet, useMoney, useRead } from "./native";
 
 export function usePayees(text: string) {
@@ -40,12 +40,13 @@ export function useCategories() {
   return { ...query, items };
 }
 
-export function useDeleteEntries() {
+export function useDeleteEntries(reload?: () => Promise<Transaction[]>) {
   const { api, notify, owner } = useMoney();
   const { run } = useAction();
   return (rows: Transaction[], done: () => void) => run(async () => {
     const { ids, count, message, undo } = await deletion(api, rows, owner ? "owner" : "ledger");
     confirm(`Delete ${count === 1 ? "Transaction" : `${count} Transactions`}?`, message, "Delete", () => run(async () => {
+      checkEntries(rows, rows.length > 1 && reload ? await reload() : [await api<Transaction>(`/transactions/${ids[0]}`)]);
       await api("/transactions", { method: "DELETE", body: { ids } });
       done();
       notify(count === 1 ? "Transaction deleted" : `${count} transactions deleted`, undo);
@@ -81,17 +82,24 @@ export function EntryEditor({ row: original, accounts, accountId, close, next }:
   const recent = last.data?.items[0];
   const save = async (after: () => void) => {
     if (!account || amount == null || amount < 0) throw new Error("Choose an account and enter the amount without a sign.");
-    if (fx && (received == null || received <= 0)) throw new Error(`Enter the amount in ${other.currency}.`);
+    if (draft.transferId && !other) throw new Error("This transfer account is no longer available.");
+    const preserveAmount = row && draft.incoming === initial.incoming && draft.received === initial.received &&
+      draft.accountId === initial.accountId && draft.transferId === initial.transferId;
+    if (fx && !preserveAmount && (received == null || received <= 0)) throw new Error(`Enter the amount in ${other.currency}.`);
     const input: NewTransaction = {
       accountId: account.id, date: draft.date, amount: draft.incoming ? amount : -amount, notes: draft.notes,
       categoryId: draft.categoryId, status: draft.pending ? "pending" : "cleared",
-      ...(other ? { transferAccountId: other.id, transferAmount: received === null ? undefined : draft.incoming ? -received : received } :
+      ...(other ? { transferAccountId: other.id, transferAmount: preserveAmount || received === null ? undefined : draft.incoming ? -received : received } :
         draft.payee.id || !draft.payee.name ? { payeeId: draft.payee.id } : { payeeName: draft.payee.name }),
     };
     if (!row) await api("/transactions", { method: "POST", body: input });
     else {
       const patch = changes(row, input);
-      if (Object.keys(patch).length) await api(`/transactions/${row.id}`, { method: "PATCH", body: patch });
+      if (Object.keys(patch).length) {
+        const path = `/transactions/${row.id}`;
+        checkEntries([row], [await api<Transaction>(path)]);
+        await api(path, { method: "PATCH", body: patch });
+      }
     }
     notify(row ? "Changes saved" : "Transaction added");
     after();

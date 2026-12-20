@@ -27,6 +27,7 @@ type Money = {
   notify(message: string, undo?: () => void | Promise<void>): void;
   mark(id: symbol, dirty: boolean): void;
   format: ReturnType<typeof formatter>;
+  active(): boolean;
   suspended: boolean;
 };
 

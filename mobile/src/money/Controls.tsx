@@ -11,15 +11,15 @@ import { Row, Sheet, useMoney } from "./native";
 export const SegmentedControl = Segments as unknown as ComponentType<SegmentedControlProps>;
 
 export function useAction() {
-  const { suspended } = useMoney();
+  const { active } = useMoney();
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   return { busy, run: async (action: () => Promise<void>) => {
-    if (pending.current || suspended) return;
+    if (pending.current || !active()) return;
     pending.current = true;
     setBusy(true);
     try { await action(); }
-    catch (error) { Alert.alert("Couldn’t Finish", error instanceof Error ? error.message : "Try again."); }
+    catch (error) { if (active()) Alert.alert("Couldn’t Finish", error instanceof Error ? error.message : "Try again."); }
     finally { pending.current = false; setBusy(false); }
   } };
 }
