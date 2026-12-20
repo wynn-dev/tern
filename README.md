@@ -158,6 +158,13 @@ Use the protected address for **sign-in itself** as well as for Money. For headl
 
 Tap **Money** beside Mail and Calendar. Choose a section from the list button, or use the sidebar on an unfolded Duo. In **Transactions**, tap an entry for its history, swipe left to edit or delete it, or press and hold to select several. Unfold to see the list and the selected entry together.
 
+<details>
+<summary>Transactions and account history on iPhone Duo (example data)</summary>
+
+![Transactions beside the selected entry, and a brokerage account with its three-month history](shots/duo-money-register.png)
+
+</details>
+
 Money edits stay in memory until you save or discard them. After you leave the app, Tern checks your access again before showing an unfinished edit. If it can’t verify the same access, it clears the draft.
 
 In Tern on the computer running it, or in a browser already authorized to manage Money, open **Settings → Phone**. Use Tailscale or HTTPS on your iPhone.
