@@ -1,8 +1,26 @@
 import type { Settings } from "../../../money/src/shared/types";
+import { addDays } from "./insights/format";
 import type { Operation } from "./operation";
 
 export type RequestOptions = { method?: Operation["method"]; body?: unknown };
 export type Api = <T>(path: string, init?: RequestOptions, signal?: AbortSignal) => Promise<T>;
+
+export function homeReads(day: string, owner: boolean) {
+  const month = day.slice(0, 7);
+  return {
+    accounts: "/accounts",
+    spendingByDay: "/reports/spending-by-day",
+    spending: `/reports/spending?from=${month}-01&to=${day}`,
+    budget: `/budget/${month}`,
+    netWorth: `/reports/net-worth?from=${addDays(day, -90)}&to=${day}&step=week`,
+    subscriptions: "/subscriptions",
+    attention: "/attention",
+    uncategorized: "/transactions?uncategorized=true&limit=1",
+    enableBanking: owner ? "/connections/enable-banking" : null,
+    ibkr: owner ? "/connections/ibkr" : null,
+    snapTrade: owner ? "/connections/snaptrade" : null,
+  };
+}
 
 export function search(filter: object) {
   const params = new URLSearchParams();
