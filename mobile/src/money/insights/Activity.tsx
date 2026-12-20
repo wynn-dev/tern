@@ -442,7 +442,6 @@ export function ActivityScreen({
   const client = useQueryClient();
   const pageQ = useRead<ActivityPage>(firstPath, {
     refetchInterval: 30_000,
-    keepPrevious: true,
   });
   const sourcesQ = useRead<Actor[]>("/activity/sources");
 

@@ -756,7 +756,7 @@ function FinancialBrief({ data }: { data: HomeData }) {
 // ---------------------------------------------------------------------------
 
 export function HomeScreen({ through }: { through?: string }) {
-  const { go, owner, settings, api, followBank, notify, refresh, suspended } =
+  const { go, owner, settings, api, followBank, notify, suspended } =
     useMoney();
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
@@ -814,7 +814,6 @@ export function HomeScreen({ through }: { through?: string }) {
       if (answer?.url) {
         await followBank({ url: answer.url, flow: answer.flow });
       } else {
-        await refresh();
         notify(describeSyncResult(answer, issue.name));
       }
     } catch (err) {
@@ -839,7 +838,6 @@ export function HomeScreen({ through }: { through?: string }) {
       if (answer?.url) {
         await followBank({ url: answer.url, flow: answer.flow });
       } else {
-        await refresh();
         notify(describeSyncResult(answer));
       }
     } catch (err) {
