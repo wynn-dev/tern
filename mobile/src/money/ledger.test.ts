@@ -1,7 +1,25 @@
 import { expect, test } from "bun:test";
-import type { Transaction } from "../../../money/src/shared/types";
+import type { Account, Transaction } from "../../../money/src/shared/types";
 import { decimal, minor, type Api, type RequestOptions } from "./data";
-import { changes, checkEntries, deletion, filters, undoImport } from "./ledger";
+import { accountGroups, changes, checkEntries, deletion, filters, grouping, holdingSummary, undoImport } from "./ledger";
+
+test("account groups always separate closed accounts and show each account once", () => {
+  const accounts = [{ type: "savings", currency: "EUR", onBudget: true }, { type: "investment", currency: "GBP", onBudget: false },
+    { type: "checking", currency: "EUR", onBudget: true, closed: true }] as Account[];
+  for (const by of grouping) {
+    const groups = accountGroups(accounts, by);
+    expect(groups.at(-1)).toEqual({ title: "Closed", items: [accounts[2]] });
+    expect(groups.flatMap(group => group.items)).toEqual(accounts);
+  }
+});
+
+test("holdings never mix valuations from different days", () => {
+  const pair = [{ asOf: "2026-03-01", value: 250 }, { asOf: "2026-03-01", value: -50 }];
+  expect(holdingSummary(pair, { date: "2026-03-01", value: 300 })).toMatchObject({ total: 200, difference: 100 });
+  expect(holdingSummary(pair, { date: "2026-03-02", value: 300 })?.difference).toBeNull();
+  pair[1].asOf = "2026-03-02";
+  expect(holdingSummary(pair)).toBeNull();
+});
 
 const row: Transaction = {
   id: 8, date: "2026-04-04", accountId: 1, accountName: "Card", amount: -300, payeeName: "Shop", payeeId: 3,

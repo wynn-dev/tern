@@ -1,6 +1,30 @@
-import type { Account, NewTransaction, Transaction, TransactionFilter, TransactionPage, TransactionPatch } from "../../../money/src/shared/types";
+import type { Account, AccountValue, Holding, NewTransaction, Transaction, TransactionFilter, TransactionPage, TransactionPatch } from "../../../money/src/shared/types";
 import type { Api } from "./data";
 import { operation, type Role } from "./operation";
+
+export const grouping = ["Type", "Budget", "Currency"] as const;
+
+export function accountGroups(accounts: Account[], group: typeof grouping[number]) {
+  const active = accounts.filter(account => !account.closed);
+  const result = group === "Budget" ? [true, false].map(budget => ({
+    title: budget ? "On budget" : "Tracking only", items: active.filter(item => item.onBudget === budget),
+  })) : group === "Currency" ? [...new Set(active.map(item => item.currency))].sort().map(currency => ({
+    title: currency, items: active.filter(item => item.currency === currency),
+  })) : [
+    { title: "Cash", items: active.filter(item => ["checking", "savings", "cash"].includes(item.type)) },
+    { title: "Liabilities", items: active.filter(item => ["credit", "loan"].includes(item.type)) },
+    { title: "Investments", items: active.filter(item => item.type === "investment") },
+  ];
+  result.push({ title: "Closed", items: accounts.filter(item => item.closed) });
+  return result.filter(group => group.items.length);
+}
+
+export function holdingSummary(holdings: Pick<Holding, "asOf" | "value">[], valuation?: AccountValue) {
+  const date = holdings[0]?.asOf;
+  if (!date || holdings.some(item => item.asOf !== date)) return null;
+  const total = holdings.reduce((sum, item) => sum + item.value, 0);
+  return { total, date, difference: valuation?.date === date ? valuation.value - total : null };
+}
 
 export function transactionTitle(row: Transaction) {
   if (row.transferAccountName) return `${row.amount <= 0 ? "To" : "From"} ${row.transferAccountName}`;

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { FlatList, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActionSheetIOS, FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Circle, Line, Polyline } from "react-native-svg";
 import { C } from "@/components/theme";
@@ -10,6 +10,7 @@ import { confirm, DateRow, Picker, SegmentedControl, SwitchRow, useAction } from
 import { decimal, digits, minor, today } from "./data";
 import { transactionDay } from "./format";
 import { Import } from "./Import";
+import { accountGroups, grouping, holdingSummary } from "./ledger";
 import { Amount, Button, Field, Group, Heading, IconButton, Load, Page, Row, Sheet, useMoney, useRead } from "./native";
 import { Register } from "./Transactions";
 
@@ -18,11 +19,12 @@ const types = { checking: "Checking", savings: "Savings", credit: "Credit card",
 const providers = { enablebanking: "Enable Banking", ibkr: "Interactive Brokers", snaptrade: "SnapTrade" };
 
 export function Accounts() {
-  const { path, go, back, owner } = useMoney();
+  const { path, go, back, owner, active: isActive } = useMoney();
   const id = Number(path.split("?")[0].split("/")[2]);
   const query = new URLSearchParams(path.split("?")[1]);
   const register = query.has("from") || query.has("to") || query.has("register");
   const [adding, add] = useState(query.get("add"));
+  const [groupBy, setGroup] = useState<typeof grouping[number]>("Type");
   const [width, setWidth] = useState(0);
   const accounts = useRead<Account[]>("/accounts");
   if (!accounts.data) return <Load error={accounts.error} retry={accounts.refetch} />;
@@ -37,20 +39,23 @@ export function Accounts() {
   const active = all.filter(item => !item.closed);
   const known = active.filter(item => item.budgetBalance != null);
   const split = width >= 585;
+  const groupAccounts = () => ActionSheetIOS.showActionSheetWithOptions({
+    title: "Group Accounts By", options: [...grouping, "Cancel"], cancelButtonIndex: grouping.length,
+  }, index => { if (isActive() && grouping[index]) setGroup(grouping[index]); });
   const close = () => { add(null); if (query.has("add")) go("/accounts", { replace: true }); };
   return <View style={styles.root} onLayout={event => setWidth(event.nativeEvent.layout.width)}>
     {(!account || split) && <View style={account ? { width: Math.min(330, width * 0.43) } : { flex: 1 }}>
-      <Page title="Accounts" action={<IconButton title="Add Account" icon="plus" onPress={() => add(owner ? "choose" : "manual")} />}>
+      <Page title="Accounts" action={<View style={{ flexDirection: "row" }}>
+        {active.length > 1 && <IconButton title={`Group Accounts by ${groupBy}`} icon="arrow.up.arrow.down" onPress={groupAccounts} />}
+        <IconButton title="Add Account" icon="plus" onPress={() => add(owner ? "choose" : "manual")} />
+      </View>}>
         {active.length > 0 && <View style={styles.head}>
           <Text style={styles.label}>{known.length === active.length ? "Total balance" : "Known balances"}</Text>
           {known.length ? <Amount amount={known.reduce((sum, item) => sum + item.budgetBalance!, 0)} style={styles.balance} /> : null}
           {active.length > known.length && <Text style={styles.label}>Missing rates for {active.length - known.length} accounts</Text>}
         </View>}
         {!all.length && <Group><Button title="Add Account" icon="plus" onPress={() => add(owner ? "choose" : "manual")} /></Group>}
-        {[{ title: "Cash", items: active.filter(item => ["checking", "savings", "cash"].includes(item.type)) },
-          { title: "Liabilities", items: active.filter(item => ["credit", "loan"].includes(item.type)) },
-          { title: "Investments", items: active.filter(item => item.type === "investment") },
-          { title: "Closed", items: all.filter(item => item.closed) }].map(group => group.items.length > 0 && <Group title={group.title} key={group.title}>
+        {accountGroups(all, groupBy).map(group => <Group title={group.title} key={group.title}>
             {group.items.map(item => <Pressable key={item.id} accessibilityRole="button" accessibilityState={{ selected: item.id === id }}
               onPress={() => go(`/accounts/${item.id}`, { replace: !!account })}
               style={({ pressed }) => [styles.account, account && { flexDirection: "column", alignItems: "flex-start", gap: 6 }, (pressed || id === item.id) && { backgroundColor: C.selected }]}>
@@ -229,22 +234,24 @@ function History({ points, account, snapshots }: { points: AccountValue[]; accou
 }
 
 function Holdings({ account }: { account: Account }) {
-  const { format } = useMoney();
+  const { format, refresh } = useMoney();
   const holdings = useRead<Holding[]>(`/accounts/${account.id}/holdings`);
+  const values = useRead<AccountValue[]>(`/accounts/${account.id}/values`);
   const { bottom } = useSafeAreaInsets();
   const [asset, choose] = useState<string | null>(null);
   const [detail, open] = useState<Holding>();
   if (!holdings.data) return <Load error={holdings.error} retry={holdings.refetch} />;
   const all = holdings.data;
-  const total = all.reduce((sum, item) => sum + item.value, 0);
-  const comparable = new Set(all.map(item => item.asOf)).size === 1 && total > 0;
+  const summary = holdingSummary(all, values.data?.at(-1));
+  const filtered = summary && asset && all.some(item => item.assetClass === asset) ? all.filter(item => item.assetClass === asset) : all;
   const amount = (value: number) => format(value, account.currency);
   return <View style={{ flex: 1, backgroundColor: C.bg }}>
-    <FlatList data={all.filter(item => !asset || item.assetClass === asset)} contentContainerStyle={{ paddingBottom: bottom + 24 }}
-      refreshing={holdings.isRefetching} onRefresh={holdings.refetch} ListHeaderComponent={<View style={{ padding: 16, gap: 14 }}>
+    <FlatList data={filtered} contentContainerStyle={{ paddingBottom: bottom + 24 }}
+      refreshing={holdings.isRefetching} onRefresh={refresh} ListHeaderComponent={<View style={{ padding: 16, gap: 14 }}>
         <Heading title="Holdings" />
-        {all.length > 0 && <><Amount amount={total} currency={account.currency} style={styles.balance} />
-          {account.balance !== total && <Text style={styles.label}>Account value less holdings: {amount(account.balance - total)}</Text>}
+        {all.length > 0 && !summary && <Text style={styles.label}>Holdings from different dates</Text>}
+        {summary && <><Text style={styles.label}>{transactionDay(summary.date)}</Text><Amount amount={summary.total} currency={account.currency} style={styles.balance} />
+          {!!summary.difference && <Text style={styles.label}>Account value less holdings: {amount(summary.difference)}. Weights use holdings only.</Text>}
           <Picker title="Allocation" value={asset} set={choose} choices={[{ id: null, name: "All" }, ...Array.from(new Set(all.map(item => item.assetClass)), id => ({
             id, name: id.toUpperCase(), detail: amount(all.filter(item => item.assetClass === id).reduce((sum, item) => sum + item.value, 0)),
           }))]} /></>}
@@ -253,7 +260,7 @@ function Holdings({ account }: { account: Account }) {
       <Row title="Value" value={amount(detail.value)} />
       <Row title="Quantity" value={String(detail.quantity)} />
       <Row title="Unit price" value={format(Math.round(detail.price * 10 ** digits(detail.currency)), detail.currency)} />
-      {comparable && <Row title="Weight" value={`${(100 * detail.value / total).toFixed(1)}%`} />}
+      {summary && summary.total > 0 && detail.asOf === summary.date && <Row title="Weight" value={`${(100 * detail.value / summary.total).toFixed(1)}%`} />}
       {detail.costBasis != null && <Row title="Cost basis" value={amount(detail.costBasis)} />}
       {detail.unrealizedPnl != null && <Row title="Unrealized gain" value={amount(detail.unrealizedPnl)} />}
       <Row title="As of" value={detail.asOf} />
