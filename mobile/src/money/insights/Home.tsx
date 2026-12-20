@@ -42,6 +42,7 @@ import {
 import {
   actionUrl,
   budgetUrl,
+  homeUrl,
   reportUrl,
   subscriptionsUrl,
   transactionsUrl,
@@ -65,6 +66,7 @@ import {
   NoticeRow,
   SectionHeader,
   SegmentedControl,
+  showMenu,
   Surface,
   TabularText,
   useWideLayout,
@@ -795,11 +797,11 @@ function ConceptB({ data }: { data: HomeData }) {
       >
         <Text style={styles.kicker}>NET WORTH</Text>
         {hasFxGap && nativeTotals[0] ? (
-          <TabularText style={styles.briefNumber}>
+          <TabularText minimumFontScale={0.7} style={styles.briefNumber}>
             {formatMoney(nativeTotals[0].total, nativeTotals[0].currency)}
           </TabularText>
         ) : nw ? (
-          <TabularText style={styles.briefNumber}>
+          <TabularText minimumFontScale={0.7} style={styles.briefNumber}>
             {formatMoney(nwLatest, data.currency)}
           </TabularText>
         ) : (
@@ -844,7 +846,7 @@ function ConceptB({ data }: { data: HomeData }) {
         style={({ pressed }) => [styles.briefCell, pressed && styles.dim]}
       >
         <Text style={styles.kicker}>SPENT</Text>
-        <TabularText style={styles.briefNumber}>
+        <TabularText minimumFontScale={0.7} style={styles.briefNumber}>
           {data.spendingByDay ? formatMoney(spentNow, data.currency) : "—"}
         </TabularText>
         <Text
@@ -1370,7 +1372,31 @@ export function HomeScreen({
         />
       }
     >
-      <Text style={styles.dateline}>{formatMonth(month)}</Text>
+      <Pressable
+        accessibilityRole="text"
+        onLongPress={() => {
+          haptic.select();
+          showMenu({
+            title: "Home Layout Preview",
+            options: [
+              {
+                label: "Concept A: Pace & Pulse",
+                onPress: () => go(homeUrl({ concept: "a", through }), { replace: true }),
+              },
+              {
+                label: "Concept B: Financial Brief",
+                onPress: () => go(homeUrl({ concept: "b", through }), { replace: true }),
+              },
+              {
+                label: "Concept C: Today’s Focus",
+                onPress: () => go(homeUrl({ concept: "c", through }), { replace: true }),
+              },
+            ],
+          });
+        }}
+      >
+        <Text style={styles.dateline}>{formatMonth(month)}</Text>
+      </Pressable>
 
       {accountsQ.isLoading ? (
         <InlineLoad />

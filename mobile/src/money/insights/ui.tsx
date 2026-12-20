@@ -270,16 +270,18 @@ export function TabularText({
   children,
   style,
   numberOfLines = 1,
+  minimumFontScale = 0.78,
 }: {
   children: ReactNode;
   style?: StyleProp<TextStyle>;
   numberOfLines?: number;
+  minimumFontScale?: number;
 }) {
   return (
     <Text
       numberOfLines={numberOfLines}
       adjustsFontSizeToFit
-      minimumFontScale={0.78}
+      minimumFontScale={minimumFontScale}
       style={[styles.tabular, style]}
     >
       {children}
