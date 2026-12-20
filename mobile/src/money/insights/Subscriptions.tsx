@@ -579,7 +579,7 @@ export function SubscriptionsScreen({
           const subtitle =
             sub.cadence === "monthly"
               ? `${inDaysLabel(sub.nextRenewal, data!.today)} (${formatDate(sub.nextRenewal)})`
-              : `${CADENCE_META[sub.cadence].every} (${formatMoney(monthly, sub.currency)}/mo)  ${inDaysLabel(sub.nextRenewal, data!.today)}`;
+              : `${formatMoney(monthly, sub.currency)}/mo, ${inDaysLabel(sub.nextRenewal, data!.today).toLowerCase()}`;
           return (
             <Row
               key={sub.id}
@@ -624,7 +624,7 @@ export function SubscriptionsScreen({
                   {s.name}
                 </Text>
                 <Text numberOfLines={1} style={styles.sugSub}>
-                  {`${CADENCE_META[s.cadence].every}  Next ${formatDate(s.nextRenewal)}`}
+                  {`${CADENCE_META[s.cadence].label}, next ${formatDate(s.nextRenewal)}`}
                 </Text>
               </View>
               <TabularText style={styles.valBold}>
@@ -709,11 +709,11 @@ export function SubscriptionsScreen({
         />
       ) : wide ? (
         <View style={styles.wideSplit}>
-          <View style={{ flex: 1.05, gap: 20 }}>
+          <View style={{ flex: 1.05, minWidth: 0, gap: 20 }}>
             {summaryBlock}
             {suggestionsList}
           </View>
-          <View style={{ flex: 1, gap: 20 }}>
+          <View style={{ flex: 1, minWidth: 0, gap: 20 }}>
             {trackingList}
             {stoppedList}
           </View>

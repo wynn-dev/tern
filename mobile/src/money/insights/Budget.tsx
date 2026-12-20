@@ -927,14 +927,35 @@ export function BudgetScreen({
   const budgetQ = useRead<BudgetMonth>(budgetPath, { keepPrevious: true });
   const data = budgetQ.data;
 
+  const visibleGroups = useMemo(() => {
+    if (!data) return [];
+    return data.groups
+      .map((g) => ({
+        ...g,
+        categories: showHidden
+          ? g.categories
+          : g.categories.filter((c) => !c.hidden),
+      }))
+      .filter((g) => showHidden || g.categories.length > 0);
+  }, [data, showHidden]);
+
+  const autoCategoryId = useMemo(() => {
+    if (!data) return null;
+    const firstOver = budgetShortfalls(data)[0];
+    if (firstOver) return firstOver.id;
+    return visibleGroups[0]?.categories[0]?.id ?? null;
+  }, [data, visibleGroups]);
+
+  const effectiveSelectedId = selectedId ?? (wide ? autoCategoryId : null);
+
   const selectedPair = useMemo(() => {
-    if (!data || selectedId === null) return null;
+    if (!data || effectiveSelectedId === null) return null;
     for (const g of data.groups) {
-      const c = g.categories.find((item) => item.id === selectedId);
+      const c = g.categories.find((item) => item.id === effectiveSelectedId);
       if (c) return { group: g, category: c };
     }
     return null;
-  }, [data, selectedId]);
+  }, [data, effectiveSelectedId]);
 
   const activeDraftKey = selectedPair
     ? `${month}:${selectedPair.category.id}`
@@ -988,7 +1009,7 @@ export function BudgetScreen({
   };
 
   const selectCategory = (id: number | null) => {
-    if (id === selectedId) return;
+    if (id === effectiveSelectedId) return;
     leaveInspector(() => setSelectedId(id));
   };
 
@@ -1104,18 +1125,6 @@ export function BudgetScreen({
     [shortfalls],
   );
 
-  const visibleGroups = useMemo(() => {
-    if (!data) return [];
-    return data.groups
-      .map((g) => ({
-        ...g,
-        categories: showHidden
-          ? g.categories
-          : g.categories.filter((c) => !c.hidden),
-      }))
-      .filter((g) => showHidden || g.categories.length > 0);
-  }, [data, showHidden]);
-
   const hasHidden = useMemo(
     () =>
       data?.groups.some((g) => g.categories.some((c) => c.hidden)) ?? false,
@@ -1153,6 +1162,103 @@ export function BudgetScreen({
 
   const beforeStart = Boolean(data?.firstMonth && month < data.firstMonth);
 
+  const summaryCard = data && !beforeStart ? (
+    <Surface>
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => {
+          haptic.select();
+          setShowBreakdown(true);
+        }}
+        style={({ pressed }) => [
+          styles.summaryHead,
+          pressed && { backgroundColor: C.selected },
+        ]}
+      >
+        <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+          <Text style={styles.kicker}>NOT PLANNED YET</Text>
+          <TabularText
+            style={[
+              styles.heroNum,
+              data.toBudget < 0
+                ? { color: C.red }
+                : data.toBudget > 0
+                  ? { color: C.green }
+                  : null,
+            ]}
+          >
+            {formatMoney(data.toBudget, currency)}
+          </TabularText>
+        </View>
+        <View style={{ alignItems: "flex-end", gap: 4 }}>
+          <Text style={styles.linkSm}>Breakdown</Text>
+        </View>
+      </Pressable>
+
+      <Hairline />
+
+      <View style={styles.triStats}>
+        <View style={styles.triCell}>
+          <Text style={styles.triLabel}>Planned</Text>
+          <TabularText style={styles.triVal}>
+            {formatMoney(data.budgeted, currency)}
+          </TabularText>
+        </View>
+        <View style={[styles.triCell, styles.triBorder]}>
+          <Text style={styles.triLabel}>Spent</Text>
+          <TabularText style={styles.triVal}>
+            {formatMoney(-data.activity, currency)}
+          </TabularText>
+        </View>
+        <View style={[styles.triCell, styles.triBorder]}>
+          <Text style={styles.triLabel}>Left</Text>
+          <TabularText
+            style={[
+              styles.triVal,
+              data.available < 0 ? { color: C.red } : null,
+            ]}
+          >
+            {formatMoney(data.available, currency)}
+          </TabularText>
+        </View>
+      </View>
+
+      {data.goal ? (
+        <>
+          <Hairline />
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              haptic.select();
+              setShowGoal(true);
+            }}
+            style={({ pressed }) => [
+              styles.goalStrip,
+              pressed && { backgroundColor: C.selected },
+            ]}
+          >
+            <View style={styles.goalTop}>
+              <Text style={styles.goalTitle}>Monthly Goal</Text>
+              <TabularText style={styles.goalAmounts}>
+                {formatMoney(data.goal.spent, currency)} of{" "}
+                {formatMoney(data.goal.amount, currency)}
+              </TabularText>
+            </View>
+            <Meter
+              ratio={
+                data.goal.amount > 0 ? data.goal.spent / data.goal.amount : 0
+              }
+              tone={
+                data.goal.spent > data.goal.amount ? "negative" : "neutral"
+              }
+              height={6}
+            />
+          </Pressable>
+        </>
+      ) : null}
+    </Surface>
+  ) : null;
+
   const mainColumn = !data ? (
     <InlineLoad error={budgetQ.error} retry={() => void budgetQ.refetch()} />
   ) : beforeStart ? (
@@ -1165,140 +1271,52 @@ export function BudgetScreen({
     />
   ) : (
     <View style={{ gap: 20 }}>
-      {/* Month Summary Surface */}
-      <Surface>
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => {
-            haptic.select();
-            setShowBreakdown(true);
-          }}
-          style={({ pressed }) => [
-            styles.summaryHead,
-            pressed && { backgroundColor: C.selected },
-          ]}
-        >
-          <View style={{ flex: 1, gap: 3 }}>
-            <Text style={styles.kicker}>NOT PLANNED YET</Text>
-            <TabularText
-              style={[
-                styles.heroNum,
-                data.toBudget < 0
-                  ? { color: C.red }
-                  : data.toBudget > 0
-                    ? { color: C.green }
-                    : null,
-              ]}
-            >
-              {formatMoney(data.toBudget, currency)}
-            </TabularText>
-          </View>
-          <View style={{ alignItems: "flex-end", gap: 4 }}>
-            <Text style={styles.linkSm}>Breakdown</Text>
-          </View>
-        </Pressable>
+      {!wide ? summaryCard : null}
 
-        <Hairline />
-
-        <View style={styles.triStats}>
-          <View style={styles.triCell}>
-            <Text style={styles.triLabel}>Planned</Text>
-            <TabularText style={styles.triVal}>
-              {formatMoney(data.budgeted, currency)}
-            </TabularText>
-          </View>
-          <View style={[styles.triCell, styles.triBorder]}>
-            <Text style={styles.triLabel}>Spent</Text>
-            <TabularText style={styles.triVal}>
-              {formatMoney(-data.activity, currency)}
-            </TabularText>
-          </View>
-          <View style={[styles.triCell, styles.triBorder]}>
-            <Text style={styles.triLabel}>Left</Text>
-            <TabularText
-              style={[
-                styles.triVal,
-                data.available < 0 ? { color: C.red } : null,
-              ]}
-            >
-              {formatMoney(data.available, currency)}
-            </TabularText>
-          </View>
-        </View>
-
-        {data.goal ? (
-          <>
-            <Hairline />
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => {
-                haptic.select();
-                setShowGoal(true);
-              }}
-              style={({ pressed }) => [
-                styles.goalStrip,
-                pressed && { backgroundColor: C.selected },
-              ]}
-            >
-              <View style={styles.goalTop}>
-                <Text style={styles.goalTitle}>Monthly Goal</Text>
-                <TabularText style={styles.goalAmounts}>
-                  {formatMoney(data.goal.spent, currency)} of{" "}
-                  {formatMoney(data.goal.amount, currency)}
-                </TabularText>
-              </View>
-              <Meter
-                ratio={
-                  data.goal.amount > 0 ? data.goal.spent / data.goal.amount : 0
-                }
-                tone={
-                  data.goal.spent > data.goal.amount ? "negative" : "neutral"
-                }
-                height={6}
-              />
-            </Pressable>
-          </>
-        ) : null}
-      </Surface>
-
-      {/* Shortfalls */}
+      {/* Compact Shortfalls Bar */}
       {shortfalls.length > 0 ? (
-        <Group title="Over Plan">
-          <NoticeRow
-            tone="negative"
-            text={`${shortfalls.length} ${shortfalls.length === 1 ? "category is" : "categories are"} over plan by ${formatMoney(shortfallTotal, currency)}.`}
-          />
-          <View style={styles.shortfallActions}>
-            {data.toBudget >= shortfallTotal ? (
+        <Surface>
+          <View style={styles.shortfallBar}>
+            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+              <Text numberOfLines={1} style={styles.shortfallTitle}>
+                {`${shortfalls.length} ${shortfalls.length === 1 ? "category" : "categories"} over plan`}
+              </Text>
+              <TabularText style={[styles.shortfallAmt, { color: C.red }]}>
+                {formatMoney(shortfallTotal, currency)}
+              </TabularText>
+            </View>
+            <View style={styles.shortfallBtns}>
+              {data.toBudget >= shortfallTotal ? (
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={covering}
+                  onPress={() => void coverAll()}
+                  style={({ pressed }) => [
+                    styles.quickBtn,
+                    (pressed || covering) && styles.dim,
+                  ]}
+                >
+                  <Text style={[styles.quickBtnText, { color: C.tint }]}>
+                    {covering ? "Covering…" : "Cover all"}
+                  </Text>
+                </Pressable>
+              ) : null}
               <Pressable
                 accessibilityRole="button"
-                disabled={covering}
-                onPress={() => void coverAll()}
-                style={({ pressed }) => [
-                  styles.quickBtn,
-                  (pressed || covering) && styles.dim,
-                ]}
+                onPress={() =>
+                  setMoveState({
+                    from: null,
+                    to: shortfalls[0].id,
+                    amount: Math.abs(shortfalls[0].available),
+                  })
+                }
+                style={({ pressed }) => [styles.quickBtn, pressed && styles.dim]}
               >
-                <Text style={[styles.quickBtnText, { color: C.tint }]}>
-                  {covering ? "Covering…" : "Cover all"}
-                </Text>
+                <Text style={styles.quickBtnText}>Cover</Text>
               </Pressable>
-            ) : null}
-            <Pressable
-              accessibilityRole="button"
-              onPress={() =>
-                setMoveState({
-                  from: null,
-                  to: shortfalls[0].id,
-                  amount: Math.abs(shortfalls[0].available),
-                })
-              }
-              style={({ pressed }) => [styles.quickBtn, pressed && styles.dim]}
-            >
-              <Text style={styles.quickBtnText}>Choose source</Text>
-            </Pressable>
+            </View>
           </View>
-        </Group>
+        </Surface>
       ) : null}
 
       {/* Category Groups */}
@@ -1355,7 +1373,7 @@ export function BudgetScreen({
           <Surface>
             {group.categories.map((cat, idx) => {
               const spent = -cat.activity;
-              const isSelected = wide && selectedId === cat.id;
+              const isSelected = wide && effectiveSelectedId === cat.id;
               const ratio =
                 cat.budgeted > 0
                   ? Math.max(0, spent) / cat.budgeted
@@ -1414,13 +1432,7 @@ export function BudgetScreen({
                       {cat.budgeted > 0 || spent > 0 ? (
                         <Meter
                           ratio={ratio}
-                          tone={
-                            cat.available < 0
-                              ? "negative"
-                              : ratio > 0.9
-                                ? "warning"
-                                : "neutral"
-                          }
+                          tone={cat.available < 0 ? "negative" : "neutral"}
                           height={4}
                         />
                       ) : null}
@@ -1498,80 +1510,85 @@ export function BudgetScreen({
       </View>
 
       {wide ? (
-        <View style={styles.wideSplit}>
-          <View style={{ flex: 1.15 }}>{mainColumn}</View>
-          <View style={{ flex: 0.85 }}>
-            {selectedPair ? (
-              <View style={{ gap: 12 }}>
-                <SectionHeader
-                  title={selectedPair.category.name}
-                  actionLabel="Close"
-                  onAction={() => selectCategory(null)}
-                />
-                <CategoryInspectorBody
-                  month={month}
-                  group={selectedPair.group}
-                  category={selectedPair.category}
-                  currency={currency}
-                  planInput={activePlanInput}
-                  onPlanInputChange={(text) => {
-                    if (activeDraftKey) setDraftPlan(activeDraftKey, text);
-                  }}
-                  planDirty={inspectorDirty}
-                  selectedHistoryMonth={activeHistoryMonth}
-                  onSelectHistoryMonth={(m) => {
-                    if (activeDraftKey) {
-                      setHistorySelection((prev) => ({ ...prev, [activeDraftKey]: m }));
+        <View style={{ gap: 20 }}>
+          {summaryCard}
+          <View style={styles.wideSplit}>
+            <View style={{ flex: 1.05, minWidth: 0 }}>{mainColumn}</View>
+            <View style={{ flex: 0.95, minWidth: 0 }}>
+              {selectedPair ? (
+                <View style={{ gap: 12 }}>
+                  <SectionHeader title={selectedPair.category.name} />
+                  <CategoryInspectorBody
+                    month={month}
+                    group={selectedPair.group}
+                    category={selectedPair.category}
+                    currency={currency}
+                    planInput={activePlanInput}
+                    onPlanInputChange={(text) => {
+                      if (selectedId !== selectedPair.category.id) {
+                        setSelectedId(selectedPair.category.id);
+                      }
+                      if (activeDraftKey) setDraftPlan(activeDraftKey, text);
+                    }}
+                    planDirty={inspectorDirty}
+                    selectedHistoryMonth={activeHistoryMonth}
+                    onSelectHistoryMonth={(m) => {
+                      if (selectedId !== selectedPair.category.id) {
+                        setSelectedId(selectedPair.category.id);
+                      }
+                      if (activeDraftKey) {
+                        setHistorySelection((prev) => ({ ...prev, [activeDraftKey]: m }));
+                      }
+                    }}
+                    onAssign={(amt) =>
+                      assignCategory(
+                        selectedPair.category.id,
+                        amt,
+                        selectedPair.category.budgeted,
+                      )
                     }
-                  }}
-                  onAssign={(amt) =>
-                    assignCategory(
-                      selectedPair.category.id,
-                      amt,
-                      selectedPair.category.budgeted,
-                    )
-                  }
-                  onMove={() =>
-                    setMoveState({
-                      from: null,
-                      to: selectedPair.category.id,
-                      amount:
-                        selectedPair.category.available < 0
-                          ? -selectedPair.category.available
-                          : undefined,
-                    })
-                  }
-                  onEdit={() =>
-                    setCatEditor({
-                      groupId: selectedPair.group.id,
-                      existing: selectedPair.category,
-                    })
-                  }
-                  onToggleHidden={async () => {
-                    await api(`/categories/${selectedPair.category.id}`, {
-                      method: "PATCH",
-                      body: { hidden: !selectedPair.category.hidden },
-                    });
-                    await invalidate();
-                  }}
-                  onDelete={() =>
-                    setDeleteTarget({
-                      kind: "category",
-                      id: selectedPair.category.id,
-                      name: selectedPair.category.name,
-                      categoryIds: [selectedPair.category.id],
-                    })
-                  }
-                  onNavigate={(url) => leaveInspector(() => go(url))}
+                    onMove={() =>
+                      setMoveState({
+                        from: null,
+                        to: selectedPair.category.id,
+                        amount:
+                          selectedPair.category.available < 0
+                            ? -selectedPair.category.available
+                            : undefined,
+                      })
+                    }
+                    onEdit={() =>
+                      setCatEditor({
+                        groupId: selectedPair.group.id,
+                        existing: selectedPair.category,
+                      })
+                    }
+                    onToggleHidden={async () => {
+                      await api(`/categories/${selectedPair.category.id}`, {
+                        method: "PATCH",
+                        body: { hidden: !selectedPair.category.hidden },
+                      });
+                      await invalidate();
+                    }}
+                    onDelete={() =>
+                      setDeleteTarget({
+                        kind: "category",
+                        id: selectedPair.category.id,
+                        name: selectedPair.category.name,
+                        categoryIds: [selectedPair.category.id],
+                      })
+                    }
+                    onNavigate={(url) => leaveInspector(() => go(url))}
+                  />
+                </View>
+              ) : (
+                <EmptyState
+                  icon="slider.horizontal.3"
+                  title="Select a category"
+                  message="Tap any category to adjust its plan, view 12-month history or move budget."
                 />
-              </View>
-            ) : (
-              <EmptyState
-                icon="slider.horizontal.3"
-                title="Select a category"
-                message="Tap any category to adjust its plan, view 12-month history or move budget."
-              />
-            )}
+              )}
+            </View>
           </View>
         </View>
       ) : (
@@ -1579,7 +1596,7 @@ export function BudgetScreen({
       )}
 
       {/* Folded Category Inspector Sheet */}
-      {!wide && selectedPair ? (
+      {!wide && selectedId !== null && selectedPair ? (
         <Sheet
           title={selectedPair.category.name}
           dirty={inspectorDirty}
@@ -1868,11 +1885,27 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: C.secondary,
   },
-  shortfallActions: {
+  shortfallBar: {
     flexDirection: "row",
-    gap: 10,
+    alignItems: "center",
+    justifyContent: "space-between",
     paddingHorizontal: 18,
-    paddingVertical: 12,
+    paddingVertical: 13,
+    gap: 12,
+  },
+  shortfallTitle: {
+    fontSize: 15,
+    fontWeight: "500",
+    color: C.label,
+  },
+  shortfallAmt: {
+    fontSize: 15,
+    fontWeight: "600",
+  },
+  shortfallBtns: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
   },
   groupHead: {
     flexDirection: "row",
