@@ -48,6 +48,7 @@ function Ledger({ find, context, role, open, onBack, onFind, onSections, client 
   const [stack, setStack] = useState([open ? `/transactions/${open}` : "/"]);
   const path = stack[stack.length - 1];
   const [notice, setNotice] = useState<Notice>();
+  const [pendingBank, waitForBank] = useState<{ flow: string; expires: number }>();
   const { bottom } = useSafeAreaInsets();
   const dirty = useRef(new Set<symbol>());
   const mark = useCallback((key: symbol, edited: boolean) => {
@@ -105,7 +106,7 @@ function Ledger({ find, context, role, open, onBack, onFind, onSections, client 
     return () => clearTimeout(timer);
   }, [notice, suspended]);
   const owner = role === "owner";
-  const followBank = useCallback(async (answer: { url: string }) => {
+  const followBank = useCallback(async (answer: { url: string; flow?: string }) => {
     const url = externalPage(answer.url);
     if (!owner || !url || !active()) throw new Error("Can’t open this page.");
     const confirmed = await new Promise<boolean>(resolve => Alert.alert(`Continue to ${url.hostname}?`, "Close the bank or broker page to return to Money.", [
@@ -115,8 +116,32 @@ function Ledger({ find, context, role, open, onBack, onFind, onSections, client 
     if (!confirmed || !active() || !await find.refresh() || !active()) return;
     await WebBrowser.openBrowserAsync(url.href, { presentationStyle: WebBrowser.WebBrowserPresentationStyle.PAGE_SHEET });
     await ready();
+    if (answer.flow) {
+      waitForBank({ flow: answer.flow, expires: Date.now() + 30 * 60_000 });
+      notify("Waiting for bank confirmation");
+    }
     await refresh();
-  }, [owner, active, find, ready, refresh]);
+  }, [owner, active, find, ready, refresh, notify]);
+  const bank = useQuery({ queryKey: ["bank-return", pendingBank?.flow], enabled: !!pendingBank && !suspended,
+    refetchInterval: 2000, gcTime: 0, queryFn: ({ signal }) => api<{ link?: number; linked?: number; linkError?: string }>(
+      `/connections/enable-banking/result?flow=${encodeURIComponent(pendingBank!.flow)}`, undefined, signal) });
+  useEffect(() => {
+    if (!pendingBank || !active() || suspended) return;
+    const result = bank.data;
+    const expired = Date.now() >= pendingBank.expires;
+    if (!result?.link && !result?.linked && !result?.linkError && !expired && !bank.error) return;
+    waitForBank(undefined);
+    if (result?.linkError || expired || bank.error) {
+      notify(result?.linkError || "Bank link not confirmed. Try again in Connections.");
+      return;
+    }
+    void refresh();
+    if (result?.linked) notify("Bank access renewed");
+    if (result?.link) {
+      if (dirty.current.size) notify("Choose bank accounts in Connections");
+      else go(`/settings?section=connections&map=${result.link}#enable-banking`);
+    }
+  }, [pendingBank, bank.data, bank.dataUpdatedAt, bank.error, suspended, active, go, notify, refresh]);
   if (!settings.data || !format) return <Load error={settings.error} retry={settings.refetch} />;
   const share = (kind: "transactions" | "database") => {
     if (!owner || !active()) return;

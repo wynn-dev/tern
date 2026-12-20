@@ -57,7 +57,7 @@ export function SwitchRow({ title, value, set, disabled }: { title: string; valu
 type Key = number | string | null;
 export type Choice<KeyType extends Key> = { id: KeyType; name: string; detail?: string };
 export function Picker<KeyType extends Key>({ title, choices, value, set, fallback, disabled }: {
-  title: string; choices: Choice<KeyType>[]; value: KeyType; set(value: KeyType): void; fallback?: string; disabled?: boolean;
+  title: string; choices: Choice<KeyType>[]; value: KeyType; set(value: NoInfer<KeyType>): void; fallback?: string; disabled?: boolean;
 }) {
   const [open, show] = useState(false);
   return <>
