@@ -21,7 +21,6 @@ import {
   renewalDates,
   setInsightsLocale,
   setInsightsTimeZone,
-  splitAmount,
 } from "./format";
 
 describe("insights format", () => {
@@ -92,21 +91,6 @@ describe("insights format", () => {
   it("localises server-formatted currency amounts into the active locale", () => {
     setInsightsLocale("de-DE");
     expect(localiseAmounts("Moved €1,234.50 from Groceries")).toContain("1.234,50");
-    setInsightsLocale("en-GB");
-  });
-
-  it("sets a figure's fraction apart in any locale and leaves whole-unit currencies alone", () => {
-    setInsightsLocale("en-GB");
-    expect(splitAmount(formatMoney(485618, "EUR"), "EUR")).toEqual(["€4,856", ".18", ""]);
-    expect(splitAmount(formatMoney(-485618, "GBP"), "GBP")).toEqual(["−£4,856", ".18", ""]);
-    expect(splitAmount(formatMoney(123400, "EUR", { whole: true }), "EUR")).toEqual(["€1,234", "", ""]);
-    expect(splitAmount(formatMoney(500, "JPY"), "JPY")).toEqual([formatMoney(500, "JPY"), "", ""]);
-    expect(splitAmount("—", "EUR")).toEqual(["—", "", ""]);
-    setInsightsLocale("de-DE");
-    const de = formatMoney(485618, "EUR");
-    const [whole, fraction, suffix] = splitAmount(de, "EUR");
-    expect(fraction).toBe(",18");
-    expect(`${whole}${fraction}${suffix}`).toBe(de);
     setInsightsLocale("en-GB");
   });
 });

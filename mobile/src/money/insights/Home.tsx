@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { C } from "@/components/theme";
 import { haptic } from "@/lib/haptics";
 import { homeReads } from "../data";
-import { IconButton, Page, useMoney, useRead } from "../native";
+import { Page, useBar, useMoney, useRead } from "../native";
 import { NetWorthSparkline, SpendingPaceChart } from "./charts";
 import {
   addDays,
@@ -58,16 +58,13 @@ import type {
   SpendingReport,
   Subscriptions,
 } from "./types";
+import { Figure, Item, List, MARGIN, SectionTitle, tone, type as typeScale } from "../design";
 import {
   Column,
-  Figure,
   InlineLoad,
   Lede,
-  List,
-  ListRow,
   Meter,
   Overline,
-  SectionTitle,
   useThemeInk,
 } from "./ui";
 
@@ -161,7 +158,7 @@ function NeedsYouBlock({ data }: { data: HomeData }) {
       <SectionTitle title="Needs You" />
       <List>
         {data.connIssues.map((issue) => (
-          <ListRow
+          <Item
             key={issue.key}
             leading={
               <SymbolView
@@ -171,7 +168,7 @@ function NeedsYouBlock({ data }: { data: HomeData }) {
               />
             }
             title={issue.name}
-            detail={issue.problem}
+            subtitle={issue.problem}
             trailing={
               <Text style={styles.actionText}>
                 {data.busyKey === issue.key ? "Working…" : issue.actionLabel}
@@ -199,7 +196,7 @@ function NeedsYouBlock({ data }: { data: HomeData }) {
                 ? String(group.length)
                 : first.action.label;
           return (
-            <ListRow
+            <Item
               key={key}
               leading={
                 <SymbolView
@@ -209,7 +206,7 @@ function NeedsYouBlock({ data }: { data: HomeData }) {
                 />
               }
               title={bank ?? title}
-              detail={restricted ? "Manage this connection on your computer." : bank ? text : detail}
+              subtitle={restricted ? "Manage this connection on your computer." : bank ? text : detail}
               trailing={label ? <Text style={styles.actionText}>{label}</Text> : undefined}
               disabled={data.busyKey === key}
               onPress={restricted ? undefined : () => data.onAttentionAction(first.action, key)}
@@ -218,40 +215,40 @@ function NeedsYouBlock({ data }: { data: HomeData }) {
         })}
 
         {data.uncategorizedCount > 0 ? (
-          <ListRow
+          <Item
             key="uncategorized"
             title="Uncategorized"
-            detail={
+            subtitle={
               data.uncategorizedCount === 1
                 ? "1 transaction to sort"
                 : `${data.uncategorizedCount} transactions to sort`
             }
-            amount={String(data.uncategorizedCount)}
+            value={String(data.uncategorizedCount)}
             onPress={() => go(transactionsUrl({ uncategorized: true }))}
           />
         ) : null}
 
         {data.overspent.length === 1 ? (
-          <ListRow
+          <Item
             key="overspent"
             title={data.overspent[0].name}
-            detail="Over its plan"
-            amount={formatMoney(-data.overspent[0].available, data.currency)}
-            amountTone="bad"
+            subtitle="Over its plan"
+            value={formatMoney(-data.overspent[0].available, data.currency)}
+            valueTone="negative"
             onPress={() =>
               go(budgetUrl(data.month, { categoryId: data.overspent[0].id }))
             }
           />
         ) : data.overspent.length > 1 ? (
-          <ListRow
+          <Item
             key="overspent"
             title={`${data.overspent.length} categories over plan`}
-            detail={data.overspent
+            subtitle={data.overspent
               .slice(0, 3)
               .map((c) => c.name)
               .join(", ")}
-            amount={formatMoney(overspentTotal, data.currency)}
-            amountTone="bad"
+            value={formatMoney(overspentTotal, data.currency)}
+            valueTone="negative"
             onPress={() => go(budgetUrl(data.month))}
           />
         ) : null}
@@ -286,18 +283,19 @@ function DriversSection({ data }: { data: HomeData }) {
       />
       <List>
         {top.map((item) => (
-          <ListRow
+          <Item
             key={String(item.categoryId ?? item.name)}
             title={item.name}
-            detail={
-              compare
-                ? item.change > 0
-                  ? `${formatMoney(item.change, data.currency)} more`
-                  : `${formatMoney(-item.change, data.currency)} less`
-                : undefined
+            subtitle={
+              compare ? (
+                <Text style={[typeScale.subhead, { color: item.change > 0 ? tone.warning : tone.positive }]}>
+                  {item.change > 0
+                    ? `${formatMoney(item.change, data.currency)} more`
+                    : `${formatMoney(-item.change, data.currency)} less`}
+                </Text>
+              ) : undefined
             }
-            detailTone={compare ? (item.change > 0 ? "warn" : "good") : undefined}
-            amount={formatMoney(item.amount, data.currency)}
+            value={formatMoney(item.amount, data.currency)}
             onPress={() =>
               go(
                 transactionsUrl(
@@ -407,18 +405,18 @@ function UpcomingBlock({ data }: { data: HomeData }) {
       <List>
         {summary.upcoming.length > 0 ? (
           summary.upcoming.map((item) => (
-            <ListRow
+            <Item
               key={`${item.id}-${item.date}`}
               title={item.name}
-              detail={`${inDaysLabel(item.date, data.today)}, ${formatDate(item.date)}`}
-              amount={formatMoney(item.amount, item.currency)}
+              subtitle={`${inDaysLabel(item.date, data.today)}, ${formatDate(item.date)}`}
+              value={formatMoney(item.amount, item.currency)}
               onPress={() => go(subscriptionsUrl(item.id))}
             />
           ))
         ) : (
-          <ListRow
+          <Item
             title="No renewals coming up"
-            detail={
+            subtitle={
               suggestionCount > 0
                 ? `${suggestionCount} possible ${suggestionCount === 1 ? "subscription" : "subscriptions"} to review`
                 : "Your tracked renewals are clear"
@@ -499,8 +497,7 @@ function FinancialBrief({ data }: { data: HomeData }) {
     >
       <Overline>{spentLabel}</Overline>
       <Figure
-        amount={shown?.current}
-        text={shown ? undefined : "—"}
+        text={shown ? formatMoney(shown.current, data.currency) : "—"}
         currency={data.currency}
         size={HERO_LAYOUT === "pair" ? 40 : 52}
       />
@@ -528,8 +525,7 @@ function FinancialBrief({ data }: { data: HomeData }) {
       <View style={HERO_LAYOUT === "pair" ? styles.figureBlockEnd : styles.figureBlock}>
         <Overline>{nwLabel}</Overline>
         <Figure
-          amount={nwLatest ?? undefined}
-          text={nwLatest === null ? "—" : undefined}
+          text={nwLatest === null ? "—" : formatMoney(nwLatest, data.currency)}
           currency={data.currency}
           size={HERO_LAYOUT === "pair" ? 24 : 30}
         />
@@ -567,9 +563,9 @@ function FinancialBrief({ data }: { data: HomeData }) {
   ) : null;
 
   return (
-    <Column>
+    <Column gap={0}>
       {HERO_LAYOUT === "pair" ? (
-        <View style={{ gap: 14 }}>
+        <View style={styles.lead}>
           <View style={styles.pair}>
             {spending}
             {netWorth}
@@ -577,7 +573,7 @@ function FinancialBrief({ data }: { data: HomeData }) {
           {chart}
         </View>
       ) : (
-        <View style={{ gap: 18 }}>
+        <View style={[styles.lead, { gap: 18 }]}>
           <View style={{ gap: 12 }}>
             {spending}
             {chart}
@@ -724,21 +720,24 @@ export function HomeScreen({ through }: { through?: string }) {
     busyKey,
   };
 
+  useBar({
+    items: [
+      "space",
+      {
+        key: "add",
+        label: canAddTransaction ? "Add Transaction" : "Add Account",
+        icon: "plus",
+        disabled: !accountsQ.data,
+        onPress: () => {
+          haptic.select();
+          go(canAddTransaction ? "/transactions/new" : "/accounts?add=choose");
+        },
+      },
+    ],
+  });
+
   return (
-    <Page
-      title="Home"
-      action={
-        <IconButton
-          title={canAddTransaction ? "Add transaction" : "Add account"}
-          disabled={!accountsQ.data}
-          icon="plus"
-          onPress={() => {
-            haptic.select();
-            go(canAddTransaction ? "/transactions/new" : "/accounts?add=choose");
-          }}
-        />
-      }
-    >
+    <Page title="Home">
       {accountsQ.isLoading ? (
         <InlineLoad />
       ) : accountsQ.error ? (
@@ -756,6 +755,11 @@ export function HomeScreen({ through }: { through?: string }) {
 }
 
 const styles = StyleSheet.create({
+  lead: {
+    gap: 14,
+    paddingHorizontal: MARGIN,
+    paddingTop: 2,
+  },
   pair: {
     flexDirection: "row",
     alignItems: "flex-end",
@@ -806,16 +810,15 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: C.secondary,
   },
-  section: {
-    gap: 4,
-  },
+  section: {},
   actionText: {
     fontSize: 15,
     fontWeight: "500",
     color: C.tint,
   },
   plan: {
-    paddingTop: 8,
+    paddingHorizontal: MARGIN,
+    paddingTop: 6,
     paddingBottom: 4,
     gap: 10,
   },

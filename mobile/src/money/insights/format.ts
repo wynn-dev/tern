@@ -134,14 +134,6 @@ export function formatMoney(cents: number, currency: string, options: MoneyOptio
   return signed && cents > 0 && !out.startsWith("+") ? `+${out}` : out;
 }
 
-/** Splits a formatted amount into whole part, fraction (with its separator) and any trailing symbol. */
-export function splitAmount(text: string, currency: string): [string, string, string] {
-  const digits = currencyDigits(currency);
-  if (digits <= 0) return [text, "", ""];
-  const match = new RegExp(`^(.*\\d)([.,\u066B]\\d{${digits}})(\\D*)$`).exec(text);
-  return match ? [match[1], match[2], match[3]] : [text, "", ""];
-}
-
 export function formatLeft(available: number, currency: string): string {
   return available < 0 ? `${formatMoney(-available, currency)} over` : formatMoney(available, currency);
 }
