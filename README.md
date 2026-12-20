@@ -159,7 +159,9 @@ Use the protected address for **sign-in itself** as well as for Money. For headl
 Tap **Money** beside Mail and Calendar. Choose a section from the list button, or use the sidebar on an unfolded Duo. In **Transactions**, tap an entry for its history, swipe left to edit or delete it, or press and hold to select several. Unfold to see the list and the selected entry together.
 
 <details>
-<summary>Transactions and account history on iPhone Duo (example data)</summary>
+<summary>Home, transactions and account history on iPhone Duo (example data)</summary>
+
+![Money Home with spending pace, a budget summary and items needing attention](shots/duo-money-home.jpg)
 
 ![Transactions beside the selected entry, and a brokerage account with its three-month history](shots/duo-money-register.png)
 

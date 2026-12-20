@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { SymbolView, type SymbolViewProps } from "expo-symbols";
 import { Children, createContext, Fragment, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Alert, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View,
@@ -37,11 +37,10 @@ export function useMoney() {
   return money;
 }
 
-export function useRead<T>(path: string | null, opts?: { refetchInterval?: number; keepPrevious?: boolean }) {
+export function useRead<T>(path: string | null, opts?: { refetchInterval?: number }) {
   const { api, suspended } = useMoney();
   return useQuery<T>({ queryKey: [path], enabled: !!path && !suspended,
-    queryFn: ({ signal }) => api<T>(path!, undefined, signal), refetchInterval: opts?.refetchInterval,
-    placeholderData: opts?.keepPrevious ? keepPreviousData : undefined });
+    queryFn: ({ signal }) => api<T>(path!, undefined, signal), refetchInterval: opts?.refetchInterval });
 }
 
 export function useDirty(dirty: boolean) {
