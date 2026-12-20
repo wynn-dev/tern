@@ -28,7 +28,44 @@ type Money = {
   format: ReturnType<typeof formatter>;
   active(): boolean;
   suspended: boolean;
+  bar(bar: Bar | null): void;
 };
+
+/**
+ * What a page puts in Tern's own bars: its title, and its actions along the bottom bar, as Mail and Calendar keep theirs
+ * (filter, add, a menu of the rest), never as buttons inside the page. A "space" pushes what follows to the far end.
+ */
+export type BarItem = "space" | {
+  key: string; label: string; icon?: Extract<SymbolViewProps["name"], string>; title?: string; onPress?(): void; prominent?: boolean; disabled?: boolean;
+  on?: boolean; destructive?: boolean; items?: BarItem[]; hidden?: boolean;
+};
+export type Bar = { title?: string; items?: BarItem[] };
+
+function find(items: BarItem[] | undefined, key: string): Exclude<BarItem, "space"> | undefined {
+  for (const item of items ?? []) {
+    if (item === "space") continue;
+    if (item.key === key) return item;
+    const inner = find(item.items, key);
+    if (inner) return inner;
+  }
+}
+
+/** Puts this page's title and actions in the bars while it's the page shown; its taps always reach the latest handlers. */
+export function useBar(spec: Bar | null) {
+  const { bar } = useMoney();
+  const latest = useRef(spec);
+  latest.current = spec;
+  const shape = JSON.stringify(spec, (_, value) => typeof value === "function" ? 1 : value);
+  useLayoutEffect(() => {
+    const current = latest.current;
+    if (!current) return;
+    const bind = (items?: BarItem[]): BarItem[] | undefined => items?.map(item => item === "space" ? item : {
+      ...item, items: bind(item.items), onPress: item.onPress && (() => find(latest.current?.items, item.key)?.onPress?.()),
+    });
+    bar({ title: current.title, items: bind(current.items) });
+    return () => bar(null);
+  }, [shape, bar]);
+}
 
 export const MoneyContext = createContext<Money | null>(null);
 export function useMoney() {
@@ -70,14 +107,18 @@ export function Heading({ title, action }: HeadingProps) {
   </View>;
 }
 
-export function Page({ title, action, children }: HeadingProps & Content) {
+/**
+ * A Money page: the plain system ground, its large title at the side margin, then what the page holds edge to edge
+ * (design.tsx's lists and sections bring their own margin). Pull to refresh; the keyboard never hides a field.
+ */
+export function Page({ title, action, children, bare }: Partial<HeadingProps> & Content & { bare?: boolean }) {
   const { refresh } = useMoney();
   const [busy, setBusy] = useState(false);
   const { bottom } = useSafeAreaInsets();
-  return <ScrollView style={styles.screen} keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled"
+  return <ScrollView style={styles.plain} keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled"
     refreshControl={<RefreshControl refreshing={busy} onRefresh={() => { setBusy(true); void refresh().finally(() => setBusy(false)); }} />}
-    contentContainerStyle={[styles.page, { paddingBottom: bottom + 32 }]}>
-    <Heading title={title} action={action} />
+    contentContainerStyle={{ paddingBottom: bottom + 40 }}>
+    {title && !bare ? <Heading title={title} action={action} /> : null}
     {children}
   </ScrollView>;
 }
@@ -202,7 +243,8 @@ export function Sheet({ title, onClose, onSave, onNext, saveLabel, dirty, disabl
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: C.groupedBg },
   page: { paddingHorizontal: 16, paddingTop: 10, gap: 20 },
-  heading: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44 },
+  plain: { flex: 1, backgroundColor: C.bg },
+  heading: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, paddingHorizontal: 20, paddingTop: 6, paddingBottom: 4 },
   title: { color: C.label, fontWeight: "700", fontSize: 34, letterSpacing: -0.8, flex: 1 },
   caption: { fontSize: 15, fontWeight: "600", color: C.secondary, marginHorizontal: 16 },
   foot: { fontSize: 13, color: C.secondary, marginHorizontal: 16 },
