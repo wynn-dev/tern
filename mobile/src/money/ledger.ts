@@ -1,5 +1,6 @@
-import type { Account, NewTransaction, Transaction, TransactionFilter, TransactionPatch } from "../../../money/src/shared/types";
+import type { Account, NewTransaction, Transaction, TransactionFilter, TransactionPage, TransactionPatch } from "../../../money/src/shared/types";
 import type { Api } from "./data";
+import { operation, type Role } from "./operation";
 
 export function transactionTitle(row: Transaction) {
   if (row.transferAccountName) return `${row.amount <= 0 ? "To" : "From"} ${row.transferAccountName}`;
@@ -39,27 +40,50 @@ export function changes(row: Transaction, input: NewTransaction): TransactionPat
   return patch;
 }
 
-export async function restore(api: Api, rows: Transaction[]) {
+function manual(row: Transaction) {
+  return !row.startingBalance && !row.transferKept && row.importedId == null && row.importedPayee == null && row.bookedDate == null;
+}
+
+export async function deletion(api: Api, rows: Transaction[], role: Role) {
+  const selected = new Map(rows.map(row => [row.id, row]));
+  const outside = rows.filter(row => row.transferId && !selected.has(row.transferId));
+  const extra = outside.filter(row => !row.transferKept).length;
+  const count = selected.size + extra;
   const seen = new Set<number>();
-  const unique = rows.filter(row => {
-    if (seen.has(row.id)) return false;
-    if (row.transferId && !row.transferKept) seen.add(row.transferId);
-    return true;
-  });
-  const body: NewTransaction[] = unique.map(row => ({
-    accountId: row.accountId, date: row.date, amount: row.amount, payeeId: row.transferId ? undefined : row.payeeId,
-    categoryId: row.categoryId, notes: row.notes, status: row.status,
-    transferAccountId: row.transferKept ? undefined : row.transferAccountId ?? undefined,
-    transferAmount: row.transferKept ? undefined : row.transferAmount ?? undefined,
-    importedId: row.importedId, importedPayee: row.importedPayee, bookedDate: row.bookedDate,
-  }));
-  const created = await api<Transaction[]>("/transactions", { method: "POST", body });
-  const ids = new Map(unique.map((row, index) => [row.id, created[index].id]));
-  const pairs: number[][] = [];
-  for (const row of unique) {
-    if (!row.transferId || !row.transferKept || seen.has(row.id)) continue;
-    seen.add(row.transferId);
-    pairs.push([ids.get(row.id)!, ids.get(row.transferId) ?? row.transferId]);
+  const body: NewTransaction[] = [];
+  let restorable = rows.every(manual);
+  for (const entry of rows) {
+    if (!restorable || seen.has(entry.id)) continue;
+    let row = entry;
+    if (entry.transferId) {
+      const other = selected.get(entry.transferId) ?? await api<Transaction>(`/transactions/${entry.transferId}`);
+      if (other.id !== entry.transferId || other.transferId !== entry.id) throw new Error("This transfer changed. Refresh and try again.");
+      seen.add(other.id);
+      restorable = manual(other) && other.date === entry.date && other.status === entry.status && other.notes === entry.notes &&
+        other.accountId === entry.transferAccountId && other.amount === entry.transferAmount && other.transferAmount === entry.amount;
+      if (other.categoryId != null) row = other;
+    }
+    body.push({ accountId: row.accountId, date: row.date, amount: row.amount, categoryId: row.categoryId, notes: row.notes, status: row.status,
+      ...(row.transferId ? { transferAccountId: row.transferAccountId!, transferAmount: row.transferAmount! } : { payeeId: row.payeeId }) });
   }
-  if (pairs.length) await api("/transactions/link", { method: "POST", body: { pairs } });
+  const undo = restorable && operation({ path: "/transactions", method: "POST", body }, role) ?
+    async () => { await api("/transactions", { method: "POST", body }); } : undefined;
+  const message = [rows.length === 1 ? transactionTitle(rows[0]) : `${rows.length} selected`,
+    extra ? `Also deletes ${extra} matching transfer ${extra === 1 ? "entry" : "entries"}.` : "",
+    outside.length > extra ? "Separately recorded entries stay, unlinked." : "",
+    rows.some(row => /^(er|h|pend):/.test(row.importedId ?? "")) ? "Deleted bank entries won’t return on sync." : "",
+    !undo ? "This can’t be undone." : ""].filter(Boolean).join("\n");
+  return { ids: [...selected.keys()], count, undo, message };
+}
+
+export async function undoImport(api: Api, change: number) {
+  const ids = new Set<number>();
+  for (let offset = 0, total = Infinity; offset < total;) {
+    const page = await api<TransactionPage>(`/transactions?change=${change}&limit=200&offset=${offset}`);
+    if (!page.items.length && page.total > offset) throw new Error("Couldn’t read this import. Try again.");
+    for (const row of page.items) if (row.createdInChange === true) ids.add(row.id);
+    offset += page.items.length;
+    total = page.total;
+  }
+  if (ids.size) await api("/transactions", { method: "DELETE", body: { ids: [...ids] } });
 }

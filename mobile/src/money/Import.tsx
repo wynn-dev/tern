@@ -6,7 +6,8 @@ import { C } from "@/components/theme";
 import type { CsvPreview } from "../../../money/src/shared/import";
 import type { SchwabFiles, SchwabImportResult } from "../../../money/src/shared/schwab";
 import type { Account, CsvMapping, ImportResult } from "../../../money/src/shared/types";
-import { Picker, SwitchRow, useAction } from "./Controls";
+import { confirm, Picker, SwitchRow, useAction } from "./Controls";
+import { undoImport } from "./ledger";
 import { Button, Group, Row, Sheet, useMoney } from "./native";
 
 export async function pickText(multiple = false) {
@@ -24,7 +25,7 @@ export async function pickText(multiple = false) {
 const formats: NonNullable<CsvMapping["dateFormat"]>[] = ["YYYY-MM-DD", "DD/MM/YYYY", "MM/DD/YYYY", "DD.MM.YYYY"];
 
 export function Import({ accounts, accountId, close, schwab }: { accounts: Account[]; accountId?: number; close(): void; schwab?: boolean }) {
-  const { owner, api, go, format } = useMoney();
+  const { owner, api, go, format, notify } = useMoney();
   const available = accounts.filter(account => !account.closed);
   const [id, setId] = useState(accountId ?? available[0]?.id);
   const [bank, setBank] = useState<{ fileNames: string[] } & SchwabFiles>();
@@ -72,6 +73,9 @@ export function Import({ accounts, accountId, close, schwab }: { accounts: Accou
       {"holdings" in result && result.holdings != null && <Row title="Holdings" value={result.holdings} />}
       {"value" in result && result.value && <Row title="Account value" value={format(result.value.value, account?.currency)} />}
       {!!result.change && <Row title="Review Import" onPress={() => { close(); go(`/activity?entry=${result.change}`); }} />}
+      {!schwab && !!result.change && <Button title="Undo Import" disabled={busy} onPress={() => confirm("Undo Import?",
+        "Delete the transactions added by this file, including edits and any generated transfer entries. Separately recorded entries stay, unlinked.",
+        "Undo Import", () => run(async () => { await undoImport(api, result.change!); close(); notify("Import undone"); }))} />}
     </Group> : <>
       <Group footer={schwab ? "Export Positions, Transactions or both from Schwab as CSV." : undefined}>
         <Picker title="Account" value={id} choices={available} disabled={busy || schwab} set={value => { setId(value); setFile(undefined); show(undefined); map(undefined); }} />

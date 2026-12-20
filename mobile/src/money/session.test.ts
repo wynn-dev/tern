@@ -1,0 +1,86 @@
+import { expect, test } from "bun:test";
+import { createFind } from "./find";
+import { moneySession } from "./session";
+import { transport, type Access } from "./transport";
+
+const server = "https://phone.example.test:8543/tern";
+const linked = { state: "linked", role: "owner", context: "synthetic" } as const;
+const edit = { method: "PATCH", body: { notes: "Lunch" } } as const;
+
+async function fixture() {
+  let access: Access = linked;
+  const calls: string[] = [];
+  let invalidations = 0;
+  let gate: Promise<void> | undefined;
+  const api = transport(server, async (url, init) => {
+    calls.push(url);
+    const wait = gate;
+    gate = undefined;
+    await wait;
+    if (init.signal?.aborted) throw new Error("Cancelled");
+    return Response.json(url.endsWith("/status") ? access : { saved: true });
+  }, () => find.exit(), "synthetic-phone");
+  const find = createFind(api, "money");
+  await find.resume();
+  find.editor({ editorId: 9, dirty: true });
+  const session = moneySession(find, linked.context, linked.role, () => invalidations++);
+  const close = session.watch();
+  return { session, find, close, calls, invalidations: () => invalidations, set: (value: Access) => { access = value; },
+    pause: () => { const pending = Promise.withResolvers<void>(); gate = pending.promise; return pending; } };
+}
+
+test("a grant-scoped read uses the protected custom port directly, without loading a document", async () => {
+  const { session, find, close, pause, calls } = await fixture();
+  const request = pause();
+  let shown = false;
+  const read = session.api("/accounts").then(() => { shown = true; });
+  find.suspend();
+  request.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  expect(shown).toBe(false);
+  expect(calls).toEqual([`${server}/api/money/status`, `${server}/api/money/operation`]);
+  await find.resume();
+  await read;
+  expect(shown).toBe(true);
+  expect(find.store.getState().editor).toEqual({ id: 9, dirty: true });
+  close();
+});
+
+test("suspending during write preflight cancels the unsent edit even after a successful resume", async () => {
+  const { session, find, close, pause, calls } = await fixture();
+  const request = pause();
+  const write = session.api("/transactions/9", edit);
+  find.suspend();
+  await expect(session.api("/transactions/9", edit)).rejects.toThrow("not active");
+  await find.resume();
+  request.resolve();
+  await expect(write).rejects.toThrow("confirm");
+  expect(calls.every(url => url.endsWith("/status"))).toBe(true);
+  close();
+});
+
+test("failed revalidation, role change, revoke and context rotation destroy drafts and refuse pending work", async () => {
+  for (const changed of [{ ...linked, role: "ledger" }, { ...linked, context: "new" }, { state: "unavailable" }, { state: "revoked" }] as const) {
+    const { session, find, close, set, calls } = await fixture();
+    set(changed);
+    await expect(session.api("/transactions/9", edit)).rejects.toThrow();
+    expect(session.signal.aborted).toBe(true);
+    expect(find.store.getState().editor).toBeUndefined();
+    expect(calls.every(url => url.endsWith("/status"))).toBe(true);
+    close();
+  }
+});
+
+test("one edit invalidates once; logout aborts later reads without replaying the edit", async () => {
+  const { session, find, invalidations, pause, calls, close } = await fixture();
+  await session.api("/transactions/9", edit);
+  expect(invalidations()).toBe(1);
+  const request = pause();
+  const read = session.api("/transactions/9");
+  find.exit();
+  request.resolve();
+  await expect(read).rejects.toThrow();
+  expect(calls.filter(url => url.endsWith("/operation"))).toHaveLength(2);
+  expect(session.signal.aborted).toBe(true);
+  close();
+});

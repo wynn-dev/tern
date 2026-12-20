@@ -102,11 +102,11 @@ export function transport(server: string, request: Request, refused: () => void,
     }
   }
   return {
-    async operation(context: string, input: unknown, signal: AbortSignal): Promise<Reply> {
+    async operation(context: string, input: unknown, signal: AbortSignal, allowed?: (role: Role) => boolean): Promise<Reply> {
       const readOnly = (input as { method?: unknown } | null)?.method === "GET";
       const current = readOnly && verified ? verified : await this.status(signal);
       if (current.state !== "linked" || current.context !== context) throw new Error("Unavailable");
-      if (denied.has(context)) throw new Error("Unavailable");
+      if (denied.has(context) || (allowed && !allowed(current.role))) throw new Error("Unavailable");
       const op = operation(input, current.role);
       if (!op) return { status: 400, body: { error: "Unsupported operation" } };
       const reply = await read("/api/money/operation", signal, { context, ...op }, true, current.role === "owner" ? ownerWait : undefined);
@@ -114,12 +114,12 @@ export function transport(server: string, request: Request, refused: () => void,
       return reply as Reply;
     },
     /** An owner's whole-ledger export, only for the grant still linked as owner, never kept by Tern's phone app. */
-    async export(context: string, kind: ExportKind, signal: AbortSignal) {
+    async export(context: string, kind: ExportKind, signal: AbortSignal, allowed?: (role: Role) => boolean) {
       if (!Object.hasOwn(exportTypes, kind)) throw new Error("Unavailable");
       const current = await this.status(signal);
-      if (current.state !== "linked" || current.context !== context || current.role !== "owner") throw new Error("Unavailable");
+      if (current.state !== "linked" || current.context !== context || current.role !== "owner" || (allowed && !allowed(current.role))) throw new Error("Unavailable");
       const bytes = await read("/api/money/export", signal, { context, kind }, true, ownerWait);
-      if (!(bytes instanceof Uint8Array) || denied.has(context)) throw new Error("Unavailable");
+      if (!(bytes instanceof Uint8Array) || denied.has(context) || verified?.context !== context || verified.role !== "owner") throw new Error("Unavailable");
       return bytes;
     },
     async logout() {
