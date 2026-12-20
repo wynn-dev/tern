@@ -34,11 +34,10 @@ function SwipeActions({ translation, inset, edit, erase }: {
 
 function SwipeRow({ children, edit, erase }: { children: ReactNode; edit(): void; erase(): void }) {
   const inset = useSharedValue(0);
-  const [touched, setTouched] = useState(false);
   return <Swipeable overshootRight={false} childrenContainerStyle={{ backgroundColor: C.bg }}
-    renderRightActions={(_, translation, swipe) => !touched ? <View style={styles.swipe} /> : <SwipeActions translation={translation} inset={inset}
+    renderRightActions={(_, translation, swipe) => <SwipeActions translation={translation} inset={inset}
       edit={() => { swipe.close(); edit(); }} erase={() => { swipe.close(); erase(); }} />}>
-    <Animated.View onTouchStart={touched ? undefined : () => setTouched(true)} style={{ paddingLeft: inset }}>{children}</Animated.View>
+    <Animated.View style={{ paddingLeft: inset }}>{children}</Animated.View>
   </Swipeable>;
 }
 
@@ -320,7 +319,7 @@ const styles = StyleSheet.create({
   label: { flex: 1, gap: 3 }, primary: { fontSize: 17, fontWeight: "500", color: C.label },
   subtitle: { flexDirection: "row", alignItems: "center", gap: 5 },
   secondary: { fontSize: 15, color: C.label, opacity: 0.7, flexShrink: 1 }, numbers: { maxWidth: "48%", alignItems: "flex-end", gap: 3 },
-  swipe: { width: 48 * 2 + 9 + 12 * 2, flexDirection: "row", alignItems: "center", gap: 9, paddingHorizontal: 12 },
+  swipe: { flexDirection: "row", alignItems: "center", gap: 9, paddingHorizontal: 12 },
   edit: { justifyContent: "center", alignItems: "center", width: 48, height: 48, borderRadius: 24, backgroundColor: C.label },
   detail: { flex: 1, borderLeftWidth: StyleSheet.hairlineWidth, borderColor: C.separator },
 });
