@@ -154,9 +154,9 @@ export function TextAction({ title, onPress, destructive, disabled, align = "lef
   title: string; onPress(): void; destructive?: boolean; disabled?: boolean; align?: "left" | "center"; icon?: Symbol;
 }) {
   const color = destructive ? tone.negative : C.tint;
-  return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} hitSlop={6}
+  return <Pressable accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress} hitSlop={6}
     style={({ pressed }) => [styles.textAction, align === "center" && { justifyContent: "center" }, (pressed || disabled) && { opacity: 0.4 }]}>
-    {icon ? <SymbolView name={icon} size={18} tintColor={color} style={styles.icon} /> : null}
+    {icon ? <SymbolView name={icon} size={18} tintColor={color} style={styles.icon} accessibilityElementsHidden importantForAccessibility="no" /> : null}
     <Text style={[type.body, { color }]}>{title}</Text>
   </Pressable>;
 }

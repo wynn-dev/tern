@@ -66,7 +66,7 @@ export function Accounts() {
       </Page>
     </View>}
     {account && <View style={{ flex: 1, borderLeftColor: C.separator, borderLeftWidth: split ? StyleSheet.hairlineWidth : 0 }}>
-      <AccountDetail key={account.id} account={account} accounts={all} sheet={sheet} show={show} />
+      <AccountDetail key={account.id} account={account} accounts={all} sheet={sheet} show={show} named={split} />
     </View>}
     {adding && <AddAccount step={owner ? adding : "manual"} set={add} close={close} />}
   </View>;
@@ -189,7 +189,8 @@ function AddAccount({ step, set, close }: { step: string; set(value: string): vo
   </Sheet>;
 }
 
-function AccountDetail({ account, accounts, sheet, show }: { account: Account; accounts: Account[]; sheet: SheetName; show(value: SheetName): void }) {
+/** named: the bar shows the list's title beside it, so the account names itself above its balance. */
+function AccountDetail({ account, accounts, sheet, show, named }: { account: Account; accounts: Account[]; sheet: SheetName; show(value: SheetName): void; named: boolean }) {
   const { owner, format, settings, go } = useMoney();
   const route = `/accounts/${account.id}`;
   const investment = account.type === "investment";
@@ -198,12 +199,14 @@ function AccountDetail({ account, accounts, sheet, show }: { account: Account; a
   const latest = values.data?.at(-1);
   const series = !values.data || latest ? values : balances;
   const close = () => show(undefined);
+  const kind = account.closed ? "Closed" : latest ? `Valued ${transactionDay(latest.date).toLowerCase()}` : types[account.type] !== account.name ? types[account.type] : undefined;
   const lines = [
+    named && kind,
     account.currency !== settings.currency && (account.budgetBalance == null ? "No exchange rate" : `${format(account.budgetBalance)} in ${settings.currency}`),
     account.balance !== account.clearedBalance && `${format(account.balance - account.clearedBalance, account.currency)} pending`,
   ].filter(Boolean).join(", ");
   return <Page bare>
-    <Hero caption={account.closed ? "Closed" : latest ? `Valued ${transactionDay(latest.date).toLowerCase()}` : types[account.type] !== account.name ? types[account.type] : undefined} line={lines || undefined} style={{ paddingTop: 8 }}>
+    <Hero caption={named ? account.name : kind} line={lines || undefined} style={{ paddingTop: 8 }}>
       <Figure text={format(account.balance, account.currency)} currency={account.currency} size={46} />
     </Hero>
     {series.data && !series.error ? <History account={account} points={series.data} snapshots={!!latest} /> : <Load error={series.error} retry={series.refetch} />}
