@@ -1,6 +1,6 @@
 import { SymbolView } from "expo-symbols";
 import { useMemo, useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { PixelRatio, Pressable, StyleSheet, Text, View } from "react-native";
 import { C } from "@/components/theme";
 import { haptic } from "@/lib/haptics";
 import { homeReads } from "../data";
@@ -217,13 +217,7 @@ function NeedsYouBlock({ data }: { data: HomeData }) {
         {data.uncategorizedCount > 0 ? (
           <Item
             key="uncategorized"
-            title="Uncategorized"
-            subtitle={
-              data.uncategorizedCount === 1
-                ? "1 transaction to sort"
-                : `${data.uncategorizedCount} transactions to sort`
-            }
-            value={String(data.uncategorizedCount)}
+            title={data.uncategorizedCount === 1 ? "1 transaction to categorize" : `${data.uncategorizedCount} transactions to categorize`}
             onPress={() => go(transactionsUrl({ uncategorized: true }))}
           />
         ) : null}
@@ -496,11 +490,6 @@ function FinancialBrief({ data }: { data: HomeData }) {
         currency={data.currency}
         size={40}
       />
-      {sentence ? (
-        <Lede tone={sentence.tone} numberOfLines={2}>
-          {sentence.text}
-        </Lede>
-      ) : null}
     </Pressable>
   );
 
@@ -519,14 +508,14 @@ function FinancialBrief({ data }: { data: HomeData }) {
     >
       <View style={styles.figureBlockEnd}>
         <Overline>{nwLabel}</Overline>
-        <Figure
-          text={nwLatest === null ? "—" : formatMoney(nwLatest, data.currency)}
-          currency={data.currency}
-          size={24}
-        />
-        <Lede tone={nwTone} numberOfLines={nw?.leftOut.length ? 2 : 1}>
-          {nwSentence}
-        </Lede>
+        {/* Sits on the spending figure's baseline: same line box, bottom-aligned, less the larger figure's deeper descent. */}
+        <View style={{ minHeight: Math.round(48 * PixelRatio.getFontScale()), justifyContent: "flex-end", paddingBottom: 3 }}>
+          <Figure
+            text={nwLatest === null ? "—" : formatMoney(nwLatest, data.currency)}
+            currency={data.currency}
+            size={24}
+          />
+        </View>
       </View>
     </Pressable>
   );
@@ -544,9 +533,9 @@ function FinancialBrief({ data }: { data: HomeData }) {
       {pace?.comparable ? (
         <View style={styles.legend} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
           <View style={[styles.legendSwatch, { backgroundColor: ink.accent }]} />
-          <Text style={styles.legendText}>{pace.currentMonthShort}</Text>
+          <Text style={styles.legendText}>{`${formatMonthName(byDay.current.month)} so far`}</Text>
           <View style={[styles.legendSwatch, { backgroundColor: ink.prior }]} />
-          <Text style={styles.legendText}>{pace.previousMonthShort}</Text>
+          <Text style={styles.legendText}>{formatMonthName(byDay.previous.month)}</Text>
         </View>
       ) : null}
     </View>
@@ -555,9 +544,25 @@ function FinancialBrief({ data }: { data: HomeData }) {
   return (
     <Column gap={0}>
       <View style={styles.lead}>
-        <View style={styles.pair}>
-          {spending}
-          {netWorth}
+        <View>
+          <View style={styles.pair}>
+            {spending}
+            {netWorth}
+          </View>
+          <View style={styles.sentences}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              {sentence ? (
+                <Lede tone={sentence.tone} numberOfLines={2}>
+                  {sentence.text}
+                </Lede>
+              ) : null}
+            </View>
+            <View style={styles.nwSentence}>
+              <Lede tone={nwTone} numberOfLines={nw?.leftOut.length ? 2 : 1}>
+                {nwSentence}
+              </Lede>
+            </View>
+          </View>
         </View>
         {chart}
       </View>
@@ -743,7 +748,7 @@ const styles = StyleSheet.create({
   },
   pair: {
     flexDirection: "row",
-    alignItems: "flex-end",
+    alignItems: "flex-start",
     gap: 16,
   },
   figureBlock: {
@@ -754,6 +759,15 @@ const styles = StyleSheet.create({
   figureBlockEnd: {
     minWidth: 0,
     gap: 2,
+    alignItems: "flex-end",
+  },
+  sentences: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 16,
+  },
+  nwSentence: {
+    maxWidth: "46%",
     alignItems: "flex-end",
   },
   netWorthPair: {
@@ -777,7 +791,7 @@ const styles = StyleSheet.create({
     marginLeft: 6,
   },
   legendText: {
-    fontSize: 12,
+    fontSize: 13,
     color: support,
   },
   section: {},

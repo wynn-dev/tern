@@ -26,6 +26,7 @@ import {
   perMonth,
   planProgress,
   previewMove,
+  renewalDayTotal,
   renewalSummary,
   reportEntryDrill,
   reportQuery,
@@ -231,6 +232,23 @@ describe("insights domain logic", () => {
     expect(summary.upcoming[0].name).toBe("iCloud+");
   });
 
+  it("totals a renewal day in one currency, converting only when every rate is known", () => {
+    const gbp = { id: 1, name: "iCloud+", amount: 899, currency: "GBP", cadence: "monthly" as const, anchor: "2026-05-20",
+      active: true, source: "manual" as const, accountName: null, charges: [], nextRenewal: "2026-05-20" };
+    const usd = { ...gbp, id: 2, name: "Tool", amount: 1000, currency: "USD" };
+    const day = [{ date: "2026-05-20", subscription: gbp }, { date: "2026-05-20", subscription: usd }];
+    const base = { today: "2026-05-01", currency: "GBP", subscriptions: [gbp, usd], suggestions: [] };
+    const unknown = { ...base, totals: [
+      { currency: "GBP", monthly: 899, yearly: 10788, converted: { monthly: 899, yearly: 10788 } },
+      { currency: "USD", monthly: 1000, yearly: 12000, converted: null },
+    ] };
+    expect(renewalDayTotal(unknown, day)).toEqual({ amount: 899, currency: "GBP", converted: false, others: [{ currency: "USD", amount: 1000 }] });
+    const known = { ...base, totals: [unknown.totals[0], { ...unknown.totals[1], converted: { monthly: 800, yearly: 9600 } }] };
+    expect(renewalDayTotal(known, day)).toEqual({ amount: 1699, currency: "GBP", converted: true, others: [] });
+    expect(renewalDayTotal(known, [day[1]])).toEqual({ amount: 1000, currency: "USD", converted: false, others: [] });
+    expect(renewalDayTotal(known, [])).toEqual({ amount: 0, currency: "GBP", converted: false, others: [] });
+  });
+
   it("preserves exact date ranges and account filters in report drills", () => {
     const q = reportQuery({ range: "custom", from: "2026-02-01", to: "2026-04-30", accounts: [2, 5] });
     expect(q).toEqual({ from: "2026-02-01", to: "2026-04-30", accountIds: [2, 5] });
@@ -410,16 +428,16 @@ describe("insights domain logic", () => {
     expect(pace.priorPeriodLabel).toBe("1–20 Nov");
 
     // Home's one sentence under the figure compares with the same day last month.
-    expect(paceSentence(pace, "2026-11", "EUR")).toEqual({ text: "€15.02 more than by\u00A020\u00A0Nov", tone: "warn" });
+    expect(paceSentence(pace, "2026-11", "EUR")).toEqual({ text: "€15.02 above 1\u2060–\u206020\u00A0Nov", tone: "warn" });
     expect(paceSentence(homePaceSummary(byDay, 5, "2025-01-01"), "2026-11", "EUR")).toEqual({
-      text: "€25.00 more than by\u00A05\u00A0Nov",
+      text: "€25.00 above 1\u2060–\u20605\u00A0Nov",
       tone: "warn",
     });
     expect(paceSentence({ ...pace, delta: -31200 }, "2026-11", "EUR")).toEqual({
-      text: "€312.00 less than by\u00A020\u00A0Nov",
+      text: "€312.00 below 1\u2060–\u206020\u00A0Nov",
       tone: "good",
     });
-    expect(paceSentence({ ...pace, delta: 0 }, "2026-11", "EUR")).toEqual({ text: "Same as by\u00A020\u00A0Nov" });
+    expect(paceSentence({ ...pace, delta: 0 }, "2026-11", "EUR")).toEqual({ text: "Same as 1\u2060–\u206020\u00A0Nov" });
     expect(paceSentence(homePaceSummary(byDay, 20, "2026-12-01"), "2026-11", "EUR")).toEqual({
       text: "No Nov spending to compare yet",
     });

@@ -21,7 +21,7 @@ mock.module("react", () => ({ ...react, ...hooks, default: { ...react, ...hooks 
 mock.module("react-native", () => ({
   StyleSheet: { create: (styles: unknown) => styles }, Platform: { OS: "ios" }, useColorScheme: () => "light",
   ActionSheetIOS: { showActionSheetWithOptions: ({ options }: { options: string[] }, pick: (index: number) => void) => pick(options.indexOf("Delete Group")) },
-  Pressable: "Pressable", View: "View", Text: "Text", Switch: "Switch", TextInput: "TextInput", ActivityIndicator: "Spinner", ScrollView: "ScrollView", Alert: {},
+  Pressable: "Pressable", View: "View", Text: "Text", Switch: "Switch", TextInput: "TextInput", ActivityIndicator: "Spinner", ScrollView: "ScrollView", Alert: {}, PixelRatio: { getFontScale: () => 1 },
 }));
 mock.module("@react-native-community/datetimepicker", () => ({ default: "DatePicker" }));
 mock.module("@react-native-segmented-control/segmented-control", () => ({ default: "Segments" }));
@@ -48,7 +48,7 @@ mock.module(`${root}/money/native.tsx`, () => ({
 }));
 mock.module(`${root}/money/design.tsx`, () => ({
   Figure: "Figure", Item: "Item", List: "List", SectionTitle: "SectionTitle", Share: "Share", TextAction: "TextAction",
-  Note: "Note", tone: {}, type: {}, MARGIN: 20, support: "#5B5B62",
+  Note: "Note", tone: {}, type: {}, MARGIN: 20, support: "#5B5B62", ContextMenu: "ContextMenu", DayHeader: "DayHeader",
 }));
 function barAction(key: string) {
   const item = bar.items?.find(entry => typeof entry !== "string" && entry.key === key);

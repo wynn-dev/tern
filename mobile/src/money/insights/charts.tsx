@@ -240,6 +240,23 @@ export function SpendingPaceChart({
   const activePrevious = activeIdx !== null ? domain.previousDays[activeIdx] : undefined;
   const lastCurrentPt = currentPts[currentPts.length - 1] ?? null;
 
+  // The gap between this month and last, up to the day shown: red where this month is ahead, green where behind.
+  // Scrubbing fills it in day by day, so the comparison the sentence above states is drawn as you move.
+  const gapTo = Math.min(activeIdx ?? currentPts.length - 1, priorPts.length - 1);
+  const gap = useMemo(() => {
+    let over = "";
+    let under = "";
+    for (let i = 0; i < gapTo; i++) {
+      const c0 = currentPts[i], c1 = currentPts[i + 1], p0 = priorPts[i], p1 = priorPts[i + 1];
+      if (!c0 || !c1 || !p0 || !p1) break;
+      const quad = `M${c0.x},${c0.y}L${c1.x},${c1.y}L${p1.x},${p1.y}L${p0.x},${p0.y}Z`;
+      // Smaller y is more spending.
+      if (c0.y + c1.y < p0.y + p1.y - 0.5) over += quad;
+      else if (c0.y + c1.y > p0.y + p1.y + 0.5) under += quad;
+    }
+    return { over, under };
+  }, [currentPts, priorPts, gapTo]);
+
   const goalY =
     goalAmount && goalAmount > 0 && goalAmount <= maxVal
       ? yAt(goalAmount)
@@ -309,12 +326,15 @@ export function SpendingPaceChart({
           </>
         ) : null}
 
+        {gap.over ? <Path d={gap.over} fill={ink.red} fillOpacity={ink.dark ? 0.24 : 0.14} /> : null}
+        {gap.under ? <Path d={gap.under} fill={ink.green} fillOpacity={ink.dark ? 0.24 : 0.14} /> : null}
+
         {priorPts.length > 1 ? (
           <Path
             d={polylinePath(priorPts)}
             fill="none"
             stroke={ink.prior}
-            strokeWidth={1.5}
+            strokeWidth={2}
             strokeLinecap="round"
             strokeLinejoin="round"
           />
@@ -367,17 +387,17 @@ export function SpendingPaceChart({
               <Circle
                 cx={activeX}
                 cy={yAt(activePrevious)}
-                r={3}
-                fill={ink.prior}
+                r={4}
+                fill={ink.dark ? "#000000" : "#FFFFFF"}
+                stroke={ink.prior}
+                strokeWidth={2}
               />
             ) : null}
             {activeCurrent !== undefined ? (
-              <Circle
-                cx={activeX}
-                cy={yAt(activeCurrent)}
-                r={4.5}
-                fill={ink.accent}
-              />
+              <>
+                <Circle cx={activeX} cy={yAt(activeCurrent)} r={10} fill={ink.accent} opacity={0.14} />
+                <Circle cx={activeX} cy={yAt(activeCurrent)} r={4.5} fill={ink.accent} />
+              </>
             ) : null}
           </>
         ) : null}
@@ -1130,7 +1150,7 @@ export function RenewalStripChart({
     if (!selectedDate) return;
     const idx = days.findIndex((d) => d.date === selectedDate);
     if (idx >= 0) {
-      const targetX = Math.max(0, idx * 36 - 72);
+      const targetX = Math.max(0, idx * 36 - 108);
       scrollRef.current?.scrollTo({ x: targetX, animated: true });
     }
   }, [selectedDate, days]);
@@ -1145,7 +1165,7 @@ export function RenewalStripChart({
       {days.map((day, idx) => {
         const w = weights[idx];
         const hasItems = day.items.length > 0;
-        const barH = hasItems ? Math.max(8, Math.round((w / maxWeight) * 34)) : 3;
+        const barH = hasItems ? Math.max(10, Math.round((w / maxWeight) * 60)) : 2;
         const isSelected = selectedDate === day.date;
         const dayNum = Number(day.date.slice(8, 10));
         const showMonthTag = idx === 0 || dayNum === 1;
@@ -1160,10 +1180,8 @@ export function RenewalStripChart({
               haptic.select();
               onSelectDate(isSelected ? null : day.date);
             }}
-            style={[
-              styles.stripDay,
-              isSelected && { backgroundColor: C.selected },
-            ]}
+            hitSlop={{ top: 8, bottom: 8 }}
+            style={styles.stripDay}
           >
             <Text style={styles.stripMonthTag}>
               {showMonthTag ? formatMonthShort(day.date) : " "}
@@ -1187,17 +1205,11 @@ export function RenewalStripChart({
               style={[
                 styles.stripDayNum,
                 day.isToday && styles.stripTodayNum,
-                isSelected && { color: C.label, fontWeight: "700" },
+                isSelected && { color: ink.tint, fontWeight: "700" },
               ]}
             >
               {dayNum}
             </Text>
-            <View
-              style={[
-                styles.stripDot,
-                day.isToday && { backgroundColor: ink.tint },
-              ]}
-            />
           </Pressable>
         );
       })}
@@ -1271,47 +1283,38 @@ const styles = StyleSheet.create({
     backgroundColor: C.separator,
   },
   stripContent: {
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    gap: 2,
+    paddingHorizontal: 8,
+    paddingTop: 22,
+    paddingBottom: 8,
   },
   stripDay: {
-    width: 34,
+    width: 36,
     alignItems: "center",
-    paddingVertical: 6,
-    borderRadius: 10,
-    borderCurve: "continuous",
   },
   stripMonthTag: {
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: "600",
-    color: support,
-    height: 14,
+    color: C.label,
+    height: 16,
   },
   stripBarArea: {
-    height: 38,
+    height: 64,
     justifyContent: "flex-end",
     alignItems: "center",
-    marginVertical: 4,
+    marginTop: 4,
+    marginBottom: 8,
   },
   stripBar: {
     width: 8,
     borderRadius: 4,
   },
   stripDayNum: {
-    fontSize: 12,
+    fontSize: 13,
     color: support,
     fontVariant: ["tabular-nums"],
   },
   stripTodayNum: {
-    color: C.tint,
+    color: C.label,
     fontWeight: "700",
-  },
-  stripDot: {
-    width: 4,
-    height: 4,
-    borderRadius: 2,
-    marginTop: 3,
-    backgroundColor: "transparent",
   },
 });
