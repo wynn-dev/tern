@@ -882,7 +882,7 @@ export function BudgetScreen({
   month: string;
   search: BudgetSearch;
 }) {
-  const { go, settings, api, notify, refresh } = useMoney();
+  const { go, settings, api, notify } = useMoney();
   const openMenu = useMenu();
   const client = useQueryClient();
   const wide = useWideLayout();
@@ -924,7 +924,7 @@ export function BudgetScreen({
   }, [search.categoryId]);
 
   const budgetPath = `/budget/${month}`;
-  const budgetQ = useRead<BudgetMonth>(budgetPath, { keepPrevious: true });
+  const budgetQ = useRead<BudgetMonth>(budgetPath);
   const data = budgetQ.data;
 
   const visibleGroups = useMemo(() => {
@@ -1018,8 +1018,6 @@ export function BudgetScreen({
     leaveInspector(() => go(budgetUrl(nextMonth), { replace: true }));
   };
 
-  const invalidate = () => refresh();
-
   const patchLocal = (fn: (m: BudgetMonth) => BudgetMonth) => {
     const prev = client.getQueryData<BudgetMonth>([budgetPath]);
     if (prev) client.setQueryData([budgetPath], fn(prev));
@@ -1036,7 +1034,6 @@ export function BudgetScreen({
         body: { amount },
       });
       clearDraftPlan(`${month}:${categoryId}`);
-      await invalidate();
     } catch (err) {
       rollback();
       notify(err instanceof Error ? err.message : "Couldn’t update plan");
@@ -1050,7 +1047,6 @@ export function BudgetScreen({
         method: "POST",
         body: { moves: [move] },
       });
-      await invalidate();
       notify(summary, async () => {
         await api(`/budget/${month}/move`, {
           method: "POST",
@@ -1064,7 +1060,6 @@ export function BudgetScreen({
             ],
           },
         });
-        await invalidate();
       });
     } catch (err) {
       rollback();
@@ -1078,7 +1073,6 @@ export function BudgetScreen({
       const answer = await api<CoveredAnswer>(`/budget/${month}/cover`, {
         method: "POST",
       });
-      await invalidate();
       const names = answer.covered.map((c) => c.name);
       const label =
         names.length < 3
@@ -1095,7 +1089,6 @@ export function BudgetScreen({
             })),
           },
         });
-        await invalidate();
       });
     } catch (err) {
       notify(err instanceof Error ? err.message : "Couldn’t cover shortfalls");
@@ -1107,11 +1100,9 @@ export function BudgetScreen({
   const saveGoal = async (amount: number | null) => {
     const prev = data?.goal?.amount ?? null;
     await api("/budget/goal", { method: "PUT", body: { amount } });
-    await invalidate();
     if (amount === null && prev !== null) {
       notify("Removed monthly goal", async () => {
         await api("/budget/goal", { method: "PUT", body: { amount: prev } });
-        await invalidate();
       });
     }
   };
@@ -1568,7 +1559,6 @@ export function BudgetScreen({
                         method: "PATCH",
                         body: { hidden: !selectedPair.category.hidden },
                       });
-                      await invalidate();
                     }}
                     onDelete={() =>
                       setDeleteTarget({
@@ -1652,7 +1642,6 @@ export function BudgetScreen({
                 method: "PATCH",
                 body: { hidden: !selectedPair.category.hidden },
               });
-              await invalidate();
               clearDraftPlan(activeDraftKey);
               setSelectedId(null);
             }}
@@ -1723,7 +1712,6 @@ export function BudgetScreen({
                 body: { name },
               });
             }
-            await invalidate();
           }}
           onClose={() => setGroupEditor(null)}
         />
@@ -1746,7 +1734,6 @@ export function BudgetScreen({
                 body: { name, groupId, outsideGoal },
               });
             }
-            await invalidate();
           }}
           onClose={() => setCatEditor(null)}
         />
@@ -1772,7 +1759,6 @@ export function BudgetScreen({
             if (deleteTarget.categoryIds.includes(selectedId ?? -1)) {
               setSelectedId(null);
             }
-            await invalidate();
             notify(`Deleted ${deleteTarget.name}`);
           }}
           onClose={() => setDeleteTarget(null)}

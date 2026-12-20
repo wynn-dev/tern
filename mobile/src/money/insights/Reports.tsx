@@ -979,19 +979,12 @@ export function ReportScreen({
     ? null
     : `/reports/${reportId}${reportApiQuery(query)}`;
 
-  const nwQ = useRead<NetWorthReport>(reportId === "net-worth" ? apiPath : null, {
-    keepPrevious: true,
-  });
-  const spendQ = useRead<SpendingReport>(reportId === "spending" ? apiPath : null, {
-    keepPrevious: true,
-  });
+  const nwQ = useRead<NetWorthReport>(reportId === "net-worth" ? apiPath : null);
+  const spendQ = useRead<SpendingReport>(reportId === "spending" ? apiPath : null);
   const ieQ = useRead<IncomeExpenseReport>(
     reportId === "income-expenses" ? apiPath : null,
-    { keepPrevious: true },
   );
-  const cfQ = useRead<CashFlowReport>(reportId === "cash-flow" ? apiPath : null, {
-    keepPrevious: true,
-  });
+  const cfQ = useRead<CashFlowReport>(reportId === "cash-flow" ? apiPath : null);
 
   const activeQ =
     reportId === "net-worth"

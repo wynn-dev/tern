@@ -312,7 +312,7 @@ export function SubscriptionsScreen({
 }: {
   initialOpen?: number | "new";
 }) {
-  const { settings, api, notify, refresh } = useMoney();
+  const { settings, api, notify } = useMoney();
   const wide = useWideLayout();
 
   const subsQ = useRead<Subscriptions>("/subscriptions");
@@ -334,8 +334,6 @@ export function SubscriptionsScreen({
       setHandledInitial(true);
     }
   }, [initialOpen, data, handledInitial]);
-
-  const invalidate = () => refresh();
 
   const active = useMemo(
     () =>
@@ -409,7 +407,6 @@ export function SubscriptionsScreen({
 
   const createSub = async (input: NewSubscription) => {
     await api<Subscription>("/subscriptions", { method: "POST", body: input });
-    await invalidate();
     notify(`Tracking ${input.name}`);
   };
 
@@ -418,7 +415,6 @@ export function SubscriptionsScreen({
       method: "PATCH",
       body: patch,
     });
-    await invalidate();
   };
 
   const toggleActive = async (sub: Subscription, nextActive: boolean) => {
@@ -426,7 +422,6 @@ export function SubscriptionsScreen({
       method: "PATCH",
       body: { active: nextActive },
     });
-    await invalidate();
     notify(
       nextActive ? `Tracking ${sub.name} again` : `Stopped tracking ${sub.name}`,
       async () => {
@@ -434,7 +429,6 @@ export function SubscriptionsScreen({
           method: "PATCH",
           body: { active: !nextActive },
         });
-        await invalidate();
       },
     );
   };
@@ -444,13 +438,11 @@ export function SubscriptionsScreen({
       method: "POST",
       body: { key: s.key, dismissed: true },
     });
-    await invalidate();
     notify(`Dismissed ${s.name}`, async () => {
       await api("/subscriptions/dismiss", {
         method: "POST",
         body: { key: s.key, dismissed: false },
       });
-      await invalidate();
     });
   };
 
