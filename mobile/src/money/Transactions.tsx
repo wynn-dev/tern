@@ -15,7 +15,7 @@ import { transactionDay } from "./format";
 import { Import } from "./Import";
 import { checkEntries, filters, takesCategory, transactionTitle } from "./ledger";
 import { ContextMenu, DayHeader, EntryMark, Item, MARGIN, TextAction, tone, type, type MenuAction } from "./design";
-import { Amount, Button, Group, Load, Row, Sheet, useBar, useMoney, useRead } from "./native";
+import { Button, Group, Load, Row, Sheet, useBar, useMoney, useRead } from "./native";
 
 const scopes = { cash: "Net cash flow", income: "Income", goal: "Goal spending", spending: "Spending", budget: "Budget activity" };
 

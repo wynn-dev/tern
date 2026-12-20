@@ -9,7 +9,6 @@ import {
   discard,
   Field,
   Group,
-  IconButton,
   Page,
   Row,
   Sheet,
@@ -682,16 +681,18 @@ export function SubscriptionsScreen({
   return (
     <Page
       title="Subscriptions"
-      action={
-        <IconButton
-          title="Add subscription"
-          icon="plus"
-          onPress={() => {
+      bar={[
+        "space",
+        {
+          key: "add",
+          label: "Add Subscription",
+          icon: "plus",
+          onPress: () => {
             haptic.select();
             setSheet({ kind: "new" });
-          }}
-        />
-      }
+          },
+        },
+      ]}
     >
       {subsQ.isLoading && !data ? (
         <InlineLoad />

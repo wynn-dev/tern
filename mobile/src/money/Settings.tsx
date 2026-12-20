@@ -10,7 +10,8 @@ import { currencies } from "./Accounts";
 import { Connections } from "./Connections";
 import { confirm, Picker, Search, useAction } from "./Controls";
 import { useCategories, usePayees } from "./Entry";
-import { Button, Field, Group, Heading, IconButton, Load, Page, Row, Sheet, useMoney, useRead } from "./native";
+import { type } from "./design";
+import { Button, Field, Group, Load, Page, Row, Sheet, useBar, useMoney, useRead } from "./native";
 import { location } from "./sections";
 
 const regions: Record<string, string> = {
@@ -144,15 +145,17 @@ function Payees() {
   const [picked, select] = useState<Payee[] | null>(null);
   const [editing, edit] = useState<Payee | "new" | "merge">();
   const toggle = (item: Payee) => select(previous => previous?.some(other => other.id === item.id) ? previous.filter(other => other.id !== item.id) : [...previous ?? [], item]);
+  useBar(picked ? { title: picked.length ? `${picked.length} Selected` : "Select Payees", items: [
+    { key: "merge", label: "Merge Payees", icon: "arrow.triangle.merge", disabled: picked.length < 2, onPress: () => edit("merge") },
+    "space",
+    { key: "done", label: "Done", icon: "checkmark", prominent: true, onPress: () => select(null) },
+  ] } : { title: "Payees", items: [
+    { key: "select", label: "Select Payees", icon: "checkmark.circle", onPress: () => select([]) },
+    "space",
+    { key: "add", label: "New Payee", icon: "plus", onPress: () => edit("new") },
+  ] });
   return <View style={styles.list}>
-    <Heading title="Payees" action={picked ? <View style={styles.actions}>
-      <Button title="Merge" disabled={picked.length < 2} onPress={() => edit("merge")} />
-      <IconButton title="Cancel" icon="xmark" onPress={() => select(null)} />
-    </View> : <View style={styles.actions}>
-      <IconButton title="Select Payees" icon="checkmark.circle" onPress={() => select([])} />
-      <IconButton title="New Payee" icon="plus" onPress={() => edit("new")} />
-    </View>} />
-    <Search value={text} onChange={set} />
+    <View style={{ paddingHorizontal: 4, paddingTop: 6 }}><Search value={text} onChange={set} /></View>
     <FlatList data={query.items} keyExtractor={item => String(item.id)} contentContainerStyle={{ paddingBottom: bottom + 32 }}
       onEndReached={query.more} keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled"
       refreshing={query.isRefetching} onRefresh={query.refetch}
@@ -160,8 +163,9 @@ function Payees() {
       ListFooterComponent={query.error ? <Load error={query.error} retry={query.refetch} /> : undefined}
       renderItem={({ item }) => <Pressable accessibilityRole="button" onLongPress={() => toggle(item)} onPress={() => picked ? toggle(item) : edit(item)}
         style={({ pressed }) => [styles.payee, pressed && { backgroundColor: C.selected }]}>
-        {picked && <SymbolView name={picked.some(other => other.id === item.id) ? "checkmark.circle.fill" : "circle"} tintColor={C.tint} size={20} />}
-        <Text style={styles.text}>{item.name}</Text><Text style={styles.secondary}>{item.transactionCount}</Text>
+        {picked && <SymbolView name={picked.some(other => other.id === item.id) ? "checkmark.circle.fill" : "circle"} tintColor={C.tint} size={22} />}
+        <Text numberOfLines={1} style={[type.body, { flex: 1 }]}>{item.name}</Text>
+        <Text style={[type.subhead, { fontVariant: ["tabular-nums"] }]}>{item.transactionCount}</Text>
       </Pressable>} />
     {editing === "merge" && picked ? <Merge items={picked} close={() => edit(undefined)} done={() => { edit(undefined); select(null); }} /> :
       editing && editing !== "merge" && <PayeeEditor item={editing === "new" ? undefined : editing} close={() => edit(undefined)} />}
@@ -212,7 +216,7 @@ function Rules() {
   const [editing, edit] = useState<Rule | "new">();
   const [preview, show] = useState<ApplyRulesResult>();
   const action = useAction();
-  return <Page title="Rules" action={owner && <IconButton title="Add Rule" icon="plus" onPress={() => edit("new")} />}>
+  return <Page title="Rules" bar={owner ? ["space", { key: "add", label: "Add Rule", icon: "plus", onPress: () => edit("new") }] : undefined}>
     {!query.data ? <Load error={query.error} retry={query.refetch} /> : <Group footer="Rules run in order. A later match overrides an earlier one.">
       {!query.data.length && <Row title="No Rules Yet" />}
       {query.data.map(rule => <Row key={rule.id} title={rule.pattern} subtitle={[rule.payee, rule.categoryName, rule.transferAccountName].filter(Boolean).join(", ")}
@@ -268,7 +272,7 @@ function RuleEditor({ item, count, close }: { item?: Rule; count: number; close(
 }
 
 const styles = StyleSheet.create({
-  list: { flex: 1, paddingHorizontal: 16, paddingTop: 10, gap: 12, backgroundColor: C.bg },
+  list: { flex: 1, paddingHorizontal: 20, gap: 8, backgroundColor: C.bg },
   actions: { flexDirection: "row", alignItems: "center" },
   payee: { flexDirection: "row", gap: 12, alignItems: "center", minHeight: 52, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: C.separator },
   text: { fontSize: 17, color: C.label, flex: 1 }, secondary: { color: C.secondary, fontSize: 15 },

@@ -13,7 +13,7 @@ import { transactionDay } from "./format";
 import { Import } from "./Import";
 import { accountGroups, grouping, holdingSummary, subtotal, timeAxis } from "./ledger";
 import { Figure, Hero, Item, List, MARGIN, SectionTitle, support, TextAction, tone, type } from "./design";
-import { Amount, Button, Field, Group, Heading, Load, Page, Row, Sheet, useBar, useMoney, useRead, type BarItem } from "./native";
+import { Button, Field, Group, Load, Page, Row, Sheet, useBar, useMoney, useRead, type BarItem } from "./native";
 import { Register } from "./Transactions";
 
 export const currencies = "EUR USD GBP CHF SEK NOK DKK ISK PLN CZK HUF RON BGN TRY JPY CNY HKD SGD KRW INR IDR MYR PHP THB AUD NZD CAD MXN BRL ILS ZAR".split(" ").map(name => ({ name, id: name }));
@@ -319,6 +319,7 @@ function Holdings({ account }: { account: Account }) {
   const { bottom } = useSafeAreaInsets();
   const [asset, choose] = useState<string | null>(null);
   const [detail, open] = useState<Holding>();
+  useBar({ title: "Holdings" });
   if (!holdings.data) return <Load error={holdings.error} retry={holdings.refetch} />;
   const all = holdings.data;
   const summary = holdingSummary(all, values.data?.at(-1));
@@ -326,15 +327,18 @@ function Holdings({ account }: { account: Account }) {
   const amount = (value: number) => format(value, account.currency);
   return <View style={{ flex: 1, backgroundColor: C.bg }}>
     <FlatList data={filtered} contentContainerStyle={{ paddingBottom: bottom + 24 }}
-      refreshing={holdings.isRefetching} onRefresh={refresh} ListHeaderComponent={<View style={{ padding: 16, gap: 14 }}>
-        <Heading title="Holdings" />
-        {all.length > 0 && !summary && <Text style={styles.label}>Holdings from different dates</Text>}
-        {summary && <><Text style={styles.label}>{transactionDay(summary.date)}</Text><Amount amount={summary.total} currency={account.currency} style={styles.balance} />
-          {!!summary.difference && <Text style={styles.label}>Account value less holdings: {amount(summary.difference)}. Weights use holdings only.</Text>}
-          <Picker title="Allocation" value={asset} set={choose} choices={[{ id: null, name: "All" }, ...Array.from(new Set(all.map(item => item.assetClass)), id => ({
+      refreshing={holdings.isRefetching} onRefresh={refresh} ListHeaderComponent={<View style={{ paddingBottom: 6 }}>
+        {all.length > 0 && !summary && <Text style={[type.subhead, { marginHorizontal: MARGIN, paddingTop: 8 }]}>Holdings from different dates</Text>}
+        {summary && <><Hero caption={`${account.name}, valued ${transactionDay(summary.date).toLowerCase()}`} style={{ paddingTop: 8 }}
+          line={summary.difference ? `Account value less holdings: ${amount(summary.difference)}. Weights use holdings only.` : undefined}>
+          <Figure text={amount(summary.total)} currency={account.currency} />
+        </Hero>
+          <Group plain><Picker title="Allocation" value={asset} set={choose} choices={[{ id: null, name: "All" }, ...Array.from(new Set(all.map(item => item.assetClass)), id => ({
             id, name: id.toUpperCase(), detail: amount(all.filter(item => item.assetClass === id).reduce((sum, item) => sum + item.value, 0)),
-          }))]} /></>}
-      </View>} ListEmptyComponent={<Row title="No Holdings Reported" />} renderItem={({ item }) => <Row title={item.symbol} subtitle={item.name} value={amount(item.value)} onPress={() => open(item)} />} />
+          }))]} /></Group></>}
+      </View>} ListEmptyComponent={<Item title="No Holdings Reported" />}
+      ItemSeparatorComponent={() => <View style={{ height: StyleSheet.hairlineWidth, marginLeft: MARGIN, backgroundColor: C.separator }} />}
+      renderItem={({ item }) => <Item title={item.symbol} subtitle={item.name} value={amount(item.value)} onPress={() => open(item)} />} />
     {detail && <Sheet title={detail.symbol} onClose={() => open(undefined)}><Group title={detail.name}>
       <Row title="Value" value={amount(detail.value)} />
       <Row title="Quantity" value={String(detail.quantity)} />

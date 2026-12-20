@@ -76,7 +76,7 @@ function Assistants() {
   const { run } = useAction();
   const url = query.data?.url;
   const close = () => { show(undefined); add(false); enter(""); };
-  return <Page title="Assistants" action={<IconButton title="New Token" icon="plus" onPress={() => add(true)} />}>
+  return <Page title="Assistants" bar={["space", { key: "add", label: "New Token", icon: "plus", onPress: () => add(true) }]}>
     {url && <Group footer="Assistants can read and change Money, not Mail or Calendar."><Copy label="MCP endpoint" value={url} /></Group>}
     {!query.data ? <Load error={query.error} retry={query.refetch} /> : <Group title="Access tokens">
       {query.data.items.map(item => <Row key={item.id} title={item.name} subtitle={item.lastUsedAt ? `Last used ${date(item.lastUsedAt)}` : "Not used yet"}>

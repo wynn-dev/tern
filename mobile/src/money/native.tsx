@@ -5,6 +5,7 @@ import { ActivityIndicator, Alert, Keyboard, Modal, Pressable, RefreshControl, S
   type ColorValue, type ScrollViewInstance, type StyleProp, type TextInputProps, type TextStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BAR_TEXT_MAX, C, GROUP_RADIUS } from "@/components/theme";
+import { support } from "./design";
 import { haptic } from "@/lib/haptics";
 import { useSheetInsets } from "@/lib/useSheetInsets";
 import type { Settings } from "../../../money/src/shared/types";
@@ -68,6 +69,8 @@ export function useBar(spec: Bar | null) {
 }
 
 export const MoneyContext = createContext<Money | null>(null);
+/** Rows inside a plain group sit at the page's margin, straight on the page, as design.tsx's lists do. */
+const Plain = createContext(false);
 export function useMoney() {
   const money = useContext(MoneyContext);
   if (!money) throw new Error("Money isn’t open.");
@@ -111,31 +114,31 @@ export function Heading({ title, action }: HeadingProps) {
  * A Money page: the plain system ground, its large title at the side margin, then what the page holds edge to edge
  * (design.tsx's lists and sections bring their own margin). Pull to refresh; the keyboard never hides a field.
  */
-export function Page({ title, action, children, bare }: Partial<HeadingProps> & Content & { bare?: boolean }) {
+export function Page({ title, bar, children, bare }: Content & { title?: string; bar?: BarItem[]; bare?: boolean }) {
   const { refresh } = useMoney();
+  useBar(title && !bare ? { title, items: bar } : null);
   const [busy, setBusy] = useState(false);
   const { bottom } = useSafeAreaInsets();
   return <ScrollView style={styles.plain} keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled"
     refreshControl={<RefreshControl refreshing={busy} onRefresh={() => { setBusy(true); void refresh().finally(() => setBusy(false)); }} />}
     contentContainerStyle={{ paddingBottom: bottom + 40 }}>
-    {title && !bare ? <Heading title={title} action={action} /> : null}
-    {children}
+    <Plain value>{children}</Plain>
   </ScrollView>;
 }
 
-/** Rows inside a plain group sit at the page's margin, straight on the page, as design.tsx's lists do. */
-const Plain = createContext(false);
 
-export function Group({ title, footer, children, plain }: Content & { title?: string; footer?: string; plain?: boolean }) {
+export function Group({ title, footer, children, plain: own }: Content & { title?: string; footer?: string; plain?: boolean }) {
+  const inherited = useContext(Plain);
+  const plain = own ?? inherited;
   if (plain) return <Plain value>
-    {title ? <Text accessibilityRole="header" style={[styles.caption, { marginHorizontal: 20, marginTop: 22, marginBottom: 2 }]}>{title}</Text> : null}
+    {title ? <Text accessibilityRole="header" style={[styles.caption, { marginHorizontal: 20, marginTop: 28, marginBottom: 4 }]}>{title}</Text> : null}
     {Children.toArray(children).map((child, index) => <Fragment key={typeof child === "object" && "key" in child ? child.key : index}>
       {index > 0 && <View style={[styles.line, { marginLeft: 20 }]} />}
       {child}
     </Fragment>)}
     {footer ? <Text style={[styles.foot, { marginHorizontal: 20, marginTop: 8 }]}>{footer}</Text> : null}
   </Plain>;
-  return <View style={{ gap: 7 }}>
+  return <Plain value={false}><View style={{ gap: 7 }}>
     {title ? <Text accessibilityRole="header" style={styles.caption}>{title}</Text> : null}
     <View style={styles.group}>
       {Children.toArray(children).map((child, index) => <Fragment key={typeof child === "object" && "key" in child ? child.key : index}>
@@ -144,7 +147,7 @@ export function Group({ title, footer, children, plain }: Content & { title?: st
       </Fragment>)}
     </View>
     {footer ? <Text style={styles.foot}>{footer}</Text> : null}
-  </View>;
+  </View></Plain>;
 }
 
 type Action = { title: string; icon?: Icon; onPress?: () => void; disabled?: boolean };
@@ -217,7 +220,7 @@ export function discard(leave: () => void) {
   ]);
 }
 
-export function Sheet({ title, onClose, onSave, onNext, saveLabel, dirty, disabled, children, list, plain, visible = true, onDismiss }: Content & {
+export function Sheet({ title, onClose, onSave, onNext, saveLabel, dirty, disabled, children, list, plain = true, visible = true, onDismiss }: Content & {
   visible?: boolean; onDismiss?: () => void; plain?: boolean;
   title: string; onClose(): void; onSave?: () => void | Promise<void>; onNext?: () => Promise<void>; saveLabel?: string; dirty?: boolean; disabled?: boolean; list?: boolean;
 }) {
@@ -259,7 +262,7 @@ export function Sheet({ title, onClose, onSave, onNext, saveLabel, dirty, disabl
             const field = TextInput.State.currentlyFocusedInput();
             if (field) form.current?.scrollResponderScrollNativeHandleToKeyboard(field, event.nativeEvent.layout.y + 20, true);
           }}
-          contentContainerStyle={[styles.page, plain && { paddingHorizontal: 0 }, { paddingBottom: 52 }]}><Plain value={!!plain}>{children}</Plain>
+          contentContainerStyle={[styles.page, plain && { paddingHorizontal: 0, gap: 0, paddingTop: 0 }, { paddingBottom: 52 }]}><Plain value={!!plain}>{children}</Plain>
           {onNext && <Button title="Save and Next" disabled={disabled || busy} onPress={() => save(onNext)} />}
         </ScrollView>}
       </View>
@@ -273,8 +276,8 @@ const styles = StyleSheet.create({
   plain: { flex: 1, backgroundColor: C.bg },
   heading: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, paddingHorizontal: 20, paddingTop: 6, paddingBottom: 4 },
   title: { color: C.label, fontWeight: "700", fontSize: 34, letterSpacing: -0.8, flex: 1 },
-  caption: { fontSize: 15, fontWeight: "600", color: C.secondary, marginHorizontal: 16 },
-  foot: { fontSize: 13, color: C.secondary, marginHorizontal: 16 },
+  caption: { fontSize: 15, fontWeight: "600", color: support, marginHorizontal: 16 },
+  foot: { fontSize: 13, color: support, marginHorizontal: 16 },
   group: { backgroundColor: C.cell, borderRadius: GROUP_RADIUS, borderCurve: "continuous", overflow: "hidden" },
   line: { height: StyleSheet.hairlineWidth, marginLeft: 18, backgroundColor: C.separator },
   plainRow: { paddingHorizontal: 20, minHeight: 48 },
@@ -282,7 +285,7 @@ const styles = StyleSheet.create({
   text: { fontSize: 17, color: C.label },
   amount: { fontSize: 17, color: C.label, fontVariant: ["tabular-nums"], flexShrink: 1 },
   value: { fontSize: 17, color: C.label, opacity: 0.75, textAlign: "right", maxWidth: "60%" },
-  secondary: { fontSize: 15, color: C.label, opacity: 0.72 },
+  secondary: { fontSize: 15, color: support },
   dim: { opacity: 0.4 },
   icon: { width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: 22 },
   bar: { paddingHorizontal: 14, paddingVertical: 12, flexDirection: "row", alignItems: "center", gap: 8 },
