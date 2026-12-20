@@ -4,7 +4,7 @@ import Animated from "react-native-reanimated";
 import { busyOnly, colorOf, fitsLine, RESPONSE_WORD, tint, title, titleFit } from "@/lib/calendar";
 import type { CalEvent, Calendar } from "@/lib/types";
 import { C } from "../theme";
-import { fastTime, fastWhenText } from "./format";
+import { fastTime, fastWhenText, opaqueTint } from "./format";
 
 /**
  * How far the grid's text follows a larger text size: its hours, days and chips sit in boxes of fixed points, so past
@@ -37,6 +37,8 @@ type Props = {
   onAction?: (name: string) => void;
   /** Passed from DayGrid so hundreds of chips don't each subscribe to Dimensions. */
   fontScale?: number;
+  /** Passed from DayGrid so chips can pre-blend an opaque tint without an extra child View. */
+  dark?: boolean;
 };
 
 /**
@@ -54,11 +56,13 @@ function EventChipWithWindow(props: Props) {
   return <EventChipInner {...props} fontScale={fontScale} />;
 }
 
-function EventChipInner({ e, cal, past, style, onPress, lines, titleStyle, onTextLayout, width, hitSlop, hidden, actions, onAction, fontScale }: Props & { fontScale: number }) {
+function EventChipInner({ e, cal, past, style, onPress, lines, titleStyle, onTextLayout, width, hitSlop, hidden, actions, onAction, fontScale, dark }: Props & { fontScale: number }) {
   const color = colorOf(e, cal);
   const r = e.self_response;
   const busy = busyOnly(e, cal);
   const unanswered = r === "needsAction";
+  const tintAlpha = (r === "tentative" || busy ? 0.12 : r === "declined" ? 0.08 : 0.22) * (past ? 0.6 : 1);
+  const opaqueBg = !unanswered && dark !== undefined ? opaqueTint(color, tintAlpha, dark) : undefined;
   // the chip's room for a line: its width less its padding
   const room = width ? width - 13 : 0;
   const scale = Math.min(fontScale, GRID_TEXT_MAX);
@@ -104,6 +108,7 @@ function EventChipInner({ e, cal, past, style, onPress, lines, titleStyle, onTex
       onAccessibilityAction={onAction ? (ev) => onAction(ev.nativeEvent.actionName) : undefined}
       style={({ pressed }) => [
         styles.chip,
+        opaqueBg !== undefined && { backgroundColor: opaqueBg },
         // not answered yet: an outline only (a dashed border takes one width all round on iOS)
         unanswered && { borderColor: color, borderStyle: "dashed", borderWidth: 1 },
         r === "declined" && { opacity: 0.55 },
@@ -111,9 +116,9 @@ function EventChipInner({ e, cal, past, style, onPress, lines, titleStyle, onTex
         style,
       ]}
     >
-      {/* the tint, over an opaque chip: one beside or over another never shows the other through */}
-      {!unanswered ? (
-        <View style={[StyleSheet.absoluteFill, { backgroundColor: tint(color, (r === "tentative" || busy ? 0.12 : r === "declined" ? 0.08 : 0.22) * (past ? 0.6 : 1)) }]} />
+      {/* when dark mode is known, the tint is pre-blended onto the opaque chip container to save 1 UIView + alpha blend per chip */}
+      {!unanswered && opaqueBg === undefined ? (
+        <View style={[StyleSheet.absoluteFill, { backgroundColor: tint(color, tintAlpha) }]} />
       ) : null}
       <View style={[styles.bar, { backgroundColor: color }, (unanswered || past) && { opacity: 0.5 }]} />
       {titleStyle ? (

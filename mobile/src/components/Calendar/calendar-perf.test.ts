@@ -3,7 +3,7 @@ import { eventSteps } from "@/lib/a11y";
 import { addDays, agendaDays, DAY, dayLabel, hourLabel, layoutDay, longDay, startOfDay, startOfWeek, stripStatus, time, whenText } from "@/lib/calendar";
 import type { CalEvent } from "@/lib/types";
 import { bucketWindowEvents, buildAgendaSections, clampRenderRange, createWeekBatcher, sameEventList, sliceWeekEvents, stepRenderRange } from "./buckets";
-import { cachedEventSteps, fastDayLabel, fastHourLabels, fastLongDay, fastMonthTitle, fastStripStatus, fastTime, fastWhenText, resetFormatCaches } from "./format";
+import { cachedEventSteps, fastDayLabel, fastHourLabels, fastLongDay, fastMonthTitle, fastStripStatus, fastTime, fastWhenText, opaqueTint, resetFormatCaches } from "./format";
 
 let nextId = 1;
 const mk = (over: Partial<CalEvent> = {}): CalEvent => ({
@@ -265,37 +265,55 @@ describe("format.ts matches lib/calendar.ts and lib/a11y.ts verbatim", () => {
     expect(cachedEventSteps(allDay, true)).toBe(cachedEventSteps(allDay, true));
     expect(cachedEventSteps(longEv, false)).toBe(cachedEventSteps(shortEv, false));
   });
+  test("opaqueTint pre-blends hex colors identically over light (#fff) and dark (#000) backgrounds", () => {
+    // pure blue #007aff over white at 0.22: R=Math.round(0*0.22 + 255*0.78)=199, G=Math.round(122*0.22 + 255*0.78)=226, B=Math.round(255*0.22 + 255*0.78)=255
+    expect(opaqueTint("#007aff", 0.22, false)).toBe("rgb(199,226,255)");
+    // pure blue #007aff over black at 0.22: R=0, G=Math.round(122*0.22)=27, B=Math.round(255*0.22)=56
+    expect(opaqueTint("#007aff", 0.22, true)).toBe("rgb(0,27,56)");
+    // 3-digit hex expands cleanly
+    expect(opaqueTint("#f00", 0.5, false)).toBe("rgb(255,128,128)");
+    expect(opaqueTint("#f00", 0.5, true)).toBe("rgb(128,0,0)");
+    // invalid hex falls back to system gray (142, 142, 147) matching lib/calendar.ts tint()
+    expect(opaqueTint("xyz", 1, false)).toBe("rgb(142,142,147)");
+    // repeated hits return identical cached string
+    expect(opaqueTint("#007aff", 0.22, false)).toBe("rgb(199,226,255)");
+  });
 });
 
 describe("clampRenderRange & stepRenderRange", () => {
-  test("initial mount starts with visible days + 1 neighbor and steps cleanly to full stripWindow", () => {
+  test("initial mount starts with visible days + 1 neighbor and steps 1 column per frame to full stripWindow", () => {
     const lo = 724, hi = 739, first = 730, columns = 3; // 3-day grid, 15 cols total
     let r = clampRenderRange(null, lo, hi, first, columns);
     expect(r).toEqual({ lo: 729, hi: 734 }); // visible [730..732] + 1 each side
     const steps: { lo: number; hi: number }[] = [];
     while (r.lo > lo || r.hi < hi) {
-      r = stepRenderRange(r, lo, hi, 2);
+      const next = stepRenderRange(r, lo, hi, 1);
+      // each step adds exactly 1 total column so no single frame mounts 2-6 busy columns
+      expect((next.hi - next.lo) - (r.hi - r.lo)).toBe(1);
+      r = next;
       steps.push(r);
     }
-    expect(steps).toEqual([
-      { lo: 727, hi: 736 },
-      { lo: 725, hi: 738 },
-      { lo: 724, hi: 739 },
-    ]);
+    expect(steps.length).toBe(10);
+    expect(steps[0]).toEqual({ lo: 729, hi: 735 }); // ties favor forward/right
+    expect(steps[1]).toEqual({ lo: 728, hi: 735 }); // then balances left
+    expect(steps[steps.length - 1]).toEqual({ lo: 724, hi: 739 });
     // stable reference once converged
     expect(clampRenderRange(r, lo, hi, first + 1, columns)).toBe(r);
-    expect(stepRenderRange(r, lo, hi, 2)).toBe(r);
+    expect(stepRenderRange(r, lo, hi, 1)).toBe(r);
   });
 
-  test("swipe settle shift trims old tail, preserves mounted middle, and expands new tail incrementally", () => {
+  test("swipe settle shift trims old tail, preserves mounted middle, and expands new tail 1 column per frame", () => {
     // Previously full [724, 739), swipe 3 days right -> target [727, 742), first = 733
     const prev = { lo: 724, hi: 739 };
     const clamped = clampRenderRange(prev, 727, 742, 733, 3);
     expect(clamped).toEqual({ lo: 727, hi: 739 }); // trimmed left 3, kept 12 mounted untouched
-    const s1 = stepRenderRange(clamped, 727, 742, 2);
-    expect(s1).toEqual({ lo: 727, hi: 741 });
-    const s2 = stepRenderRange(s1, 727, 742, 2);
-    expect(s2).toEqual({ lo: 727, hi: 742 });
+    const s1 = stepRenderRange(clamped, 727, 742, 1);
+    expect(s1).toEqual({ lo: 727, hi: 740 });
+    const s2 = stepRenderRange(s1, 727, 742, 1);
+    expect(s2).toEqual({ lo: 727, hi: 741 });
+    const s3 = stepRenderRange(s2, 727, 742, 1);
+    expect(s3).toEqual({ lo: 727, hi: 742 });
+    expect(stepRenderRange(s3, 727, 742, 1)).toBe(s3);
   });
 
   test("far jump with non-overlapping window resets cleanly to new visible core + 1 neighbor", () => {

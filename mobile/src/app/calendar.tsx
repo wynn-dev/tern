@@ -2,7 +2,7 @@ import SegmentedControlClass, { type SegmentedControlProps } from "@react-native
 import { haptic } from "@/lib/haptics";
 import { router, Stack } from "expo-router";
 import { SymbolView } from "expo-symbols";
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Directions, GestureDetector, useFlingGesture } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -65,7 +65,97 @@ function MonthButton({ title }: { title: string }) {
   );
 }
 
+const renderMonthTitle = ({ children }: { children: string }) => <MonthButton title={children} />;
+
 const daysWord = (n: number) => (n === 1 ? "Day" : n === 7 ? "Week" : `${n} Days`);
+
+/**
+ * Navigation bar title and native toolbars isolated from CalendarScreen's high-frequency state (`anchor`, `events`,
+ * `now`, `win`), so horizontal day swipes within the same month and background week loads never rebuild the native
+ * UINavigationBar / iOS liquid-glass toolbars.
+ */
+const CalendarChrome = memo(function CalendarChrome({
+  headerTitle,
+  none,
+  regular,
+  mode,
+  columns,
+  pickColumns,
+  go,
+  toToday,
+  setMode,
+  quickAdd,
+}: {
+  headerTitle: string;
+  none: boolean;
+  regular: boolean;
+  mode: "days" | "agenda";
+  columns: number;
+  pickColumns: (n: number) => void;
+  go: (n: number) => void;
+  toToday: () => void;
+  setMode: (m: "days" | "agenda") => void;
+  quickAdd: () => void;
+}) {
+  const places = usePlaces("calendar");
+  const screenOptions = useMemo(
+    () => ({
+      title: headerTitle,
+      // the month's name goes to a date, as Calendar's month does: a month to pick a day from. With no
+      // calendar there is no day to go to, so it's a plain title.
+      headerTitle: none ? undefined : renderMonthTitle,
+      headerLargeTitle: false,
+      headerTransparent: false,
+      headerBackTitle: "Inbox",
+      // opened as a place, straight on Mail, Mail beside it is the way back; over a thread, Back leads there
+      headerBackVisible: !places.onMail,
+    }),
+    [headerTitle, none, places.onMail],
+  );
+  const segmentedValues = useMemo(() => ["Agenda", daysWord(columns)], [columns]);
+  return (
+    <>
+      <Stack.Screen options={screenOptions} />
+      {/* Mail, Calendar and Money first, where they are on Mail and Money; Calendar's own buttons after them */}
+      <Stack.Toolbar placement="left">{places.buttons()}</Stack.Toolbar>
+      <Stack.Toolbar placement="right">
+        {/* how many days side by side: right on the calendar, as Fantastical has it; a pinch on the grid does the same */}
+        <Stack.Toolbar.Menu hidden={none} icon="rectangle.split.3x1" accessibilityLabel="Days Shown">
+          <Stack.Toolbar.Menu inline title={regular ? "Days Shown, Unfolded" : "Days Shown, Folded"}>
+            {COLUMN_CHOICES.map((n) => (
+              <Stack.Toolbar.MenuAction key={n} isOn={mode === "days" && columns === n} onPress={() => pickColumns(n)}>
+                {n === 1 ? "1 Day" : n === 7 ? "Week" : `${n} Days`}
+              </Stack.Toolbar.MenuAction>
+            ))}
+          </Stack.Toolbar.Menu>
+        </Stack.Toolbar.Menu>
+        <Stack.Toolbar.Button hidden={none} icon="checklist" onPress={() => router.push("/calendars")} accessibilityLabel="Calendars" />
+        <Stack.Toolbar.Button icon="magnifyingglass" onPress={() => router.push("/find")} accessibilityLabel="Find" accessibilityHint="Searches Mail, Calendar and Money" />
+      </Stack.Toolbar>
+      {/* unfolded, the days step back and on either side of Today, in one pill as on iPad: up in the rail they sat
+          under the back chevron, two "<" one above the other */}
+      <Stack.Toolbar>
+        <Stack.Toolbar.Button hidden={mode === "agenda" || !regular || none} icon="chevron.left" onPress={() => go(-columns)} accessibilityLabel={`Previous ${daysWord(columns).toLowerCase()}`} />
+        <Stack.Toolbar.Button hidden={none} onPress={toToday} accessibilityLabel="Today">
+          Today
+        </Stack.Toolbar.Button>
+        <Stack.Toolbar.Button hidden={mode === "agenda" || !regular || none} icon="chevron.right" onPress={() => go(columns)} accessibilityLabel={`Next ${daysWord(columns).toLowerCase()}`} />
+        <Stack.Toolbar.Spacer />
+        {/* the segmented control is its own pill: no second capsule round it */}
+        <Stack.Toolbar.View hidden={none} hidesSharedBackground>
+          <SegmentedControl
+            values={segmentedValues}
+            selectedIndex={mode === "agenda" ? 0 : 1}
+            onChange={(e) => setMode(e.nativeEvent.selectedSegmentIndex === 0 ? "agenda" : "days")}
+            style={{ width: 170 }}
+          />
+        </Stack.Toolbar.View>
+        <Stack.Toolbar.Spacer />
+        <Stack.Toolbar.Button icon="plus" disabled={none} onPress={() => quickAdd()} accessibilityLabel="New Event" />
+      </Stack.Toolbar>
+    </>
+  );
+});
 
 /**
  * Every calendar of every account: the agenda, or days side by side on an hour grid, as many as you pick from the
@@ -77,7 +167,6 @@ export default function CalendarScreen() {
   const { left, right, bottom } = useSafeAreaInsets();
   const { sizeClass } = useSizeClass();
   const regular = sizeClass === "regular";
-  const places = usePlaces("calendar");
   const anchor = useCal((s) => s.anchor);
   const mode = useCal((s) => s.mode);
   const setAnchor = useCal((s) => s.setAnchor);
@@ -221,56 +310,18 @@ export default function CalendarScreen() {
 
   return (
     <>
-      <Stack.Screen
-        options={{
-          title: headerTitle,
-          // the month's name goes to a date, as Calendar's month does: a month to pick a day from. With no
-          // calendar there is no day to go to, so it's a plain title.
-          headerTitle: none ? undefined : ({ children }) => <MonthButton title={children} />,
-          headerLargeTitle: false,
-          headerTransparent: false,
-          headerBackTitle: "Inbox",
-          // opened as a place, straight on Mail, Mail beside it is the way back; over a thread, Back leads there
-          headerBackVisible: !places.onMail,
-        }}
+      <CalendarChrome
+        headerTitle={headerTitle}
+        none={!!none}
+        regular={regular}
+        mode={mode}
+        columns={columns}
+        pickColumns={pickColumns}
+        go={go}
+        toToday={toToday}
+        setMode={setMode}
+        quickAdd={quickAdd}
       />
-      {/* Mail, Calendar and Money first, where they are on Mail and Money; Calendar's own buttons after them */}
-      <Stack.Toolbar placement="left">{places.buttons()}</Stack.Toolbar>
-      <Stack.Toolbar placement="right">
-        {/* how many days side by side: right on the calendar, as Fantastical has it; a pinch on the grid does the same */}
-        <Stack.Toolbar.Menu hidden={!!none} icon="rectangle.split.3x1" accessibilityLabel="Days Shown">
-          <Stack.Toolbar.Menu inline title={regular ? "Days Shown, Unfolded" : "Days Shown, Folded"}>
-            {COLUMN_CHOICES.map((n) => (
-              <Stack.Toolbar.MenuAction key={n} isOn={mode === "days" && columns === n} onPress={() => pickColumns(n)}>
-                {n === 1 ? "1 Day" : n === 7 ? "Week" : `${n} Days`}
-              </Stack.Toolbar.MenuAction>
-            ))}
-          </Stack.Toolbar.Menu>
-        </Stack.Toolbar.Menu>
-        <Stack.Toolbar.Button hidden={!!none} icon="checklist" onPress={() => router.push("/calendars")} accessibilityLabel="Calendars" />
-        <Stack.Toolbar.Button icon="magnifyingglass" onPress={() => router.push("/find")} accessibilityLabel="Find" accessibilityHint="Searches Mail, Calendar and Money" />
-      </Stack.Toolbar>
-      {/* unfolded, the days step back and on either side of Today, in one pill as on iPad: up in the rail they sat
-          under the back chevron, two "<" one above the other */}
-      <Stack.Toolbar>
-        <Stack.Toolbar.Button hidden={mode === "agenda" || !regular || !!none} icon="chevron.left" onPress={() => go(-columns)} accessibilityLabel={`Previous ${daysWord(columns).toLowerCase()}`} />
-        <Stack.Toolbar.Button hidden={!!none} onPress={toToday} accessibilityLabel="Today">
-          Today
-        </Stack.Toolbar.Button>
-        <Stack.Toolbar.Button hidden={mode === "agenda" || !regular || !!none} icon="chevron.right" onPress={() => go(columns)} accessibilityLabel={`Next ${daysWord(columns).toLowerCase()}`} />
-        <Stack.Toolbar.Spacer />
-        {/* the segmented control is its own pill: no second capsule round it */}
-        <Stack.Toolbar.View hidden={!!none} hidesSharedBackground>
-          <SegmentedControl
-            values={["Agenda", daysWord(columns)]}
-            selectedIndex={mode === "agenda" ? 0 : 1}
-            onChange={(e) => setMode(e.nativeEvent.selectedSegmentIndex === 0 ? "agenda" : "days")}
-            style={{ width: 170 }}
-          />
-        </Stack.Toolbar.View>
-        <Stack.Toolbar.Spacer />
-        <Stack.Toolbar.Button icon="plus" disabled={!!none} onPress={() => quickAdd()} accessibilityLabel="New Event" />
-      </Stack.Toolbar>
 
       <View style={[styles.root, { paddingLeft: left, paddingRight: right }]} collapsable={false}>
         <Notices />
