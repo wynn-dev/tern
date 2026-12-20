@@ -1,7 +1,20 @@
 import { expect, test } from "bun:test";
 import type { Account, Transaction } from "../../../money/src/shared/types";
 import { decimal, minor, type Api, type RequestOptions } from "./data";
-import { accountGroups, changes, checkEntries, deletion, filters, grouping, holdingSummary, undoImport } from "./ledger";
+import { accountGroups, changes, checkEntries, deletion, filters, grouping, holdingSummary, subtotal, timeAxis, undoImport } from "./ledger";
+
+test("the account chart spaces irregular valuations by date, not by sample count", () => {
+  const history = ["2026-03-01", "2026-03-03", "2026-03-31"].map(date => ({ date, value: 100 }));
+  expect(timeAxis(history)).toEqual([0, 2 / 30, 1]);
+  expect(timeAxis(history.slice(0, 1))).toEqual([0]);
+});
+
+test("account subtotals never sum mixed currencies or value missing rates at zero", () => {
+  const accounts = [{ balance: 450, budgetBalance: 300 }, { balance: -210, budgetBalance: null }] as Account[];
+  expect(subtotal(accounts, true)).toEqual({ amount: 240, missing: 0 });
+  expect(subtotal(accounts, false)).toEqual({ amount: 300, missing: 1 });
+  expect(subtotal(accounts.slice(1), false)).toEqual({ amount: null, missing: 1 });
+});
 
 test("account groups always separate closed accounts and show each account once", () => {
   const accounts = [{ type: "savings", currency: "EUR", onBudget: true }, { type: "investment", currency: "GBP", onBudget: false },

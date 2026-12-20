@@ -2,9 +2,8 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { SymbolView, type SymbolViewProps } from "expo-symbols";
 import { Children, createContext, Fragment, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Alert, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View,
-  type ColorValue, type StyleProp, type TextInputProps, type TextStyle } from "react-native";
+  type ColorValue, type ScrollViewInstance, type StyleProp, type TextInputProps, type TextStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { BAR_TEXT_MAX, C, GROUP_RADIUS } from "@/components/theme";
 import { haptic } from "@/lib/haptics";
 import { useSheetInsets } from "@/lib/useSheetInsets";
@@ -67,7 +66,7 @@ type Icon = SymbolViewProps["name"];
 
 export function Heading({ title, action }: HeadingProps) {
   return <View style={styles.heading}>
-    <Text accessibilityRole="header" numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.76} style={styles.title}>{title}</Text>
+    <Text accessibilityRole="header" numberOfLines={title.length > 18 ? 2 : 1} adjustsFontSizeToFit minimumFontScale={0.62} style={styles.title}>{title}</Text>
     {action}
   </View>;
 }
@@ -158,6 +157,7 @@ export function Sheet({ title, onClose, onSave, onNext, saveLabel, dirty, disabl
 }) {
   const { suspended } = useMoney();
   const { left, right } = useSheetInsets();
+  const form = useRef<ScrollViewInstance>(null);
   const saving = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -186,10 +186,14 @@ export function Sheet({ title, onClose, onSave, onNext, saveLabel, dirty, disabl
           </Pressable> : <View style={styles.icon} />}
         </View>
         {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
-        {list ? children : <KeyboardAwareScrollView keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled" bottomOffset={22}
+        {list ? children : <ScrollView ref={form} automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled"
+          onLayout={event => {
+            const field = TextInput.State.currentlyFocusedInput();
+            if (field) form.current?.scrollResponderScrollNativeHandleToKeyboard(field, event.nativeEvent.layout.y + 20, true);
+          }}
           contentContainerStyle={[styles.page, { paddingBottom: 52 }]}>{children}
           {onNext && <Button title="Save and Next" disabled={disabled || busy} onPress={() => save(onNext)} />}
-        </KeyboardAwareScrollView>}
+        </ScrollView>}
       </View>
     </View>
   </Modal>;
@@ -207,8 +211,8 @@ const styles = StyleSheet.create({
   row: { paddingHorizontal: 18, paddingVertical: 8, minHeight: 50, flexDirection: "row", gap: 10, alignItems: "center" },
   text: { fontSize: 17, color: C.label },
   amount: { fontSize: 17, color: C.label, fontVariant: ["tabular-nums"], flexShrink: 1 },
-  value: { fontSize: 17, color: C.secondary, textAlign: "right", maxWidth: "60%" },
-  secondary: { fontSize: 15, color: C.secondary },
+  value: { fontSize: 17, color: C.label, opacity: 0.75, textAlign: "right", maxWidth: "60%" },
+  secondary: { fontSize: 15, color: C.label, opacity: 0.72 },
   dim: { opacity: 0.4 },
   icon: { width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: 22 },
   bar: { paddingHorizontal: 14, paddingVertical: 12, flexDirection: "row", alignItems: "center", gap: 8 },

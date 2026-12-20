@@ -4,6 +4,17 @@ import { operation, type Role } from "./operation";
 
 export const grouping = ["Type", "Budget", "Currency"] as const;
 
+export function timeAxis(points: AccountValue[]) {
+  const dates = points.map(item => Date.parse(item.date));
+  const days = dates[dates.length - 1] - dates[0];
+  return dates.map(date => days ? (date - dates[0]) / days : 0);
+}
+
+export function subtotal(accounts: Account[], native: boolean) {
+  const balances = accounts.map(account => native ? account.balance : account.budgetBalance).filter(amount => amount != null);
+  return { amount: balances.length ? balances.reduce((sum, amount) => sum + amount, 0) : null, missing: accounts.length - balances.length };
+}
+
 export function accountGroups(accounts: Account[], group: typeof grouping[number]) {
   const active = accounts.filter(account => !account.closed);
   const result = group === "Budget" ? [true, false].map(budget => ({

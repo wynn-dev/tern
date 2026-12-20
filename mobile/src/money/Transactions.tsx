@@ -120,7 +120,7 @@ export function Register({ accounts, account }: { accounts: Account[]; account?:
           {selected.length === 2 && <IconButton title="Link as Transfer" icon="link" disabled={action.busy} onPress={link} />}
           <IconButton title="Delete" icon="trash" disabled={!selected.length} onPress={() => remove(selected, () => select(null))} />
         </View> : <View style={styles.actions}>
-          <View style={{ flex: 1 }}><Search value={text} onChange={value => { setText(value); pin(undefined); list.current?.scrollToOffset({ offset: 0, animated: false }); }} hint="Payee, category or amount" /></View>
+          <View style={{ flex: 1 }}><Search value={text} onChange={value => { setText(value); pin(undefined); list.current?.scrollToOffset({ offset: 0, animated: false }); }} hint={wide && detail ? "Search" : "Payee, category or amount"} /></View>
           <IconButton title="Filters" icon={active ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle"} onPress={() => show("filter")} />
         </View>}
         {summary && <View style={styles.summary}>
@@ -142,18 +142,39 @@ export function Register({ accounts, account }: { accounts: Account[]; account?:
         renderItem={({ item, index }) => {
           const label = item.transferId ? item.categoryName ?? "Transfer" : item.categoryName ?? (takesCategory(accounts, item.accountId) ? "Uncategorized" : "");
           const selectedRow = selection ? selection.includes(item.id) : item.id === (detail ?? pinned);
+          const pending = item.status === "pending";
+          const name = transactionTitle(item);
+          const unit = currency(item.accountId);
+          const erase = () => remove([item], () => open(undefined));
+          const subtitle = !label || filter.uncategorized || filter.categoryIds?.length === 1 ? item.accountName : label;
           return <>
             {rows[index - 1]?.date !== item.date && <Text style={styles.date}>{transactionDay(item.date)}</Text>}
-            <Swipeable enabled={!selection} overshootRight={false} renderRightActions={(_, __, swipe) => <>
-              <Pressable style={styles.edit} accessibilityRole="button" onPress={() => { swipe.close(); show(item); }}><Text style={styles.white}>Edit</Text></Pressable>
-              <Pressable style={[styles.edit, { backgroundColor: C.red }]} accessibilityRole="button" onPress={() => { swipe.close(); remove([item], () => open(undefined)); }}><Text style={styles.white}>Delete</Text></Pressable>
-            </>}>
+            <Swipeable enabled={!selection} overshootRight={false} childrenContainerStyle={{ backgroundColor: C.bg }} renderRightActions={(_, __, swipe) =>
+              <View accessibilityElementsHidden style={styles.swipe}>
+                <Pressable style={styles.edit} accessibilityRole="button" accessibilityLabel="Edit" onPress={() => { swipe.close(); show(item); }}>
+                  <SymbolView name="pencil" size={21} weight="medium" tintColor={C.bg} />
+                </Pressable>
+                <Pressable style={[styles.edit, { backgroundColor: C.red }]} accessibilityRole="button" accessibilityLabel="Delete" onPress={() => { swipe.close(); erase(); }}>
+                  <SymbolView name="trash" size={19} weight="medium" tintColor="white" />
+                </Pressable>
+              </View>}>
               <Pressable accessibilityRole="button" accessibilityState={{ selected: selectedRow }} onLongPress={() => toggle(item.id)} onPress={() => view(item)}
+                accessibilityLabel={[name, format(item.amount, unit, true), pending && "Pending", label, item.accountName,
+                  item.balance != null && `Balance ${format(item.balance, unit)}`].filter(Boolean).join(", ")}
+                accessibilityActions={selection ? [] : [{ name: "edit", label: "Edit" }, { name: "select", label: "Select" }, { name: "delete", label: "Delete" }]}
+                onAccessibilityAction={({ nativeEvent: { actionName } }) => {
+                  if (actionName === "edit") show(item);
+                  if (actionName === "select") toggle(item.id);
+                  if (actionName === "delete") erase();
+                }}
                 style={({ pressed }) => [styles.line, (pressed || selectedRow) && styles.selected]}>
                 {selection && <SymbolView name={selectedRow ? "checkmark.circle.fill" : "circle"} tintColor={selectedRow ? C.tint : C.tertiary} size={21} />}
                 <View style={styles.label}>
-                  <Text style={styles.primary} numberOfLines={1}>{transactionTitle(item)}</Text>
-                  <Text style={styles.secondary} numberOfLines={1}>{[item.status === "pending" && "Pending", label, !scoped && item.accountName].filter(Boolean).join("  /  ") || item.accountName}</Text>
+                  <Text style={styles.primary} numberOfLines={1}>{name}</Text>
+                  <View style={styles.subtitle}>
+                    {pending && <SymbolView name="clock" tintColor={C.label} size={14} />}
+                    <Text style={[styles.secondary, selectedRow && { opacity: 0.84 }]} numberOfLines={1}>{subtitle}</Text>
+                  </View>
                 </View>
                 <View style={styles.numbers}>
                   <Amount amount={item.amount} currency={currency(item.accountId)} signed style={{ fontWeight: "500", color: item.amount > 0 && !item.transferId ? C.green : C.label }} />
@@ -269,13 +290,15 @@ const styles = StyleSheet.create({
   root: { flex: 1, flexDirection: "row" }, register: { flex: 1, backgroundColor: C.bg },
   top: { paddingHorizontal: 16, paddingTop: 10, gap: 8 }, actions: { flexDirection: "row", alignItems: "center", flexWrap: "wrap" },
   summary: { flexDirection: "row", alignItems: "center", gap: 12, justifyContent: "space-between", minHeight: 28 },
-  caption: { color: C.secondary, fontSize: 15, fontVariant: ["tabular-nums"] },
-  date: { fontSize: 15, fontWeight: "600", color: C.secondary, paddingHorizontal: 18, paddingTop: 18, paddingBottom: 6 },
+  caption: { color: C.label, opacity: 0.7, fontSize: 15, fontVariant: ["tabular-nums"], flexShrink: 1 },
+  date: { fontSize: 15, fontWeight: "600", color: C.label, opacity: 0.72, paddingHorizontal: 18, paddingTop: 18, paddingBottom: 6 },
   line: { minHeight: 65, marginHorizontal: 8, paddingHorizontal: 10, paddingVertical: 10, gap: 12, flexDirection: "row", alignItems: "center", backgroundColor: C.bg,
     borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
   selected: { backgroundColor: C.selected, borderRadius: 12, borderBottomColor: "transparent" },
   label: { flex: 1, gap: 3 }, primary: { fontSize: 17, fontWeight: "500", color: C.label },
-  secondary: { fontSize: 15, color: C.secondary }, numbers: { maxWidth: "48%", alignItems: "flex-end", gap: 3 },
-  edit: { justifyContent: "center", alignItems: "center", minWidth: 74, backgroundColor: C.blue },
-  white: { color: "white", fontSize: 17, fontWeight: "500" }, detail: { flex: 1, borderLeftWidth: StyleSheet.hairlineWidth, borderColor: C.separator },
+  subtitle: { flexDirection: "row", alignItems: "center", gap: 5 },
+  secondary: { fontSize: 15, color: C.label, opacity: 0.7, flexShrink: 1 }, numbers: { maxWidth: "48%", alignItems: "flex-end", gap: 3 },
+  swipe: { flexDirection: "row", alignItems: "center", gap: 9, paddingHorizontal: 12 },
+  edit: { justifyContent: "center", alignItems: "center", width: 48, height: 48, borderRadius: 24, backgroundColor: C.label },
+  detail: { flex: 1, borderLeftWidth: StyleSheet.hairlineWidth, borderColor: C.separator },
 });

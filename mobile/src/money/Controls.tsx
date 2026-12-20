@@ -56,12 +56,13 @@ export function SwitchRow({ title, value, set, disabled }: { title: string; valu
 
 type Key = number | string | null;
 export type Choice<KeyType extends Key> = { id: KeyType; name: string; detail?: string };
-export function Picker<KeyType extends Key>({ title, choices, value, set, fallback, disabled }: {
+export function Picker<KeyType extends Key>({ title, subtitle, display, choices, value, set, fallback, disabled }: {
+  subtitle?: string; display?: string;
   title: string; choices: Choice<KeyType>[]; value: KeyType; set(value: NoInfer<KeyType>): void; fallback?: string; disabled?: boolean;
 }) {
   const [open, show] = useState(false);
   return <>
-    <Row title={title} value={choices.find(item => item.id === value)?.name ?? fallback ?? "Choose"} disabled={disabled} onPress={() => show(true)} />
+    <Row title={title} subtitle={subtitle} value={display ?? choices.find(item => item.id === value)?.name ?? fallback ?? "Choose"} disabled={disabled} onPress={() => show(true)} />
     {open && <ChoiceSheet title={title} choices={choices} selected={[value]} onClose={() => show(false)}
       pick={id => { set(id); show(false); }} />}
   </>;

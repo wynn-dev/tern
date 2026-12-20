@@ -177,6 +177,6 @@ export function Entry({ id, close, split }: { id: number; close?: () => void; sp
 
 const styles = StyleSheet.create({
   name: { color: C.label, fontWeight: "600", fontSize: 20, textAlign: "center" },
-  day: { color: C.secondary, fontSize: 15 },
+  day: { color: C.label, opacity: 0.72, fontSize: 15 },
   figure: { fontSize: 34, letterSpacing: -0.8, fontWeight: "600", fontVariant: ["tabular-nums"] },
 });
