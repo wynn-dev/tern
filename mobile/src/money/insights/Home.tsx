@@ -5,7 +5,7 @@ import { C } from "@/components/theme";
 import { haptic } from "@/lib/haptics";
 import { homeReads } from "../data";
 import { Page, useBar, useMoney, useRead } from "../native";
-import { NetWorthSparkline, SpendingPaceChart } from "./charts";
+import { SpendingPaceChart } from "./charts";
 import {
   addDays,
   firstDay,
@@ -434,7 +434,6 @@ function UpcomingBlock({ data }: { data: HomeData }) {
 // Scrubbing the line rewrites the figure for that day; letting go returns to today.
 // ---------------------------------------------------------------------------
 
-const HERO_LAYOUT: "pair" | "stack" = "pair";
 
 function FinancialBrief({ data }: { data: HomeData }) {
   const { go } = useMoney();
@@ -447,10 +446,6 @@ function FinancialBrief({ data }: { data: HomeData }) {
   const nwChange = nw && !hasFxGap && nwLatest !== null && nw.points.length > 1
     ? nwLatest - nw.points[0].netWorth
     : null;
-  const nwPoints = useMemo(
-    () => (nw ? nw.points.map((p) => ({ date: p.date, value: p.netWorth })) : []),
-    [nw],
-  );
 
   const byDay = data.spendingByDay;
   const latestDay = Math.max(1, byDay?.current.days.length ?? 1);
@@ -499,10 +494,10 @@ function FinancialBrief({ data }: { data: HomeData }) {
       <Figure
         text={shown ? formatMoney(shown.current, data.currency) : "—"}
         currency={data.currency}
-        size={HERO_LAYOUT === "pair" ? 40 : 52}
+        size={40}
       />
       {sentence ? (
-        <Lede tone={sentence.tone} numberOfLines={1}>
+        <Lede tone={sentence.tone} numberOfLines={2}>
           {sentence.text}
         </Lede>
       ) : null}
@@ -518,26 +513,21 @@ function FinancialBrief({ data }: { data: HomeData }) {
         openNetWorth();
       }}
       style={({ pressed }) => [
-        HERO_LAYOUT === "pair" ? styles.netWorthPair : styles.netWorthStack,
+        styles.netWorthPair,
         pressed && styles.dim,
       ]}
     >
-      <View style={HERO_LAYOUT === "pair" ? styles.figureBlockEnd : styles.figureBlock}>
+      <View style={styles.figureBlockEnd}>
         <Overline>{nwLabel}</Overline>
         <Figure
           text={nwLatest === null ? "—" : formatMoney(nwLatest, data.currency)}
           currency={data.currency}
-          size={HERO_LAYOUT === "pair" ? 24 : 30}
+          size={24}
         />
         <Lede tone={nwTone} numberOfLines={nw?.leftOut.length ? 2 : 1}>
           {nwSentence}
         </Lede>
       </View>
-      {HERO_LAYOUT === "stack" && !hasFxGap && nwPoints.length > 1 ? (
-        <View style={styles.spark}>
-          <NetWorthSparkline points={nwPoints} positive={(nwChange ?? 0) >= 0} height={40} />
-        </View>
-      ) : null}
     </Pressable>
   );
 
@@ -549,7 +539,7 @@ function FinancialBrief({ data }: { data: HomeData }) {
         goalAmount={data.budget?.goal?.amount ?? null}
         activeDay={scrubDay}
         onActiveDayChange={setScrubDay}
-        height={HERO_LAYOUT === "pair" ? 150 : 170}
+        height={150}
       />
       {pace?.comparable ? (
         <View style={styles.legend} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
@@ -564,23 +554,13 @@ function FinancialBrief({ data }: { data: HomeData }) {
 
   return (
     <Column gap={0}>
-      {HERO_LAYOUT === "pair" ? (
-        <View style={styles.lead}>
-          <View style={styles.pair}>
-            {spending}
-            {netWorth}
-          </View>
-          {chart}
-        </View>
-      ) : (
-        <View style={[styles.lead, { gap: 18 }]}>
-          <View style={{ gap: 12 }}>
-            {spending}
-            {chart}
-          </View>
+      <View style={styles.lead}>
+        <View style={styles.pair}>
+          {spending}
           {netWorth}
         </View>
-      )}
+        {chart}
+      </View>
       <NeedsYouBlock data={data} />
       <PlanSection data={data} />
       <DriversSection data={data} />
@@ -778,17 +758,6 @@ const styles = StyleSheet.create({
   netWorthPair: {
     flexShrink: 1,
     maxWidth: "46%",
-  },
-  netWorthStack: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 16,
-    paddingTop: 16,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: C.separator,
-  },
-  spark: {
-    width: 96,
   },
   chart: {
     gap: 6,
