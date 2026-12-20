@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useRef } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef } from "react";
 import { ActivityIndicator, Pressable, SectionList, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
-import { agendaDays, agendaWhen, calendarOf, calName, colorOf, dayLabel, daySpan, eventKey, RESPONSE_WORD, time, title, useCal } from "@/lib/calendar";
+import { agendaWhen, calendarOf, calName, colorOf, daySpan, eventKey, RESPONSE_WORD, title, useCal } from "@/lib/calendar";
 import type { Account, CalEvent, Calendar } from "@/lib/types";
 import { Empty } from "../EmptyState";
 import { C } from "../theme";
+import { buildAgendaSections } from "./buckets";
+import { fastDayLabel, fastTime } from "./format";
 
 type Props = {
   from: number;
@@ -29,10 +31,86 @@ function NothingOn() {
   );
 }
 
+const AgendaSectionHeader = memo(function AgendaSectionHeader({ day, today, onDay }: { day: number; today: number; onDay: (day: number) => void }) {
+  const isToday = day === today;
+  return (
+    <Pressable onPress={() => onDay(day)} style={styles.dayHead} accessibilityRole="header" accessibilityHint="Shows the day">
+      <Text style={[styles.dayText, day < today && { color: C.secondary }, isToday && { color: C.red }]}>
+        {isToday ? "Today" : fastDayLabel(day, "weekdayLong")}
+      </Text>
+      <Text style={styles.dayDate}>{fastDayLabel(day, "dayMonth")}</Text>
+    </Pressable>
+  );
+});
+
+const AgendaRow = memo(function AgendaRow({ e, day, cal, account, multi, past, stacked, whenWidth, onEvent }: {
+  e: CalEvent;
+  day: number;
+  cal?: Calendar;
+  account?: Account;
+  multi: boolean;
+  past: boolean;
+  stacked: boolean;
+  whenWidth: number;
+  onEvent: (e: CalEvent) => void;
+}) {
+  const r = e.self_response;
+  const where = [e.location, cal ? calName(cal, account) : null, multi && account ? account.email : null].filter(Boolean).join(" · ");
+  const w = agendaWhen(e, day);
+  const startLabel = w.kind === "times" ? fastTime(w.start) : w.kind === "starts" || w.kind === "ends" ? fastTime(w.at) : "";
+  const endLabel = w.kind === "times" ? fastTime(w.end) : "";
+  const whenWords = w.kind === "allDay" ? "All day" : w.kind === "times" ? `${startLabel} to ${endLabel}` : `${w.kind === "starts" ? "Starts" : "Ends"} ${startLabel}`;
+  const heading = title(e);
+  const color = colorOf(e, cal);
+  return (
+    <Pressable
+      onPress={() => onEvent(e)}
+      style={({ pressed }) => [styles.row, pressed && { backgroundColor: C.selected }]}
+      accessibilityRole="button"
+      // one sentence, the title first, as Calendar reads a row; not the times before the title
+      accessibilityLabel={[heading, whenWords, r && r !== "accepted" ? RESPONSE_WORD[r] : null, where].filter(Boolean).join(", ")}
+    >
+      {stacked ? null : (
+        <View style={[styles.when, { width: whenWidth }]}>
+          {w.kind === "allDay" ? (
+            <Text style={[styles.whenTop, past && { color: C.secondary }]}>All day</Text>
+          ) : w.kind === "times" ? (
+            <>
+              <Text style={[styles.whenTop, past && { color: C.secondary }]}>{startLabel}</Text>
+              <Text style={styles.whenBottom}>{endLabel}</Text>
+            </>
+          ) : (
+            <>
+              <Text style={styles.whenBottom}>{w.kind}</Text>
+              <Text style={[styles.whenTop, past && { color: C.secondary }]}>{startLabel}</Text>
+            </>
+          )}
+        </View>
+      )}
+      <View style={[styles.bar, { backgroundColor: color }, r === "needsAction" && { backgroundColor: "transparent", borderWidth: 1.5, borderColor: color }]} />
+      <View style={{ flex: 1, minWidth: 0 }}>
+        {stacked ? <Text style={[styles.whenTop, past && { color: C.secondary }]}>{w.kind === "times" ? `${startLabel} – ${endLabel}` : whenWords}</Text> : null}
+        <Text style={[styles.title, (past || r === "declined") && { color: C.secondary }, r === "declined" && styles.struck]} numberOfLines={stacked ? undefined : 2}>
+          {heading}
+        </Text>
+        {r === "needsAction" || r === "tentative" ? <Text style={styles.answer}>{r === "tentative" ? "Maybe" : "Not answered"}</Text> : null}
+        {where ? (
+          <Text style={styles.where} numberOfLines={stacked ? 2 : 1}>
+            {where}
+          </Text>
+        ) : null}
+      </View>
+    </Pressable>
+  );
+});
+
+const keyExtractor = (e: CalEvent | null, i: number) => (e ? eventKey(e) : `none-${i}`);
+
 /** Day by day, what's on: every calendar's events in one list, with each calendar's colour. */
 export function Agenda({ from, to, events, cals, accounts, now, loading, onEvent, onEndReached, onDay }: Props) {
   const today = new Date(now).setHours(0, 0, 0, 0);
-  const sections = useMemo(() => agendaDays(from, to, events, today).map((d) => ({ day: d.day, data: d.events.length ? d.events : [null] })), [from, to, events, today]);
+  const sections = useMemo(() => buildAgendaSections(from, to, events, today), [from, to, events, today]);
+  const accountById = useMemo(() => new Map(accounts.map((a) => [a.id, a] as const)), [accounts]);
   const multi = accounts.length > 1;
   const { fontScale } = useWindowDimensions();
   // at the accessibility sizes the times go over the title, as in Calendar: a column beside it would break both mid-word
@@ -49,6 +127,31 @@ export function Agenda({ from, to, events, cals, accounts, now, loading, onEvent
     if (sections.length) list.current?.scrollToLocation({ sectionIndex: 0, itemIndex: 0, viewPosition: 0, animated: true });
   }, [reveal]);
 
+  const renderSectionHeader = useCallback(
+    ({ section }: { section: { day: number } }) => <AgendaSectionHeader day={section.day} today={today} onDay={onDay} />,
+    [today, onDay],
+  );
+  const renderItem = useCallback(
+    ({ item: e, section }: { item: CalEvent | null; section: { day: number } }) => {
+      if (!e) return <Text style={[styles.nothing, { paddingLeft: stacked ? 36 : 20 + whenWidth + 12 }]}>No events today</Text>;
+      const past = e.all_day ? daySpan(e)[1] <= today : e.end <= now;
+      return (
+        <AgendaRow
+          e={e}
+          day={section.day}
+          cal={calendarOf(cals, e)}
+          account={accountById.get(e.account_id)}
+          multi={multi}
+          past={past}
+          stacked={stacked}
+          whenWidth={whenWidth}
+          onEvent={onEvent}
+        />
+      );
+    },
+    [cals, accountById, multi, now, onEvent, stacked, today, whenWidth],
+  );
+
   if (!sections.length && !loading) {
     return (
       <SafeAreaProvider style={styles.empty}>
@@ -61,74 +164,18 @@ export function Agenda({ from, to, events, cals, accounts, now, loading, onEvent
     <SectionList
       ref={list}
       sections={sections}
-      keyExtractor={(e, i) => (e ? eventKey(e) : `none-${i}`)}
+      keyExtractor={keyExtractor}
       stickySectionHeadersEnabled
       contentInsetAdjustmentBehavior="automatic"
       style={{ backgroundColor: C.bg }}
+      initialNumToRender={16}
+      maxToRenderPerBatch={12}
+      windowSize={7}
       onEndReachedThreshold={0.5}
       onEndReached={onEndReached}
       ListFooterComponent={loading ? <ActivityIndicator style={{ margin: 20 }} /> : <View style={{ height: 120 }} />}
-      renderSectionHeader={({ section }) => {
-        const isToday = section.day === today;
-        return (
-          <Pressable onPress={() => onDay(section.day)} style={styles.dayHead} accessibilityRole="header" accessibilityHint="Shows the day">
-            <Text style={[styles.dayText, section.day < today && { color: C.secondary }, isToday && { color: C.red }]}>
-              {isToday ? "Today" : dayLabel(section.day, { weekday: "long" })}
-            </Text>
-            <Text style={styles.dayDate}>{dayLabel(section.day, { day: "numeric", month: "long" })}</Text>
-          </Pressable>
-        );
-      }}
-      renderItem={({ item: e, section }) => {
-        if (!e) return <Text style={[styles.nothing, { paddingLeft: stacked ? 36 : 20 + whenWidth + 12 }]}>No events today</Text>;
-        const cal = calendarOf(cals, e);
-        const r = e.self_response;
-        const past = e.all_day ? daySpan(e)[1] <= today : e.end <= now;
-        const account = accounts.find((a) => a.id === e.account_id);
-        const where = [e.location, cal ? calName(cal, account) : null, multi && account ? account.email : null].filter(Boolean).join(" · ");
-        const w = agendaWhen(e, section.day);
-        const whenWords = w.kind === "allDay" ? "All day" : w.kind === "times" ? `${time(w.start)} to ${time(w.end)}` : `${w.kind === "starts" ? "Starts" : "Ends"} ${time(w.at)}`;
-        return (
-          <Pressable
-            onPress={() => onEvent(e)}
-            style={({ pressed }) => [styles.row, pressed && { backgroundColor: C.selected }]}
-            accessibilityRole="button"
-            // one sentence, the title first, as Calendar reads a row; not the times before the title
-            accessibilityLabel={[title(e), whenWords, r && r !== "accepted" ? RESPONSE_WORD[r] : null, where].filter(Boolean).join(", ")}
-          >
-            {stacked ? null : (
-              <View style={[styles.when, { width: whenWidth }]}>
-                {w.kind === "allDay" ? (
-                  <Text style={[styles.whenTop, past && { color: C.secondary }]}>All day</Text>
-                ) : w.kind === "times" ? (
-                  <>
-                    <Text style={[styles.whenTop, past && { color: C.secondary }]}>{time(w.start)}</Text>
-                    <Text style={styles.whenBottom}>{time(w.end)}</Text>
-                  </>
-                ) : (
-                  <>
-                    <Text style={styles.whenBottom}>{w.kind}</Text>
-                    <Text style={[styles.whenTop, past && { color: C.secondary }]}>{time(w.at)}</Text>
-                  </>
-                )}
-              </View>
-            )}
-            <View style={[styles.bar, { backgroundColor: colorOf(e, cal) }, r === "needsAction" && { backgroundColor: "transparent", borderWidth: 1.5, borderColor: colorOf(e, cal) }]} />
-            <View style={{ flex: 1, minWidth: 0 }}>
-              {stacked ? <Text style={[styles.whenTop, past && { color: C.secondary }]}>{w.kind === "times" ? `${time(w.start)} – ${time(w.end)}` : whenWords}</Text> : null}
-              <Text style={[styles.title, (past || r === "declined") && { color: C.secondary }, r === "declined" && styles.struck]} numberOfLines={stacked ? undefined : 2}>
-                {title(e)}
-              </Text>
-              {r === "needsAction" || r === "tentative" ? <Text style={styles.answer}>{r === "tentative" ? "Maybe" : "Not answered"}</Text> : null}
-              {where ? (
-                <Text style={styles.where} numberOfLines={stacked ? 2 : 1}>
-                  {where}
-                </Text>
-              ) : null}
-            </View>
-          </Pressable>
-        );
-      }}
+      renderSectionHeader={renderSectionHeader}
+      renderItem={renderItem}
     />
   );
 }
