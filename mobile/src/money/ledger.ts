@@ -92,8 +92,17 @@ function manual(row: Transaction) {
 
 export async function deletion(api: Api, rows: Transaction[], role: Role) {
   const selected = new Map(rows.map(row => [row.id, row]));
+  if (!rows.length || selected.size !== rows.length) throw new Error("The selection changed. Refresh and try again.");
   const outside = rows.filter(row => row.transferId && !selected.has(row.transferId));
-  const extra = outside.filter(row => !row.transferKept).length;
+  const mirrors = new Map<number, Transaction>();
+  const read = (id: number) => api<Transaction>(`/transactions/${id}`);
+  for (const entry of outside) {
+    if (entry.transferKept) continue;
+    const other = await read(entry.transferId!);
+    if (other.id !== entry.transferId || other.transferId !== entry.id) throw new Error("This transfer changed. Refresh and try again.");
+    mirrors.set(other.id, other);
+  }
+  const extra = mirrors.size;
   const count = selected.size + extra;
   const seen = new Set<number>();
   const body: NewTransaction[] = [];
@@ -102,7 +111,7 @@ export async function deletion(api: Api, rows: Transaction[], role: Role) {
     if (!restorable || seen.has(entry.id)) continue;
     let row = entry;
     if (entry.transferId) {
-      const other = selected.get(entry.transferId) ?? await api<Transaction>(`/transactions/${entry.transferId}`);
+      const other = selected.get(entry.transferId) ?? mirrors.get(entry.transferId)!;
       if (other.id !== entry.transferId || other.transferId !== entry.id) throw new Error("This transfer changed. Refresh and try again.");
       seen.add(other.id);
       restorable = manual(other) && other.date === entry.date && other.status === entry.status && other.notes === entry.notes &&
@@ -119,7 +128,13 @@ export async function deletion(api: Api, rows: Transaction[], role: Role) {
     outside.length > extra ? "Separately recorded entries stay, unlinked." : "",
     rows.some(row => /^(er|h|pend):/.test(row.importedId ?? "")) ? "Deleted bank entries won’t return on sync." : "",
     !undo ? "This can’t be undone." : ""].filter(Boolean).join("\n");
-  return { ids: [...selected.keys()], count, undo, message };
+  const commit = async (reload?: () => Promise<Transaction[]>) => {
+    const current = rows.length > 1 && reload ? await reload() : await Promise.all(rows.map(row => read(row.id)));
+    checkEntries(rows, current);
+    for (const other of mirrors.values()) checkEntries([other], [await read(other.id)]);
+    await api("/transactions", { method: "DELETE", body: { ids: [...selected.keys()] } });
+  };
+  return { commit, count, undo, message };
 }
 
 export async function undoImport(api: Api, change: number) {

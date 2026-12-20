@@ -196,8 +196,7 @@ test("paired iPhone edits survive concurrent finance-only reads, Find and export
     expect(items).toMatchObject([{ id: entry.id, notes: "Tickets" }]);
     const plan = await deletion(api, items, grant.role);
     expect(() => checkEntries([entry], items)).toThrow("entry changed");
-    checkEntries(items, [await api<Transaction>(`/transactions/${entry.id}`)]);
-    await api("/transactions", { method: "DELETE", body: { ids: plan.ids } });
+    await plan.commit();
     await plan.undo!();
     expect((await owner("GET", "/transactions")).items).toMatchObject([{ notes: "Tickets", status: "pending", amount: -600 }]);
     const other = await owner("POST", "/accounts", { name: "Savings", type: "savings", currency: "USD" });
@@ -205,7 +204,7 @@ test("paired iPhone edits survive concurrent finance-only reads, Find and export
       accountId: account.id, transferAccountId: other.id, date: "2026-04-04", amount: -500, transferAmount: 579, status: "pending",
     } });
     const pair = await deletion(api, [transfer], grant.role);
-    await api("/transactions", { method: "DELETE", body: { ids: pair.ids } });
+    await pair.commit();
     await pair.undo!();
     const restored = (await api<TransactionPage>("/transactions")).items.filter(row => row.transferId);
     expect(restored).toHaveLength(2);

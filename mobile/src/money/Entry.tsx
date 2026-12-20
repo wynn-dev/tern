@@ -44,10 +44,9 @@ export function useDeleteEntries(reload?: () => Promise<Transaction[]>) {
   const { api, notify, owner } = useMoney();
   const { run } = useAction();
   return (rows: Transaction[], done: () => void) => run(async () => {
-    const { ids, count, message, undo } = await deletion(api, rows, owner ? "owner" : "ledger");
+    const { commit, count, message, undo } = await deletion(api, rows, owner ? "owner" : "ledger");
     confirm(`Delete ${count === 1 ? "Transaction" : `${count} Transactions`}?`, message, "Delete", () => run(async () => {
-      checkEntries(rows, rows.length > 1 && reload ? await reload() : [await api<Transaction>(`/transactions/${ids[0]}`)]);
-      await api("/transactions", { method: "DELETE", body: { ids } });
+      await commit(reload);
       done();
       notify(count === 1 ? "Transaction deleted" : `${count} transactions deleted`, undo);
     }));

@@ -94,6 +94,13 @@ test("generated transfer Undo restores the categorized leg and FX amount only on
   }
 });
 
+test("an edit to the unselected transfer leg during confirmation stops the entire deletion", async () => {
+  const { api, calls } = fixture(second, first, { ...second, categoryId: 6 });
+  const plan = await deletion(api, [first], "ledger");
+  await expect(plan.commit()).rejects.toThrow("entry changed");
+  expect(calls.every(([, options]) => !options)).toBe(true);
+});
+
 test("linked entries stay unlinked unless selected, and a changed leg cannot be guessed from fields", async () => {
   const { api } = fixture({ ...second, id: 90 });
   const linked = { ...first, transferKept: true };
