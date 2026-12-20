@@ -1399,6 +1399,10 @@ export function BudgetScreen({
   );
 
   useBar({
+    title:
+      month.slice(0, 4) === thisMonth.slice(0, 4)
+        ? formatMonthName(month)
+        : formatMonth(month),
     items: [
       {
         key: "previous",
@@ -1407,27 +1411,6 @@ export function BudgetScreen({
         onPress: () => {
           haptic.select();
           switchMonth(addMonths(month, -1));
-        },
-      },
-      {
-        key: "month",
-        label:
-          month === thisMonth
-            ? formatMonth(month)
-            : `${formatMonth(month)}. Go to ${formatMonth(thisMonth)}`,
-        title:
-          month === thisMonth
-            ? formatMonthName(month)
-            : formatMonthShort(month) +
-              (month.slice(0, 4) === thisMonth.slice(0, 4)
-                ? ""
-                : ` ${month.slice(0, 4)}`),
-        on: month !== thisMonth,
-        onPress: () => {
-          if (month !== thisMonth) {
-            haptic.select();
-            switchMonth(thisMonth);
-          }
         },
       },
       {
@@ -1441,18 +1424,27 @@ export function BudgetScreen({
       },
       "space",
       {
-        key: "move",
-        label: "Move Budget",
-        icon: "arrow.left.arrow.right",
-        disabled: !data,
-        onPress: () => setMoveState({ from: null, to: null }),
-      },
-      {
         key: "more",
         label: "Budget Options",
         icon: "ellipsis",
         disabled: !data,
         items: [
+          {
+            key: "move",
+            label: "Move Budget",
+            icon: "arrow.left.arrow.right",
+            onPress: () => setMoveState({ from: null, to: null }),
+          },
+          {
+            key: "today",
+            label: `Go to ${formatMonthName(thisMonth)}`,
+            icon: "calendar",
+            hidden: month === thisMonth,
+            onPress: () => {
+              haptic.select();
+              switchMonth(thisMonth);
+            },
+          },
           {
             key: "goal",
             label: data?.goal ? "Edit Monthly Goal" : "Set Monthly Goal",
@@ -1480,7 +1472,7 @@ export function BudgetScreen({
   });
 
   return (
-    <Page title="Budget">
+    <Page>
       {wide ? (
         <View>
           <View style={styles.wideSplit}>

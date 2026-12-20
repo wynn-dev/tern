@@ -701,6 +701,7 @@ export function HomeScreen({ through }: { through?: string }) {
   };
 
   useBar({
+    title: "Home",
     items: [
       "space",
       {
@@ -717,7 +718,7 @@ export function HomeScreen({ through }: { through?: string }) {
   });
 
   return (
-    <Page title="Home">
+    <Page>
       {accountsQ.isLoading ? (
         <InlineLoad />
       ) : accountsQ.error ? (

@@ -136,7 +136,8 @@ test("identical bank failures each have a named Retry for the right link", async
 test("Custom opens on the report dates without navigating until Apply", () => {
   data.set("/reports/net-worth", { from: "2026-03-01", to: "2026-03-20" });
   const reports = render(ReportScreen, { reportId: "net-worth", search: {} });
-  find(reports(), "FilterButton").props.onPress();
+  reports();
+  barAction("range").onPress!();
   const dates = child(find(reports(), "DateRangeSheet"));
   nodes(dates()).find(node => node.type === "Pressable" && nodes(node).some(item => item.props.children === "Custom"))!.props.onPress();
   expect(go).not.toHaveBeenCalled();
@@ -151,7 +152,7 @@ test("past balances stay unavailable instead of using the live account when clos
     points: [{ date: "2026-03-20", netWorth: 0 }], accounts: [{ id: 1, name: "Cash", group: "cash", change: null, end: null }] });
   const reports = render(ReportScreen, { reportId: "net-worth", search: {} });
   const view = child(find(reports(), "NetWorthView"))();
-  expect(find(view, "Row", "Cash").props.value).toBe("—");
+  expect(find(view, "Item", "Cash").props.value).toBe("—");
   expect(nodes(view).some(node => node.props.children === "Missing FX rates")).toBe(true);
 });
 
