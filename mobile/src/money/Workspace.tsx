@@ -1,7 +1,7 @@
 import { fetch } from "expo/fetch";
 import { router, Stack, useIsFocused } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, AppState, useColorScheme, View } from "react-native";
+import { Alert, AppState, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useStore } from "zustand";
 import { Empty } from "@/components/EmptyState";
@@ -36,12 +36,11 @@ export function Workspace({ start }: { start: "money" | "find" }) {
   const server = pairing?.token && pairing.deviceId ? pairing.server : "";
   const find = useMemo(() => createFind(transport(server, fetch, () => {
     if (pairing === useSession.getState().pairing) void signOut();
-  }, pairing?.token ?? null, denied, pairing), start), [server, pairing, start]);
+  }, pairing?.token ?? null, denied), start), [server, pairing, start]);
   const { screen, access, editor, suspended } = useStore(find.store);
   const focused = useIsFocused();
   const [active, setActive] = useState(AppState.currentState === "active");
   const { left, right, bottom } = useSafeAreaInsets();
-  const scheme = useColorScheme() === "dark" ? "dark" : "light";
   const regular = useSizeClass().sizeClass === "regular";
   // Money's places, once the Money open here says where it is: Tern draws them, Money draws none of its own
   const [sections, setSections] = useState<(Where & { go: (to: Place) => void }) | null>(null);
@@ -159,7 +158,7 @@ export function Workspace({ start }: { start: "money" | "find" }) {
         {!server ? <Empty icon="lock" title="Pair with Tern First" line={PAIR_FIRST} /> : !active && !suspended ? null :
           screen.kind === "mail" ? <Reader standalone account={screen.account} thread={screen.thread} /> :
           screen.kind === "find" ? <Results find={find} /> :
-          access?.state === "linked" && focused ? <Surface key={`${access.role}:${access.context}`} context={access.context} role={access.role} code={access.role === "ledger" ? access.code : undefined} find={find} open={screen.id} onBack={onBack} onFind={openFind} scheme={scheme} onSections={setSections} /> :
+          access?.state === "linked" && focused ? <Surface key={`${access.role}:${access.context}`} context={access.context} role={access.role} find={find} open={screen.id} onBack={onBack} onFind={openFind} onSections={setSections} /> :
           <Closed access={access} retry={find.refresh} server={server} />}
         </View>
       </View>

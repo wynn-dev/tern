@@ -59,7 +59,7 @@ test("each edit separately checks access; 204, 404, rejection and change of owne
   expect(calls.filter(v => v.endsWith("/operation"))).toHaveLength(3);
 });
 
-test("each opening verifies the grant and reads fresh data; only the same pairing and context reuse the static app", async () => {
+test("each opening verifies the grant and reads fresh data; no app document is requested", async () => {
   const pairing = { server, token: "synthetic", deviceId: "phone" };
   const calls: string[] = [];
   let context = "first";
@@ -68,12 +68,10 @@ test("each opening verifies the grant and reads fresh data; only the same pairin
       const path = url.split("/").at(-1)!;
       calls.push(path);
       if (path === "status") return Response.json({ ...linked, context });
-      if (path === "app") return new Response("synthetic app", { headers: { "content-type": "text/plain", "cache-control": "no-store" } });
       return Response.json([]);
-    }, () => {}, phone.token, new Set(), phone);
+    }, () => {}, phone.token);
     const signal = new AbortController().signal;
     await api.status(signal);
-    expect(await api.app(context, signal)).toBe("synthetic app");
     await api.operation(context, { method: "GET", path: "/accounts" }, signal);
   };
   await open();
@@ -81,7 +79,7 @@ test("each opening verifies the grant and reads fresh data; only the same pairin
   context = "rotated";
   await open();
   await open({ ...pairing, deviceId: "another" });
-  expect(calls).toEqual(["status", "app", "operation", "status", "operation", "status", "app", "operation", "status", "app", "operation"]);
+  expect(calls).toEqual(["status", "operation", "status", "operation", "status", "operation", "status", "operation"]);
 });
 
 test("a delayed read is dropped on revocation, role change, grant rotation, exit or refusal", async () => {
