@@ -3,25 +3,69 @@ import type { Account, Address, Message, Thread } from "./types";
 const DAY = 86_400_000;
 export const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 
+type Formatters = {
+  time: Intl.DateTimeFormat;
+  weekday: Intl.DateTimeFormat;
+  monthDay: Intl.DateTimeFormat;
+  shortDate: Intl.DateTimeFormat;
+  msgDate: Intl.DateTimeFormat;
+  msgDateYear: Intl.DateTimeFormat;
+  fullDate: Intl.DateTimeFormat;
+  quoteDate: Intl.DateTimeFormat;
+  quoted: Intl.DateTimeFormat;
+};
+
+let fmtCache: Formatters | null = null;
+let fmtTz = "";
+const currentTz = () =>
+  `${typeof process !== "undefined" ? (process.env?.TZ ?? "") : ""}|${new Date(2026, 0, 1).getTimezoneOffset()}|${new Date(2026, 6, 1).getTimezoneOffset()}`;
+
+function fmt(): Formatters {
+  const tz = currentTz();
+  if (!fmtCache || fmtTz !== tz) {
+    fmtTz = tz;
+    fmtCache = {
+      time: new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }),
+      weekday: new Intl.DateTimeFormat(undefined, { weekday: "long" }),
+      monthDay: new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" }),
+      shortDate: new Intl.DateTimeFormat(undefined, { day: "numeric", month: "numeric", year: "2-digit" }),
+      msgDate: new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short" }),
+      msgDateYear: new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" }),
+      fullDate: new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" }),
+      quoteDate: new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" }),
+      quoted: new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }),
+    };
+  }
+  return fmtCache;
+}
+
+/** Drops cached Intl formatters so timezone or locale changes take effect when returning to the app. */
+export function resetFormatters() {
+  fmtCache = null;
+  fmtTz = "";
+}
+
 /** A list row's date, as Mail shows it: a time today, "Yesterday", a weekday this week, then a date. */
 export function listDate(ms: number, now = new Date()): string {
+  const f = fmt();
   const d = new Date(ms);
   const today = startOfDay(now);
-  if (ms >= today) return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  if (ms >= today) return f.time.format(d);
   if (ms >= today - DAY) return "Yesterday";
-  if (ms >= today - 6 * DAY) return d.toLocaleDateString(undefined, { weekday: "long" });
-  if (d.getFullYear() === now.getFullYear()) return d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
-  return d.toLocaleDateString(undefined, { day: "numeric", month: "numeric", year: "2-digit" });
+  if (ms >= today - 6 * DAY) return f.weekday.format(d);
+  if (d.getFullYear() === now.getFullYear()) return f.monthDay.format(d);
+  return f.shortDate.format(d);
 }
 
 /** A message's date in the reader: "Today at 9:41", "Mon 3 Nov at 9:41". */
 export function messageDate(ms: number, now = new Date()): string {
+  const f = fmt();
   const d = new Date(ms);
-  const time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  const time = f.time.format(d);
   const today = startOfDay(now);
   if (ms >= today) return `Today at ${time}`;
   if (ms >= today - DAY) return `Yesterday at ${time}`;
-  const date = d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", ...(d.getFullYear() !== now.getFullYear() && { year: "numeric" }) });
+  const date = (d.getFullYear() !== now.getFullYear() ? f.msgDateYear : f.msgDate).format(d);
   return `${date} at ${time}`;
 }
 
@@ -40,8 +84,9 @@ export function recipientsLine(m: Pick<Message, "to" | "cc">, mine: string[] = [
 
 /** A message's date in full, for its details: "Wednesday 3 December 2026 at 09:41". */
 export function fullDate(ms: number): string {
+  const f = fmt();
   const d = new Date(ms);
-  return `${d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" })} at ${d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
+  return `${f.fullDate.format(d)} at ${f.time.format(d)}`;
 }
 /** A short name among several: the first of their name, or with none the address's own part. */
 export const firstName = (a: Pick<Address, "name" | "email">) => a.name?.trim().split(/\s+/)[0] || a.email.split("@")[0];
@@ -253,9 +298,9 @@ export function downloaded(written: number, total: number, size: number): { text
  * another day by someone else, never "Today at".
  */
 export function quoteDate(ms: number): string {
+  const f = fmt();
   const d = new Date(ms);
-  const date = d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
-  return `${date} at ${d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
+  return `${f.quoteDate.format(d)} at ${f.time.format(d)}`;
 }
 
 /** What the composer shows over the original under a reply or forward: the lines the message puts above it. */
@@ -268,7 +313,7 @@ export function originalHeading(m: Pick<Message, "from_name" | "from_email" | "i
 /** The original below a reply or forward, as plain text, the way Mail quotes it. */
 export function quoted(m: Message, mode: "reply" | "replyAll" | "forward"): string {
   const from = m.from_name ? `${m.from_name} <${m.from_email}>` : m.from_email;
-  const when = new Date(m.internal_date).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  const when = fmt().quoted.format(new Date(m.internal_date));
   const text = (m.text || m.snippet).trim();
   if (mode === "forward") {
     const to = m.to.map((a) => (a.name ? `${a.name} <${a.email}>` : a.email)).join(", ");

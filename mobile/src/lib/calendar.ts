@@ -342,10 +342,51 @@ export function undoEdit(e: CalEvent, edit: EventEdit): EventEdit {
 
 // ---------- words ----------
 
-export const time = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-export const dayLabel = (ms: number, o: Intl.DateTimeFormatOptions = { weekday: "short", day: "numeric", month: "short" }) =>
-  new Date(ms).toLocaleDateString(undefined, o);
-export const longDay = (ms: number) => dayLabel(ms, { weekday: "long", day: "numeric", month: "long" });
+let timeFmt: Intl.DateTimeFormat | null = null;
+let calTz = "";
+const dayFmts = new Map<string, Intl.DateTimeFormat>();
+const hourCache = new Map<string, string[]>();
+const DEFAULT_DAY_OPTS: Intl.DateTimeFormatOptions = { weekday: "short", day: "numeric", month: "short" };
+const LONG_DAY_OPTS: Intl.DateTimeFormatOptions = { weekday: "long", day: "numeric", month: "long" };
+
+const currentCalTz = () =>
+  `${typeof process !== "undefined" ? (process.env?.TZ ?? "") : ""}|${new Date(2026, 0, 1).getTimezoneOffset()}|${new Date(2026, 6, 1).getTimezoneOffset()}`;
+
+function ensureCalTz() {
+  const tz = currentCalTz();
+  if (calTz !== tz) {
+    calTz = tz;
+    timeFmt = null;
+    dayFmts.clear();
+    hourCache.clear();
+  }
+}
+
+/** Drops cached Intl formatters so timezone or locale changes take effect when returning to the app. */
+export function resetCalendarFormatters() {
+  calTz = "";
+  timeFmt = null;
+  dayFmts.clear();
+  hourCache.clear();
+}
+
+function dayFmt(o: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  ensureCalTz();
+  const key = o === DEFAULT_DAY_OPTS ? "__default__" : o === LONG_DAY_OPTS ? "__long__" : JSON.stringify(o);
+  let f = dayFmts.get(key);
+  if (!f) {
+    f = new Intl.DateTimeFormat(undefined, o);
+    dayFmts.set(key, f);
+  }
+  return f;
+}
+
+export const time = (ms: number) => {
+  ensureCalTz();
+  return (timeFmt ??= new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" })).format(new Date(ms));
+};
+export const dayLabel = (ms: number, o: Intl.DateTimeFormatOptions = DEFAULT_DAY_OPTS) => dayFmt(o).format(new Date(ms));
+export const longDay = (ms: number) => dayLabel(ms, LONG_DAY_OPTS);
 /**
  * What VoiceOver says the day strip shows as it scrolls, in place of UIKit's page count ("page 245 of 487"): the day
  * on screen, or the first and last of them.
@@ -354,6 +395,22 @@ export const stripStatus = (first: number, columns: number) => (columns > 1 ? `$
 /** An hour of the grid's gutter, as the clock reads: "9 AM", "09:00". */
 /** "4 PM" on a 12-hour clock; "16:00" on a 24-hour one, as Calendar writes it (not a bare "16"). */
 export const hourLabel = (h: number, locale?: string) => {
+  ensureCalTz();
+  if (h >= 0 && h < 24 && Number.isInteger(h)) {
+    const k = locale ?? "";
+    let labels = hourCache.get(k);
+    if (!labels) {
+      const fullFmt = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" });
+      const shortFmt = new Intl.DateTimeFormat(locale, { hour: "numeric" });
+      labels = Array.from({ length: 24 }, (_, hour) => {
+        const at = new Date(2000, 0, 1, hour);
+        const full = fullFmt.format(at);
+        return /[^\d\s:.\u200e\u200f]/.test(full) ? shortFmt.format(at) : full;
+      });
+      hourCache.set(k, labels);
+    }
+    return labels[h]!;
+  }
   const at = new Date(2000, 0, 1, h);
   const full = at.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
   // anything past digits and separators is a day period ("PM", "μ.μ."): the hour alone reads better there

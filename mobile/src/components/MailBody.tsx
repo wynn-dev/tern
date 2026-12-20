@@ -1,9 +1,9 @@
 import { router } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import * as WebBrowser from "expo-web-browser";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming } from "react-native-reanimated";
-import { ActivityIndicator, Linking, Modal, Pressable, StyleSheet, Text, useColorScheme, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, Dimensions, Linking, Modal, Pressable, StyleSheet, Text, useColorScheme, useWindowDimensions, View } from "react-native";
 import { WebView, type WebViewMessageEvent, type WebViewProps } from "react-native-webview";
 import { textDirection, withoutQuote } from "@/lib/format";
 import { useSheetInsets } from "@/lib/useSheetInsets";
@@ -87,17 +87,35 @@ type Shown = { key: string; source: { html: string; baseUrl: string } };
  * once drawn, so the mail never blinks blank.
  */
 /** `chrome={false}`: the page alone, without the Load Images banner, the quote toggle or Actual Size (nor its pinch), as in a preview. */
-export function MailBody({ id, html, text, title, chrome = true }: { id: string; html: string; text?: string; title?: string; chrome?: boolean }) {
+export const MailBody = memo(function MailBody({
+  id,
+  html,
+  text,
+  title,
+  chrome = true,
+  fontScale: fontScaleProp,
+  windowWidth: windowWidthProp,
+}: {
+  id: string;
+  html: string;
+  text?: string;
+  title?: string;
+  chrome?: boolean;
+  fontScale?: number;
+  windowWidth?: number;
+}) {
   const dark = useColorScheme() === "dark";
-  const { fontScale, width } = useWindowDimensions();
+  const dims = fontScaleProp !== undefined && windowWidthProp !== undefined ? null : Dimensions.get("window");
+  const fontScale = fontScaleProp ?? dims!.fontScale;
+  const width = windowWidthProp ?? dims!.width;
   const [remote, setRemote] = useState(() => loaded.has(id));
   const [showQuote, setShowQuote] = useState(false);
   const key = `${id}:${showQuote ? "q" : ""}:${fontScale}:${Math.round(width)}`;
   const [height, setHeight] = useState(() => heights.get(key) ?? 0);
   const [zoom, setZoom] = useState(1);
   const [full, setFull] = useState(false);
-  // the page's own width in the reader: with the zoom, the mail's width at its own size
-  const [box, setBox] = useState(0);
+  // the page's own width in the reader: with the zoom, the mail's width at its own size (stored in a ref so onLayout doesn't force an extra render)
+  const box = useRef(0);
   const hasRemote = useMemo(() => hasRemoteContent(html), [html]);
   const split = useMemo(() => splitQuote(html), [html]);
   // decided on the whole mail, so showing the quote doesn't turn the page light or dark
@@ -105,6 +123,7 @@ export function MailBody({ id, html, text, title, chrome = true }: { id: string;
   // a designed mail with a dark mode of its own shows in it, dark, rather than on a light card
   const ownDark = useMemo(() => bringsOwnDark(html), [html]);
   const light = designed && !(dark && ownDark);
+  const sketchPage = useMemo(() => (light ? (pageOf(html) ?? "#fff") : undefined), [light, html]);
   const shown = showQuote ? html : split.body;
   // a written mail's plain text reads nearly as it will draw; a designed one's doesn't, so it gets a sketch of a mail
   const stand = useMemo(() => (designed || !text?.trim() ? null : showQuote ? text.trim() : withoutQuote(text).body), [designed, text, showQuote]);
@@ -162,9 +181,9 @@ export function MailBody({ id, html, text, title, chrome = true }: { id: string;
           {stand}
         </Text>
       ) : (
-        <Sketch height={height || sketchHeight(width)} page={light ? (pageOf(html) ?? "#fff") : undefined} dark={dark} />
+        <Sketch height={height || sketchHeight(width)} page={sketchPage} dark={dark} />
       )}
-      <View onLayout={(e) => setBox(e.nativeEvent.layout.width)} style={pages.live && pages.next ? styles.clip : null}>
+      <View onLayout={(e) => { box.current = e.nativeEvent.layout.width; }} style={pages.live && pages.next ? styles.clip : null}>
         {stacked(pages).map(({ page: p, as }) => {
           const live = as === "live";
           return (
@@ -212,13 +231,13 @@ export function MailBody({ id, html, text, title, chrome = true }: { id: string;
         <FullSize
           title={title}
           html={shown}
-          opts={{ remote, dark, scale: fontScale, designed, ownDark, full: true, width: zoom < 0.98 && box ? box / zoom : undefined }}
+          opts={{ remote, dark, scale: fontScale, designed, ownDark, full: true, width: zoom < 0.98 && box.current ? box.current / zoom : undefined }}
           onClose={() => setFull(false)}
         />
       ) : null}
     </View>
   );
-}
+});
 
 /** A designed mail's place while it draws, before its height is known: most are about as tall as the phone is wide. */
 const sketchHeight = (width: number) => Math.round(Math.min(Math.max(width, 320), 600) * 1.15);

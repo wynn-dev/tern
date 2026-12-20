@@ -1,5 +1,5 @@
 import { SymbolView, type SFSymbol } from "expo-symbols";
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AccessibilityInfo, Pressable, StyleSheet, Text, View, type ColorValue, type ViewInstance } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import Swipeable, { type SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
@@ -40,11 +40,17 @@ type Props = {
   lines: PreviewLines;
   /** Your addresses, for the long-press preview's To line and its Reply All. */
   mine: string[];
+  /** Lowercased set of `mine`, hoisted by ThreadList to avoid per-row allocations while scrolling. */
+  mineSet?: ReadonlySet<string>;
+  /** Long-press preview card size, hoisted by ThreadList so closed rows skip useWindowDimensions(). */
+  previewCardSize?: { width: number; height: number };
   /** Picking threads to act on at once (Select): a tap picks the row, and the swipes and the long press rest. */
   picking: boolean;
   picked: boolean;
   /** The start of today (lib/useToday): its date says "Yesterday" once the day turns over, not last night's time. */
   today: number;
+  /** Pre-allocated `new Date(today)` from ThreadList to avoid allocating two Dates per row on every render. */
+  todayDate?: Date;
   /** A search's words (lib/highlight), marked in the result's sender, subject and preview, as in Mail's results. */
   terms?: readonly string[];
 };
@@ -261,7 +267,7 @@ function Marked({ text, terms }: { text: string; terms?: readonly string[] }) {
   return marked(text, terms).map((r, i) => (r.hit ? <Text key={i} style={styles.hit}>{r.text}</Text> : r.text));
 }
 
-function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, accountShape, me, place, placeIcon, fontScale, onPress, lines, mine, picking, picked, today, terms }: Props) {
+function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, accountShape, me, place, placeIcon, fontScale, onPress, lines, mine, mineSet, previewCardSize, picking, picked, today, todayDate, terms }: Props) {
   const ref = useRef<SwipeableMethods>(null);
   // the row as the list's one-open-row knows it: the same one for the row's life, so it can forget it as it goes
   const [self] = useState(() => ({ close: () => ref.current?.close() }));
@@ -273,7 +279,10 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, accoun
   // a draft's row is about the draft, not whether the conversation's been read
   const marked = unread && !draft;
   const stacked = stacksDate(fontScale);
-  const others = t.participants.filter((p) => !mine.some((m) => m.toLowerCase() === p.email.toLowerCase()));
+  const nowDate = todayDate ?? new Date(today);
+  const others = t.participants.length
+    ? t.participants.filter((p) => (mineSet ? !mineSet.has(p.email.toLowerCase()) : !mine.some((m) => m.toLowerCase() === p.email.toLowerCase())))
+    : t.participants;
   const people = participantsLine(others.length ? { participants: others } : t, me);
   const shut = () => {
     swiped.closed(self);
@@ -311,6 +320,7 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, accoun
   const rowWidth = useSharedValue(0);
   const rowHeight = useSharedValue(0);
   const width = useRef(0);
+  const height = useRef(0);
   // the buttons' words, when the row is tall enough for them under their symbols
   const [labelled, setLabelled] = useState(true);
   const armed = useRef(false);
@@ -340,7 +350,7 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, accoun
   };
 
   // the swipes and the long-press menu, for VoiceOver's actions rotor
-  const actions = rowActions(t);
+  const actions = useMemo(() => rowActions(t), [t.unread, t.starred, t.in_inbox, t.in_trash, t.in_spam, t.draft]);
   const key = threadKey(t);
   const view = useCallback(
     (v: ViewInstance | null) => {
@@ -354,6 +364,18 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, accoun
   // mount at the row's first touch, not with it. Their room is there from the start, so a swipe that begins before
   // they've mounted still opens as far (the swipe measures it as it starts), and they fill it a frame later.
   const [touched, setTouched] = useState(false);
+  const touchedRef = useRef(false);
+  const armSwipe = useCallback(() => {
+    if (touchedRef.current) return;
+    touchedRef.current = true;
+    rowWidth.value = width.current;
+    rowHeight.value = height.current;
+    if (height.current > 0) {
+      const next = height.current - 2 * PILL.inset >= LABELLED;
+      if (!next) setLabelled(false);
+    }
+    setTouched(true);
+  }, [rowWidth, rowHeight]);
 
   const press = () => {
     // the row sliding off the edge: a tap on it doesn't open the thread that's going
@@ -369,16 +391,23 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, accoun
     <Pressable
       ref={view}
       onPress={press}
-      onTouchStart={touched || picking ? undefined : () => setTouched(true)}
+      onTouchStart={touched || picking ? undefined : armSwipe}
       onLayout={(e) => {
-        width.current = e.nativeEvent.layout.width;
-        rowWidth.value = width.current;
-        rowHeight.value = e.nativeEvent.layout.height;
-        setLabelled(e.nativeEvent.layout.height - 2 * PILL.inset >= LABELLED);
+        const w = e.nativeEvent.layout.width;
+        const h = e.nativeEvent.layout.height;
+        width.current = w;
+        height.current = h;
+        // Skip Reanimated shared-value writes and setState while scrolling past untouched rows.
+        if (touchedRef.current) {
+          rowWidth.value = w;
+          rowHeight.value = h;
+          const next = h - 2 * PILL.inset >= LABELLED;
+          setLabelled((was) => (was === next ? was : next));
+        }
       }}
       style={({ pressed }) => [styles.row, lines === 0 && styles.rowDense, (selected || pressed || picked) && styles.selected]}
       accessibilityRole="button"
-      accessibilityLabel={rowLabel(t, { me, account: accountColor ? accountEmail : undefined, place, now: new Date(today), terms })}
+      accessibilityLabel={rowLabel(t, { me, account: accountColor ? accountEmail : undefined, place, now: nowDate, terms })}
       // picking, VoiceOver says whether it's picked, and a double tap picks it, as Mail's Select does
       accessibilityState={{ selected: picking ? picked : selected }}
       accessibilityHint={picking ? (picked ? "Double tap to deselect" : "Double tap to select") : undefined}
@@ -405,12 +434,12 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, accoun
           <Text style={styles.subject} numberOfLines={stacked ? 2 : 1}>
             <Marked text={subjectOf(t.subject)} terms={terms} />
           </Text>
-          {stacked ? null : <Meta t={t} accountColor={accountColor} accountShape={accountShape} today={today} />}
+          {stacked ? null : <Meta t={t} accountColor={accountColor} accountShape={accountShape} nowDate={nowDate} />}
         </View>
         {/* at the largest text sizes the date has a line of its own, so the subject isn't cut to a few letters */}
         {stacked ? (
           <View style={styles.top}>
-            <Meta t={t} accountColor={accountColor} accountShape={accountShape} today={today} />
+            <Meta t={t} accountColor={accountColor} accountShape={accountShape} nowDate={nowDate} />
           </View>
         ) : null}
         <Text style={styles.from} numberOfLines={stacked ? 2 : 1}>
@@ -512,7 +541,7 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, accoun
         >
           {/* a draft opens in the composer: it has no thread to preview or answer */}
           {picking || draft ? row : (
-            <RowMenu thread={t} mine={mine} onOpen={onPress}>
+            <RowMenu thread={t} mine={mine} mineSet={mineSet} size={previewCardSize} onOpen={onPress}>
               {row}
             </RowMenu>
           )}
@@ -523,12 +552,12 @@ function ThreadRowImpl({ thread: t, selected, accountColor, accountEmail, accoun
 }
 
 /** The marks by the date: the account's colour in a mixed list, an attachment, and the date (a draft's own). */
-function Meta({ t, accountColor, accountShape, today }: { t: Thread; accountColor: string | null; accountShape?: Shape; today: number }) {
+function Meta({ t, accountColor, accountShape, nowDate }: { t: Thread; accountColor: string | null; accountShape?: Shape; nowDate: Date }) {
   return (
     <>
       {accountColor ? <AccountDot color={accountColor} shape={accountShape ?? "circle"} size={6} style={styles.account} /> : null}
       {t.has_attachments ? <SymbolView name="paperclip" size={12} tintColor={C.secondary} style={{ marginRight: 4 }} /> : null}
-      <Text style={styles.date}>{listDate(t.draft?.date ?? t.last_date, new Date(today))}</Text>
+      <Text style={styles.date}>{listDate(t.draft?.date ?? t.last_date, nowDate)}</Text>
     </>
   );
 }

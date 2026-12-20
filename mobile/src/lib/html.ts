@@ -124,7 +124,21 @@ const viewport = (o: { full?: boolean; width?: number }, pad: number) =>
       : "width=device-width, initial-scale=1, minimum-scale=0.25, maximum-scale=5";
 
 /** A designed mail's page colour, as its card takes it, for the placeholder shown while it draws. */
-export const pageOf = (html: string): string | undefined => unwrapDocument(html).page;
+export function pageOf(html: string): string | undefined {
+  const m = /<body\b([^>]*)>/i.exec(html);
+  if (!m) return undefined;
+  let page: string | undefined;
+  for (const [, name, raw = ""] of m[1].matchAll(/([\w:-]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]+))?/g)) {
+    const value = raw.replace(/^["']|["']$/g, "");
+    const n = name.toLowerCase();
+    if (n === "bgcolor" && colour(value)) page = colour(value);
+    else if (n === "style") {
+      const bg = /(?:^|;)\s*background(?:-color)?\s*:\s*([^;]+)/i.exec(value)?.[1];
+      if (colour(bg) && !/^(transparent|none|inherit|initial)$/i.test(colour(bg)!)) page = colour(bg);
+    }
+  }
+  return page;
+}
 
 const csp = (remote: boolean) =>
   [

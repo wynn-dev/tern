@@ -7,6 +7,7 @@ import { calendarKeys } from "./calendar-data";
 import { api, queryClient } from "./client";
 import { useConnection } from "./connection";
 import { leaveThen } from "./leave";
+import { calendarWarmSpan, sliceEventsForRange } from "./liveSync";
 import { useSession, type Pairing } from "./session";
 import { today } from "./today";
 import { useUi } from "./ui";
@@ -48,9 +49,32 @@ export function watchWidgets(pairing: Pairing, day: number) {
   const scope = widgetScope(pairing);
   let last = saved(scope);
   const options = queries(day);
-  const accounts = new QueryObserver(queryClient, { ...options.accounts, refetchOnMount: "always" });
+  const accounts = new QueryObserver(queryClient, {
+    ...options.accounts,
+    // Refresh on mount if the accounts snapshot came from disk cache before this launch; skip duplicate refetch when already fresh.
+    refetchOnMount: (query) => (query.state.dataUpdatedAt < STARTED_AT ? "always" : true),
+  });
   const calendars = new QueryObserver(queryClient, options.calendars);
-  const events = new QueryObserver(queryClient, options.events);
+  const until = addDays(day, 2);
+  const span = calendarWarmSpan(day);
+  const events = new QueryObserver(queryClient, {
+    queryKey: options.events.queryKey,
+    queryFn: async () => {
+      const now = Date.now();
+      const needsWarm = span.weeks.some(([from, to]) => {
+        const s = queryClient.getQueryState(calendarKeys.events(from, to));
+        return !s?.data || s.dataUpdatedAt < STARTED_AT || now - s.dataUpdatedAt >= 60_000;
+      });
+      if (!needsWarm) return api.events(day, until);
+      const res = await api.events(span.from, span.to);
+      if (pairing !== useSession.getState().pairing) return { events: sliceEventsForRange(res.events, day, until) };
+      const fetchedAt = Date.now();
+      for (const [from, to] of span.weeks) {
+        queryClient.setQueryData(calendarKeys.events(from, to), { events: sliceEventsForRange(res.events, from, to) }, { updatedAt: fetchedAt });
+      }
+      return { events: sliceEventsForRange(res.events, day, until) };
+    },
+  });
   let queued = false;
   let stopped = false;
   function publish() {
@@ -106,7 +130,7 @@ export function useWidgets(ready: boolean) {
   const path = usePathname();
   const pending = useWidgetLink((state) => state.pending);
   const [detail, setDetail] = useState<{ pairing: Pairing; key: string } | null>(null);
-  useEffect(() => pairing ? watchWidgets(pairing, day) : undefined, [pairing, day]);
+  useEffect(() => (pairing ? watchWidgets(pairing, day) : undefined), [pairing, day]);
   useEffect(() => {
     if (!ready || !pairing || !pending) return;
     useWidgetLink.setState({ pending: null });

@@ -55,12 +55,17 @@ export function useAppUpdates(pairing: Pairing | null) {
   useEffect(() => {
     if (!pairing) return;
     let cancelled = false;
-    void appInfo(pairing).then((info) => {
-      const msg = compatMessage(compatibility(info, { runtimeVersion: Updates.runtimeVersion, updateId: Updates.isEmbeddedLaunch ? null : Updates.updateId }));
-      if (msg && !cancelled) Alert.alert(msg.title, msg.body);
-    });
+    // Defer the compatibility check past cold launch so it doesn't compete with initial mail paint.
+    const timer = setTimeout(() => {
+      if (cancelled) return;
+      void appInfo(pairing).then((info) => {
+        const msg = compatMessage(compatibility(info, { runtimeVersion: Updates.runtimeVersion, updateId: Updates.isEmbeddedLaunch ? null : Updates.updateId }));
+        if (msg && !cancelled) Alert.alert(msg.title, msg.body);
+      });
+    }, 2_500);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
   }, [pairing]);
 }
