@@ -1,8 +1,18 @@
+import { QueryClient } from "@tanstack/react-query";
 import { expect, test } from "bun:test";
 import { addDays, DAY, dayLabel, fromIsoDay, hourLabel, longDay, resetCalendarFormatters, startOfWeek, time } from "./calendar";
 import { fullDate, listDate, messageDate, quoteDate, resetFormatters } from "./format";
 import { pageOf, unwrapDocument } from "./html";
-import { calendarWarmSpan, classifyEventBatch, createSelfEchoTracker, runBounded, sliceEventsForRange } from "./liveSync";
+import {
+  bumpCalendarGeneration,
+  calendarWarmSpan,
+  classifyEventBatch,
+  createSelfEchoTracker,
+  RESUME_INVALIDATE_KEYS,
+  runBounded,
+  seedCalendarSlicesIfFresh,
+  sliceEventsForRange,
+} from "./liveSync";
 import type { CalEvent, TernEvent } from "./types";
 
 test("self-echo tracker suppresses a single matching SSE echo without hiding subsequent external updates", () => {
@@ -188,4 +198,121 @@ test("fast pageOf matches unwrapDocument(html).page across body color formats", 
   for (const html of cases) {
     expect(pageOf(html)).toBe(unwrapDocument(html).page);
   }
+});
+
+test("quick-resume invalidation covers open threads and calendar in addition to lists and accounts", () => {
+  expect(RESUME_INVALIDATE_KEYS).toEqual([["threads"], ["accounts"], ["thread"], ["calendar"]]);
+});
+
+test("seedCalendarSlicesIfFresh seeds undisturbed slices with startedAt and ignores concurrent calendars metadata load", async () => {
+  const qc = new QueryClient();
+  const base = fromIsoDay("2026-12-20");
+  const weekA: [number, number] = [base, addDays(base, 7)];
+  const weekB: [number, number] = [addDays(base, 7), addDays(base, 14)];
+  const evA = { id: "a", start: base + 3600_000, end: base + 7200_000, all_day: false } as unknown as CalEvent;
+  const evB = { id: "b", start: weekB[0] + 3600_000, end: weekB[0] + 7200_000, all_day: false } as unknown as CalEvent;
+
+  let resolveWide!: (v: { events: CalEvent[] }) => void;
+  const wide = new Promise<{ events: CalEvent[] }>((r) => {
+    resolveWide = r;
+  });
+
+  const job = seedCalendarSlicesIfFresh(
+    qc,
+    [
+      { key: ["calendar", "events", weekA[0], weekA[1]], from: weekA[0], to: weekA[1] },
+      { key: ["calendar", "events", weekB[0], weekB[1]], from: weekB[0], to: weekB[1] },
+    ],
+    () => wide,
+    () => true,
+    () => 123_456,
+  );
+
+  // Concurrent calendars list load finishing must NOT abort event slice seeding
+  await qc.fetchQuery({ queryKey: ["calendar", "calendars"], queryFn: async () => ({ calendars: [] }) });
+  resolveWide({ events: [evA, evB] });
+
+  const out = await job;
+  expect(out.aborted).toBe(false);
+  expect(out.seeded).toBe(2);
+  expect(qc.getQueryData<{ events: CalEvent[] }>(["calendar", "events", weekA[0], weekA[1]])?.events.map((e) => e.id)).toEqual(["a"]);
+  expect(qc.getQueryData<{ events: CalEvent[] }>(["calendar", "events", weekB[0], weekB[1]])?.events.map((e) => e.id)).toEqual(["b"]);
+  expect(qc.getQueryState(["calendar", "events", weekA[0], weekA[1]])?.dataUpdatedAt).toBe(123_456);
+});
+
+test("seedCalendarSlicesIfFresh never clobbers a newer optimistic calendar edit or invalidation during an in-flight wide read", async () => {
+  const qc = new QueryClient();
+  const base = fromIsoDay("2026-12-20");
+  const weekA: [number, number] = [base, addDays(base, 7)];
+  const keyA = ["calendar", "events", weekA[0], weekA[1]] as const;
+  const staleEv = { id: "ev1", summary: "Old title", start: base + 3600_000, end: base + 7200_000, all_day: false } as unknown as CalEvent;
+  const editedEv = { id: "ev1", summary: "Edited title", start: base + 3600_000, end: base + 7200_000, all_day: false } as unknown as CalEvent;
+
+  // Case 1: optimistic setQueryData edit lands while wide read is in flight
+  let resolveWide1!: (v: { events: CalEvent[] }) => void;
+  const job1 = seedCalendarSlicesIfFresh(
+    qc,
+    [{ key: keyA, from: weekA[0], to: weekA[1] }],
+    () => new Promise((r) => { resolveWide1 = r; }),
+    () => true,
+    () => 200_000,
+  );
+  qc.setQueryData(keyA, { events: [editedEv] }, { updatedAt: 200_050 });
+  resolveWide1({ events: [staleEv] });
+
+  const out1 = await job1;
+  expect(out1.aborted).toBe(true);
+  expect(out1.seeded).toBe(0);
+  expect(qc.getQueryData<{ events: CalEvent[] }>(keyA)?.events[0].summary).toBe("Edited title");
+
+  // Case 2: invalidateQueries({ queryKey: ["calendar"] }) lands while wide read is in flight
+  let resolveWide2!: (v: { events: CalEvent[] }) => void;
+  const keyB = ["calendar", "events", addDays(base, 7), addDays(base, 14)] as const;
+  const job2 = seedCalendarSlicesIfFresh(
+    qc,
+    [{ key: keyB, from: addDays(base, 7), to: addDays(base, 14) }],
+    () => new Promise((r) => { resolveWide2 = r; }),
+    () => true,
+    () => 300_000,
+  );
+  await qc.invalidateQueries({ queryKey: ["calendar"] });
+  resolveWide2({ events: [{ id: "ev2", start: addDays(base, 8), end: addDays(base, 8) + 3600_000, all_day: false } as unknown as CalEvent] });
+
+  const out2 = await job2;
+  expect(out2.aborted).toBe(true);
+  expect(out2.seeded).toBe(0);
+  expect(qc.getQueryData(keyB)).toBeUndefined();
+
+  // Case 3: SSE/resume generation bump on an empty cache aborts wide seeding
+  const emptyQc = new QueryClient();
+  let resolveWideEmpty!: (v: { events: CalEvent[] }) => void;
+  const jobEmpty = seedCalendarSlicesIfFresh(
+    emptyQc,
+    [{ key: keyB, from: addDays(base, 7), to: addDays(base, 14) }],
+    () => new Promise((r) => { resolveWideEmpty = r; }),
+    () => true,
+    () => 350_000,
+  );
+  bumpCalendarGeneration();
+  resolveWideEmpty({ events: [staleEv] });
+  const outEmpty = await jobEmpty;
+  expect(outEmpty.aborted).toBe(true);
+  expect(emptyQc.getQueryData(keyB)).toBeUndefined();
+
+  // Case 4: pairing changes while wide read is in flight
+  let valid = true;
+  let resolveWide3!: (v: { events: CalEvent[] }) => void;
+  const job3 = seedCalendarSlicesIfFresh(
+    qc,
+    [{ key: keyB, from: addDays(base, 7), to: addDays(base, 14) }],
+    () => new Promise((r) => { resolveWide3 = r; }),
+    () => valid,
+    () => 400_000,
+  );
+  valid = false;
+  resolveWide3({ events: [staleEv] });
+
+  const out3 = await job3;
+  expect(out3.aborted).toBe(true);
+  expect(qc.getQueryData(keyB)).toBeUndefined();
 });

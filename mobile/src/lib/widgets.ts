@@ -7,7 +7,7 @@ import { calendarKeys } from "./calendar-data";
 import { api, queryClient } from "./client";
 import { useConnection } from "./connection";
 import { leaveThen } from "./leave";
-import { calendarWarmSpan, sliceEventsForRange } from "./liveSync";
+import { calendarWarmSpan, seedCalendarSlicesIfFresh, sliceEventsForRange } from "./liveSync";
 import { useSession, type Pairing } from "./session";
 import { today } from "./today";
 import { useUi } from "./ui";
@@ -66,13 +66,14 @@ export function watchWidgets(pairing: Pairing, day: number) {
         return !s?.data || s.dataUpdatedAt < STARTED_AT || now - s.dataUpdatedAt >= 60_000;
       });
       if (!needsWarm) return api.events(day, until);
-      const res = await api.events(span.from, span.to);
-      if (pairing !== useSession.getState().pairing) return { events: sliceEventsForRange(res.events, day, until) };
-      const fetchedAt = Date.now();
-      for (const [from, to] of span.weeks) {
-        queryClient.setQueryData(calendarKeys.events(from, to), { events: sliceEventsForRange(res.events, from, to) }, { updatedAt: fetchedAt });
-      }
-      return { events: sliceEventsForRange(res.events, day, until) };
+      const targets = span.weeks.map(([from, to]) => ({ key: calendarKeys.events(from, to), from, to }));
+      const { events: all } = await seedCalendarSlicesIfFresh(
+        queryClient,
+        targets,
+        () => api.events(span.from, span.to),
+        () => pairing === useSession.getState().pairing,
+      );
+      return { events: sliceEventsForRange(all, day, until) };
     },
   });
   let queued = false;
