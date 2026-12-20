@@ -70,6 +70,7 @@ import {
   Note,
   SectionTitle,
   Share,
+  support,
   TextAction,
   tone,
 } from "../design";
@@ -107,7 +108,7 @@ function BreakdownSheet({
   const nextMonth = formatMonthShort(addMonths(data.month, 1));
   const short = data.toBudget < 0;
   return (
-    <Sheet title="How It Adds Up" onClose={onClose} list>
+    <Sheet title="How It Adds Up" onClose={onClose} list plain>
       <SheetBody>
         <View style={styles.lead}>
           <Overline>
@@ -1384,7 +1385,7 @@ export function BudgetScreen({
                       {cat.budgeted > 0 || spent > 0 ? (
                         <Share
                           ratio={ratio}
-                          color={over ? tone.negative : C.secondary}
+                          color={over ? tone.negative : support}
                         />
                       ) : null}
                     </View>
@@ -1582,6 +1583,7 @@ export function BudgetScreen({
           }}
           dirty={inspectorDirty}
           list
+            plain
           onClose={() => {
             clearDraftPlan(activeDraftKey);
             setSelectedId(null);
@@ -1775,11 +1777,11 @@ const styles = StyleSheet.create({
   goalTitle: {
     fontSize: 15,
     fontWeight: "500",
-    color: C.secondary,
+    color: support,
   },
   goalAmounts: {
     fontSize: 15,
-    color: C.secondary,
+    color: support,
     fontVariant: ["tabular-nums"],
   },
   shortfalls: {
@@ -1832,7 +1834,7 @@ const styles = StyleSheet.create({
   },
   groupLeft: {
     fontSize: 15,
-    color: C.secondary,
+    color: support,
     fontVariant: ["tabular-nums"],
   },
   catSub: {
@@ -1842,7 +1844,7 @@ const styles = StyleSheet.create({
   },
   catMeta: {
     fontSize: 15,
-    color: C.secondary,
+    color: support,
     fontVariant: ["tabular-nums"],
   },
   planRow: {

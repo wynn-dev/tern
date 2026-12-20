@@ -3,7 +3,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View, type ColorValue } from "react-native";
 import { C } from "@/components/theme";
 import { haptic } from "@/lib/haptics";
-import { Figure, Item, List, MARGIN, SectionTitle, tone, type as typeScale } from "../design";
+import { Figure, Item, List, MARGIN, SectionTitle, support, tone, type as typeScale } from "../design";
 import { Page, useBar, useMoney, useRead } from "../native";
 import {
   ComparisonBars,
@@ -993,7 +993,7 @@ const styles = StyleSheet.create({
   },
   scope: {
     fontSize: 15,
-    color: C.secondary,
+    color: support,
     paddingHorizontal: MARGIN,
     paddingBottom: 10,
   },

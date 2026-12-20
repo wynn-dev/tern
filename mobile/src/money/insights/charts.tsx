@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
+import { support } from "../design";
 import {
   PanResponder,
   Pressable,
@@ -1229,7 +1230,7 @@ const styles = StyleSheet.create({
   },
   barSub: {
     fontSize: 15,
-    color: C.secondary,
+    color: support,
     marginTop: 1,
   },
   barAmount: {
@@ -1284,7 +1285,7 @@ const styles = StyleSheet.create({
   stripMonthTag: {
     fontSize: 10,
     fontWeight: "600",
-    color: C.secondary,
+    color: support,
     height: 14,
   },
   stripBarArea: {
@@ -1299,7 +1300,7 @@ const styles = StyleSheet.create({
   },
   stripDayNum: {
     fontSize: 12,
-    color: C.secondary,
+    color: support,
     fontVariant: ["tabular-nums"],
   },
   stripTodayNum: {
