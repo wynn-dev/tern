@@ -84,7 +84,7 @@ function Who({ a }: { a: Address }) {
   );
 }
 
-function Details({ m }: { m: Message }) {
+function Details({ m, fontScale }: { m: Message; fontScale: number }) {
   const rows: [string, React.ReactNode][] = [
     ["From", <Who key="f" a={{ name: m.from_name, email: m.from_email }} />],
     ...(m.to.length ? ([["To", m.to.map((a) => <Who key={a.email} a={a} />)]] as [string, React.ReactNode][]) : []),
@@ -92,7 +92,7 @@ function Details({ m }: { m: Message }) {
     ["Date", <Text key="d" style={styles.detailValue} selectable>{fullDate(m.internal_date)}</Text>],
   ];
   // beside their values, as wide as the text needs; over them at the accessibility sizes
-  const width = detailLabelWidth(useWindowDimensions().fontScale);
+  const width = detailLabelWidth(fontScale);
   return (
     <View style={styles.details}>
       {rows.map(([label, value]) => (
@@ -122,11 +122,12 @@ function answer(m: Message, mine: string[]) {
  * One message of the thread. Memoised, with a toggle that never changes: opening one message in a 60-message thread
  * re-renders that message, not the other 59 (each with its mail page).
  */
-const MessageView = memo(function MessageView({ m, open, onToggle, last, mine, measure, measureBody, showActions }: {
+const MessageView = memo(function MessageView({ m, open, onToggle, last, mine, measure, measureBody, showActions, fontScale, windowWidth, todayDate }: {
   showActions: boolean;
   measure?: (box: { y: number; height: number }) => void;
   measureBody?: (top: number) => void;
   m: Message; open: boolean; onToggle: (id: string) => void; last: boolean; mine: string[];
+  fontScale: number; windowWidth: number; todayDate: Date;
 }) {
   const recipients = useMemo(() => recipientsLine(m, mine), [m, mine]);
   const plain = useMemo(() => (m.html ? null : withoutQuote(m.text)), [m.html, m.text]);
@@ -134,11 +135,9 @@ const MessageView = memo(function MessageView({ m, open, onToggle, last, mine, m
   const [details, setDetails] = useState(false);
   const from = displayName({ name: m.from_name, email: m.from_email });
   // at the accessibility text sizes the name gets its own line, the date under it
-  const stacked = useWindowDimensions().fontScale >= 1.6;
-  // "Today at 9:41" turns into "Yesterday at 9:41" at midnight, with the thread left open
-  const today = useToday();
-  const date = messageDate(m.internal_date, new Date(today));
-  const shortDate = listDate(m.internal_date, new Date(today));
+  const stacked = fontScale >= 1.6;
+  const date = messageDate(m.internal_date, todayDate);
+  const shortDate = listDate(m.internal_date, todayDate);
   // the newest message is always open, so its header isn't a button (and VoiceOver doesn't call it dimmed)
   const toggle = last ? undefined : () => onToggle(m.id);
   return (
@@ -202,9 +201,9 @@ const MessageView = memo(function MessageView({ m, open, onToggle, last, mine, m
       </View>
       {open ? (
         <View style={styles.content} onLayout={measureBody ? (e) => measureBody(e.nativeEvent.layout.y) : undefined}>
-          {details ? <Details m={m} /> : null}
+          {details ? <Details m={m} fontScale={fontScale} /> : null}
           {m.html ? (
-            <MailBody id={`${m.account_id}:${m.id}`} html={m.html} text={m.text} title={from} />
+            <MailBody id={`${m.account_id}:${m.id}`} html={m.html} text={m.text} title={from} fontScale={fontScale} windowWidth={windowWidth} />
           ) : (
             <>
               <Linked text={showQuote ? m.text.trim() : plain!.body} />
@@ -339,11 +338,20 @@ function ThreadReader({ account, thread, preview, writing, standalone, activeId,
   const restoring = useRef(carried && place.y > 0 ? place.y : null);
   const viewport = useRef(0);
   const extent = useRef(0);
+  const moreBelowRef = useRef(false);
   const [moreBelow, setMoreBelow] = useState(false);
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, width: windowWidth } = useWindowDimensions();
+  const today = useToday();
+  const todayDate = useMemo(() => new Date(today), [today]);
   const [trim, setTrim] = useState<number | null>(null);
   const dark = useColorScheme() === "dark";
-  const checkEdge = () => setMoreBelow(place.y + viewport.current + 1 < extent.current);
+  const checkEdge = () => {
+    const next = place.y + viewport.current + 1 < extent.current;
+    if (next !== moreBelowRef.current) {
+      moreBelowRef.current = next;
+      setMoreBelow(next);
+    }
+  };
 
   const header = useHeaderHeight();
   const waiting = dockedReply(useMinimised(), account, thread);
@@ -539,6 +547,9 @@ function ThreadReader({ account, thread, preview, writing, standalone, activeId,
             key={m.id}
             m={m}
             mine={mine}
+            fontScale={fontScale}
+            windowWidth={windowWidth}
+            todayDate={todayDate}
             {...messageControls(i === top || i === answerIndex, i === top && !!earlier, standalone)}
             measure={i === focus ? measureLast : undefined}
             measureBody={i === focus ? measureBody : undefined}

@@ -2,8 +2,8 @@ import { router } from "expo-router";
 // Expo Router's own context menu, the one its Link previews use: UIKit's, with a preview we draw and actions we run,
 // and no navigation of its own (a row opens a thread in the reader pane unfolded, not by pushing a route)
 import { NativeLinkPreview, NativeLinkPreviewAction, NativeLinkPreviewContent } from "expo-router/build/link/preview/native";
-import { useState, type ReactElement } from "react";
-import { ActivityIndicator, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { memo, useEffect, useState, type ReactElement } from "react";
+import { ActivityIndicator, Dimensions, ScrollView, StyleSheet, Text, View } from "react-native";
 import { act, useThread } from "@/lib/client";
 import { deleteDraftRows } from "@/lib/draftRows";
 import { avatarColor, displayName, initials, messageDate, offersReplyAll, recipientsLine, subjectOf, withoutQuote } from "@/lib/format";
@@ -32,29 +32,44 @@ export function runRowItem(t: Thread, item: RowMenuItem) {
  * (nothing is marked read), and the actions sit under it, so a mail can be checked and dealt with without opening it.
  * Tapping the preview opens the thread.
  */
-export function RowMenu({ thread: t, mine, onOpen, children }: { thread: Thread; mine: string[]; onOpen: (t: Thread) => void; children: ReactElement }) {
+export const RowMenu = memo(function RowMenu({
+  thread: t,
+  mine,
+  mineSet,
+  size,
+  onOpen,
+  children,
+}: {
+  thread: Thread;
+  mine: string[];
+  mineSet?: ReadonlySet<string>;
+  size?: { width: number; height: number };
+  onOpen: (t: Thread) => void;
+  children: ReactElement;
+}) {
   const [open, setOpen] = useState(false);
-  const win = useWindowDimensions();
-  const size = previewSize(win.width, win.height);
+  const [replyAll, setReplyAll] = useState<boolean | undefined>(undefined);
+  const cardSize = size ?? previewSize(Dimensions.get("window").width, Dimensions.get("window").height);
   const run = (item: RowMenuItem) => runRowItem(t, item);
-  // the thread loads as the preview opens (not before: a list of rows would ask for every thread), and Reply All
-  // goes once its newest message turns out to reach only one person
-  const q = useThread(open ? t.account_id : undefined, open ? t.thread_id : undefined);
-  const sent = q.data?.messages.filter((m) => !isDraft(m)) ?? [];
-  const own = new Set(mine.map((e) => e.toLowerCase()));
-  const answered = sent.findLast((m) => !own.has(m.from_email.toLowerCase())) ?? sent.at(-1);
-  const groups = menuFor(t, { replyAll: answered ? offersReplyAll(answered, mine) : undefined });
+  // Only compute menu items (and mount the thread query observer inside Preview) once this row's menu actually opens:
+  // avoids a QueryObserver, useWindowDimensions subscription, Set allocation, and menuFor() on every scrolled row.
+  const groups = open ? menuFor(t, { replyAll }) : [];
   return (
     <NativeLinkPreview
       previewActivationPath={undefined}
       onWillPreviewOpen={() => setOpen(true)}
-      onPreviewDidClose={() => setOpen(false)}
+      onPreviewDidClose={() => {
+        setOpen(false);
+        setReplyAll(undefined);
+      }}
       onPreviewTapped={() => onOpen(t)}
       style={styles.contents}
       disableForceFlatten
     >
       {children}
-      <NativeLinkPreviewContent preferredContentSize={size}>{open ? <Preview t={t} q={q} mine={mine} /> : null}</NativeLinkPreviewContent>
+      <NativeLinkPreviewContent preferredContentSize={cardSize}>
+        {open ? <Preview t={t} mine={mine} mineSet={mineSet} onReplyAll={setReplyAll} /> : null}
+      </NativeLinkPreviewContent>
       {/* the actions mount as the menu opens, not with every row: a row's dozen native menu items cost a frame now
           and then as the list scrolls. The router's view (patched) has UIKit wait the moment for them. */}
       {(open ? groups : []).map((g, gi) => (
@@ -73,11 +88,30 @@ export function RowMenu({ thread: t, mine, onOpen, children }: { thread: Thread;
       ))}
     </NativeLinkPreview>
   );
-}
+});
 
 /** The thread as the reader will show it, its newest message first and cut off at the preview's foot. */
-function Preview({ t, q, mine }: { t: Thread; q: ReturnType<typeof useThread>; mine: string[] }) {
+function Preview({
+  t,
+  mine,
+  mineSet,
+  onReplyAll,
+}: {
+  t: Thread;
+  mine: string[];
+  mineSet?: ReadonlySet<string>;
+  onReplyAll: (value: boolean | undefined) => void;
+}) {
+  // the thread loads as the preview opens (not before: a list of rows would ask for every thread), and Reply All
+  // goes once its newest message turns out to reach only one person
+  const q = useThread(t.account_id, t.thread_id);
   const messages = q.data?.messages ?? [];
+  useEffect(() => {
+    const sent = messages.filter((msg) => !isDraft(msg));
+    const own = mineSet ?? new Set(mine.map((e) => e.toLowerCase()));
+    const answered = sent.findLast((msg) => !own.has(msg.from_email.toLowerCase())) ?? sent.at(-1);
+    onReplyAll(answered ? offersReplyAll(answered, mine) : undefined);
+  }, [messages, mine, mineSet, onReplyAll]);
   const m = messages.length ? messages[newest(messages)] : undefined;
   const from = m ? displayName({ name: m.from_name, email: m.from_email }) : null;
   const plain = m && !m.html ? withoutQuote(m.text).body : null;

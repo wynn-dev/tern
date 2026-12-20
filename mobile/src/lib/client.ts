@@ -6,11 +6,13 @@ import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { applyToThread, DONE, UNDO } from "./actions";
 import { ApiError, briefly, createApi, pair, type Connection } from "./api";
-import { useCal } from "./calendar";
+import { resetCalendarFormatters, useCal } from "./calendar";
 import { quietWatch, retryDelay, STREAM_QUIET_MS, useConnection, whenAnswering } from "./connection";
+import { resetFormatters } from "./format";
 import { haptic } from "./haptics";
 import { sizeClass } from "./layout";
 import { nextAfter, patchList, rowIn, type Page } from "./lists";
+import { classifyEventBatch, createSelfEchoTracker } from "./liveSync";
 import { readLocal, writeLocal } from "./local";
 import { searchScope } from "./mailboxes";
 import type { PairingOffer } from "./pairing";
@@ -39,8 +41,29 @@ export const queryClient = new QueryClient({
  */
 export const beforeSignOut = new Set<() => void>();
 
+/** Tracks actions this phone just sent so Tern's own SSE echo ~250ms later doesn't trigger redundant refetches. */
+const selfEcho = createSelfEchoTracker();
+
+/** Debounced accounts refresh so rapid read/archive/triage actions settle with one counts fetch instead of several. */
+let accountsTimer: ReturnType<typeof setTimeout> | null = null;
+function scheduleAccountsRefresh() {
+  if (accountsTimer) clearTimeout(accountsTimer);
+  accountsTimer = setTimeout(() => {
+    accountsTimer = null;
+    void queryClient.invalidateQueries({ queryKey: ["accounts"] });
+  }, 350);
+}
+
+/** Actions that can add a thread to an inactive mailbox (Trash, Spam, Starred, Unread, Inbox) mark inactive lists stale with 0 immediate requests. */
+const ADDS_TO_OTHER_LIST = new Set<Action>(["trash", "spam", "star", "unread", "inbox", "untrash", "notspam"]);
+
 /** Forgets where you were with the paired computer: the open thread and the list's place, the calendar's place. */
 function forgetPlace() {
+  selfEcho.clear();
+  if (accountsTimer) {
+    clearTimeout(accountsTimer);
+    accountsTimer = null;
+  }
   useUi.getState().reset();
   useCal.getState().reset();
   useToast.getState().hide();
@@ -177,6 +200,9 @@ export function useThread(account: string | undefined, thread: string | undefine
     queryKey: ["thread", account, thread],
     queryFn: () => api.thread(account!, thread!),
     enabled: !!account && !!thread,
+    // Live SSE invalidates any external update to ["thread", account, thread] immediately; avoid redundant re-fetches of
+    // recently prefetched or opened threads during brief tab switches.
+    staleTime: 60_000,
   });
 }
 
@@ -295,11 +321,15 @@ function resumeActions() {
     patchCaches(k.account, k.thread, k.action);
     const op: Pending = { account: k.account, thread: k.thread, action: k.action };
     unanswered.add(op);
+    selfEcho.record(k.account, k.thread);
     void ask(k)
-      .catch(() => void queryClient.invalidateQueries({ queryKey: ["threads"] }))
+      .catch(() => {
+        selfEcho.release(k.account, k.thread);
+        void queryClient.invalidateQueries({ queryKey: ["threads"] });
+      })
       .finally(() => {
         unanswered.delete(op);
-        void queryClient.invalidateQueries({ queryKey: ["accounts"] });
+        scheduleAccountsRefresh();
       });
   }
 }
@@ -360,9 +390,14 @@ export async function act(account: string, thread: string, action: Action, opts:
   }
   const op = { account, thread, action, was: opts.undo };
   unanswered.add(op);
+  selfEcho.record(account, thread);
+  if (ADDS_TO_OTHER_LIST.has(action)) {
+    void queryClient.invalidateQueries({ queryKey: ["threads"], refetchType: "none" });
+  }
   try {
     await ask(keep(account, thread, action, !!opts.undo));
   } catch (e) {
+    selfEcho.release(account, thread);
     // paired with another Tern meanwhile: these lists aren't that Tern's any more
     if (e instanceof PairingEnded) return;
     // an Undo's lists were taken with the thread already gone, and whether the action it takes back reached Tern
@@ -375,7 +410,7 @@ export async function act(account: string, thread: string, action: Action, opts:
     haptic.error();
   } finally {
     unanswered.delete(op);
-    void queryClient.invalidateQueries({ queryKey: ["accounts"] });
+    scheduleAccountsRefresh();
   }
 }
 
@@ -402,13 +437,20 @@ export async function actMany(rows: Pick<Thread, "account_id" | "thread_id">[], 
   }
   // every row is laid over refreshed lists from now, not only once its batch is sent
   const ops = rows.map((r): Pending => ({ account: r.account_id, thread: r.thread_id, action, was: opts.undo?.get(threadKey(r)) }));
-  for (const op of ops) unanswered.add(op);
+  for (const op of ops) {
+    unanswered.add(op);
+    selfEcho.record(op.account, op.thread);
+  }
+  if (ADDS_TO_OTHER_LIST.has(action)) {
+    void queryClient.invalidateQueries({ queryKey: ["threads"], refetchType: "none" });
+  }
   // and kept on the phone, every one, before the first is sent: a few go at a time
   const kept = ops.map((op) => keep(op.account, op.thread, action, !!opts.undo));
   const failed = await inBatches(
     ops.map((op, i) => () =>
       ask(kept[i])
         .catch((e) => {
+          selfEcho.release(op.account, op.thread);
           if (!(e instanceof PairingEnded)) throw e;
         })
         .finally(() => unanswered.delete(op)),
@@ -421,7 +463,7 @@ export async function actMany(rows: Pick<Thread, "account_id" | "thread_id">[], 
     useToast.getState().show(failed === rows.length ? "That didn't work" : `${failed} of ${rows.length} didn't go through`);
     haptic.error();
   }
-  void queryClient.invalidateQueries({ queryKey: ["accounts"] });
+  scheduleAccountsRefresh();
 }
 
 /** Who hears how a send held for Undo went (lib/outbox.ts), kept here so the two modules don't import each other. */
@@ -447,6 +489,7 @@ export function useLiveEvents() {
     let opened = false;
     // Tern went unanswered since the stream last opened (or before it ever did): what's on screen is stale or a failure
     let missed = !useConnection.getState().online;
+    let backgroundedAt = 0;
     let live = false;
     let ended = false;
     // a stream that goes quiet without an error is asked about: Tern answering gets a fresh stream (and a refresh,
@@ -462,24 +505,16 @@ export function useLiveEvents() {
       timer = null;
       const batch = pending;
       pending = [];
-      let lists = false, calendar = false;
       for (const e of batch) {
-        if (e.type === "threads" || e.type === "ai") {
-          lists = true;
-          for (const [a, t] of e.keys) void queryClient.invalidateQueries({ queryKey: ["thread", a, t] });
-        } else if (e.type === "account" || e.type === "sync") lists = true;
-        else if (e.type === "send") for (const l of sendListeners) l(e);
-        else if (e.type === "calendar") calendar = true;
+        if (e.type === "send") for (const l of sendListeners) l(e);
       }
-      if (lists) {
-        void queryClient.invalidateQueries({ queryKey: ["threads"] });
-        void queryClient.invalidateQueries({ queryKey: ["accounts"] });
-      }
+      const decision = classifyEventBatch(batch, selfEcho);
+      for (const [a, t] of decision.threadKeys) void queryClient.invalidateQueries({ queryKey: ["thread", a, t] });
+      if (decision.invalidateLists) void queryClient.invalidateQueries({ queryKey: ["threads"] });
+      if (decision.invalidateAccounts) void queryClient.invalidateQueries({ queryKey: ["accounts"] });
       // a calendar sync changes no mail; new mail can be an invite, or an update to one
-      if (calendar) {
-        void queryClient.invalidateQueries({ queryKey: ["calendar"] });
-        void queryClient.invalidateQueries({ queryKey: ["accounts"] });
-      } else if (lists) void queryClient.invalidateQueries({ queryKey: ["calendar", "invites"] });
+      if (decision.invalidateCalendar) void queryClient.invalidateQueries({ queryKey: ["calendar"] });
+      else if (decision.invalidateInvites) void queryClient.invalidateQueries({ queryKey: ["calendar", "invites"] });
     };
     // while Tern doesn't answer, ask it again, less often each time; an answer flips `online` and reopens below
     const probe = () => {
@@ -519,15 +554,21 @@ export function useLiveEvents() {
         quiet.heard();
         live = true;
         useConnection.getState().report(true);
-        // the stream reopened, or opened only once Tern answered again: whatever happened meanwhile was missed (a
-        // first load included, a send settling), so refresh what's on screen; a first open on launch refreshes only
-        // what failed
-        if (opened || missed) {
+        // After an offline gap, refresh everything. On a quick app-switch resume while online, refresh active mail
+        // lists and accounts without tearing down Calendar, Widgets, Contacts, or closed threads unnecessarily.
+        if (missed) {
           void queryClient.invalidateQueries();
+          for (const l of reopenListeners) l();
+        } else if (opened) {
+          const awayMs = backgroundedAt ? Date.now() - backgroundedAt : 0;
+          void queryClient.invalidateQueries({ queryKey: ["threads"] });
+          void queryClient.invalidateQueries({ queryKey: ["accounts"] });
+          if (awayMs > 30_000) void queryClient.invalidateQueries({ queryKey: ["calendar"] });
           for (const l of reopenListeners) l();
         } else void queryClient.invalidateQueries({ predicate: (q) => q.state.status === "error" });
         opened = true;
         missed = false;
+        backgroundedAt = 0;
       });
       es.addEventListener("error", (e) => {
         if (e.type !== "error") return;
@@ -557,12 +598,15 @@ export function useLiveEvents() {
     if (!useConnection.getState().online) probe();
     const sub = AppState.addEventListener("change", (s) => {
       if (s === "active") {
+        resetFormatters();
+        resetCalendarFormatters();
         // the network may still be waking: a miss now is said only if it lasts
         useConnection.getState().resumed();
         open();
         void api.syncAll().catch(() => {});
         if (!useConnection.getState().online) probe();
       } else if (s === "background") {
+        backgroundedAt = Date.now();
         es?.close();
         quiet.stop();
         live = false;

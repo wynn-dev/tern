@@ -15,8 +15,10 @@ import { deleteLeavingNow } from "@/lib/draftRows";
 import { openAgain } from "@/lib/drafts";
 import { takeKeptDraft } from "@/lib/kept";
 import { reconcileSends } from "@/lib/outbox";
+import { warmCalendar } from "@/lib/prefetch";
 import { useSession } from "@/lib/session";
 import { useAppUpdates } from "@/lib/updates";
+import { useToday } from "@/lib/useToday";
 import { keepWidgetSession, useWidgets } from "@/lib/widgets";
 
 void SplashScreen.preventAutoHideAsync();
@@ -27,7 +29,14 @@ function Live() {
   useLiveEvents();
   const server = useSession((s) => s.pairing?.server);
   const ready = !!useRootNavigationState()?.key;
+  const day = useToday();
   useWidgets(ready);
+  // Warm Calendar (6 weeks around today) and the 2-day Widget slice in one background request after Inbox paints.
+  useEffect(() => {
+    if (!ready || !server) return;
+    const t = setTimeout(() => void warmCalendar(day), 350);
+    return () => clearTimeout(t);
+  }, [ready, server, day]);
   // a send held for Undo as the app closed or was put away says how it went once the app's back
   useEffect(() => {
     void reconcileSends();
@@ -78,9 +87,9 @@ export default function RootLayout() {
                 the Duo's rail */}
             <Stack screenOptions={{ headerTransparent: true, headerLargeTitleShadowVisible: false, headerShadowVisible: false, scrollEdgeEffects: { top: "soft", bottom: "soft" } }}>
               <Stack.Protected guard={paired}>
-                <Stack.Screen name="index" />
+                <Stack.Screen name="index" options={{ animation: "none" }} />
                 <Stack.Screen name="find" options={{ title: "Find", headerTransparent: false }} />
-                <Stack.Screen name="money" options={{ title: "Money", headerTransparent: false }} />
+                <Stack.Screen name="money" options={{ title: "Money", headerTransparent: false, animation: "none" }} />
                 <Stack.Screen
                   name="thread/[account]/[thread]"
                   // unfolding pops the thread into the reader pane, and folding pushes it back, without a slide
@@ -89,7 +98,7 @@ export default function RootLayout() {
                 <Stack.Screen name="compose" options={{ presentation: "modal", headerTransparent: false }} />
                 {/* Settings' grouped list insets itself under the system's bar, as in Apple's own Settings sheets */}
                 <Stack.Screen name="settings" options={{ presentation: "modal", title: "Settings" }} />
-                <Stack.Screen name="calendar" options={{ title: "Calendar" }} />
+                <Stack.Screen name="calendar" options={{ title: "Calendar", animation: "none" }} />
                 {/* an event over the calendar, folded or unfolded: the grid keeps its whole width */}
                 <Stack.Screen name="event" options={{ presentation: "formSheet", headerShown: false, sheetGrabberVisible: true, sheetAllowedDetents: [0.6, 1], sheetCornerRadius: 20 }} />
                 <Stack.Screen name="new-event" options={{ presentation: "modal", headerTransparent: false }} />

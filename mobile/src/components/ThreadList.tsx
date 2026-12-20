@@ -11,7 +11,9 @@ import { useKeyboardPadding } from "@/lib/keyboard";
 import { useSession } from "@/lib/session";
 import { searchTerms } from "@/lib/highlight";
 import { animatesRowChange, footOf, heldOpen, refreshFailure, refreshWait, startsAtTop, TRYING_MS, withOpen, type Shown } from "@/lib/lists";
+import { prefetchThreads } from "@/lib/prefetch";
 import { swiped } from "@/lib/row";
+import { previewSize } from "@/lib/rowMenu";
 import { focusDue, removalFocus } from "@/lib/rowFocus";
 import { shapeAt } from "@/lib/accountMark";
 import { emptyCopy, mailboxTitle, noMailYet, placeOf, searchScope, stillListed } from "@/lib/mailboxes";
@@ -62,8 +64,11 @@ function List({ onOpen, aboveKeyboard, writing }: ListProps) {
   const rows = useMemo(() => {
     const all = q.data?.pages.flatMap((p) => p.threads) ?? [];
     const seen = new Set<string>();
-    const list = all.filter((t) => (seen.has(threadKey(t)) ? false : (seen.add(threadKey(t)), true)));
     const sel = selected && `${selected.account}:${selected.thread}`;
+    const deduped = all.filter((t) => (seen.has(threadKey(t)) ? false : (seen.add(threadKey(t)), true)));
+    // In Unread, a thread marked read stays listed only while it is the open thread; once unselected, drop it without
+    // requiring a redundant network refetch of the Unread list.
+    const list = unreadList ? deduped.filter((t) => t.unread > 0 || threadKey(t) === sel) : deduped;
     const found = sel ? list.find((t) => threadKey(t) === sel) : undefined;
     if (found) {
       held.current = found;
@@ -126,6 +131,7 @@ function List({ onOpen, aboveKeyboard, writing }: ListProps) {
   const owned = accounts.data?.accounts;
   const colors = useMemo(() => (owned && owned.length > 1 && !account ? new Map(owned.map((a, i) => [a.id, { ...a, shape: shapeAt(i) }])) : null), [owned, account]);
   const mine = useMemo(() => owned?.map((a) => a.email) ?? [], [owned]);
+  const mineSet = useMemo(() => new Set(mine.map((e) => e.toLowerCase())), [mine]);
   const me = owned?.length === 1 ? owned[0].email : undefined;
   const scoped = owned?.find((a) => a.id === account);
 
@@ -157,9 +163,19 @@ function List({ onOpen, aboveKeyboard, writing }: ListProps) {
     }
   }, [q, accounts]);
 
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, width, height } = useWindowDimensions();
+  const previewCardSize = useMemo(() => previewSize(width, height), [width, height]);
   // back after a night away, yesterday's mail says "Yesterday", not the time it came
   const today = useToday();
+  const todayDate = useMemo(() => new Date(today), [today]);
+
+  // Quietly warm the top visible threads after the list settles so opening a top email avoids a network spinner.
+  const topIds = rows.slice(0, 6).map(threadKey).join(",");
+  useEffect(() => {
+    if (!rows.length || q.isPlaceholderData || query) return;
+    return prefetchThreads(rows, { limit: 6, concurrency: 2, delayMs: 450 });
+  }, [topIds, q.isPlaceholderData, query]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const renderItem = useCallback(
     ({ item }: { item: Thread }) => {
       const a = colors?.get(item.account_id);
@@ -178,14 +194,17 @@ function List({ onOpen, aboveKeyboard, writing }: ListProps) {
           onPress={onOpen}
           lines={lines}
           mine={mine}
+          mineSet={mineSet}
+          previewCardSize={previewCardSize}
           picking={picking}
           picked={!!picked?.has(threadKey(item))}
           today={today}
+          todayDate={todayDate}
           terms={terms}
         />
       );
     },
-    [selKey, colors, me, places, fontScale, onOpen, lines, mine, picking, picked, today, terms],
+    [selKey, colors, me, places, fontScale, onOpen, lines, mine, mineSet, previewCardSize, picking, picked, today, todayDate, terms],
   );
 
   // the open thread stays in view as it changes from outside the list: an archive opening the next, the reader's
@@ -309,8 +328,10 @@ function List({ onOpen, aboveKeyboard, writing }: ListProps) {
           ) : undefined
         }
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
-        initialNumToRender={14}
-        windowSize={11}
+        initialNumToRender={12}
+        maxToRenderPerBatch={8}
+        updateCellsBatchingPeriod={30}
+        windowSize={7}
         style={{ backgroundColor: C.bg, marginBottom: insets.bottom }}
       />
       </View>
