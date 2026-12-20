@@ -25,6 +25,17 @@ export function takesCategory(accounts: Account[], source: number, target?: numb
   return !!accounts.find(account => account.id === source)?.onBudget && (!target || accounts.find(account => account.id === target)?.onBudget === false);
 }
 
+export function checkEntries(originals: Transaction[], current: Transaction[]) {
+  const entries = new Map(current.map(entry => [entry.id, entry]));
+  for (const original of originals) {
+    const entry = entries.get(original.id);
+    const fields = Object.keys(original) as (keyof Transaction)[];
+    if (!entry || fields.some(field => field !== "balance" && field !== "createdInChange" && entry[field] !== original[field])) {
+      throw new Error("An entry changed. Check the latest details before trying again.");
+    }
+  }
+}
+
 export function changes(row: Transaction, input: NewTransaction): TransactionPatch {
   const patch: TransactionPatch = {};
   if (input.accountId !== row.accountId) patch.accountId = input.accountId;

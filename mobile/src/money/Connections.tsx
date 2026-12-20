@@ -1,7 +1,5 @@
 import * as Clipboard from "expo-clipboard";
 import { useEffect, useState } from "react";
-import { Text } from "react-native";
-import { C } from "@/components/theme";
 import type { AccountMapping, Bank, BankLink, EnableBankingStatus, SyncResult } from "../../../money/src/shared/enablebanking";
 import type { IbkrStatus } from "../../../money/src/shared/ibkr";
 import type { Job } from "../../../money/src/shared/jobs";
@@ -227,12 +225,12 @@ function Brokers({ interactive }: { interactive?: boolean }) {
     await api(route, { method: "DELETE" });
   }));
   return <Page title={title}>
-    {!!status.accounts.length && <Group title="Accounts" footer={status.lastError ?? undefined}>
+    {(!!status.accounts.length || !!status.lastError || (flex && linked)) && <Group title="Accounts" footer={status.lastError ?? undefined}>
       {status.accounts.map(item => <Row key={item.id} title={clean(item.name)} onPress={() => go(`/accounts/${item.id}`)}
         subtitle={("lastError" in item && item.lastError) || (item.asOf ? `Valued ${item.asOf}` : "Waiting for a valuation")}>
         {item.value != null && <Amount amount={item.value} currency={item.currency} />}
       </Row>)}
-      <BrokerSync status={status} />
+      {(flex || !!status.accounts.length) && <BrokerSync status={status} />}
     </Group>}
     <Group footer={flex && status.missingSections.length ? `Add to the Flex query: ${status.missingSections.join(", ")}` : undefined}>
       {!flex && status.keys.set && <Button title="Link Another Account" icon="plus" onPress={() => show("link")} />}
@@ -311,6 +309,9 @@ function SnapTrade({ status, saved, close }: { status: SnapTradeStatus; saved: b
     {available && (remote ? <Group>
       <Picker title="Brokerage" value={external} choices={available.map(item => ({ ...item, name: clean(item.name) }))} set={value => { choose(value); set(null); }} />
       <Picker title="In Money" value={target} choices={[{ id: null, name: "New Account" }, ...accounts.data?.filter(item => item.type === "investment" && !item.closed && !item.provider && (!remote.currency || item.currency === remote.currency)) ?? []]} set={set} />
-    </Group> : <Text style={{ color: C.secondary, fontSize: 17 }}>No unlinked investment accounts. Connect a broker in SnapTrade, then try again.</Text>)}
+    </Group> : <Group>
+      <Row title="No unlinked accounts" subtitle="Connect a broker in SnapTrade, then try again." />
+      <Button title="Try Again" onPress={() => show(undefined)} />
+    </Group>)}
   </Sheet>;
 }

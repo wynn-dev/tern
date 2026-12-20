@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Transaction } from "../../../money/src/shared/types";
 import { decimal, minor, type Api, type RequestOptions } from "./data";
-import { changes, deletion, filters, undoImport } from "./ledger";
+import { changes, checkEntries, deletion, filters, undoImport } from "./ledger";
 
 const row: Transaction = {
   id: 8, date: "2026-04-04", accountId: 1, accountName: "Card", amount: -300, payeeName: "Shop", payeeId: 3,
@@ -38,6 +38,16 @@ test("one imported, linked or opening row makes the entire selection irreversibl
     if (data.importedId && !data.importedId.startsWith("csv")) expect(plan.message).toContain("won’t return on sync");
   }
   expect(calls).toHaveLength(0);
+});
+
+test("confirmation requires the exact rows again, not a match by payee or amount, after external changes", () => {
+  const another = { ...row, id: 21 };
+  expect(() => checkEntries([row], [another])).toThrow("entry changed");
+  expect(() => checkEntries([row, another], [row])).toThrow("entry changed");
+  for (const change of [{ transferKept: true }, { transferId: 99 }, { transferAmount: 0 }, { notes: "New" }, { status: "cleared" as const }]) {
+    expect(() => checkEntries([first, second], [second, { ...first, ...change }])).toThrow("entry changed");
+  }
+  expect(() => checkEntries([{ ...row, balance: 100, createdInChange: true }, another], [another, row])).not.toThrow();
 });
 
 test("generated transfer Undo restores the categorized leg and FX amount only once, even from its opposite side", async () => {

@@ -43,8 +43,9 @@ export function Surface(props: Props) {
 
 function Ledger({ find, context, role, open, onBack, onFind, onSections, client }: Props & { client: QueryClient }) {
   const refresh = useCallback(async () => {
-    await client.cancelQueries();
-    await client.invalidateQueries();
+    const sections = { predicate: ({ queryKey }: { queryKey: readonly unknown[] }) => queryKey[0] !== "bank-return" };
+    await client.cancelQueries(sections);
+    await client.invalidateQueries(sections);
   }, [client]);
   const session = useMemo(() => moneySession(find, context, role, refresh), [find, context, role, refresh]);
   const { api, active, ready, signal } = session;
@@ -178,7 +179,7 @@ function Ledger({ find, context, role, open, onBack, onFind, onSections, client 
         const section = location(route).section;
         const Screen = section === "/accounts" ? Accounts : section === "/transactions" ? Transactions : section === "/settings" ? Preferences : Insights;
         return <Activity key={key} mode={index === stack.length - 1 ? "visible" : "hidden"}>
-          <MoneyContext value={{ path: route, go, back, detailBack, find: onFind, owner, settings: settings.data!, api, refresh, share, format, notify, followBank, mark, suspended }}>
+          <MoneyContext value={{ path: route, go, back, detailBack, find: onFind, owner, settings: settings.data!, api, refresh, share, format, notify, followBank, mark, active, suspended }}>
             <Screen />
           </MoneyContext>
         </Activity>;

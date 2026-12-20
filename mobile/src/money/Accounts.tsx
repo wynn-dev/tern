@@ -123,7 +123,7 @@ function AccountDetail({ account, accounts }: { account: Account; accounts: Acco
   const values = useRead<AccountValue[]>(`${route}/values`);
   const balances = useRead<AccountValue[]>(!values.data?.length ? `${route}/balances` : null);
   const latest = values.data?.at(-1);
-  const series = latest ? values : balances;
+  const series = !values.data || latest ? values : balances;
   const close = () => show(undefined);
   return <Page title={account.name} action={<IconButton title="Account Options" icon="ellipsis" onPress={() => show("edit")} />}>
     <View style={styles.head}>
@@ -132,7 +132,7 @@ function AccountDetail({ account, accounts }: { account: Account; accounts: Acco
       {account.currency !== settings.currency && <Text style={styles.label}>{account.budgetBalance == null ? "No exchange rate" : format(account.budgetBalance)}</Text>}
       {account.balance !== account.clearedBalance && <Text style={styles.label}>{format(account.clearedBalance, account.currency)} cleared, {format(account.balance - account.clearedBalance, account.currency)} pending</Text>}
     </View>
-    {series.data ? <History account={account} points={series.data} snapshots={!!latest} /> : <Load error={values.error ?? balances.error} retry={() => (values.error ? values : balances).refetch()} />}
+    {series.data && !series.error ? <History account={account} points={series.data} snapshots={!!latest} /> : <Load error={series.error} retry={series.refetch} />}
     <Group>
       <Row title="Transactions" icon="arrow.left.arrow.right" onPress={() => go(`${route}?register=true`)} />
       {investment && <Row title="Holdings" icon="chart.pie" onPress={() => go(`${route}/holdings`)} />}

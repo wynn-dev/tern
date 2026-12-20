@@ -28,7 +28,7 @@ export function Transactions() {
 }
 
 export function Register({ accounts, account }: { accounts: Account[]; account?: Account }) {
-  const { path, api, go, detailBack, owner, format, notify, suspended } = useMoney();
+  const { path, api, go, detailBack, owner, format, notify, suspended, active: isActive, refresh } = useMoney();
   const { bottom } = useSafeAreaInsets();
   const [filter, setFilter] = useState(() => filters(path));
   const [text, setText] = useState(filter.search ?? "");
@@ -39,7 +39,6 @@ export function Register({ accounts, account }: { accounts: Account[]; account?:
   const [detail, open] = useState<number>();
   const [pinned, pin] = useState(Number(new URLSearchParams(path.split("?")[1]).get("open")) || undefined);
   const list = useRef<FlatList<Transaction>>(null);
-  const remove = useDeleteEntries();
   const action = useAction();
   const scoped = account?.id ?? filter.accountId;
   const query = { ...filter, accountId: scoped, search: term.trim() };
@@ -49,6 +48,10 @@ export function Register({ accounts, account }: { accounts: Account[]; account?:
     initialPageParam: 0, getNextPageParam: (last, _, offset) => last.items.length && offset + last.items.length < last.total ? offset + last.items.length : undefined });
   const match = useRead<TransactionPage>(pinned ? `/transactions${search({ ...query, transactionId: pinned, limit: 1 })}` : null);
   const rows = useMemo(() => page.data?.pages.flatMap(part => part.items) ?? [], [page.data]);
+  const remove = useDeleteEntries(async () => {
+    const updated = await page.refetch({ throwOnError: true });
+    return updated.data?.pages.flatMap(part => part.items) ?? [];
+  });
   const followed = useRef(false);
   const linked = match.data?.items.find(row => row.id === pinned);
   useEffect(() => {
@@ -72,8 +75,10 @@ export function Register({ accounts, account }: { accounts: Account[]; account?:
   };
   const toggle = (id: number) => select(previous => previous?.includes(id) ? previous.filter(key => key !== id) : [...previous ?? [], id]);
   const options = () => {
+    if (!isActive()) return;
     const items = ["Select Entries", "Review Uncategorized", ...(owner ? ["Import CSV"] : []), "Cancel"];
     ActionSheetIOS.showActionSheetWithOptions({ options: items, cancelButtonIndex: items.length - 1 }, index => {
+      if (!isActive()) return;
       if (index === 0) select([]);
       if (index === 1) { setText(""); apply({ uncategorized: true, accountId: scoped }); show("review"); }
       if (items[index] === "Import CSV") show("csv");
@@ -122,7 +127,7 @@ export function Register({ accounts, account }: { accounts: Account[]; account?:
       </View>
       <FlatList ref={list} data={rows} keyExtractor={row => String(row.id)} initialNumToRender={13} windowSize={7}
         contentContainerStyle={{ paddingBottom: bottom + 32 }} automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled"
-        onEndReached={more} onEndReachedThreshold={0.75} refreshing={page.isRefetching} onRefresh={page.refetch}
+        onEndReached={more} onEndReachedThreshold={0.75} refreshing={page.isRefetching} onRefresh={refresh}
         ListHeaderComponent={match.error && pinned ? <Load error={match.error} retry={match.refetch} /> :
           linked && !selection && !rows.some(row => row.id === pinned) ? <Row title="Linked Entry" subtitle={transactionTitle(linked)} onPress={() => view(linked)} /> : undefined}
         ListEmptyComponent={page.isPending ? <Load /> : !page.error ? <View style={{ margin: 28, gap: 12, alignItems: "center" }}>
