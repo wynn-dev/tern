@@ -44,6 +44,7 @@ mock.module("react-native-reanimated", () => ({ default: { View: N } }));
 mock.module("../src/lib/keyboard", () => ({ useKeyboardPadding: () => ({}) }));
 mock.module("react-native-safe-area-context", () => ({ SafeAreaProvider: N, useSafeAreaInsets: O }));
 mock.module("../src/lib/haptics", () => ({ haptic: {} }));
+mock.module("../src/lib/prefetch", () => ({ prefetchThreads: () => N }));
 mock.module("../src/lib/useToday", () => ({ useToday: N }));
 mock.module("../src/lib/useDensity", () => ({ useDensity: () => 2 }));
 mock.module("../src/lib/ui", () => ({ useUi: (f: (s: object) => unknown) => f({ view: "inbox", query: "" }) }));
