@@ -1,7 +1,15 @@
 import DateTimePicker from "@react-native-community/datetimepicker";
-import Segments, { type SegmentedControlProps } from "@react-native-segmented-control/segmented-control";
+import Segments, {
+  type SegmentedControlProps,
+} from "@react-native-segmented-control/segmented-control";
 import { SymbolView, type SymbolViewProps } from "expo-symbols";
-import { useCallback, useRef, useState, type ComponentType, type ReactNode } from "react";
+import {
+  useCallback,
+  useRef,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from "react";
 import {
   ActionSheetIOS,
   ActivityIndicator,
@@ -20,6 +28,7 @@ import {
 import { BAR_TEXT_MAX, C, GROUP_RADIUS } from "@/components/theme";
 import { haptic } from "@/lib/haptics";
 import { useSizeClass } from "@/lib/useSizeClass";
+import { tone as tone_, MARGIN } from "../design";
 import { Button, Group, Row, Sheet, useMoney } from "../native";
 import { formatDate, fromPickerDate, pickerDate } from "./format";
 
@@ -84,7 +93,8 @@ export function useThemeInk(): ThemeInk {
   return useColorScheme() === "dark" ? DARK_INK : LIGHT_INK;
 }
 
-export const SegmentedControl = Segments as unknown as ComponentType<SegmentedControlProps>;
+export const SegmentedControl =
+  Segments as unknown as ComponentType<SegmentedControlProps>;
 
 export function useWideLayout(): boolean {
   return useSizeClass().sizeClass === "regular";
@@ -312,7 +322,9 @@ export function NoticeRow({
   return (
     <View style={styles.noticeRow}>
       <SymbolView name={icon} size={16} weight="medium" tintColor={color} />
-      <Text style={[styles.noticeText, tone === "negative" && { color: C.red }]}>
+      <Text
+        style={[styles.noticeText, tone === "negative" && { color: C.red }]}
+      >
         {text}
       </Text>
       {actionLabel && onAction ? (
@@ -346,8 +358,13 @@ export function EmptyState({
   onAction?: () => void;
 }) {
   return (
-    <Surface style={styles.emptyBox}>
-      <SymbolView name={icon} size={28} weight="light" tintColor={C.secondary} />
+    <View style={styles.emptyBox}>
+      <SymbolView
+        name={icon}
+        size={34}
+        weight="light"
+        tintColor={C.secondary}
+      />
       <Text style={styles.emptyTitle}>{title}</Text>
       {message ? <Text style={styles.emptyMessage}>{message}</Text> : null}
       {actionLabel && onAction ? (
@@ -357,12 +374,15 @@ export function EmptyState({
             haptic.select();
             onAction();
           }}
-          style={({ pressed }) => [styles.emptyAction, pressed && styles.pressedOpacity]}
+          style={({ pressed }) => [
+            styles.emptyAction,
+            pressed && styles.pressedOpacity,
+          ]}
         >
           <Text style={styles.linkText}>{actionLabel}</Text>
         </Pressable>
       ) : null}
-    </Surface>
+    </View>
   );
 }
 
@@ -374,7 +394,7 @@ export function InlineLoad({
   retry?: () => void;
 }) {
   return (
-    <Surface style={styles.emptyBox}>
+    <View style={styles.emptyBox}>
       {error ? (
         <>
           <Text style={styles.emptyTitle}>Couldn’t load</Text>
@@ -383,7 +403,10 @@ export function InlineLoad({
             <Pressable
               accessibilityRole="button"
               onPress={retry}
-              style={({ pressed }) => [styles.emptyAction, pressed && styles.pressedOpacity]}
+              style={({ pressed }) => [
+                styles.emptyAction,
+                pressed && styles.pressedOpacity,
+              ]}
             >
               <Text style={styles.linkText}>Try Again</Text>
             </Pressable>
@@ -392,7 +415,7 @@ export function InlineLoad({
       ) : (
         <ActivityIndicator />
       )}
-    </Surface>
+    </View>
   );
 }
 
@@ -414,7 +437,8 @@ export function showMenu({
         title,
         options: [...options.map((o) => o.label), "Cancel"],
         cancelButtonIndex: options.length,
-        destructiveButtonIndex: destructiveIndex >= 0 ? destructiveIndex : undefined,
+        destructiveButtonIndex:
+          destructiveIndex >= 0 ? destructiveIndex : undefined,
       },
       (index) => {
         if (isSuspended?.()) return;
@@ -432,7 +456,8 @@ export function useMenu() {
   const suspendedRef = useRef(suspended);
   suspendedRef.current = suspended;
   return useCallback(
-    (spec: MenuSpec) => showMenu({ ...spec, isSuspended: () => suspendedRef.current }),
+    (spec: MenuSpec) =>
+      showMenu({ ...spec, isSuspended: () => suspendedRef.current }),
     [],
   );
 }
@@ -506,7 +531,12 @@ export function ChoiceSheet<T extends string = string>({
             }}
           >
             {draft.length === 0 ? (
-              <SymbolView name="checkmark" size={16} weight="semibold" tintColor={C.tint} />
+              <SymbolView
+                name="checkmark"
+                size={16}
+                weight="semibold"
+                tintColor={C.tint}
+              />
             ) : null}
           </Row>
         </Group>
@@ -514,7 +544,9 @@ export function ChoiceSheet<T extends string = string>({
       {[...sections.entries()].map(([section, groupItems]) => (
         <Group key={section || "default"} title={section || undefined}>
           {groupItems.map((item) => {
-            const isSelected = (multiple ? draft : selected).includes(item.value);
+            const isSelected = (multiple ? draft : selected).includes(
+              item.value,
+            );
             return (
               <Pressable
                 key={item.value}
@@ -605,7 +637,9 @@ export function DateRangeSheet<P extends string>({
                 pressed && { backgroundColor: C.selected },
               ]}
             >
-              <Text style={[styles.choiceLabel, { flex: 1 }]}>{preset.label}</Text>
+              <Text style={[styles.choiceLabel, { flex: 1 }]}>
+                {preset.label}
+              </Text>
               {isSelected ? (
                 <SymbolView
                   name="checkmark"
@@ -629,7 +663,12 @@ export function DateRangeSheet<P extends string>({
           ]}
         >
           <Text style={[styles.choiceLabel, { flex: 1 }]}>Start</Text>
-          <Text style={[styles.choiceValue, editing === "from" && { color: C.tint }]}>
+          <Text
+            style={[
+              styles.choiceValue,
+              editing === "from" && { color: C.tint },
+            ]}
+          >
             {formatDate(fromPickerDate(fromDate))}
           </Text>
         </Pressable>
@@ -654,7 +693,9 @@ export function DateRangeSheet<P extends string>({
           ]}
         >
           <Text style={[styles.choiceLabel, { flex: 1 }]}>End</Text>
-          <Text style={[styles.choiceValue, editing === "to" && { color: C.tint }]}>
+          <Text
+            style={[styles.choiceValue, editing === "to" && { color: C.tint }]}
+          >
             {formatDate(fromPickerDate(toDate))}
           </Text>
         </Pressable>
@@ -676,7 +717,90 @@ export function DateRangeSheet<P extends string>({
   );
 }
 
+// ---------------------------------------------------------------------------
+// Money's iPhone type: one large figure per page, a plain sentence under it,
+// title-case section titles and full-bleed rows (no boxed panels, no caps labels).
+// ---------------------------------------------------------------------------
+
+/** One plain-language line under a figure. Colour only when it carries meaning. */
+export function Lede({
+  children,
+  tone,
+  numberOfLines = 2,
+}: {
+  children: ReactNode;
+  tone?: "good" | "warn" | "bad";
+  numberOfLines?: number;
+}) {
+  return (
+    <Text
+      numberOfLines={numberOfLines}
+      style={[
+        styles.lede,
+        tone === "good" && { color: tone_.positive },
+        tone === "warn" && { color: tone_.warning },
+        tone === "bad" && { color: tone_.negative },
+      ]}
+    >
+      {children}
+    </Text>
+  );
+}
+
+/** Small secondary line above a figure ("Spent in December"). Sentence case, never caps. */
+export function Overline({ children }: { children: ReactNode }) {
+  return (
+    <Text numberOfLines={1} style={styles.overline}>
+      {children}
+    </Text>
+  );
+}
+
+/** Keeps unfolded content in one readable column instead of a dashboard grid. */
+// Plain body for a Sheet opened with `list`: systemBackground, no inset boxes,
+// so a sheet reads like the page it came from.
+export function SheetBody({ children }: { children: ReactNode }) {
+  return (
+    <ScrollView
+      style={styles.sheetBody}
+      contentContainerStyle={styles.sheetBodyContent}
+      automaticallyAdjustKeyboardInsets
+      keyboardDismissMode="interactive"
+      keyboardShouldPersistTaps="handled"
+    >
+      {children}
+    </ScrollView>
+  );
+}
+
+export function Column({
+  children,
+  gap = 28,
+}: {
+  children: ReactNode;
+  gap?: number;
+}) {
+  return <View style={[styles.column, { gap }]}>{children}</View>;
+}
+
 const styles = StyleSheet.create({
+  sheetBody: { flex: 1, backgroundColor: C.bg },
+  sheetBodyContent: { paddingTop: 12, paddingBottom: 52 },
+  lede: {
+    fontSize: 15,
+    lineHeight: 20,
+    color: C.secondary,
+  },
+  overline: {
+    fontSize: 15,
+    fontWeight: "500",
+    color: C.secondary,
+  },
+  column: {
+    width: "100%",
+    maxWidth: 680,
+    alignSelf: "center",
+  },
   sectionHeader: {
     flexDirection: "row",
     alignItems: "baseline",
@@ -761,7 +885,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-    paddingHorizontal: 18,
+    paddingHorizontal: MARGIN,
     paddingVertical: 12,
   },
   noticeText: {
@@ -771,8 +895,8 @@ const styles = StyleSheet.create({
     color: C.secondary,
   },
   emptyBox: {
-    paddingHorizontal: 24,
-    paddingVertical: 28,
+    paddingHorizontal: 32,
+    paddingVertical: 48,
     alignItems: "center",
     gap: 8,
   },

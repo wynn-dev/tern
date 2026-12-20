@@ -21,7 +21,7 @@ mock.module("react", () => ({ ...react, ...hooks, default: { ...react, ...hooks 
 mock.module("react-native", () => ({
   StyleSheet: { create: (styles: unknown) => styles }, Platform: { OS: "ios" }, useColorScheme: () => "light",
   ActionSheetIOS: { showActionSheetWithOptions: ({ options }: { options: string[] }, pick: (index: number) => void) => pick(options.indexOf("Delete Group")) },
-  Pressable: "Pressable", View: "View", Text: "Text", Switch: "Switch", ActivityIndicator: "Spinner", ScrollView: "ScrollView", Alert: {},
+  Pressable: "Pressable", View: "View", Text: "Text", Switch: "Switch", TextInput: "TextInput", ActivityIndicator: "Spinner", ScrollView: "ScrollView", Alert: {},
 }));
 mock.module("@react-native-community/datetimepicker", () => ({ default: "DatePicker" }));
 mock.module("@react-native-segmented-control/segmented-control", () => ({ default: "Segments" }));
@@ -38,12 +38,23 @@ mock.module(`${insights}/charts.tsx`, () => ({
 const go = mock(() => {});
 const discard = mock(() => {});
 const api = mock(async (path: string) => ({ total: path.includes("categoryId=2") ? 1 : 0 }));
+let bar: { items?: (string | { key: string; onPress?: () => void })[] } = {};
 const money = { settings: { currency: "GBP" }, owner: true, go, api, notify() {} };
 const data = new Map<string, unknown>();
 mock.module(`${root}/money/native.tsx`, () => ({
   useMoney: () => money, useRead: (path: string) => ({ data: data.get(path) }), useDirty() {}, discard,
+  useBar: (next: typeof bar) => { bar = next; },
   Page: "Page", Group: "Group", Row: "Row", Sheet: "Sheet", Field: "Field", IconButton: "IconButton", Button: "Button",
 }));
+mock.module(`${root}/money/design.tsx`, () => ({
+  Figure: "Figure", Item: "Item", List: "List", SectionTitle: "SectionTitle", Share: "Share", TextAction: "TextAction",
+  Note: "Note", tone: {}, type: {}, MARGIN: 20,
+}));
+function barAction(key: string) {
+  const item = bar.items?.find(entry => typeof entry !== "string" && entry.key === key);
+  if (!item || typeof item === "string") throw new Error(`Missing bar item ${key}`);
+  return item;
+}
 const { HomeScreen } = await import(`${insights}/Home.tsx`);
 const { BudgetScreen } = await import(`${insights}/Budget.tsx`);
 const { SubscriptionsScreen } = await import(`${insights}/Subscriptions.tsx`);
@@ -86,17 +97,19 @@ test("Home add requires an open account and restricted attention has no live ret
   const home = render(HomeScreen, {});
   for (const accounts of [[], [{ closed: true }]]) {
     data.set("/accounts", accounts);
-    home().props.action.props.onPress();
+    home();
+    barAction("add").onPress!();
     expect(go).toHaveBeenLastCalledWith("/accounts?add=choose");
   }
   data.set("/accounts", [{ closed: false }]);
-  home().props.action.props.onPress();
+  home();
+  barAction("add").onPress!();
   expect(go).toHaveBeenLastCalledWith("/transactions/new");
   money.owner = false;
   data.set("/attention", { items: [{ id: "ibkr", text: "Failed", who: "person", action: { label: "Retry", post: "/api/connections/ibkr/pull" } }] });
   const brief = child(find(home(), "FinancialBrief"));
   const needs = child(find(brief(), "NeedsYouBlock"));
-  const row = find(needs(), "Row", "Failed");
+  const row = find(needs(), "Item", "Failed");
   expect(row.props.onPress).toBeUndefined();
   expect(row.props.subtitle).toContain("computer");
 });
@@ -114,7 +127,7 @@ test("identical bank failures each have a named Retry for the right link", async
   const home = render(HomeScreen, {});
   const brief = child(find(home(), "FinancialBrief"));
   const needs = child(find(brief(), "NeedsYouBlock"));
-  const retries = nodes(needs()).filter(node => node.props.value === "Retry");
+  const retries = nodes(needs()).filter(node => node.type === "Item" && node.props.trailing?.props.children === "Retry");
   expect(retries.map(node => node.props.title)).toEqual(links.map(link => link.bank));
   for (const retry of retries) await retry.props.onPress();
   expect(api.mock.calls.map(([path]) => path)).toEqual(links.map(link => `/connections/enable-banking/links/${link.id}/sync`));
@@ -181,7 +194,7 @@ test("folded Hide guards edits, and Move, Edit and Delete wait for dismissal bef
 
 test("group deletion counts hidden categories and never moves transactions inside that group", async () => {
   const budget = render(BudgetScreen, { month: "2026-03", search: {} });
-  nodes(budget()).find(node => node.type === "Pressable" && nodes(node).some(item => item.props.children === "Bills"))!.props.onPress();
+  nodes(budget()).find(node => node.type === "Pressable" && node.props.accessibilityLabel === "Bills options")!.props.onPress();
   const deletion = find(budget(), "DeleteCategorySheet");
   expect(deletion.props.categoryIds).toEqual([1, 2]);
   expect(deletion.props.replacementChoices.map(({ id }: { id: number }) => id)).toEqual([3]);

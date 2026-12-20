@@ -8,21 +8,22 @@ import {
   StyleSheet,
   Switch,
   Text,
+  TextInput,
   View,
 } from "react-native";
-import { C, GROUP_RADIUS } from "@/components/theme";
+import { C } from "@/components/theme";
 import { haptic } from "@/lib/haptics";
 import {
   Button,
   discard,
   Field,
   Group,
-  IconButton,
   Page,
   Row,
   Sheet,
   useDirty,
   useMoney,
+  useBar,
   useRead,
 } from "../native";
 import { HistoryBarsChart } from "./charts";
@@ -33,6 +34,7 @@ import {
   formatLeft,
   formatMoney,
   formatMonth,
+  formatMonthName,
   formatMonthShort,
   parseAmount,
   planText,
@@ -48,7 +50,12 @@ import {
   previewMove,
   type BudgetMove,
 } from "./logic";
-import { activityUrl, budgetUrl, transactionsUrl, type BudgetSearch } from "./routes";
+import {
+  activityUrl,
+  budgetUrl,
+  transactionsUrl,
+  type BudgetSearch,
+} from "./routes";
 import type {
   BudgetCategory,
   BudgetCategoryDetail,
@@ -56,14 +63,24 @@ import type {
   BudgetMonth,
 } from "./types";
 import {
+  Figure,
+  Item,
+  List,
+  MARGIN,
+  Note,
+  SectionTitle,
+  Share,
+  TextAction,
+  tone,
+} from "../design";
+import {
   ChoiceSheet,
   EmptyState,
-  Hairline,
   InlineLoad,
-  Meter,
+  Lede,
   NoticeRow,
-  SectionHeader,
-  Surface,
+  Overline,
+  SheetBody,
   TabularText,
   useMenu,
   useWideLayout,
@@ -87,79 +104,53 @@ function BreakdownSheet({
   currency: string;
   onClose: () => void;
 }) {
-  const previousMonth = addMonths(data.month, -1);
+  const nextMonth = formatMonthShort(addMonths(data.month, 1));
+  const short = data.toBudget < 0;
   return (
-    <Sheet title="How It Adds Up" onClose={onClose}>
-      <Group>
-        <Row
-          title="Not planned yet"
-          value={
-            <TabularText
-              style={[
-                styles.valBold,
-                data.toBudget < 0
-                  ? { color: C.red }
-                  : data.toBudget > 0
-                    ? { color: C.green }
-                    : null,
-              ]}
-            >
-              {formatMoney(data.toBudget, currency)}
-            </TabularText>
-          }
-        />
-      </Group>
-      <Group
-        title={formatMonth(data.month)}
-        footer="Unplanned money carries into the next month. Overspending in a category is deducted from what is available next month."
-      >
-        <Row
-          title="Income this month"
-          value={
-            <TabularText style={styles.val}>
-              {formatMoney(data.income, currency)}
-            </TabularText>
-          }
-        />
-        <Row
-          title="Planned in categories"
-          value={
-            <TabularText style={styles.val}>
-              {formatMoney(-data.budgeted, currency, { signed: true })}
-            </TabularText>
-          }
-        />
-        <Row
-          title="Spent across categories"
-          value={
-            <TabularText style={styles.val}>
-              {formatMoney(-data.activity, currency)}
-            </TabularText>
-          }
-        />
-        <Row
-          title="Left in categories"
-          value={
-            <TabularText style={styles.val}>
-              {formatMoney(data.available, currency)}
-            </TabularText>
-          }
-        />
-        {data.overspent > 0 ? (
-          <Row
-            title={`Over plan (affects ${formatMonthShort(addMonths(data.month, 1))})`}
-            value={
-              <TabularText style={[styles.val, { color: C.red }]}>
-                {formatMoney(data.overspent, currency)}
-              </TabularText>
-            }
+    <Sheet title="How It Adds Up" onClose={onClose} list>
+      <SheetBody>
+        <View style={styles.lead}>
+          <Overline>
+            {short ? "Planned more than you have" : "Not planned yet"}
+          </Overline>
+          <Figure
+            text={formatMoney(data.toBudget, currency)}
+            currency={currency}
+            size={40}
+            color={short ? tone.negative : C.label}
           />
-        ) : null}
-        <Row
-          title={`Prior month (${formatMonthShort(previousMonth)})`}
-          subtitle="Carryover is included automatically in Not planned yet"
-        />
-      </Group>
+        </View>
+        <SectionTitle title={formatMonth(data.month)} />
+        <List>
+          <Item
+            title="Income this month"
+            value={formatMoney(data.income, currency)}
+          />
+          <Item
+            title="Planned in categories"
+            value={formatMoney(-data.budgeted, currency, { signed: true })}
+          />
+          <Item
+            title="Spent across categories"
+            value={formatMoney(-data.activity, currency)}
+          />
+          <Item
+            title="Left in categories"
+            value={formatMoney(data.available, currency)}
+          />
+          {data.overspent > 0 ? (
+            <Item
+              title="Over plan"
+              subtitle={`Comes out of ${nextMonth}`}
+              value={formatMoney(data.overspent, currency)}
+              valueTone="negative"
+            />
+          ) : null}
+        </List>
+        <Note>
+          {`Unplanned money and last month's carryover are already in this figure. Overspending in a category comes out of ${nextMonth}.`}
+        </Note>
+      </SheetBody>
     </Sheet>
   );
 }
@@ -190,7 +181,8 @@ function GoalSheet({
       dirty={dirty}
       disabled={parsed === null || parsed <= 0 || removing}
       onSave={async () => {
-        if (parsed === null || parsed <= 0) throw new Error("Enter a positive amount.");
+        if (parsed === null || parsed <= 0)
+          throw new Error("Enter a positive amount.");
         await onSave(parsed);
         onClose();
       }}
@@ -269,8 +261,7 @@ function MoveBudgetSheet({
   const [picking, setPicking] = useState<"from" | "to" | null>(null);
 
   const amount = readPlan(amountText, currency);
-  const valid =
-    amount !== null && amount > 0 && fromId !== toId;
+  const valid = amount !== null && amount > 0 && fromId !== toId;
 
   const preview = useMemo(() => {
     if (!valid || !amount) return null;
@@ -282,7 +273,7 @@ function MoveBudgetSheet({
   }, [data, fromId, toId, amount, valid]);
 
   const labelOf = (id: number | null) =>
-    id === null ? "Not planned yet" : byId.get(id)?.name ?? "Category";
+    id === null ? "Not planned yet" : (byId.get(id)?.name ?? "Category");
 
   const availableIn = (month: BudgetMonth, id: number | null) => {
     if (id === null) return month.toBudget;
@@ -317,9 +308,13 @@ function MoveBudgetSheet({
   );
 
   const commit = async () => {
-    if (!valid || !amount) throw new Error("Choose two different targets and a positive amount.");
+    if (!valid || !amount)
+      throw new Error("Choose two different targets and a positive amount.");
     const summary = `Moved ${formatMoney(amount, currency)} from ${labelOf(fromId)} to ${labelOf(toId)}`;
-    await onMove({ fromCategoryId: fromId, toCategoryId: toId, amount }, summary);
+    await onMove(
+      { fromCategoryId: fromId, toCategoryId: toId, amount },
+      summary,
+    );
     onClose();
   };
 
@@ -406,12 +401,10 @@ function MoveBudgetSheet({
         ) : null}
 
         {createsShortfall ? (
-          <Surface>
-            <NoticeRow
-              tone="warning"
-              text={`This will leave ${labelOf(fromId)} ${formatMoney(-fromAfter, currency)} over plan.`}
-            />
-          </Surface>
+          <NoticeRow
+            tone="warning"
+            text={`This will leave ${labelOf(fromId)} ${formatMoney(-fromAfter, currency)} over plan.`}
+          />
         ) : null}
         {picking ? (
           <ChoiceSheet
@@ -496,7 +489,9 @@ function CategoryEditorSheet({
 }) {
   const [name, setName] = useState(existing?.name ?? "");
   const [groupId, setGroupId] = useState(initialGroupId);
-  const [outsideGoal, setOutsideGoal] = useState(existing?.outsideGoal ?? false);
+  const [outsideGoal, setOutsideGoal] = useState(
+    existing?.outsideGoal ?? false,
+  );
   const [pickGroup, setPickGroup] = useState(false);
 
   const trimmed = name.trim();
@@ -715,160 +710,152 @@ function CategoryInspectorBody({
     history[history.length - 1];
   const lastChange = detailQ.data?.lastChange ?? null;
 
+  const over = category.available < 0;
+
   return (
-    <View style={{ gap: 20 }}>
-      <Group title="Plan This Month">
-        <Field
-          label={`Planned (${currency})`}
-          value={planInput}
-          onChangeText={onPlanInputChange}
-          keyboardType="decimal-pad"
-          returnKeyType="done"
-          onSubmitEditing={() => {
-            if (parsedPlan !== null && planDirty) void commitPlan(parsedPlan);
-          }}
+    <View>
+      <View style={styles.lead}>
+        <Overline>
+          {over
+            ? `Over plan in ${formatMonthName(month)}`
+            : `Left in ${formatMonthName(month)}`}
+        </Overline>
+        <Figure
+          text={formatMoney(
+            over ? -category.available : category.available,
+            currency,
+          )}
+          currency={currency}
+          size={40}
+          color={over ? tone.negative : C.label}
         />
+        <Lede>
+          {`${formatMoney(spent, currency)} spent of ${formatMoney(category.budgeted, currency)} planned`}
+          {carry !== 0
+            ? `, ${formatMoney(carry, currency, { signed: true })} carried over`
+            : ""}
+        </Lede>
+      </View>
+
+      <SectionTitle title="Plan" />
+      <List>
+        <View style={styles.planRow}>
+          <Text style={styles.planLabel}>Planned</Text>
+          <TextInput
+            accessibilityLabel={`Planned for ${category.name}, ${currency}`}
+            value={planInput}
+            onChangeText={onPlanInputChange}
+            keyboardType="decimal-pad"
+            returnKeyType="done"
+            selectTextOnFocus
+            placeholder="0.00"
+            placeholderTextColor={C.tertiary}
+            onSubmitEditing={() => {
+              if (parsedPlan !== null && planDirty) void commitPlan(parsedPlan);
+            }}
+            style={[styles.planInput, planDirty && { color: C.tint }]}
+          />
+        </View>
         {planDirty && parsedPlan !== null ? (
-          <Button
-            title={savingPlan ? "Saving…" : `Save ${formatMoney(parsedPlan, currency)}`}
+          <TextAction
+            icon="checkmark.circle.fill"
+            title={
+              savingPlan
+                ? "Saving…"
+                : `Save ${formatMoney(parsedPlan, currency)}`
+            }
             disabled={savingPlan}
             onPress={() => void commitPlan(parsedPlan)}
           />
         ) : null}
-        <View style={styles.quickRow}>
-          <Pressable
-            accessibilityRole="button"
+        <TextAction
+          icon="equal.circle"
+          title={`Match Spent (${formatMoney(Math.max(0, spent), currency)})`}
+          onPress={() => {
+            haptic.select();
+            void commitPlan(Math.max(0, spent));
+          }}
+        />
+        <TextAction
+          icon="arrow.left.arrow.right.circle"
+          title="Move Budget"
+          onPress={() => {
+            haptic.select();
+            onMove();
+          }}
+        />
+        {category.budgeted !== 0 ? (
+          <TextAction
+            icon="0.circle"
+            title="Set to Zero"
             onPress={() => {
               haptic.select();
-              void commitPlan(Math.max(0, spent));
+              void commitPlan(0);
             }}
-            style={({ pressed }) => [styles.quickBtn, pressed && styles.dim]}
-          >
-            <Text style={styles.quickBtnText}>Match spent</Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => {
-              haptic.select();
-              onMove();
-            }}
-            style={({ pressed }) => [styles.quickBtn, pressed && styles.dim]}
-          >
-            <Text style={styles.quickBtnText}>Move budget</Text>
-          </Pressable>
-          {category.budgeted !== 0 ? (
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => {
-                haptic.select();
-                void commitPlan(0);
-              }}
-              style={({ pressed }) => [styles.quickBtn, pressed && styles.dim]}
-            >
-              <Text style={styles.quickBtnText}>Zero</Text>
-            </Pressable>
-          ) : null}
-        </View>
-      </Group>
+          />
+        ) : null}
+      </List>
 
-      <Group title={formatMonth(month)}>
-        <Row
-          title="Carried over"
-          value={
-            <TabularText style={styles.val}>
-              {formatMoney(carry, currency)}
-            </TabularText>
-          }
-        />
-        <Row
-          title="Planned"
-          value={
-            <TabularText style={styles.val}>
-              {formatMoney(category.budgeted, currency)}
-            </TabularText>
-          }
-        />
-        <Row
-          title="Spent"
-          value={
-            <TabularText style={styles.val}>
-              {formatMoney(spent, currency)}
-            </TabularText>
-          }
-        />
-        <Row
-          title="Left"
-          value={
-            <TabularText
-              style={[
-                styles.valBold,
-                category.available < 0
-                  ? { color: C.red }
-                  : category.available > 0
-                    ? { color: C.green }
-                    : null,
-              ]}
-            >
-              {formatLeft(category.available, currency)}
-            </TabularText>
-          }
-        />
-        <Row
-          title="View transactions"
+      <SectionTitle
+        title="Last 12 Months"
+        detail={
+          pickedHist
+            ? `${formatMonthShort(pickedHist.month)}: ${formatMoney(pickedHist.spent, currency)}`
+            : undefined
+        }
+      />
+      {detailQ.isLoading ? (
+        <View style={styles.centerPad}>
+          <ActivityIndicator />
+        </View>
+      ) : history.length > 0 ? (
+        <View style={styles.chartPad}>
+          <HistoryBarsChart
+            history={history}
+            currency={currency}
+            selectedMonth={selectedHistoryMonth}
+            onSelectMonth={onSelectHistoryMonth}
+          />
+        </View>
+      ) : (
+        <Note>No spending history yet.</Note>
+      )}
+
+      <List style={{ marginTop: 12 }}>
+        <Item
           icon="list.bullet"
-          color={C.tint}
+          title="Transactions"
+          subtitle={`${category.name} in ${formatMonthName(month)}`}
           onPress={() =>
             onNavigate(transactionsUrl(budgetEntries(month, category.id)))
           }
         />
-      </Group>
-
-      <Group
-        title="12-Month Spending"
-        footer={
-          pickedHist
-            ? `${formatMonth(pickedHist.month)}: ${formatMoney(pickedHist.spent, currency)}`
-            : undefined
-        }
-      >
-        {detailQ.isLoading ? (
-          <View style={styles.centerPad}>
-            <ActivityIndicator />
-          </View>
-        ) : history.length > 0 ? (
-          <View style={styles.chartPad}>
-            <HistoryBarsChart
-              history={history}
-              currency={currency}
-              selectedMonth={selectedHistoryMonth}
-              onSelectMonth={onSelectHistoryMonth}
-            />
-          </View>
-        ) : (
-          <Row title="No spending history yet" />
-        )}
-      </Group>
-
-      {lastChange ? (
-        <Group title="Last Change">
-          <Row
+        {lastChange ? (
+          <Item
+            icon="clock.arrow.circlepath"
             title={describeBudgetChange(lastChange, month)}
             subtitle={formatDateTime(lastChange.at)}
-            onPress={() =>
-              onNavigate(activityUrl({ entry: lastChange.entry }))
-            }
+            lines={2}
+            onPress={() => onNavigate(activityUrl({ entry: lastChange.entry }))}
           />
-        </Group>
-      ) : null}
+        ) : null}
+      </List>
 
-      <Group title={group.name}>
-        <Row title="Edit category" onPress={onEdit} />
-        <Row
-          title={category.hidden ? "Show category" : "Hide category"}
+      <SectionTitle title={group.name} />
+      <List>
+        <TextAction icon="pencil" title="Edit Category" onPress={onEdit} />
+        <TextAction
+          icon={category.hidden ? "eye" : "eye.slash"}
+          title={category.hidden ? "Show Category" : "Hide Category"}
           onPress={onToggleHidden}
         />
-        <Button title="Delete Category" destructive onPress={onDelete} />
-      </Group>
+        <TextAction
+          icon="trash"
+          title="Delete Category"
+          destructive
+          onPress={onDelete}
+        />
+      </List>
     </View>
   );
 }
@@ -892,7 +879,9 @@ export function BudgetScreen({
   const thisMonth = currentMonth();
 
   const [showHidden, setShowHidden] = useState(false);
-  const [afterInspector, setAfterInspector] = useState<(() => void) | null>(null);
+  const [afterInspector, setAfterInspector] = useState<(() => void) | null>(
+    null,
+  );
   const [selectedId, setSelectedId] = useState<number | null>(
     search.categoryId ?? null,
   );
@@ -920,7 +909,9 @@ export function BudgetScreen({
   // Lifted above the wide / !wide split so unsaved planned-amount drafts and
   // history selection survive folding/unfolding iPhone Duo with keyboard open.
   const [draftPlans, setDraftPlans] = useState<Record<string, string>>({});
-  const [historySelection, setHistorySelection] = useState<Record<string, string>>({});
+  const [historySelection, setHistorySelection] = useState<
+    Record<string, string>
+  >({});
 
   useEffect(() => {
     if (search.categoryId !== undefined) setSelectedId(search.categoryId);
@@ -935,7 +926,7 @@ export function BudgetScreen({
     return data.groups
       .map((g) => ({
         ...g,
-        categoryIds: g.categories.map(category => category.id),
+        categoryIds: g.categories.map((category) => category.id),
         categories: showHidden
           ? g.categories
           : g.categories.filter((c) => !c.hidden),
@@ -967,16 +958,16 @@ export function BudgetScreen({
   const activePlanInput =
     selectedPair && activeDraftKey
       ? (draftPlans[activeDraftKey] ??
-          planText(selectedPair.category.budgeted, currency))
+        planText(selectedPair.category.budgeted, currency))
       : "";
   const inspectorDirty = Boolean(
     selectedPair &&
-      activeDraftKey &&
-      isPlanDraftDirty(
-        draftPlans[activeDraftKey],
-        selectedPair.category.budgeted,
-        currency,
-      ),
+    activeDraftKey &&
+    isPlanDraftDirty(
+      draftPlans[activeDraftKey],
+      selectedPair.category.budgeted,
+      currency,
+    ),
   );
   const activeHistoryMonth = activeDraftKey
     ? (historySelection[activeDraftKey] ?? month)
@@ -1026,10 +1017,16 @@ export function BudgetScreen({
     const { id, hidden } = selectedPair.category;
     leaveInspector(async () => {
       try {
-        await api(`/categories/${id}`, { method: "PATCH", body: { hidden: !hidden } });
+        await api(`/categories/${id}`, {
+          method: "PATCH",
+          body: { hidden: !hidden },
+        });
         if (!wide) setSelectedId(null);
       } catch (error) {
-        Alert.alert("Couldn’t Update Category", error instanceof Error ? error.message : "Try again.");
+        Alert.alert(
+          "Couldn’t Update Category",
+          error instanceof Error ? error.message : "Try again.",
+        );
       }
     });
   };
@@ -1047,8 +1044,14 @@ export function BudgetScreen({
     };
   };
 
-  const assignCategory = async (categoryId: number, amount: number, previous: number) => {
-    const rollback = patchLocal((m) => assignDelta(m, categoryId, amount - previous));
+  const assignCategory = async (
+    categoryId: number,
+    amount: number,
+    previous: number,
+  ) => {
+    const rollback = patchLocal((m) =>
+      assignDelta(m, categoryId, amount - previous),
+    );
     try {
       await api<BudgetMonth>(`/budget/${month}/${categoryId}`, {
         method: "PUT",
@@ -1138,138 +1141,83 @@ export function BudgetScreen({
   );
 
   const hasHidden = useMemo(
-    () =>
-      data?.groups.some((g) => g.categories.some((c) => c.hidden)) ?? false,
+    () => data?.groups.some((g) => g.categories.some((c) => c.hidden)) ?? false,
     [data],
   );
 
-  const openOptionsMenu = () => {
-    if (!data) return;
-    openMenu({
-      title: formatMonth(month),
-      options: [
-        {
-          label: "Move Budget",
-          onPress: () => setMoveState({ from: null, to: null }),
-        },
-        {
-          label: data.goal ? "Edit Monthly Goal" : "Set Monthly Goal",
-          onPress: () => setShowGoal(true),
-        },
-        {
-          label: "Add Category Group",
-          onPress: () => setGroupEditor({}),
-        },
-        ...(hasHidden
-          ? [
-              {
-                label: showHidden ? "Hide Hidden Categories" : "Show Hidden Categories",
-                onPress: () => setShowHidden((v) => !v),
-              },
-            ]
-          : []),
-      ],
-    });
-  };
-
   const beforeStart = Boolean(data?.firstMonth && month < data.firstMonth);
 
-  const summaryCard = data && !beforeStart ? (
-    <Surface>
-      <Pressable
-        accessibilityRole="button"
-        onPress={() => {
-          haptic.select();
-          setShowBreakdown(true);
-        }}
-        style={({ pressed }) => [
-          styles.summaryHead,
-          pressed && { backgroundColor: C.selected },
-        ]}
-      >
-        <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-          <Text style={styles.kicker}>NOT PLANNED YET</Text>
-          <TabularText
-            style={[
-              styles.heroNum,
-              data.toBudget < 0
-                ? { color: C.red }
-                : data.toBudget > 0
-                  ? { color: C.green }
-                  : null,
-            ]}
-          >
-            {formatMoney(data.toBudget, currency)}
-          </TabularText>
-        </View>
-        <View style={{ alignItems: "flex-end", gap: 4 }}>
-          <Text style={styles.linkSm}>Breakdown</Text>
-        </View>
-      </Pressable>
+  const summaryCard =
+    data && !beforeStart ? (
+      <View style={styles.lead}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityHint="Shows how it adds up"
+          onPress={() => {
+            haptic.select();
+            setShowBreakdown(true);
+          }}
+          style={({ pressed }) => [{ gap: 2 }, pressed && styles.dim]}
+        >
+          <Overline>
+            {data.toBudget < 0 ? "Planned more than you have" : "Ready to plan"}
+          </Overline>
+          <Figure
+            text={formatMoney(data.toBudget, currency)}
+            currency={currency}
+            size={46}
+            color={data.toBudget < 0 ? tone.negative : C.label}
+          />
+          <Lede>
+            {`${formatMoney(data.budgeted, currency)} planned, ${formatMoney(-data.activity, currency)} spent, `}
+            <Text
+              style={data.available < 0 ? { color: tone.negative } : undefined}
+            >
+              {data.available < 0
+                ? `${formatMoney(-data.available, currency)} over`
+                : `${formatMoney(data.available, currency)} left`}
+            </Text>
+          </Lede>
+        </Pressable>
 
-      <Hairline />
-
-      <View style={styles.triStats}>
-        <View style={styles.triCell}>
-          <Text style={styles.triLabel}>Planned</Text>
-          <TabularText style={styles.triVal}>
-            {formatMoney(data.budgeted, currency)}
-          </TabularText>
-        </View>
-        <View style={[styles.triCell, styles.triBorder]}>
-          <Text style={styles.triLabel}>Spent</Text>
-          <TabularText style={styles.triVal}>
-            {formatMoney(-data.activity, currency)}
-          </TabularText>
-        </View>
-        <View style={[styles.triCell, styles.triBorder]}>
-          <Text style={styles.triLabel}>Left</Text>
-          <TabularText
-            style={[
-              styles.triVal,
-              data.available < 0 ? { color: C.red } : null,
-            ]}
-          >
-            {formatMoney(data.available, currency)}
-          </TabularText>
-        </View>
-      </View>
-
-      {data.goal ? (
-        <>
-          <Hairline />
+        {data.goal ? (
           <Pressable
             accessibilityRole="button"
+            accessibilityLabel={`Monthly goal: ${formatMoney(data.goal.spent, currency)} of ${formatMoney(data.goal.amount, currency)}`}
             onPress={() => {
               haptic.select();
               setShowGoal(true);
             }}
-            style={({ pressed }) => [
-              styles.goalStrip,
-              pressed && { backgroundColor: C.selected },
-            ]}
+            style={({ pressed }) => [styles.goal, pressed && styles.dim]}
           >
             <View style={styles.goalTop}>
-              <Text style={styles.goalTitle}>Monthly Goal</Text>
-              <TabularText style={styles.goalAmounts}>
-                {formatMoney(data.goal.spent, currency)} of{" "}
-                {formatMoney(data.goal.amount, currency)}
-              </TabularText>
+              <Text style={styles.goalTitle}>Monthly goal</Text>
+              <Text numberOfLines={1} style={styles.goalAmounts}>
+                <Text
+                  style={{
+                    color:
+                      data.goal.spent > data.goal.amount
+                        ? tone.negative
+                        : C.label,
+                  }}
+                >
+                  {formatMoney(data.goal.spent, currency)}
+                </Text>
+                {` of ${formatMoney(data.goal.amount, currency)}`}
+              </Text>
             </View>
-            <Meter
+            <Share
               ratio={
                 data.goal.amount > 0 ? data.goal.spent / data.goal.amount : 0
               }
-              tone={
-                data.goal.spent > data.goal.amount ? "negative" : "neutral"
+              color={
+                data.goal.spent > data.goal.amount ? tone.negative : C.label
               }
-              height={6}
             />
           </Pressable>
-        </>
-      ) : null}
-    </Surface>
-  ) : null;
+        ) : null}
+      </View>
+    ) : null;
 
   const mainColumn = !data ? (
     <InlineLoad error={budgetQ.error} retry={() => void budgetQ.refetch()} />
@@ -1282,61 +1230,64 @@ export function BudgetScreen({
       onAction={() => go(budgetUrl(data.firstMonth!), { replace: true })}
     />
   ) : (
-    <View style={{ gap: 20 }}>
-      {!wide ? summaryCard : null}
+    <View>
+      {summaryCard}
 
-      {/* Compact Shortfalls Bar */}
       {shortfalls.length > 0 ? (
-        <Surface>
-          <View style={styles.shortfallBar}>
-            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-              <Text numberOfLines={1} style={styles.shortfallTitle}>
-                {`${shortfalls.length} ${shortfalls.length === 1 ? "category" : "categories"} over plan`}
-              </Text>
-              <TabularText style={[styles.shortfallAmt, { color: C.red }]}>
-                {formatMoney(shortfallTotal, currency)}
-              </TabularText>
-            </View>
-            <View style={styles.shortfallBtns}>
-              {data.toBudget >= shortfallTotal ? (
+        <List style={styles.shortfalls}>
+          <Item
+            icon="exclamationmark.triangle.fill"
+            iconTint={tone.negative}
+            title={`${shortfalls.length} ${shortfalls.length === 1 ? "category" : "categories"} over plan`}
+            subtitle={`${formatMoney(shortfallTotal, currency)} to cover`}
+            hint="Moves budget to the first one"
+            chevron={false}
+            onPress={() =>
+              setMoveState({
+                from: null,
+                to: shortfalls[0].id,
+                amount: Math.abs(shortfalls[0].available),
+              })
+            }
+            trailing={
+              data.toBudget >= shortfallTotal ? (
                 <Pressable
                   accessibilityRole="button"
+                  accessibilityHint="Covers every shortfall from money not planned yet"
                   disabled={covering}
-                  onPress={() => void coverAll()}
-                  style={({ pressed }) => [
-                    styles.quickBtn,
-                    (pressed || covering) && styles.dim,
-                  ]}
+                  hitSlop={10}
+                  onPress={() => {
+                    haptic.select();
+                    void coverAll();
+                  }}
+                  style={({ pressed }) => [(pressed || covering) && styles.dim]}
                 >
-                  <Text style={[styles.quickBtnText, { color: C.tint }]}>
-                    {covering ? "Covering…" : "Cover all"}
+                  <Text style={styles.cover}>
+                    {covering ? "Covering…" : "Cover All"}
                   </Text>
                 </Pressable>
-              ) : null}
-              <Pressable
-                accessibilityRole="button"
-                onPress={() =>
-                  setMoveState({
-                    from: null,
-                    to: shortfalls[0].id,
-                    amount: Math.abs(shortfalls[0].available),
-                  })
-                }
-                style={({ pressed }) => [styles.quickBtn, pressed && styles.dim]}
-              >
-                <Text style={styles.quickBtnText}>Cover</Text>
-              </Pressable>
-            </View>
-          </View>
-        </Surface>
+              ) : (
+                <Text style={styles.cover}>Cover</Text>
+              )
+            }
+          />
+        </List>
       ) : null}
 
-      {/* Category Groups */}
       {visibleGroups.map((group) => (
-        <View key={group.id} style={{ gap: 7 }}>
+        <View key={group.id}>
           <View style={styles.groupHead}>
+            <Text
+              accessibilityRole="header"
+              numberOfLines={1}
+              style={styles.groupTitle}
+            >
+              {group.name}
+            </Text>
             <Pressable
               accessibilityRole="button"
+              accessibilityLabel={`${group.name} options`}
+              hitSlop={10}
               onPress={() =>
                 openMenu({
                   title: group.name,
@@ -1363,29 +1314,34 @@ export function BudgetScreen({
                   ],
                 })
               }
-              style={({ pressed }) => [
-                styles.groupHeadLeft,
-                pressed && styles.dim,
-              ]}
+              style={({ pressed }) => [styles.groupMenu, pressed && styles.dim]}
             >
-              <Text accessibilityRole="header" style={styles.groupTitle}>
-                {group.name}
-              </Text>
               <SymbolView
                 name="ellipsis"
-                size={14}
-                tintColor={C.tertiary}
+                size={17}
+                weight="semibold"
+                tintColor={C.secondary}
               />
             </Pressable>
-            <TabularText style={styles.groupLeftTotal}>
-              {formatLeft(group.available, currency)}
-            </TabularText>
+            <View style={{ flex: 1 }} />
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.groupLeft,
+                group.available < 0 && { color: tone.negative },
+              ]}
+            >
+              {group.available < 0
+                ? `${formatMoney(-group.available, currency)} over`
+                : `${formatMoney(group.available, currency)} left`}
+            </Text>
           </View>
 
-          <Surface>
-            {group.categories.map((cat, idx) => {
+          <List>
+            {group.categories.map((cat) => {
               const spent = -cat.activity;
               const isSelected = wide && effectiveSelectedId === cat.id;
+              const over = cat.available < 0;
               const ratio =
                 cat.budgeted > 0
                   ? Math.max(0, spent) / cat.budgeted
@@ -1393,143 +1349,161 @@ export function BudgetScreen({
                     ? 1
                     : 0;
               return (
-                <View key={cat.id}>
-                  {idx > 0 ? <Hairline /> : null}
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: isSelected }}
-                    onPress={() => {
-                      haptic.select();
-                      selectCategory(cat.id);
-                    }}
-                    style={({ pressed }) => [
-                      styles.catRow,
-                      (pressed || isSelected) && {
-                        backgroundColor: C.selected,
-                      },
-                    ]}
-                  >
-                    <View style={{ flex: 1, gap: 4 }}>
-                      <View style={styles.catTopLine}>
-                        <Text
-                          numberOfLines={1}
-                          style={[
-                            styles.catName,
-                            cat.hidden && { color: C.secondary },
-                          ]}
-                        >
-                          {cat.name}
-                        </Text>
-                        <TabularText
-                          style={[
-                            styles.catAvailable,
-                            cat.available < 0
-                              ? { color: C.red }
-                              : cat.available > 0
-                                ? { color: C.green }
-                                : { color: C.secondary },
-                          ]}
-                        >
-                          {formatLeft(cat.available, currency)}
-                        </TabularText>
-                      </View>
-                      <View style={styles.catSubLine}>
-                        <Text numberOfLines={1} style={styles.catMeta}>
-                          {`Planned ${formatMoney(cat.budgeted, currency)}`}
-                        </Text>
-                        <Text numberOfLines={1} style={styles.catMeta}>
-                          {`Spent ${formatMoney(spent, currency)}`}
-                        </Text>
-                      </View>
+                <Item
+                  key={cat.id}
+                  title={cat.name}
+                  titleStyle={cat.hidden ? { color: C.secondary } : undefined}
+                  selected={isSelected}
+                  chevron={!wide}
+                  label={`${cat.name}, ${formatLeft(cat.available, currency)}${over ? "" : " left"}, ${formatMoney(spent, currency)} spent of ${formatMoney(cat.budgeted, currency)} planned`}
+                  onPress={() => {
+                    haptic.select();
+                    selectCategory(cat.id);
+                  }}
+                  value={
+                    over
+                      ? `${formatMoney(-cat.available, currency)} over`
+                      : formatMoney(cat.available, currency)
+                  }
+                  valueTone={
+                    over
+                      ? "negative"
+                      : cat.available === 0
+                        ? "quiet"
+                        : "neutral"
+                  }
+                  subtitle={
+                    <View style={styles.catSub}>
+                      <Text numberOfLines={1} style={styles.catMeta}>
+                        {cat.budgeted > 0
+                          ? `${formatMoney(spent, currency)} of ${formatMoney(cat.budgeted, currency)}`
+                          : spent !== 0
+                            ? `${formatMoney(spent, currency)} spent, nothing planned`
+                            : "Nothing planned"}
+                      </Text>
                       {cat.budgeted > 0 || spent > 0 ? (
-                        <Meter
+                        <Share
                           ratio={ratio}
-                          tone={cat.available < 0 ? "negative" : "neutral"}
-                          height={4}
+                          color={
+                            over
+                              ? tone.negative
+                              : ratio > 0.9
+                                ? tone.warning
+                                : C.label
+                          }
                         />
                       ) : null}
                     </View>
-                    {!wide ? (
-                      <SymbolView
-                        name="chevron.right"
-                        size={13}
-                        weight="semibold"
-                        tintColor={C.tertiary}
-                      />
-                    ) : null}
-                  </Pressable>
-                </View>
+                  }
+                />
               );
             })}
-          </Surface>
+          </List>
         </View>
       ))}
     </View>
   );
 
-  return (
-    <Page
-      title="Budget"
-      action={
-        <View style={styles.headerActions}>
-          <IconButton
-            title="Move budget"
-            icon="arrow.left.arrow.right"
-            onPress={() => setMoveState({ from: null, to: null })}
-          />
-          <IconButton
-            title="Budget options"
-            icon="ellipsis.circle"
-            onPress={openOptionsMenu}
-          />
-        </View>
-      }
-    >
-      {/* Month Navigator */}
-      <View style={styles.monthBar}>
-        <IconButton
-          title="Previous month"
-          icon="chevron.left"
-          onPress={() => {
+  useBar({
+    items: [
+      {
+        key: "previous",
+        label: "Previous Month",
+        icon: "chevron.left",
+        onPress: () => {
+          haptic.select();
+          switchMonth(addMonths(month, -1));
+        },
+      },
+      {
+        key: "month",
+        label:
+          month === thisMonth
+            ? formatMonth(month)
+            : `${formatMonth(month)}. Go to ${formatMonth(thisMonth)}`,
+        title:
+          month === thisMonth
+            ? formatMonthName(month)
+            : formatMonthShort(month) +
+              (month.slice(0, 4) === thisMonth.slice(0, 4)
+                ? ""
+                : ` ${month.slice(0, 4)}`),
+        on: month !== thisMonth,
+        onPress: () => {
+          if (month !== thisMonth) {
             haptic.select();
-            switchMonth(addMonths(month, -1));
-          }}
-        />
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Viewing ${formatMonth(month)}. Tap to jump to ${formatMonth(thisMonth)}`}
-          onPress={() => {
-            if (month !== thisMonth) {
-              haptic.select();
-              switchMonth(thisMonth);
-            }
-          }}
-          style={styles.monthCenter}
-        >
-          <Text style={styles.monthLabel}>{formatMonth(month)}</Text>
-          {month !== thisMonth ? (
-            <Text style={styles.todayHint}>Tap for {formatMonthShort(thisMonth)}</Text>
-          ) : null}
-        </Pressable>
-        <IconButton
-          title="Next month"
-          icon="chevron.right"
-          onPress={() => {
-            haptic.select();
-            switchMonth(addMonths(month, 1));
-          }}
-        />
-      </View>
+            switchMonth(thisMonth);
+          }
+        },
+      },
+      {
+        key: "next",
+        label: "Next Month",
+        icon: "chevron.right",
+        onPress: () => {
+          haptic.select();
+          switchMonth(addMonths(month, 1));
+        },
+      },
+      "space",
+      {
+        key: "move",
+        label: "Move Budget",
+        icon: "arrow.left.arrow.right",
+        disabled: !data,
+        onPress: () => setMoveState({ from: null, to: null }),
+      },
+      {
+        key: "more",
+        label: "Budget Options",
+        icon: "ellipsis",
+        disabled: !data,
+        items: [
+          {
+            key: "goal",
+            label: data?.goal ? "Edit Monthly Goal" : "Set Monthly Goal",
+            icon: "target",
+            onPress: () => setShowGoal(true),
+          },
+          {
+            key: "group",
+            label: "Add Category Group",
+            icon: "folder.badge.plus",
+            onPress: () => setGroupEditor({}),
+          },
+          {
+            key: "hidden",
+            label: showHidden
+              ? "Hide Hidden Categories"
+              : "Show Hidden Categories",
+            icon: showHidden ? "eye.slash" : "eye",
+            hidden: !hasHidden,
+            onPress: () => setShowHidden((v) => !v),
+          },
+        ],
+      },
+    ],
+  });
 
+  return (
+    <Page title="Budget">
       {wide ? (
-        <View style={{ gap: 20 }}>
-          {summaryCard}
+        <View>
           <View style={styles.wideSplit}>
-            <View style={{ flex: 1.05, flexBasis: 0, minWidth: 0 }}>{mainColumn}</View>
+            <View style={{ flex: 1.05, flexBasis: 0, minWidth: 0 }}>
+              {mainColumn}
+            </View>
+            <View style={styles.paneDivider} />
             <View style={{ flex: 0.95, flexBasis: 0, minWidth: 0 }}>
               {selectedPair ? (
-                <View style={{ gap: 12 }}>
-                  <SectionHeader title={selectedPair.category.name} />
+                <View>
+                  <Text
+                    accessibilityRole="header"
+                    numberOfLines={1}
+                    style={styles.paneTitle}
+                  >
+                    {selectedPair.category.name}
+                  </Text>
                   <CategoryInspectorBody
                     month={month}
                     group={selectedPair.group}
@@ -1549,7 +1523,10 @@ export function BudgetScreen({
                         setSelectedId(selectedPair.category.id);
                       }
                       if (activeDraftKey) {
-                        setHistorySelection((prev) => ({ ...prev, [activeDraftKey]: m }));
+                        setHistorySelection((prev) => ({
+                          ...prev,
+                          [activeDraftKey]: m,
+                        }));
                       }
                     }}
                     onAssign={(amt) =>
@@ -1602,7 +1579,12 @@ export function BudgetScreen({
       )}
 
       {/* Folded Category Inspector Sheet */}
-      {(!wide || afterInspector) && selectedId !== null && selectedPair && !moveState && !catEditor && !deleteTarget ? (
+      {(!wide || afterInspector) &&
+      selectedId !== null &&
+      selectedPair &&
+      !moveState &&
+      !catEditor &&
+      !deleteTarget ? (
         <Sheet
           title={selectedPair.category.name}
           visible={!afterInspector}
@@ -1613,70 +1595,76 @@ export function BudgetScreen({
             afterInspector();
           }}
           dirty={inspectorDirty}
+          list
           onClose={() => {
             clearDraftPlan(activeDraftKey);
             setSelectedId(null);
           }}
         >
-          <CategoryInspectorBody
-            month={month}
-            group={selectedPair.group}
-            category={selectedPair.category}
-            currency={currency}
-            planInput={activePlanInput}
-            onPlanInputChange={(text) => {
-              if (activeDraftKey) setDraftPlan(activeDraftKey, text);
-            }}
-            planDirty={inspectorDirty}
-            selectedHistoryMonth={activeHistoryMonth}
-            onSelectHistoryMonth={(m) => {
-              if (activeDraftKey) {
-                setHistorySelection((prev) => ({ ...prev, [activeDraftKey]: m }));
+          <SheetBody>
+            <CategoryInspectorBody
+              month={month}
+              group={selectedPair.group}
+              category={selectedPair.category}
+              currency={currency}
+              planInput={activePlanInput}
+              onPlanInputChange={(text) => {
+                if (activeDraftKey) setDraftPlan(activeDraftKey, text);
+              }}
+              planDirty={inspectorDirty}
+              selectedHistoryMonth={activeHistoryMonth}
+              onSelectHistoryMonth={(m) => {
+                if (activeDraftKey) {
+                  setHistorySelection((prev) => ({
+                    ...prev,
+                    [activeDraftKey]: m,
+                  }));
+                }
+              }}
+              onAssign={(amt) =>
+                assignCategory(
+                  selectedPair.category.id,
+                  amt,
+                  selectedPair.category.budgeted,
+                )
               }
-            }}
-            onAssign={(amt) =>
-              assignCategory(
-                selectedPair.category.id,
-                amt,
-                selectedPair.category.budgeted,
-              )
-            }
-            onMove={() => {
-              const id = selectedPair.category.id;
-              const need =
-                selectedPair.category.available < 0
-                  ? -selectedPair.category.available
-                  : undefined;
-              replaceInspector(() => {
-                setMoveState({ from: null, to: id, amount: need });
-              });
-            }}
-            onEdit={() => {
-              const gId = selectedPair.group.id;
-              const cat = selectedPair.category;
-              replaceInspector(() => {
-                setCatEditor({ groupId: gId, existing: cat });
-              });
-            }}
-            onToggleHidden={toggleHidden}
-            onDelete={() => {
-              const cat = selectedPair.category;
-              replaceInspector(() => {
-                setDeleteTarget({
-                  kind: "category",
-                  id: cat.id,
-                  name: cat.name,
-                  categoryIds: [cat.id],
+              onMove={() => {
+                const id = selectedPair.category.id;
+                const need =
+                  selectedPair.category.available < 0
+                    ? -selectedPair.category.available
+                    : undefined;
+                replaceInspector(() => {
+                  setMoveState({ from: null, to: id, amount: need });
                 });
-              });
-            }}
-            onNavigate={(url) => {
-              leaveInspector(() => {
-                setSelectedId(null);
-                go(url);
-              });
-            }}
-          />
+              }}
+              onEdit={() => {
+                const gId = selectedPair.group.id;
+                const cat = selectedPair.category;
+                replaceInspector(() => {
+                  setCatEditor({ groupId: gId, existing: cat });
+                });
+              }}
+              onToggleHidden={toggleHidden}
+              onDelete={() => {
+                const cat = selectedPair.category;
+                replaceInspector(() => {
+                  setDeleteTarget({
+                    kind: "category",
+                    id: cat.id,
+                    name: cat.name,
+                    categoryIds: [cat.id],
+                  });
+                });
+              }}
+              onNavigate={(url) => {
+                leaveInspector(() => {
+                  setSelectedId(null);
+                  go(url);
+                });
+              }}
+            />
+          </SheetBody>
         </Sheet>
       ) : null}
 
@@ -1782,215 +1770,128 @@ export function BudgetScreen({
 }
 
 const styles = StyleSheet.create({
-  headerActions: {
-    flexDirection: "row",
-    alignItems: "center",
-  },
-  monthBar: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    backgroundColor: C.cell,
-    borderRadius: GROUP_RADIUS,
-    borderCurve: "continuous",
-    paddingHorizontal: 6,
-    paddingVertical: 4,
-  },
-  monthCenter: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingVertical: 4,
-  },
-  monthLabel: {
-    fontSize: 17,
-    fontWeight: "600",
-    color: C.label,
-  },
-  todayHint: {
-    fontSize: 12,
-    color: C.tint,
-    marginTop: 1,
-  },
-  wideSplit: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 20,
-  },
-  summaryHead: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 18,
-    paddingVertical: 16,
-    gap: 12,
-  },
-  kicker: {
-    fontSize: 12,
-    fontWeight: "600",
-    letterSpacing: 0.4,
-    color: C.secondary,
-  },
-  heroNum: {
-    fontSize: 32,
-    fontWeight: "700",
-    letterSpacing: -0.8,
-    color: C.label,
-  },
-  linkSm: {
-    fontSize: 14,
-    fontWeight: "500",
-    color: C.tint,
-  },
-  triStats: {
-    flexDirection: "row",
-  },
-  triCell: {
-    flex: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
+  lead: {
+    paddingHorizontal: MARGIN,
+    paddingTop: 2,
+    paddingBottom: 6,
     gap: 2,
   },
-  triBorder: {
-    borderLeftWidth: StyleSheet.hairlineWidth,
-    borderLeftColor: C.separator,
-  },
-  triLabel: {
-    fontSize: 12,
-    color: C.secondary,
-  },
-  triVal: {
-    fontSize: 16,
-    fontWeight: "600",
-    color: C.label,
-  },
-  goalStrip: {
-    paddingHorizontal: 18,
-    paddingVertical: 14,
+  goal: {
+    marginTop: 18,
     gap: 8,
   },
   goalTop: {
     flexDirection: "row",
     alignItems: "baseline",
     justifyContent: "space-between",
-    gap: 8,
-  },
-  goalTitle: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: C.label,
-  },
-  goalAmounts: {
-    fontSize: 14,
-    color: C.secondary,
-  },
-  shortfallBar: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 18,
-    paddingVertical: 13,
     gap: 12,
   },
-  shortfallTitle: {
+  goalTitle: {
     fontSize: 15,
     fontWeight: "500",
-    color: C.label,
-  },
-  shortfallAmt: {
-    fontSize: 15,
-    fontWeight: "600",
-  },
-  shortfallBtns: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  groupHead: {
-    flexDirection: "row",
-    alignItems: "baseline",
-    justifyContent: "space-between",
-    paddingHorizontal: 16,
-    gap: 8,
-  },
-  groupHeadLeft: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-  },
-  groupTitle: {
-    fontSize: 15,
-    fontWeight: "600",
     color: C.secondary,
   },
-  groupLeftTotal: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: C.secondary,
-  },
-  catRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 18,
-    paddingVertical: 12,
-    gap: 10,
-  },
-  catTopLine: {
-    flexDirection: "row",
-    alignItems: "baseline",
-    justifyContent: "space-between",
-    gap: 10,
-  },
-  catName: {
-    flex: 1,
-    fontSize: 17,
-    color: C.label,
-  },
-  catAvailable: {
-    fontSize: 16,
-    fontWeight: "600",
-  },
-  catSubLine: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    gap: 10,
-  },
-  catMeta: {
-    fontSize: 13,
+  goalAmounts: {
+    fontSize: 15,
     color: C.secondary,
     fontVariant: ["tabular-nums"],
   },
+  shortfalls: {
+    marginTop: 14,
+  },
+  cover: {
+    fontSize: 17,
+    fontWeight: "600",
+    color: C.tint,
+  },
+  wideSplit: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+  },
+  paneDivider: {
+    width: StyleSheet.hairlineWidth,
+    alignSelf: "stretch",
+    backgroundColor: C.separator,
+  },
+  paneTitle: {
+    fontSize: 15,
+    fontWeight: "600",
+    color: C.secondary,
+    paddingHorizontal: MARGIN,
+    paddingTop: 8,
+    paddingBottom: 4,
+  },
+  groupHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: MARGIN,
+    paddingTop: 28,
+    paddingBottom: 6,
+    minHeight: 44,
+  },
+  groupTitle: {
+    fontSize: 22,
+    fontWeight: "700",
+    letterSpacing: -0.5,
+    color: C.label,
+    flexShrink: 1,
+  },
+  groupMenu: {
+    width: 32,
+    height: 32,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  groupLeft: {
+    fontSize: 15,
+    color: C.secondary,
+    fontVariant: ["tabular-nums"],
+  },
+  catSub: {
+    gap: 7,
+    paddingTop: 1,
+    paddingBottom: 3,
+  },
+  catMeta: {
+    fontSize: 15,
+    color: C.secondary,
+    fontVariant: ["tabular-nums"],
+  },
+  planRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    minHeight: 52,
+    paddingHorizontal: MARGIN,
+  },
+  planLabel: {
+    fontSize: 17,
+    color: C.label,
+  },
+  planInput: {
+    flex: 1,
+    fontSize: 22,
+    fontWeight: "600",
+    textAlign: "right",
+    color: C.label,
+    fontVariant: ["tabular-nums"],
+    paddingVertical: 8,
+  },
   val: {
     fontSize: 17,
-    color: C.secondary,
+    color: C.label,
+    fontVariant: ["tabular-nums"],
   },
   valBold: {
     fontSize: 17,
     fontWeight: "600",
     color: C.label,
-  },
-  quickRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-    paddingHorizontal: 18,
-    paddingVertical: 12,
-  },
-  quickBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 10,
-    borderCurve: "continuous",
-    backgroundColor: C.selected,
-  },
-  quickBtnText: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: C.label,
+    fontVariant: ["tabular-nums"],
   },
   chartPad: {
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingHorizontal: MARGIN,
+    paddingTop: 4,
   },
   centerPad: {
     padding: 24,

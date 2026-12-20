@@ -9,6 +9,7 @@ import {
   firstDay,
   formatDate,
   formatDateTime,
+  formatMoney,
   formatMonth,
   formatMonthShort,
   formatQuantity,
@@ -192,6 +193,26 @@ export function homePaceSummary(
     currentMonthShort,
     previousMonthShort,
   };
+}
+
+/**
+ * Home's one plain sentence under the spending figure: how spending so far compares
+ * with the same day last month ("€15.02 more than by 20 Nov").
+ */
+export function paceSentence(
+  pace: HomePaceSummary,
+  previousMonth: string,
+  currency: string,
+): { text: string; tone?: "good" | "warn" } {
+  if (!pace.comparable || pace.previous === null || pace.delta === null) {
+    return { text: `No ${pace.previousMonthShort} spending to compare yet` };
+  }
+  const by = formatDate(addDays(firstDay(previousMonth), pace.day - 1));
+  if (pace.delta === 0) return { text: `Same as by ${by}` };
+  const amount = formatMoney(Math.abs(pace.delta), currency);
+  return pace.delta < 0
+    ? { text: `${amount} less than by ${by}`, tone: "good" }
+    : { text: `${amount} more than by ${by}`, tone: "warn" };
 }
 
 export type HomePlanSummary = {
