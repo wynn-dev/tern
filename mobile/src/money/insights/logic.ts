@@ -109,6 +109,155 @@ export function planProgress({
   };
 }
 
+/**
+ * Exact calendar-month x-axis domain for SpendingPaceChart.
+ * Always ends on the actual last day of `current.month` (e.g. 31 Dec, 28/29 Feb, 30 Nov)
+ * rather than `previous.days.length`, and clips the prior month if longer (e.g. Jan 31 in Feb).
+ */
+export function spendingPaceDomain(data: SpendingByDay): {
+  monthDays: number;
+  currentDays: number[];
+  previousDays: number[];
+  startDate: string;
+  midDate: string;
+  endDate: string;
+} {
+  const calendarDays = Number(lastDay(data.current.month).slice(8, 10)) || 30;
+  const monthDays = Math.max(calendarDays, data.current.days.length, 1);
+  const startDate = firstDay(data.current.month);
+  const midDate = addDays(startDate, Math.floor((monthDays - 1) / 2));
+  const endDate = lastDay(data.current.month);
+  return {
+    monthDays,
+    currentDays: data.current.days,
+    previousDays: data.previous.days.slice(0, monthDays),
+    startDate,
+    midDate,
+    endDate,
+  };
+}
+
+export type HomePaceSummary = {
+  day: number;
+  current: number;
+  previous: number | null;
+  delta: number | null;
+  comparable: boolean;
+  isNetRefund: boolean;
+  tone: "neutral" | "good" | "warn";
+  periodLabel: string;
+  priorPeriodLabel: string;
+  currentMonthShort: string;
+  previousMonthShort: string;
+};
+
+/**
+ * Month-to-date on-budget spending pace (all on-budget non-transfer expenses,
+ * including uncategorized items and refunds) compared against the same day span last month.
+ */
+export function homePaceSummary(
+  data: SpendingByDay,
+  day: number,
+  dataFrom?: string | null,
+): HomePaceSummary {
+  const clampedDay = Math.max(1, Math.min(data.current.days.length || 1, day));
+  const idx = clampedDay - 1;
+  const current = data.current.days[idx] ?? 0;
+  const comparable =
+    Boolean(dataFrom && dataFrom <= firstDay(data.previous.month)) &&
+    idx < data.previous.days.length;
+  const previous = comparable ? data.previous.days[idx] : null;
+  const delta = previous !== null ? current - previous : null;
+  const tone =
+    delta === null || delta === 0 ? "neutral" : delta < 0 ? "good" : "warn";
+  const days =
+    clampedDay === 1
+      ? formatQuantity(1)
+      : `${formatQuantity(1)}–${formatQuantity(clampedDay)}`;
+  const currentMonthShort = formatMonthShort(data.current.month);
+  const previousMonthShort = formatMonthShort(data.previous.month);
+  return {
+    day: clampedDay,
+    current,
+    previous,
+    delta,
+    comparable,
+    isNetRefund: current < 0,
+    tone,
+    periodLabel: `${days} ${currentMonthShort}`,
+    priorPeriodLabel: `${days} ${previousMonthShort}`,
+    currentMonthShort,
+    previousMonthShort,
+  };
+}
+
+export type HomePlanSummary = {
+  kind: "goal" | "budget";
+  used: number;
+  target: number;
+  variance: number;
+  over: boolean;
+  meterRatio: number;
+  elapsedDay: number | null;
+  monthDays: number;
+  elapsedRatio: number | null;
+  hasExcludedCategories: boolean;
+  overspentCount: number;
+  overspentTotal: number;
+  drill: TransactionDrill;
+};
+
+/**
+ * Whole-month budget/goal plan summary reconciled separately from month-to-date
+ * all-spending (`homePaceSummary`) and individual category shortfalls (`overspentTotal`).
+ */
+export function homePlanSummary(
+  budget: BudgetMonth,
+  todayIso: string,
+): HomePlanSummary {
+  const base = planProgress(budget);
+  const kind = budget.goal !== null ? "goal" : "budget";
+  const used = base.used;
+  const target = base.target;
+  const variance = target > 0 ? used - target : 0;
+  const over = target > 0 && used > target;
+  const meterRatio =
+    target > 0 ? Math.max(0, Math.min(1, used / target)) : 0;
+  const monthDays = Number(lastDay(budget.month).slice(8, 10)) || 30;
+  const inMonth = todayIso.startsWith(`${budget.month}-`);
+  const elapsedDay = inMonth
+    ? Math.max(1, Math.min(monthDays, Number(todayIso.slice(8, 10)) || 1))
+    : null;
+  const elapsedRatio =
+    elapsedDay !== null
+      ? Math.max(0.03, Math.min(0.97, elapsedDay / monthDays))
+      : null;
+  const visibleCategories = budget.groups
+    .flatMap((g) => g.categories)
+    .filter((c) => !c.hidden);
+  const overspentCategories = visibleCategories.filter((c) => c.available < 0);
+  const overspentTotal = overspentCategories.reduce(
+    (sum, c) => sum + Math.abs(c.available),
+    0,
+  );
+  const hasExcludedCategories = visibleCategories.some((c) => c.outsideGoal);
+  return {
+    kind,
+    used,
+    target,
+    variance,
+    over,
+    meterRatio,
+    elapsedDay,
+    monthDays,
+    elapsedRatio,
+    hasExcludedCategories,
+    overspentCount: overspentCategories.length,
+    overspentTotal,
+    drill: base.drill,
+  };
+}
+
 export function wealthComposition(
   rows: Pick<NetWorthAccount, "id" | "end">[],
   accounts: Pick<Account, "id" | "type">[],

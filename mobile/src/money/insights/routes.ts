@@ -1,5 +1,5 @@
 // Pure URL parsing and building for native Money Insights sections and cross-section drill-downs.
-import { ACTIVITY_KINDS, type ActivityKind, type HomeConcept, type TransactionScope } from "./types";
+import { ACTIVITY_KINDS, type ActivityKind, type TransactionScope } from "./types";
 import { currentMonth } from "./format";
 
 export const REPORTS = [
@@ -49,7 +49,7 @@ export type ActivitySearch = {
 };
 
 export type InsightsRoute =
-  | { kind: "home"; through?: string; concept?: HomeConcept }
+  | { kind: "home"; through?: string }
   | { kind: "budget"; month: string; search: BudgetSearch }
   | { kind: "reports"; report: ReportId; search: ReportSearch }
   | { kind: "subscriptions"; open?: number | "new" }
@@ -153,13 +153,9 @@ export function parseInsightsRoute(rawPath: string, fallbackMonth = currentMonth
     };
   }
 
-  const conceptRaw = params.get("concept");
-  const concept: HomeConcept | undefined =
-    conceptRaw === "a" || conceptRaw === "b" || conceptRaw === "c" ? conceptRaw : undefined;
   return {
     kind: "home",
     through: isoDateParam(params.get("through")),
-    concept,
   };
 }
 
@@ -179,8 +175,8 @@ export function qs(params: Record<string, string | number | boolean | number[] |
 
 // ---------------------------------------------------------------- route builders
 
-export function homeUrl(params: { through?: string; concept?: HomeConcept } = {}): string {
-  return `/${qs({ through: params.through, concept: params.concept })}`;
+export function homeUrl(params: { through?: string } = {}): string {
+  return `/${qs({ through: params.through })}`;
 }
 
 export function budgetUrl(month: string, search: BudgetSearch = {}): string {
