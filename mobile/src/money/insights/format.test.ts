@@ -1,0 +1,77 @@
+import { describe, expect, it } from "bun:test";
+import {
+  addDays,
+  addMonths,
+  currencyDigits,
+  firstDay,
+  formatAmountInput,
+  formatDate,
+  formatLeft,
+  formatMoney,
+  formatPercent,
+  fromPickerDate,
+  inDaysLabel,
+  lastDay,
+  localiseAmounts,
+  parseAmount,
+  pickerDate,
+  planText,
+  readPlan,
+  renewalDates,
+  setInsightsLocale,
+  setInsightsTimeZone,
+} from "./format";
+
+describe("insights format", () => {
+  it("formats currencies with locale, minus sign and decimal scale", () => {
+    setInsightsLocale("en-GB");
+    setInsightsTimeZone("UTC");
+    expect(currencyDigits("GBP")).toBe(2);
+    expect(currencyDigits("JPY")).toBe(0);
+    expect(formatMoney(12345, "GBP")).toBe("£123.45");
+    expect(formatMoney(-12345, "GBP")).toBe("−£123.45");
+    expect(formatMoney(12345, "GBP", { signed: true })).toBe("+£123.45");
+    expect(formatMoney(500, "JPY")).toContain("500");
+    expect(formatLeft(-450, "GBP")).toBe("£4.50 over");
+    expect(formatLeft(450, "GBP")).toBe("£4.50");
+    expect(formatPercent(0.246, { signed: true })).toBe("+25%");
+  });
+
+  it("parses and formats decimal amounts safely", () => {
+    expect(formatAmountInput(1250, "GBP")).toBe("12.50");
+    expect(parseAmount("12.50", "GBP")).toBe(1250);
+    expect(parseAmount("12,50", "EUR")).toBe(1250);
+    expect(parseAmount("500", "JPY")).toBe(500);
+    expect(parseAmount("abc", "GBP")).toBeNull();
+    expect(planText(0, "GBP")).toBe("0.00");
+    expect(readPlan("", "GBP")).toBe(0);
+    expect(readPlan("250.50", "GBP")).toBe(25050);
+  });
+
+  it("handles month/day arithmetic and picker dates without UTC drift", () => {
+    expect(addMonths("2026-01", -1)).toBe("2025-12");
+    expect(addMonths("2026-12", 1)).toBe("2027-01");
+    expect(firstDay("2026-02")).toBe("2026-02-01");
+    expect(lastDay("2024-02")).toBe("2024-02-29");
+    expect(lastDay("2026-02")).toBe("2026-02-28");
+    expect(addDays("2026-02-28", 1)).toBe("2026-03-01");
+    expect(fromPickerDate(pickerDate("2026-07-15"))).toBe("2026-07-15");
+    expect(inDaysLabel("2026-05-10", "2026-05-10")).toBe("Today");
+    expect(inDaysLabel("2026-05-11", "2026-05-10")).toBe("Tomorrow");
+    expect(inDaysLabel("2026-05-14", "2026-05-10")).toBe("In 4 days");
+    expect(formatDate("2026-05-14", new Date("2026-05-10T12:00:00Z"))).not.toContain("·");
+  });
+
+  it("computes recurrence dates with month-end clamping", () => {
+    const dates = renewalDates("2026-01-31", "monthly", "2026-01-01", "2026-04-30");
+    expect(dates).toEqual(["2026-01-31", "2026-02-28", "2026-03-31", "2026-04-30"]);
+    const weekly = renewalDates("2026-05-01", "weekly", "2026-05-01", "2026-05-16");
+    expect(weekly).toEqual(["2026-05-01", "2026-05-08", "2026-05-15"]);
+  });
+
+  it("localises server-formatted currency amounts into the active locale", () => {
+    setInsightsLocale("de-DE");
+    expect(localiseAmounts("Moved €1,234.50 from Groceries")).toContain("1.234,50");
+    setInsightsLocale("en-GB");
+  });
+});
