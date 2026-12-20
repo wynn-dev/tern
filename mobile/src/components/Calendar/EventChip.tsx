@@ -112,7 +112,9 @@ function EventChipInner({ e, cal, past, style, onPress, lines, titleStyle, onTex
       ]}
     >
       {/* the tint, over an opaque chip: one beside or over another never shows the other through */}
-      <View style={[StyleSheet.absoluteFill, { backgroundColor: unanswered ? "transparent" : tint(color, (r === "tentative" || busy ? 0.12 : r === "declined" ? 0.08 : 0.22) * (past ? 0.6 : 1)) }]} />
+      {!unanswered ? (
+        <View style={[StyleSheet.absoluteFill, { backgroundColor: tint(color, (r === "tentative" || busy ? 0.12 : r === "declined" ? 0.08 : 0.22) * (past ? 0.6 : 1)) }]} />
+      ) : null}
       <View style={[styles.bar, { backgroundColor: color }, (unanswered || past) && { opacity: 0.5 }]} />
       {titleStyle ? (
         <Animated.View style={titleStyle} onLayout={onTextLayout}>

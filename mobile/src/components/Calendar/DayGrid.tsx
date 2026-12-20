@@ -11,7 +11,7 @@ import { stepDays, stepped } from "@/lib/a11y";
 import { haptic } from "@/lib/haptics";
 import type { CalEvent, Calendar } from "@/lib/types";
 import { C } from "../theme";
-import { bucketWindowEvents, sameEventList } from "./buckets";
+import { bucketWindowEvents, clampRenderRange, sameEventList, stepRenderRange, type RenderRange } from "./buckets";
 import { EventChip, GRID_TEXT_MAX } from "./EventChip";
 import { cachedEventSteps, fastDayLabel, fastHourLabels, fastLongDay, fastStripStatus, fastTime } from "./format";
 import { ScrollStatus } from "../../../modules/tern-scroll-status";
@@ -96,14 +96,10 @@ export function DayGrid(p: Props) {
   const [first, setFirst] = useState(anchorI);
   // the day the days drawn are centred on: it moves a screenful at a time while the strip scrolls (stripMoves)
   const [centre, setCentre] = useState(anchorI);
-  // staged initial mount: paint the visible days + 1 neighbor first so opening Calendar mounts 3-4x fewer views,
-  // then expand to the full swipe buffer on the very next frame without re-rendering already-mounted visible columns
-  const [fullStrip, setFullStrip] = useState(false);
-  useEffect(() => {
-    if (!colW || !height || fullStrip) return;
-    const id = requestAnimationFrame(() => setFullStrip(true));
-    return () => cancelAnimationFrame(id);
-  }, [colW, height, fullStrip]);
+  // incremental off-screen buffer mounting: frame 1 paints visible days + 1 neighbor each side, then expands
+  // outward a few columns per animation frame until [lo, hi) is full — avoiding single-frame mount stalls on open,
+  // Agenda->Grid, and post-swipe buffer shifts while keeping already-mounted columns untouched.
+  const [shownRange, setShownRange] = useState<RenderRange | null>(null);
 
   const live = useRef({ origin, colW, columns, HOUR, p });
   live.current = { origin, colW, columns, HOUR, p };
@@ -114,6 +110,7 @@ export function DayGrid(p: Props) {
     setOrigin(o);
     setFirst(dayIndex(o, anchor));
     setCentre(dayIndex(o, anchor));
+    setShownRange(null);
   }, [anchorI, anchor, columns]);
 
   const { lo, hi } = stripWindow(centre, columns, TOTAL);
@@ -121,15 +118,25 @@ export function DayGrid(p: Props) {
   const statuses = useMemo(() => days.map((d) => fastStripStatus(d, columns)), [days, columns]);
   useEffect(() => p.onWindow(days[0], addDays(days[days.length - 1], 1)), [days, p.onWindow]);
 
-  // rendered slice: visible days + 1 neighbor on frame 1, full stripWindow from frame 2 onward
-  const renderLo = fullStrip ? lo : Math.max(lo, first - 1);
-  const renderHi = fullStrip ? hi : Math.min(hi, first + columns + 1);
+  const activeRange = useMemo(() => clampRenderRange(shownRange, lo, hi, first, columns), [shownRange, lo, hi, first, columns]);
+  const renderLo = activeRange.lo;
+  const renderHi = activeRange.hi;
   const renderOffset = renderLo - lo;
   const renderCount = Math.max(0, renderHi - renderLo);
   const renderedDays = useMemo(
     () => (renderOffset === 0 && renderCount === days.length ? days : days.slice(renderOffset, renderOffset + renderCount)),
     [days, renderOffset, renderCount],
   );
+  useEffect(() => {
+    if (!colW || !height) return;
+    if (renderLo === lo && renderHi === hi) {
+      if (!shownRange || shownRange.lo !== lo || shownRange.hi !== hi) setShownRange(activeRange);
+      return;
+    }
+    const step = Math.max(2, Math.ceil(columns / 2));
+    const id = requestAnimationFrame(() => setShownRange(stepRenderRange(activeRange, lo, hi, step)));
+    return () => cancelAnimationFrame(id);
+  }, [colW, height, activeRange, renderLo, renderHi, lo, hi, columns, shownRange]);
 
   const today = startOfDay(now);
   const todayI = dayIndex(origin, today);
@@ -150,15 +157,24 @@ export function DayGrid(p: Props) {
     moving.current = true;
     pendingScrollX.current = null;
   };
+  // the days drawn, centred on a day the strip has gone to by other means than a swipe (or after a swipe settles)
+  const centreOn = (i: number) => {
+    centreI.value = i;
+    setCentre(i);
+  };
   const settle = (i: number) => {
     moving.current = false;
     settledI.current = i;
+    if (stripMoves(i, centreI.value, live.current.columns)) centreOn(i);
     setFirst(i);
     setRests((n) => n + 1);
     live.current.p.onFirst(addDays(live.current.origin, i));
   };
+  // mid-glide emergency buffer threshold (buf - 1): normal swipes stay 100% on the UI thread with zero React commits
+  // and re-centre cleanly on settle; only a fast multi-screen fling approaching the mounted edge shifts mid-glide.
+  const emergencyDist = Math.max(columns, 3) + columns - 1;
   // no dependency list: on iOS Reanimated ignores one (and warns), and builds the handler again whenever what it
-  // closes over (colW, columns) changes
+  // closes over (colW, columns, emergencyDist) changes
   const onScroll = useAnimatedScrollHandler({
     onBeginDrag: () => {
       ignoreScrollUntilX.value = -1;
@@ -173,9 +189,8 @@ export function DayGrid(p: Props) {
       }
       scrollX.value = x;
       if (colW <= 0) return;
-      // nothing of React's per frame, nor per day crossed: the days drawn move on only a screenful from where they were
       const i = Math.round(x / colW);
-      if (stripMoves(i, centreI.value, columns)) {
+      if (Math.abs(i - centreI.value) >= emergencyDist) {
         centreI.value = i;
         scheduleOnRN(setCentre, i);
       }
@@ -203,11 +218,6 @@ export function DayGrid(p: Props) {
     const at = dayAt(scrollX.value, w);
     if (at !== null) settle(at);
     else hScroll.current?.scrollTo({ x: Math.round(scrollX.value / w) * w, animated: true });
-  };
-  // the days drawn, centred on a day the strip has gone to by other means than a swipe
-  const centreOn = (i: number) => {
-    centreI.value = i;
-    setCentre(i);
   };
   // initial mount offset only; subsequent width/anchor changes reposition in place without remounting the ScrollView
   const initialStartX = useRef<{ x: number; y: number } | null>(null);
@@ -717,18 +727,17 @@ export function DayGrid(p: Props) {
                     );
                   })}
                   {allDay.more.map((m) => (
-                    <Pressable
+                    <AllDayMore
                       key={m.day}
-                      accessibilityElementsHidden={!onScreen(lo + m.index, first, columns)}
-                      onPress={() => onMore(m.events)}
-                      accessibilityRole="button"
-                      accessibilityLabel={`${m.count} more all-day on ${fastDayLabel(m.day, "weekdayLong")}`}
-                      style={({ pressed }) => [styles.more, { top: 3 + (allDay.rows - 1) * ALL_DAY_ROW, height: ALL_DAY_ROW - 3, left: (lo + m.index) * colW + 2, width: colW - 4 }, pressed && { opacity: 0.5 }]}
-                    >
-                      <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={styles.moreText} numberOfLines={1}>
-                        +{m.count}{colW > 70 ? " more" : ""}
-                      </Text>
-                    </Pressable>
+                      day={m.day}
+                      count={m.count}
+                      events={m.events}
+                      left={(lo + m.index) * colW + 2}
+                      top={3 + (allDay.rows - 1) * ALL_DAY_ROW}
+                      colW={colW}
+                      hidden={!onScreen(lo + m.index, first, columns)}
+                      onMore={act.onMore}
+                    />
                   ))}
                   {dayDrag && lifted ? (
                     // lifted: over the days it would move to, with a shadow under it
@@ -777,12 +786,11 @@ export function DayGrid(p: Props) {
             >
               <GestureDetector gesture={dragGesture}>
                 <View style={{ width: TOTAL * colW, height: 24 * HOUR }} collapsable={false}>
-                  <HourRules lo={renderLo} hi={renderHi} colW={colW} HOUR={HOUR} />
+                  <HourRules lo={lo} hi={hi} colW={colW} HOUR={HOUR} />
                   {renderedDays.map((d, k) => {
                     const idx = renderLo + k;
                     const layout = placed[k];
                     const off = !onScreen(idx, first, columns);
-                    const near = idx >= first - 2 && idx < first + columns + 2;
                     const isToday = d === today;
                     // isolate minute ticks: only today (or a column with a midnight-spanning event) receives live `now`
                     const dayNow = isToday || (d < today && layout.crossesMidnight) ? now : d < today ? Number.POSITIVE_INFINITY : 0;
@@ -799,7 +807,6 @@ export function DayGrid(p: Props) {
                         dayNow={dayNow}
                         isToday={isToday}
                         off={off}
-                        near={near}
                         restH={off ? 0 : restH}
                         liftedKey={dayLifted}
                         fontScale={fontScale}
@@ -946,8 +953,26 @@ const DayEmptySlot = memo(function DayEmptySlot({ d, HOUR, restH, act }: { d: nu
   );
 });
 
-const DayEvents = memo(function DayEvents({ layout, colW, cals, dayNow, liftedKey, near, fontScale, scrollY, act }: {
-  layout: DayLayout; colW: number; cals: Map<string, Calendar>; dayNow: number; liftedKey: string | null; near: boolean; fontScale: number; scrollY: SharedValue<number>; act: ColumnActs;
+const AllDayMore = memo(function AllDayMore({ day, count, events, left, top, colW, hidden, onMore }: {
+  day: number; count: number; events: CalEvent[]; left: number; top: number; colW: number; hidden: boolean; onMore: (all: CalEvent[]) => void;
+}) {
+  return (
+    <Pressable
+      accessibilityElementsHidden={hidden}
+      onPress={() => onMore(events)}
+      accessibilityRole="button"
+      accessibilityLabel={`${count} more all-day on ${fastDayLabel(day, "weekdayLong")}`}
+      style={({ pressed }) => [styles.more, { top, height: ALL_DAY_ROW - 3, left, width: colW - 4 }, pressed && { opacity: 0.5 }]}
+    >
+      <Text maxFontSizeMultiplier={GRID_TEXT_MAX} style={styles.moreText} numberOfLines={1}>
+        +{count}{colW > 70 ? " more" : ""}
+      </Text>
+    </Pressable>
+  );
+});
+
+const DayEvents = memo(function DayEvents({ layout, colW, cals, dayNow, liftedKey, fontScale, scrollY, act }: {
+  layout: DayLayout; colW: number; cals: Map<string, Calendar>; dayNow: number; liftedKey: string | null; fontScale: number; scrollY: SharedValue<number>; act: ColumnActs;
 }) {
   return (
     <>
@@ -962,7 +987,6 @@ const DayEvents = memo(function DayEvents({ layout, colW, cals, dayNow, liftedKe
             cal={calendarOf(cals, pl.e)}
             past={pl.e.end <= dayNow}
             lifted={liftedKey === key}
-            near={near}
             fontScale={fontScale}
             scrollY={scrollY}
             act={act}
@@ -970,7 +994,7 @@ const DayEvents = memo(function DayEvents({ layout, colW, cals, dayNow, liftedKe
         );
       })}
       {layout.more.map((m, k) => (
-        <MoreTimed key={`more-${m.top}`} m={m} slop={layout.slop[layout.placed.length + k]} colW={colW} cals={cals} near={near} scrollY={scrollY} onMore={act.onMore} />
+        <MoreTimed key={`more-${m.top}`} m={m} slop={layout.slop[layout.placed.length + k]} colW={colW} cals={cals} scrollY={scrollY} onMore={act.onMore} />
       ))}
     </>
   );
@@ -980,8 +1004,8 @@ const DayEvents = memo(function DayEvents({ layout, colW, cals, dayNow, liftedKe
  * One day's column on the strip: its events, its "+N"s and the now line. Drawn again only when something of its own
  * changes, not when the strip draws days again round a new centre or when unrelated weeks arrive.
  */
-const DayColumn = memo(function DayColumn({ d, i, colW, HOUR, layout, cals, dayNow, isToday, off, near, restH, liftedKey, fontScale, scrollY, act }: {
-  d: number; i: number; colW: number; HOUR: number; layout: DayLayout; cals: Map<string, Calendar>; dayNow: number; isToday: boolean; off: boolean; near: boolean;
+const DayColumn = memo(function DayColumn({ d, i, colW, HOUR, layout, cals, dayNow, isToday, off, restH, liftedKey, fontScale, scrollY, act }: {
+  d: number; i: number; colW: number; HOUR: number; layout: DayLayout; cals: Map<string, Calendar>; dayNow: number; isToday: boolean; off: boolean;
   /** The first whole hour on screen, once the hours rest. */
   restH: number;
   /** The event lifted to be dragged, if it's one of this day's. */
@@ -999,7 +1023,7 @@ const DayColumn = memo(function DayColumn({ d, i, colW, HOUR, layout, cals, dayN
       {/* an empty half hour: quick add from there; VoiceOver's double-tap, which taps the middle of the day (noon), starts
           at the first hour on screen instead, and says so */}
       <DayEmptySlot d={d} HOUR={HOUR} restH={restH} act={act} />
-      <DayEvents layout={layout} colW={colW} cals={cals} dayNow={dayNow} liftedKey={liftedKey} near={near} fontScale={fontScale} scrollY={scrollY} act={act} />
+      <DayEvents layout={layout} colW={colW} cals={cals} dayNow={dayNow} liftedKey={liftedKey} fontScale={fontScale} scrollY={scrollY} act={act} />
       {isToday ? (
         <View pointerEvents="none" style={[styles.now, { top: clockHours(dayNow, d) * HOUR }]}>
           <View style={styles.nowDot} />
@@ -1091,7 +1115,6 @@ type MoreTimedProps = {
   slop: Slop;
   colW: number;
   cals: Map<string, Calendar>;
-  near: boolean;
   onMore: (all: CalEvent[]) => void;
   scrollY: SharedValue<number>;
 };
@@ -1099,7 +1122,7 @@ type MoreTimedProps = {
 /** Events too many for their time, as one block: the count and as many titles as it has room for, kept on screen as a long chip's are. */
 const MoreTimed = memo(function MoreTimed(props: MoreTimedProps) {
   const height = props.m.height - 2;
-  if (props.near && height >= MIN_STICKY_HEIGHT) return <StickyMoreTimed {...props} />;
+  if (height >= MIN_STICKY_HEIGHT) return <StickyMoreTimed {...props} />;
   return <MoreTimedBody {...props} stickyStyle={undefined} onContentLayout={undefined} />;
 });
 
@@ -1164,7 +1187,6 @@ type ChipProps = {
   cal?: Calendar;
   past: boolean;
   lifted: boolean;
-  near: boolean;
   fontScale: number;
   /** How far the hours are scrolled: a long event's text stays at the top of the view while its start is scrolled above it. */
   scrollY: SharedValue<number>;
@@ -1172,13 +1194,12 @@ type ChipProps = {
 };
 
 /**
- * Timed event chip. Only tall chips (>= MIN_STICKY_HEIGHT) on visible/nearby columns mount a Reanimated sticky
- * worklet; short chips and far-off-screen buffer days render statically, cutting UI-thread worklets per vertical
- * scroll frame by 5-8x.
+ * Timed event chip. Short chips (< MIN_STICKY_HEIGHT) render statically without mounting a Reanimated worklet;
+ * tall chips keep a stable StickyChip wrapper across horizontal swipes so settling never unmounts/remounts EventChips.
  */
 const Chip = memo(function Chip(props: ChipProps) {
   const height = props.pl.height - 2;
-  if (props.near && height >= MIN_STICKY_HEIGHT) return <StickyChip {...props} />;
+  if (height >= MIN_STICKY_HEIGHT) return <StickyChip {...props} />;
   return <ChipBody {...props} titleStyle={undefined} onTextLayout={undefined} />;
 });
 
