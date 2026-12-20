@@ -26,6 +26,8 @@ import { usePlaces } from "@/components/PlaceButtons";
 const SegmentedControl = SegmentedControlClass as unknown as ComponentType<SegmentedControlProps>;
 
 const EMPTY_BUSY = new Set<number>();
+const SYNC_COOLDOWN_MS = 30_000;
+let lastCalendarSyncAt = 0;
 
 /** Initial week-aligned range matching DayGrid's stripWindow so open triggers one coalesced fetch, not two. */
 function initialGridWindow(anchor: number, columns: number) {
@@ -118,8 +120,16 @@ export default function CalendarScreen() {
   const events = q.events;
   const busy = useMemo(() => (strip ? busyDays(events, weekFrom, weekTo) : EMPTY_BUSY), [strip, events, weekFrom, weekTo]);
 
-  // opening the calendar looks for changes now, rather than at the next minute's sync
-  useEffect(() => void api.syncCalendars().catch(() => {}), []);
+  // opening the calendar looks for changes promptly, deferred past the open frame and throttled across rapid tab switches
+  useEffect(() => {
+    if (Date.now() - lastCalendarSyncAt < SYNC_COOLDOWN_MS) return;
+    const id = setTimeout(() => {
+      if (Date.now() - lastCalendarSyncAt < SYNC_COOLDOWN_MS) return;
+      lastCalendarSyncAt = Date.now();
+      void api.syncCalendars().catch(() => {});
+    }, 250);
+    return () => clearTimeout(id);
+  }, []);
   // opened, or the app brought back, after a while away: on today, at now, as Calendar does; a fold or a quick look
   // elsewhere keeps the place. Leaving it (or the app) marks when it was last looked at.
   useEffect(() => {

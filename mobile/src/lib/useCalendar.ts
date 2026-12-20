@@ -100,20 +100,30 @@ export function useWeeks(from: number, to: number) {
   };
 }
 
-/** Quietly warms one week before and one week after the active range once the visible weeks have settled. */
+/**
+ * Quietly warms 1 week before and 2 weeks after the active range once the view has been settled briefly,
+ * so forward swipes hit memory with zero network requests and prefetch never competes with opening or active gestures.
+ */
 export function usePrefetchAdjacentWeeks(from: number, to: number, ready: boolean) {
   useEffect(() => {
     if (!ready || to <= from || !useConnection.getState().online) return;
-    const weeks = weeksOf(from, to);
-    if (!weeks.length) return;
-    const prev = addDays(weeks[0], -7);
-    const next = addDays(weeks[weeks.length - 1], 7);
-    for (const w of [prev, next]) {
-      const opts = weekQueryOptions(w);
-      if (!queryClient.getQueryData(opts.queryKey)) {
-        void queryClient.prefetchQuery(opts).catch(() => {});
+    const id = setTimeout(() => {
+      if (!useConnection.getState().online) return;
+      const weeks = weeksOf(from, to);
+      if (!weeks.length) return;
+      const targets = [
+        addDays(weeks[0], -7),
+        addDays(weeks[weeks.length - 1], 7),
+        addDays(weeks[weeks.length - 1], 14),
+      ];
+      for (const w of targets) {
+        const opts = weekQueryOptions(w);
+        if (!queryClient.getQueryData(opts.queryKey)) {
+          void queryClient.prefetchQuery(opts).catch(() => {});
+        }
       }
-    }
+    }, 350);
+    return () => clearTimeout(id);
   }, [from, to, ready]);
 }
 

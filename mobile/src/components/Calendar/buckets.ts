@@ -157,3 +157,28 @@ export function buildAgendaSections(from: number, to: number, events: readonly C
   }
   return sections;
 }
+
+export type RenderRange = { lo: number; hi: number };
+
+/**
+ * Synchronously bounds the currently mounted day slice `[cur.lo, cur.hi)` inside the target `stripWindow` `[lo, hi)`,
+ * always guaranteeing the visible days + 1 neighbor each side `[first - 1, first + columns + 1)` are mounted on frame 1
+ * while leaving newly added far off-screen buffer columns to mount incrementally via `stepRenderRange`.
+ */
+export function clampRenderRange(cur: RenderRange | null, lo: number, hi: number, first: number, columns: number): RenderRange {
+  const coreLo = Math.max(lo, first - 1);
+  const coreHi = Math.min(hi, first + columns + 1);
+  if (!cur || cur.hi <= lo || cur.lo >= hi) {
+    return { lo: coreLo, hi: coreHi };
+  }
+  const rLo = Math.min(Math.max(lo, cur.lo), coreLo);
+  const rHi = Math.max(Math.min(hi, cur.hi), coreHi);
+  return rLo === cur.lo && rHi === cur.hi ? cur : { lo: rLo, hi: rHi };
+}
+
+/** Expands the mounted day slice outward by `step` days on each unfinished side toward `[lo, hi)`. */
+export function stepRenderRange(cur: RenderRange, lo: number, hi: number, step: number): RenderRange {
+  const nextLo = Math.max(lo, cur.lo - step);
+  const nextHi = Math.min(hi, cur.hi + step);
+  return nextLo === cur.lo && nextHi === cur.hi ? cur : { lo: nextLo, hi: nextHi };
+}
