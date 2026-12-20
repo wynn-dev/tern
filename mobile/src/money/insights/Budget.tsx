@@ -10,16 +10,18 @@ import {
   Text,
   View,
 } from "react-native";
-import { C } from "@/components/theme";
+import { C, GROUP_RADIUS } from "@/components/theme";
 import { haptic } from "@/lib/haptics";
 import {
   Button,
+  discard,
   Field,
   Group,
   IconButton,
   Page,
   Row,
   Sheet,
+  useDirty,
   useMoney,
   useRead,
 } from "../native";
@@ -176,6 +178,7 @@ function GoalSheet({
 }) {
   const initial = currentGoal !== null ? planText(currentGoal, currency) : "";
   const [text, setText] = useState(initial);
+  const [removing, setRemoving] = useState(false);
   const parsed = readPlan(text, currency);
   const dirty = text !== initial;
 
@@ -184,7 +187,7 @@ function GoalSheet({
       title={currentGoal !== null ? "Monthly Goal" : "Set Monthly Goal"}
       onClose={onClose}
       dirty={dirty}
-      disabled={parsed === null || parsed <= 0}
+      disabled={parsed === null || parsed <= 0 || removing}
       onSave={async () => {
         if (parsed === null || parsed <= 0) throw new Error("Enter a positive amount.");
         await onSave(parsed);
@@ -204,10 +207,20 @@ function GoalSheet({
       {currentGoal !== null ? (
         <Group>
           <Button
-            title="Remove Monthly Goal"
+            title={removing ? "Removing…" : "Remove Monthly Goal"}
             destructive
+            disabled={removing}
             onPress={() => {
-              void onRemove().then(onClose);
+              setRemoving(true);
+              void onRemove()
+                .then(onClose)
+                .catch((err) => {
+                  Alert.alert(
+                    "Couldn’t remove goal",
+                    err instanceof Error ? err.message : "Try again.",
+                  );
+                })
+                .finally(() => setRemoving(false));
             }}
           />
         </Group>
@@ -653,6 +666,7 @@ function CategoryInspectorBody({
   onToggleHidden,
   onDelete,
   onNavigate,
+  onDirtyChange,
 }: {
   month: string;
   group: BudgetGroup;
@@ -664,6 +678,7 @@ function CategoryInspectorBody({
   onToggleHidden: () => Promise<void>;
   onDelete: () => void;
   onNavigate: (url: string) => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const detailQ = useRead<BudgetCategoryDetail>(
     `/budget/${month}/${category.id}`,
@@ -680,7 +695,14 @@ function CategoryInspectorBody({
   }, [category.id, category.budgeted, currency, month]);
 
   const parsedPlan = readPlan(planInput, currency);
-  const planDirty = parsedPlan !== null && parsedPlan !== category.budgeted;
+  const planDirty =
+    planInput.trim() !== planText(category.budgeted, currency).trim() &&
+    (parsedPlan === null || parsedPlan !== category.budgeted);
+
+  useEffect(() => {
+    onDirtyChange?.(planDirty);
+    return () => onDirtyChange?.(false);
+  }, [planDirty, onDirtyChange]);
   const spent = -category.activity;
   const carry = budgetCarry(category);
 
@@ -899,6 +921,34 @@ export function BudgetScreen({
     categoryIds: number[];
   } | null>(null);
   const [covering, setCovering] = useState(false);
+  const [inspectorDirty, setInspectorDirty] = useState(false);
+
+  // Protect unsaved inline planned-amount edits in unfolded split view.
+  useDirty(wide && inspectorDirty);
+
+  const selectCategory = (id: number | null) => {
+    if (id === selectedId) return;
+    if (wide && inspectorDirty) {
+      discard(() => {
+        setInspectorDirty(false);
+        setSelectedId(id);
+      });
+      return;
+    }
+    setSelectedId(id);
+  };
+
+  const switchMonth = (nextMonth: string) => {
+    if (nextMonth === month) return;
+    if (wide && inspectorDirty) {
+      discard(() => {
+        setInspectorDirty(false);
+        go(budgetUrl(nextMonth), { replace: true });
+      });
+      return;
+    }
+    go(budgetUrl(nextMonth), { replace: true });
+  };
 
   useEffect(() => {
     if (search.categoryId !== undefined) setSelectedId(search.categoryId);
@@ -1293,7 +1343,7 @@ export function BudgetScreen({
                     accessibilityState={{ selected: isSelected }}
                     onPress={() => {
                       haptic.select();
-                      setSelectedId(cat.id);
+                      selectCategory(cat.id);
                     }}
                     style={({ pressed }) => [
                       styles.catRow,
@@ -1391,15 +1441,16 @@ export function BudgetScreen({
           icon="chevron.left"
           onPress={() => {
             haptic.select();
-            go(budgetUrl(addMonths(month, -1)), { replace: true });
+            switchMonth(addMonths(month, -1));
           }}
         />
         <Pressable
           accessibilityRole="button"
+          accessibilityLabel={`Viewing ${formatMonth(month)}. Tap to jump to ${formatMonth(thisMonth)}`}
           onPress={() => {
             if (month !== thisMonth) {
               haptic.select();
-              go(budgetUrl(thisMonth), { replace: true });
+              switchMonth(thisMonth);
             }
           }}
           style={styles.monthCenter}
@@ -1414,7 +1465,7 @@ export function BudgetScreen({
           icon="chevron.right"
           onPress={() => {
             haptic.select();
-            go(budgetUrl(addMonths(month, 1)), { replace: true });
+            switchMonth(addMonths(month, 1));
           }}
         />
       </View>
@@ -1428,13 +1479,14 @@ export function BudgetScreen({
                 <SectionHeader
                   title={selectedPair.category.name}
                   actionLabel="Close"
-                  onAction={() => setSelectedId(null)}
+                  onAction={() => selectCategory(null)}
                 />
                 <CategoryInspectorBody
                   month={month}
                   group={selectedPair.group}
                   category={selectedPair.category}
                   currency={currency}
+                  onDirtyChange={setInspectorDirty}
                   onAssign={(amt) =>
                     assignCategory(
                       selectedPair.category.id,
@@ -1493,13 +1545,18 @@ export function BudgetScreen({
       {!wide && selectedPair ? (
         <Sheet
           title={selectedPair.category.name}
-          onClose={() => setSelectedId(null)}
+          dirty={inspectorDirty}
+          onClose={() => {
+            setInspectorDirty(false);
+            setSelectedId(null);
+          }}
         >
           <CategoryInspectorBody
             month={month}
             group={selectedPair.group}
             category={selectedPair.category}
             currency={currency}
+            onDirtyChange={setInspectorDirty}
             onAssign={(amt) =>
               assignCategory(
                 selectedPair.category.id,
@@ -1662,7 +1719,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     backgroundColor: C.cell,
-    borderRadius: 16,
+    borderRadius: GROUP_RADIUS,
     borderCurve: "continuous",
     paddingHorizontal: 6,
     paddingVertical: 4,

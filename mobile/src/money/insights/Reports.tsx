@@ -196,6 +196,11 @@ function NetWorthView({
     return [...map.entries()];
   }, [report.accounts, accountById]);
 
+  const allMissingFx =
+    hasFxGap &&
+    report.accounts.length > 0 &&
+    report.accounts.every((a) => a.end === null);
+
   const openAccount = (id: number) =>
     go(accountUrl(id, { from: report.from, to: report.to }));
 
@@ -206,7 +211,9 @@ function NetWorthView({
           <Text style={styles.kicker}>
             {scrubIdx !== null && shownPt
               ? formatDate(shownPt.date).toUpperCase()
-              : formatPeriodDates(report).toUpperCase()}
+              : hasFxGap
+                ? `CONVERTED  ${formatPeriodDates(report)}`.toUpperCase()
+                : formatPeriodDates(report).toUpperCase()}
           </Text>
           {scrubIdx !== null ? (
             <Pressable
@@ -219,9 +226,15 @@ function NetWorthView({
           ) : null}
         </View>
         <TabularText style={styles.heroNum}>
-          {shownPt ? formatMoney(shownPt.netWorth, currency) : "—"}
+          {allMissingFx
+            ? leftOutNative.length === 1
+              ? formatMoney(leftOutNative[0][1], leftOutNative[0][0])
+              : "Missing FX rates"
+            : shownPt
+              ? formatMoney(shownPt.netWorth, currency)
+              : "—"}
         </TabularText>
-        {scrubIdx === null && periodChange !== null ? (
+        {!allMissingFx && scrubIdx === null && periodChange !== null ? (
           <Text
             style={[
               styles.subLine,
@@ -230,7 +243,7 @@ function NetWorthView({
           >
             {formatMoney(periodChange, currency, { signed: true })} in period
           </Text>
-        ) : shownPt ? (
+        ) : !allMissingFx && shownPt ? (
           <Text style={styles.subLine}>
             {`Assets ${formatMoney(shownPt.assets, currency)}  Liabilities ${formatMoney(shownPt.liabilities, currency)}`}
           </Text>
