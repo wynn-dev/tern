@@ -151,7 +151,8 @@ export function discard(leave: () => void) {
   ]);
 }
 
-export function Sheet({ title, onClose, onSave, onNext, saveLabel, dirty, disabled, children, list }: Content & {
+export function Sheet({ title, onClose, onSave, onNext, saveLabel, dirty, disabled, children, list, visible = true, onDismiss }: Content & {
+  visible?: boolean; onDismiss?: () => void;
   title: string; onClose(): void; onSave?: () => void | Promise<void>; onNext?: () => Promise<void>; saveLabel?: string; dirty?: boolean; disabled?: boolean; list?: boolean;
 }) {
   const { suspended } = useMoney();
@@ -171,7 +172,7 @@ export function Sheet({ title, onClose, onSave, onNext, saveLabel, dirty, disabl
     catch (reason) { haptic.error(); setError(reason instanceof Error ? reason.message : "Couldn’t save. Try again."); }
     finally { saving.current = false; setBusy(false); }
   };
-  return <Modal presentationStyle="pageSheet" animationType="slide" allowSwipeDismissal={!dirty && !busy && !suspended} onRequestClose={close}>
+  return <Modal visible={visible} onDismiss={onDismiss} presentationStyle="pageSheet" animationType="slide" allowSwipeDismissal={!dirty && !busy && !suspended} onRequestClose={close}>
     <View style={styles.screen}>
       <View onAccessibilityEscape={close} pointerEvents={suspended ? "none" : "auto"} accessibilityElementsHidden={suspended}
         style={{ flex: 1, paddingLeft: left, paddingRight: right, opacity: suspended ? 0 : 1 }}>

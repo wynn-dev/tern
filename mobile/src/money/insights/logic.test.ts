@@ -1,7 +1,11 @@
 import { describe, expect, it } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { operation } from "../operation";
+import { getInsightsTimeZone, setInsightsTimeZone, today } from "./format";
 import {
+  activityEntries,
+  attentionPostPath,
   assignDelta,
   budgetCarry,
   budgetMonthsFromLines,
@@ -11,10 +15,13 @@ import {
   describeBudgetChange,
   describeSyncResult,
   foldRuns,
+  groupAttentionItems,
   homePaceSummary,
   homePlanSummary,
   isPlanDraftDirty,
   monthPeriod,
+  netWorthSummary,
+  payeeLabel,
   perMonth,
   planProgress,
   previewMove,
@@ -26,16 +33,71 @@ import {
   spendingComparison,
   spendingDrivers,
   spendingPaceDomain,
+  toActivityFilter,
   wealthComposition,
 } from "./logic";
 import type {
   ActivityEntry,
   BudgetMonth,
   HistoryLine,
+  NetWorthReport,
   SpendingByDay,
   SpendingReport,
   Subscriptions,
 } from "./types";
+
+it("keeps recovery requests owner-only and shows each attention item once", () => {
+  for (const post of ["/api/connections/enable-banking/links/1/renew", "/api/connections/enable-banking/links/1/sync", "/api/connections/ibkr/pull"]) {
+    const request = { method: "POST", path: attentionPostPath(post), body: post.endsWith("renew") ? { returnTo: "/" } : undefined };
+    expect(operation(request, "owner")?.path).toBe(post.slice(4));
+    expect(operation(request, "ledger")).toBeNull();
+  }
+  const items = ["bank:1", "ibkr", "uncategorized", "overspent:1", "overspent:2"].map(id => ({
+    id, text: id, who: "person" as const, since: "", action: { label: "Review", to: "/settings" },
+  }));
+  expect(groupAttentionItems(items, 3, [{ id: 1 }]).flat().map(item => item.id)).toEqual(["bank:1", "ibkr", "overspent:2"]);
+  expect(collectConnectionIssues({ links: [{ id: 1, bank: "Bank", state: "expired", validUntil: null,
+    daysLeft: 0, lastSyncAt: null, lastError: null, syncing: false }] },
+    { configured: true, lastPullAt: null, nextPullAllowedAt: null, lastError: "Failed", running: false }, null, items)).toEqual([]);
+});
+
+it("uses opening balances for change and closing conversions even with gaps in history", () => {
+  const date = "2026-04-30";
+  const report: NetWorthReport = {
+    from: date, to: date, dataFrom: date, step: "day", missingRates: false, leftOut: [],
+    points: [{ date, netWorth: 10000, assets: 10000, liabilities: 0 }],
+    accounts: [{ id: 1, name: "Checking", currency: "EUR", group: "cash", closed: false,
+      start: 0, end: 10000, change: 10000, startConversion: null, endConversion: null }],
+  };
+  expect(netWorthSummary(report)).toEqual({ latest: 10000, change: 10000 });
+  report.missingRates = true;
+  report.accounts.push({ ...report.accounts[0], id: 2, name: "Savings", currency: "USD", start: null, end: 90000, change: null });
+  report.points[0].netWorth = 100000;
+  expect(netWorthSummary(report)).toEqual({ latest: 100000, change: null });
+  report.leftOut = ["Savings"];
+  report.accounts[1].end = null;
+  report.points[0].netWorth = 10000;
+  expect(netWorthSummary(report)).toEqual({ latest: 10000, change: null });
+  report.accounts.shift();
+  report.points[0].netWorth = 0;
+  expect(netWorthSummary(report)).toEqual({ latest: null, change: null });
+});
+
+it("uses the ledger day for Activity, including daylight saving and signed transfers", () => {
+  const previous = getInsightsTimeZone();
+  try {
+    setInsightsTimeZone("America/Los_Angeles");
+    expect(today(new Date("2026-12-20T03:00:00Z"))).toBe("2026-12-19");
+    expect(toActivityFilter({ from: "2026-03-08", to: "2026-03-08" })).toMatchObject({
+      from: "2026-03-08T08:00:00.000Z", to: "2026-03-09T07:00:00.000Z",
+    });
+  } finally {
+    setInsightsTimeZone(previous);
+  }
+  const transfer = { transferAccountName: "Checking", payeeName: null, importedPayee: null };
+  expect(payeeLabel({ ...transfer, amount: 100 })).toBe("Transfer from Checking");
+  expect(payeeLabel({ ...transfer, amount: -100 })).toBe("Transfer to Checking");
+});
 
 const sampleBudget: BudgetMonth = {
   month: "2026-05",
@@ -240,6 +302,8 @@ describe("insights domain logic", () => {
       lineCount: 0,
     });
     const list = [mk(4, 15), mk(3, 12), mk(2, 10), mk(1, 5)];
+    expect(activityEntries([{ items: list.slice(0, 2), next: 3 }, { items: list.slice(1, 3), next: 2 },
+      { items: list.slice(2), next: null }])).toEqual(list);
     const folded = foldRuns(list, { keep: 3 });
     expect(folded.some((i) => i.type === "entry" && i.entry.id === 3)).toBe(true);
     expect(runSummary([mk(4, 15), mk(2, 10)])).toBe("categorised 4 transactions");

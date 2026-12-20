@@ -12,16 +12,21 @@ import {
   type ComparisonBarRow,
 } from "./charts";
 import {
+  addMonths,
+  currentMonth,
+  firstDay,
   formatDate,
   formatMoney,
   formatMonth,
   formatPercent,
   formatQuantity,
+  today,
 } from "./format";
 import {
   canCompareSpending,
   formatPeriodDates,
   monthPeriod,
+  netWorthSummary,
   reportApiQuery,
   reportEntryDrill,
   reportQuery,
@@ -138,11 +143,9 @@ export function ReportsIndexScreen({ search }: { search: ReportSearch }) {
 
 function NetWorthView({
   report,
-  accounts,
   currency,
 }: {
   report: NetWorthReport;
-  accounts: Account[];
   currency: string;
 }) {
   const { go } = useMoney();
@@ -153,17 +156,10 @@ function NetWorthView({
     () => report.points.map((p) => ({ date: p.date, value: p.netWorth })),
     [report.points],
   );
-  const firstPt = report.points[0];
   const lastPt = report.points[report.points.length - 1];
   const shownPt =
     scrubIdx !== null && report.points[scrubIdx] ? report.points[scrubIdx] : lastPt;
-  const periodChange =
-    firstPt && lastPt ? lastPt.netWorth - firstPt.netWorth : null;
-
-  const accountById = useMemo(
-    () => new Map(accounts.map((a) => [a.id, a])),
-    [accounts],
-  );
+  const { latest, change: periodChange } = netWorthSummary(report);
 
   const movers = useMemo(
     () =>
@@ -185,20 +181,7 @@ function NetWorthView({
       .filter((section) => section.items.length > 0);
   }, [report.accounts]);
 
-  const leftOutNative = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const acc of report.accounts) {
-      if (acc.end !== null) continue;
-      const raw = accountById.get(acc.id);
-      if (raw) map.set(raw.currency, (map.get(raw.currency) ?? 0) + raw.balance);
-    }
-    return [...map.entries()];
-  }, [report.accounts, accountById]);
-
-  const allMissingFx =
-    hasFxGap &&
-    report.accounts.length > 0 &&
-    report.accounts.every((a) => a.end === null);
+  const allMissingFx = hasFxGap && latest === null;
 
   const openAccount = (id: number) =>
     go(accountUrl(id, { from: report.from, to: report.to }));
@@ -226,9 +209,7 @@ function NetWorthView({
         </View>
         <TabularText style={styles.heroNum}>
           {allMissingFx
-            ? leftOutNative.length === 1
-              ? formatMoney(leftOutNative[0][1], leftOutNative[0][0])
-              : "Missing FX rates"
+            ? "Missing FX rates"
             : shownPt
               ? formatMoney(shownPt.netWorth, currency)
               : "—"}
@@ -257,18 +238,9 @@ function NetWorthView({
             text={
               report.leftOut.length > 0
                 ? `Missing exchange rates for ${report.leftOut.join(", ")}. Those balances are left out of converted totals.`
-                : "Some foreign-currency accounts have no exchange rate and are left out of totals."
+                : "Some historical exchange rates are missing. The closing total includes all accounts."
             }
           />
-          {leftOutNative.length > 0 ? (
-            <View style={styles.nativeStrip}>
-              {leftOutNative.map(([code, total]) => (
-                <Text key={code} style={styles.nativeChip}>
-                  {`${code}: ${formatMoney(total, code)}`}
-                </Text>
-              ))}
-            </View>
-          ) : null}
         </>
       ) : null}
 
@@ -283,7 +255,7 @@ function NetWorthView({
         </View>
       ) : null}
 
-      {lastPt ? (
+      {lastPt && !allMissingFx ? (
         <>
           <Hairline />
           <View style={styles.biStats}>
@@ -314,7 +286,7 @@ function NetWorthView({
             title={acc.name}
             subtitle={
               acc.end !== null
-                ? `Now ${formatMoney(acc.end, currency)}`
+                ? `Closing balance ${formatMoney(acc.end, currency)}`
                 : "Missing rate"
             }
             value={
@@ -336,13 +308,10 @@ function NetWorthView({
   const accountGroups = byGroup.map((section) => (
     <Group key={section.group} title={section.label}>
       {section.items.map((acc) => {
-        const raw = accountById.get(acc.id);
         const fxNote = acc.endConversion
           ? `${formatMoney(acc.endConversion.amount, acc.currency)} at ${formatQuantity(acc.endConversion.rate, 4)}`
           : acc.end === null
-            ? raw
-              ? `${formatMoney(raw.balance, raw.currency)} (no rate)`
-              : "No exchange rate"
+            ? "No closing exchange rate"
             : acc.change !== null
               ? `${formatMoney(acc.change, currency, { signed: true })} in period`
               : undefined;
@@ -356,10 +325,6 @@ function NetWorthView({
               acc.end !== null ? (
                 <TabularText style={styles.valBold}>
                   {formatMoney(acc.end, currency)}
-                </TabularText>
-              ) : raw ? (
-                <TabularText style={styles.val}>
-                  {formatMoney(raw.balance, raw.currency)}
                 </TabularText>
               ) : (
                 "—"
@@ -1036,7 +1001,6 @@ export function ReportScreen({
       ) : reportId === "net-worth" && nwQ.data ? (
         <NetWorthView
           report={nwQ.data}
-          accounts={allAccounts}
           currency={currency}
         />
       ) : reportId === "spending" && spendQ.data ? (
@@ -1065,8 +1029,8 @@ export function ReportScreen({
           activePreset={
             search.range === "custom" ? "custom" : (search.range ?? "12m")
           }
-          from={query.from ?? "2025-01-01"}
-          to={query.to ?? "2026-01-01"}
+          from={activeQ.data?.from ?? query.from ?? firstDay(addMonths(currentMonth(), -11))}
+          to={activeQ.data?.to ?? query.to ?? today()}
           onSelectPreset={(range) =>
             updateSearch({
               ...search,
@@ -1185,24 +1149,6 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: "600",
     color: C.label,
-  },
-  nativeStrip: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-    paddingHorizontal: 18,
-    paddingBottom: 14,
-  },
-  nativeChip: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: C.label,
-    backgroundColor: C.selected,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 8,
-    borderCurve: "continuous",
-    fontVariant: ["tabular-nums"],
   },
   backBanner: {
     flexDirection: "row",

@@ -1,10 +1,11 @@
 import DateTimePicker from "@react-native-community/datetimepicker";
 import { useEffect, useMemo, useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
 import { C } from "@/components/theme";
 import { haptic } from "@/lib/haptics";
 import {
   Button,
+  discard,
   Field,
   Group,
   IconButton,
@@ -124,13 +125,11 @@ function SubscriptionEditorSheet({
   const valid = trimmed.length > 0 && amount !== null && amount > 0;
 
   const dirty =
-    target.kind === "new"
-      ? trimmed.length > 0 || amountText.length > 0
-      : trimmed !== initialName ||
-        amountText !== initialAmount ||
-        currency !== initialCurrency ||
-        cadence !== initialCadence ||
-        nextDate !== initialDate;
+    trimmed !== initialName ||
+    amountText !== initialAmount ||
+    currency !== initialCurrency ||
+    cadence !== initialCadence ||
+    nextDate !== initialDate;
 
   const upcomingPreview = useMemo(
     () =>
@@ -280,25 +279,30 @@ function SubscriptionEditorSheet({
               }
               destructive={target.subscription.active}
               onPress={() => {
-                void onToggleActive(
-                  target.subscription,
-                  !target.subscription.active,
-                ).then(onClose);
+                const toggle = async () => {
+                  try {
+                    await onToggleActive(target.subscription, !target.subscription.active);
+                    onClose();
+                  } catch (error) {
+                    Alert.alert("Couldn’t Update Subscription", error instanceof Error ? error.message : "Try again.");
+                  }
+                };
+                if (dirty) discard(toggle);
+                else void toggle();
               }}
             />
           </Group>
         ) : null}
+        {showCurrencyPicker ? (
+          <ChoiceSheet
+            title="Currency"
+            items={currencies.map((code) => ({ value: code, label: code }))}
+            selected={[currency]}
+            onSelect={([picked]) => setCurrency(picked)}
+            onClose={() => setShowCurrencyPicker(false)}
+          />
+        ) : null}
       </Sheet>
-
-      {showCurrencyPicker ? (
-        <ChoiceSheet
-          title="Currency"
-          items={currencies.map((code) => ({ value: code, label: code }))}
-          selected={[currency]}
-          onSelect={([picked]) => setCurrency(picked)}
-          onClose={() => setShowCurrencyPicker(false)}
-        />
-      ) : null}
     </>
   );
 }

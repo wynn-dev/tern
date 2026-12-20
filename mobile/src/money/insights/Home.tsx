@@ -18,6 +18,7 @@ import {
   today as todayIso,
 } from "./format";
 import {
+  attentionPostPath,
   canCompareSpending,
   collectConnectionIssues,
   describeSyncResult,
@@ -25,6 +26,7 @@ import {
   groupAttentionItems,
   homePaceSummary,
   homePlanSummary,
+  netWorthSummary,
   renewalSummary,
   spendingDrivers,
   spendingEntries,
@@ -71,7 +73,6 @@ type HomeData = {
   monthStart: string;
   monthEnd: string;
   currency: string;
-  accounts: Account[];
   spendingByDay?: SpendingByDay;
   spending?: SpendingReport;
   budget?: BudgetMonth;
@@ -85,22 +86,6 @@ type HomeData = {
   onAttentionAction: (action: AttentionAction, key: string) => void;
   busyKey: string | null;
 };
-
-function currencyMixSummary(
-  accounts: Account[],
-  currency: string,
-): { currency: string; total: number }[] {
-  const byCurrency = new Map<string, number>();
-  for (const a of accounts) {
-    if (a.closed) continue;
-    byCurrency.set(a.currency, (byCurrency.get(a.currency) ?? 0) + a.balance);
-  }
-  return [...byCurrency.entries()]
-    .sort((a, b) =>
-      a[0] === currency ? -1 : b[0] === currency ? 1 : a[0].localeCompare(b[0]),
-    )
-    .map(([code, total]) => ({ currency: code, total }));
-}
 
 // ---------------------------------------------------------------------------
 // Empty State
@@ -153,7 +138,7 @@ function EmptyHome() {
 // ---------------------------------------------------------------------------
 
 function NeedsYouBlock({ data }: { data: HomeData }) {
-  const { go } = useMoney();
+  const { go, owner } = useMoney();
   const ink = useThemeInk();
   const overspentTotal = useMemo(
     () => data.overspent.reduce((sum, c) => sum + Math.abs(c.available), 0),
@@ -186,22 +171,23 @@ function NeedsYouBlock({ data }: { data: HomeData }) {
         const first = group[0];
         const [title, detail] = splitAttentionText(localiseAmounts(first.text));
         const key = `att-${first.id}`;
+        const restricted = !owner && ("post" in first.action || first.action.to === "/settings");
         return (
           <Row
             key={key}
             icon={first.who === "person" ? "exclamationmark.circle" : "bell"}
             color={first.who === "person" ? ink.orange : C.label}
             title={title}
-            subtitle={detail}
+            subtitle={restricted ? "Manage this connection on your computer." : detail}
             value={
-              data.busyKey === key
+              restricted ? undefined : data.busyKey === key
                 ? "Working…"
                 : group.length > 1
                   ? String(group.length)
                   : first.action.label
             }
             disabled={data.busyKey === key}
-            onPress={() => data.onAttentionAction(first.action, key)}
+            onPress={restricted ? undefined : () => data.onAttentionAction(first.action, key)}
           />
         );
       })}
@@ -503,12 +489,10 @@ function FinancialBrief({ data }: { data: HomeData }) {
 
   const nw = data.netWorth;
   const hasFxGap = Boolean(nw && (nw.missingRates || nw.leftOut.length > 0));
-  const nativeTotals = hasFxGap
-    ? currencyMixSummary(data.accounts, data.currency)
-    : [];
-  const nwLatest = nw?.points[nw.points.length - 1]?.netWorth ?? 0;
-  const nwEarliest = nw?.points[0]?.netWorth ?? nwLatest;
-  const nwChange = nw && nw.points.length > 1 ? nwLatest - nwEarliest : null;
+  const nwLatest = nw ? netWorthSummary(nw).latest : null;
+  const nwChange = nw && !hasFxGap && nwLatest !== null && nw.points.length > 1
+    ? nwLatest - nw.points[0].netWorth
+    : null;
   const nwPoints = nw
     ? nw.points.map((p) => ({ date: p.date, value: p.netWorth }))
     : [];
@@ -554,12 +538,8 @@ function FinancialBrief({ data }: { data: HomeData }) {
         }}
         style={({ pressed }) => [styles.briefCell, pressed && styles.dim]}
       >
-        <Text style={styles.kicker}>NET WORTH</Text>
-        {hasFxGap && nativeTotals[0] ? (
-          <TabularText minimumFontScale={0.7} style={styles.briefNumber}>
-            {formatMoney(nativeTotals[0].total, nativeTotals[0].currency)}
-          </TabularText>
-        ) : nw ? (
+        <Text style={styles.kicker}>{nw?.leftOut.length ? "PARTIAL NET WORTH" : "NET WORTH"}</Text>
+        {nwLatest !== null ? (
           <TabularText minimumFontScale={0.7} style={styles.briefNumber}>
             {formatMoney(nwLatest, data.currency)}
           </TabularText>
@@ -567,7 +547,7 @@ function FinancialBrief({ data }: { data: HomeData }) {
           <Text style={styles.briefNumber}>—</Text>
         )}
         <Text
-          numberOfLines={1}
+          numberOfLines={nw?.leftOut.length ? undefined : 1}
           style={[
             styles.briefDelta,
             !hasFxGap && nwChange !== null
@@ -575,8 +555,8 @@ function FinancialBrief({ data }: { data: HomeData }) {
               : null,
           ]}
         >
-          {hasFxGap
-            ? `${nativeTotals.length} currencies`
+          {nw?.leftOut.length
+            ? `Excludes ${nw.leftOut.join(", ")} (missing rates)`
             : nwChange !== null
               ? `${formatMoney(nwChange, data.currency, { signed: true })} (90d)`
               : "90-day view"}
@@ -793,6 +773,7 @@ export function HomeScreen({ through }: { through?: string }) {
   const snapQ = useRead<SnapTradeStatus>(reads.snapTrade);
 
   const hasAccounts = (accountsQ.data?.length ?? 0) > 0;
+  const canAddTransaction = accountsQ.data?.some(account => !account.closed);
 
   const onConnectionAction = async (issue: ConnectionIssue) => {
     if (suspended) return;
@@ -827,7 +808,7 @@ export function HomeScreen({ through }: { through?: string }) {
     }
     setBusyKey(key);
     try {
-      const answer = await api<SyncAnswer>(action.post, {
+      const answer = await api<SyncAnswer>(attentionPostPath(action.post), {
         method: "POST",
         body: action.body,
       });
@@ -843,16 +824,12 @@ export function HomeScreen({ through }: { through?: string }) {
     }
   };
 
-  const attentionGroups = useMemo(
-    () => groupAttentionItems(attentionQ.data?.items ?? []),
-    [attentionQ.data?.items],
-  );
   const connIssues = useMemo(
     () =>
       owner
-        ? collectConnectionIssues(ebQ.data, ibkrQ.data, snapQ.data)
+        ? collectConnectionIssues(ebQ.data, ibkrQ.data, snapQ.data, attentionQ.data?.items)
         : [],
-    [owner, ebQ.data, ibkrQ.data, snapQ.data],
+    [owner, ebQ.data, ibkrQ.data, snapQ.data, attentionQ.data?.items],
   );
 
   const overspent = useMemo(() => {
@@ -870,13 +847,12 @@ export function HomeScreen({ through }: { through?: string }) {
     monthStart: period.from,
     monthEnd: period.to,
     currency,
-    accounts: accountsQ.data ?? [],
     spendingByDay: spendingByDayQ.data,
     spending: spendingQ.data,
     budget: budgetQ.data,
     netWorth: netWorthQ.data,
     subscriptions: subsQ.data,
-    attentionGroups,
+    attentionGroups: groupAttentionItems(attentionQ.data?.items ?? [], uncatQ.data?.total, overspent),
     connIssues,
     uncategorizedCount: uncatQ.data?.total ?? 0,
     overspent,
@@ -890,11 +866,12 @@ export function HomeScreen({ through }: { through?: string }) {
       title="Home"
       action={
         <IconButton
-          title="Add transaction"
+          title={canAddTransaction ? "Add transaction" : "Add account"}
+          disabled={!accountsQ.data}
           icon="plus"
           onPress={() => {
             haptic.select();
-            go("/transactions/new");
+            go(canAddTransaction ? "/transactions/new" : "/accounts?add=choose");
           }}
         />
       }

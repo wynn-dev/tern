@@ -3,7 +3,7 @@
 // last thread. Undo opens it again where it was, and leaves the folded list alone.
 // It mocks react-native and the native modules for the whole process, so it is not a *.test file: `bun run test`
 // runs it in a process of its own.
-import type { InfiniteData } from "@tanstack/react-query";
+import { QueryObserver, type InfiniteData } from "@tanstack/react-query";
 import { beforeEach, expect, mock, test } from "bun:test";
 import type { Page } from "../src/lib/lists";
 import type { Thread } from "../src/lib/types";
@@ -52,6 +52,51 @@ const open = (thread: string, pushed: boolean) => {
   useUi.getState().select({ account: "a1", thread });
   useUi.getState().setThreadPushed(pushed);
 };
+
+test("a prefetch that finishes after Star cannot leave a fresh unstarred reader", async () => {
+  const queryKey = ["thread", "a1", "t1"];
+  const old = Promise.withResolvers<{ thread: Thread }>();
+  const reading = queryClient.prefetchQuery({ queryKey, queryFn: () => old.promise, staleTime: 60_000 });
+  await act("a1", "t1", "star");
+  old.resolve({ thread: row("t1", 3) });
+  await reading;
+  const reader = await queryClient.fetchQuery({ queryKey, staleTime: 60_000,
+    queryFn: async () => ({ thread: { ...row("t1", 3), starred: 1 } }) });
+  expect(reader.thread.starred).toBe(1);
+  await act("a1", "t1", "unstar");
+  expect(queryClient.getQueryData<{ thread: Thread }>(queryKey)?.thread.starred).toBe(0);
+});
+
+test("a reader fetched while Star is pending reflects the optimistic list action", async () => {
+  const queryKey = ["thread", "a1", "t1"];
+  const answer = Promise.withResolvers<Response>();
+  globalThis.fetch = (() => answer.promise) as unknown as typeof fetch;
+  const starring = act("a1", "t1", "star");
+  await queryClient.prefetchQuery({ queryKey, queryFn: async () => ({ thread: row("t1", 3) }) });
+  expect(queryClient.getQueryData<{ thread: Thread }>(queryKey)?.thread.starred).toBe(1);
+  answer.resolve(await ok("/star"));
+  await starring;
+  expect(queryClient.getQueryData<{ thread: Thread }>(queryKey)?.thread.starred).toBe(1);
+});
+
+test("an already open reader still loads when Star cancels its old request", async () => {
+  const old = Promise.withResolvers<{ thread: Thread }>();
+  let requests = 0;
+  const reader = new QueryObserver(queryClient, {
+    queryKey: ["thread", "a1", "t1"], staleTime: 60_000,
+    queryFn: async () => ++requests === 1 ? old.promise : { thread: { ...row("t1", 3), starred: 1 } },
+  });
+  const unsubscribe = reader.subscribe(() => {});
+  try {
+    await act("a1", "t1", "star");
+    old.resolve({ thread: row("t1", 3) });
+    await old.promise;
+    expect(requests).toBe(2);
+    expect(reader.getCurrentResult().data?.thread.starred).toBe(1);
+  } finally {
+    unsubscribe();
+  }
+});
 
 test("archiving on the folded thread screen opens the next thread there", async () => {
   window.width = 390;

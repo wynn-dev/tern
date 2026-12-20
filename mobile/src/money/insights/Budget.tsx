@@ -413,29 +413,28 @@ function MoveBudgetSheet({
             />
           </Surface>
         ) : null}
+        {picking ? (
+          <ChoiceSheet
+            title={picking === "from" ? "Move From" : "Move To"}
+            items={choices}
+            selected={[
+              picking === "from"
+                ? fromId === null
+                  ? "unplanned"
+                  : String(fromId)
+                : toId === null
+                  ? "unplanned"
+                  : String(toId),
+            ]}
+            onSelect={([picked]) => {
+              const next = picked === "unplanned" ? null : Number(picked);
+              if (picking === "from") setFromId(next);
+              else setToId(next);
+            }}
+            onClose={() => setPicking(null)}
+          />
+        ) : null}
       </Sheet>
-
-      {picking ? (
-        <ChoiceSheet
-          title={picking === "from" ? "Move From" : "Move To"}
-          items={choices}
-          selected={[
-            picking === "from"
-              ? fromId === null
-                ? "unplanned"
-                : String(fromId)
-              : toId === null
-                ? "unplanned"
-                : String(toId),
-          ]}
-          onSelect={([picked]) => {
-            const next = picked === "unplanned" ? null : Number(picked);
-            if (picking === "from") setFromId(next);
-            else setToId(next);
-          }}
-          onClose={() => setPicking(null)}
-        />
-      ) : null}
     </>
   );
 }
@@ -542,17 +541,16 @@ function CategoryEditorSheet({
             <Switch value={outsideGoal} onValueChange={setOutsideGoal} />
           </Row>
         </Group>
+        {pickGroup ? (
+          <ChoiceSheet
+            title="Choose Group"
+            items={groups.map((g) => ({ value: String(g.id), label: g.name }))}
+            selected={[String(groupId)]}
+            onSelect={([v]) => setGroupId(Number(v))}
+            onClose={() => setPickGroup(false)}
+          />
+        ) : null}
       </Sheet>
-
-      {pickGroup ? (
-        <ChoiceSheet
-          title="Choose Group"
-          items={groups.map((g) => ({ value: String(g.id), label: g.name }))}
-          selected={[String(groupId)]}
-          onSelect={([v]) => setGroupId(Number(v))}
-          onClose={() => setPickGroup(false)}
-        />
-      ) : null}
     </>
   );
 }
@@ -574,6 +572,7 @@ function DeleteCategorySheet({
 }) {
   const { api } = useMoney();
   const [txCount, setTxCount] = useState<number | null>(null);
+  const [checkFailed, setCheckFailed] = useState(false);
   const [transferTo, setTransferTo] = useState<number | null>(
     replacementChoices[0]?.id ?? null,
   );
@@ -590,7 +589,8 @@ function DeleteCategorySheet({
           );
           total += page.total;
         } catch {
-          // ignore
+          if (alive) setCheckFailed(true);
+          return;
         }
       }
       if (alive) setTxCount(total);
@@ -609,7 +609,7 @@ function DeleteCategorySheet({
         title={`Delete ${kind === "group" ? "Group" : "Category"}`}
         onClose={onClose}
         saveLabel="Delete"
-        disabled={txCount === null || (needsTransfer && !transferTo)}
+        disabled={txCount === null || (needsTransfer && !chosen)}
         onSave={async () => {
           await onDelete(needsTransfer && transferTo ? transferTo : undefined);
           onClose();
@@ -619,11 +619,13 @@ function DeleteCategorySheet({
           <Row
             title={targetName}
             subtitle={
-              txCount === null
-                ? "Checking transactions…"
-                : txCount === 0
-                  ? "No transactions assigned"
-                  : `${txCount} ${txCount === 1 ? "transaction" : "transactions"} will be moved`
+              checkFailed
+                ? "Couldn’t check transactions. Close and try again."
+                : txCount === null
+                  ? "Checking transactions…"
+                  : txCount === 0
+                    ? "No transactions assigned"
+                    : `${txCount} ${txCount === 1 ? "transaction" : "transactions"} will be moved`
             }
           />
           {needsTransfer ? (
@@ -634,20 +636,20 @@ function DeleteCategorySheet({
             />
           ) : null}
         </Group>
+        {picking ? (
+          <ChoiceSheet
+            title="Move Transactions To"
+            items={replacementChoices.map((c) => ({
+              value: String(c.id),
+              label: c.name,
+              section: c.groupName,
+            }))}
+            selected={transferTo ? [String(transferTo)] : []}
+            onSelect={([v]) => setTransferTo(Number(v))}
+            onClose={() => setPicking(false)}
+          />
+        ) : null}
       </Sheet>
-      {picking ? (
-        <ChoiceSheet
-          title="Move Transactions To"
-          items={replacementChoices.map((c) => ({
-            value: String(c.id),
-            label: c.name,
-            section: c.groupName,
-          }))}
-          selected={transferTo ? [String(transferTo)] : []}
-          onSelect={([v]) => setTransferTo(Number(v))}
-          onClose={() => setPicking(false)}
-        />
-      ) : null}
     </>
   );
 }
@@ -685,7 +687,7 @@ function CategoryInspectorBody({
   onAssign: (amount: number) => Promise<void>;
   onMove: () => void;
   onEdit: () => void;
-  onToggleHidden: () => Promise<void>;
+  onToggleHidden: () => void;
   onDelete: () => void;
   onNavigate: (url: string) => void;
 }) {
@@ -863,7 +865,7 @@ function CategoryInspectorBody({
         <Row title="Edit category" onPress={onEdit} />
         <Row
           title={category.hidden ? "Show category" : "Hide category"}
-          onPress={() => void onToggleHidden()}
+          onPress={onToggleHidden}
         />
         <Button title="Delete Category" destructive onPress={onDelete} />
       </Group>
@@ -890,6 +892,7 @@ export function BudgetScreen({
   const thisMonth = currentMonth();
 
   const [showHidden, setShowHidden] = useState(false);
+  const [afterInspector, setAfterInspector] = useState<(() => void) | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(
     search.categoryId ?? null,
   );
@@ -932,6 +935,7 @@ export function BudgetScreen({
     return data.groups
       .map((g) => ({
         ...g,
+        categoryIds: g.categories.map(category => category.id),
         categories: showHidden
           ? g.categories
           : g.categories.filter((c) => !c.hidden),
@@ -1011,6 +1015,23 @@ export function BudgetScreen({
   const selectCategory = (id: number | null) => {
     if (id === effectiveSelectedId) return;
     leaveInspector(() => setSelectedId(id));
+  };
+
+  const replaceInspector = (action: () => void) => {
+    leaveInspector(() => setAfterInspector(() => action));
+  };
+
+  const toggleHidden = () => {
+    if (!selectedPair) return;
+    const { id, hidden } = selectedPair.category;
+    leaveInspector(async () => {
+      try {
+        await api(`/categories/${id}`, { method: "PATCH", body: { hidden: !hidden } });
+        if (!wide) setSelectedId(null);
+      } catch (error) {
+        Alert.alert("Couldn’t Update Category", error instanceof Error ? error.message : "Try again.");
+      }
+    });
   };
 
   const switchMonth = (nextMonth: string) => {
@@ -1336,7 +1357,7 @@ export function BudgetScreen({
                           kind: "group",
                           id: group.id,
                           name: group.name,
-                          categoryIds: group.categories.map((c) => c.id),
+                          categoryIds: group.categoryIds,
                         }),
                     },
                   ],
@@ -1554,12 +1575,7 @@ export function BudgetScreen({
                         existing: selectedPair.category,
                       })
                     }
-                    onToggleHidden={async () => {
-                      await api(`/categories/${selectedPair.category.id}`, {
-                        method: "PATCH",
-                        body: { hidden: !selectedPair.category.hidden },
-                      });
-                    }}
+                    onToggleHidden={toggleHidden}
                     onDelete={() =>
                       setDeleteTarget({
                         kind: "category",
@@ -1586,9 +1602,16 @@ export function BudgetScreen({
       )}
 
       {/* Folded Category Inspector Sheet */}
-      {!wide && selectedId !== null && selectedPair ? (
+      {(!wide || afterInspector) && selectedId !== null && selectedPair && !moveState && !catEditor && !deleteTarget ? (
         <Sheet
           title={selectedPair.category.name}
+          visible={!afterInspector}
+          onDismiss={() => {
+            if (!afterInspector) return;
+            setSelectedId(null);
+            setAfterInspector(null);
+            afterInspector();
+          }}
           dirty={inspectorDirty}
           onClose={() => {
             clearDraftPlan(activeDraftKey);
@@ -1624,31 +1647,21 @@ export function BudgetScreen({
                 selectedPair.category.available < 0
                   ? -selectedPair.category.available
                   : undefined;
-              leaveInspector(() => {
-                setSelectedId(null);
+              replaceInspector(() => {
                 setMoveState({ from: null, to: id, amount: need });
               });
             }}
             onEdit={() => {
               const gId = selectedPair.group.id;
               const cat = selectedPair.category;
-              leaveInspector(() => {
-                setSelectedId(null);
+              replaceInspector(() => {
                 setCatEditor({ groupId: gId, existing: cat });
               });
             }}
-            onToggleHidden={async () => {
-              await api(`/categories/${selectedPair.category.id}`, {
-                method: "PATCH",
-                body: { hidden: !selectedPair.category.hidden },
-              });
-              clearDraftPlan(activeDraftKey);
-              setSelectedId(null);
-            }}
+            onToggleHidden={toggleHidden}
             onDelete={() => {
               const cat = selectedPair.category;
-              leaveInspector(() => {
-                setSelectedId(null);
+              replaceInspector(() => {
                 setDeleteTarget({
                   kind: "category",
                   id: cat.id,

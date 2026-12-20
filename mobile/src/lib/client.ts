@@ -259,6 +259,7 @@ function patchCaches(account: string, thread: string, action: Action, was?: Map<
   const restore = () => {
     for (const [key, data] of lists) queryClient.setQueryData(key, data);
     if (one) queryClient.setQueryData(["thread", account, thread], one);
+    else void queryClient.invalidateQueries({ queryKey: ["thread", account, thread], exact: true });
   };
   return { restore, removed };
 }
@@ -277,7 +278,18 @@ function relist(key: readonly unknown[], data: InfiniteData<Page>, { account, th
  */
 const unanswered = new Set<Pending>();
 queryClient.getQueryCache().subscribe((e) => {
-  if (!unanswered.size || e.type !== "updated" || e.action.type !== "success" || e.action.manual || e.query.queryKey[0] !== "threads") return;
+  if (!unanswered.size || e.type !== "updated" || e.action.type !== "success" || e.action.manual) return;
+  const [kind, account, thread] = e.query.queryKey;
+  if (kind === "thread") {
+    const result = e.query.state.data as { thread: Thread };
+    let updated = result.thread;
+    for (const op of unanswered) {
+      if (op.account === account && op.thread === thread) updated = applyToThread(updated, op.action);
+    }
+    if (updated !== result.thread) queryClient.setQueryData(e.query.queryKey, { ...result, thread: updated });
+    return;
+  }
+  if (kind !== "threads") return;
   let data = e.query.state.data as InfiniteData<Page> | undefined;
   if (!data) return;
   for (const op of unanswered) data = relist(e.query.queryKey, data, op);
@@ -305,6 +317,11 @@ function keep(account: string, thread: string, action: Action, undo: boolean): K
 async function ask(k: KeptAction): Promise<void> {
   try {
     await inTurn(k.account, k.thread, () => untilAnswered(() => api.act(k.account, k.thread, k.action, k.undo)));
+    const queryKey = ["thread", k.account, k.thread];
+    if (queryClient.getQueryState(queryKey)?.fetchStatus === "fetching") {
+      void queryClient.cancelQueries({ queryKey, exact: true });
+      void queryClient.invalidateQueries({ queryKey, exact: true });
+    }
   } finally {
     if (keptActions.includes(k)) keepActions(keptActions.filter((x) => x !== k));
   }

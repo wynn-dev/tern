@@ -593,6 +593,10 @@ export function DateRangeSheet<P extends string>({
               accessibilityState={{ selected: isSelected }}
               onPress={() => {
                 haptic.select();
+                if (preset.value === "custom") {
+                  setEditing("from");
+                  return;
+                }
                 onSelectPreset(preset.value);
                 onClose();
               }}

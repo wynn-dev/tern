@@ -1,0 +1,200 @@
+import { beforeEach, expect, mock, test } from "bun:test";
+
+const root = `${import.meta.dir}/../src`;
+const insights = `${root}/money/insights`;
+const react = await import(`${import.meta.dir}/../node_modules/react/index.js`);
+let state: unknown[];
+let slot = 0;
+const hooks = {
+  useState(initial: unknown) {
+    const index = slot++;
+    if (!(index in state)) state[index] = typeof initial === "function" ? initial() : initial;
+    const values = state;
+    return [values[index], (next: unknown) => { values[index] = typeof next === "function" ? next(values[index]) : next; }];
+  },
+  useEffect: (run: () => void) => run(),
+  useMemo: (compute: () => unknown) => compute(),
+  useCallback: (callback: unknown) => callback,
+  useRef: (current: unknown) => ({ current }),
+};
+mock.module("react", () => ({ ...react, ...hooks, default: { ...react, ...hooks } }));
+mock.module("react-native", () => ({
+  StyleSheet: { create: (styles: unknown) => styles }, Platform: { OS: "ios" }, useColorScheme: () => "light",
+  ActionSheetIOS: { showActionSheetWithOptions: ({ options }: { options: string[] }, pick: (index: number) => void) => pick(options.indexOf("Delete Group")) },
+  Pressable: "Pressable", View: "View", Text: "Text", Switch: "Switch", ActivityIndicator: "Spinner", ScrollView: "ScrollView", Alert: {},
+}));
+mock.module("@react-native-community/datetimepicker", () => ({ default: "DatePicker" }));
+mock.module("@react-native-segmented-control/segmented-control", () => ({ default: "Segments" }));
+mock.module("expo-symbols", () => ({ SymbolView: "SymbolView" }));
+const infinite = mock((_options: { queryKey: string[]; getNextPageParam: (last: { next: number | null }) => number | undefined }) => ({}));
+mock.module("@tanstack/react-query", () => ({ useQueryClient: () => ({}), useInfiniteQuery: infinite }));
+mock.module(`${root}/components/theme.ts`, () => ({ C: {}, BAR_TEXT_MAX: 1, GROUP_RADIUS: 10 }));
+mock.module(`${root}/lib/useSizeClass.ts`, () => ({ useSizeClass: () => ({ sizeClass: "compact" }) }));
+mock.module(`${root}/lib/haptics.ts`, () => ({ haptic: { select() {} } }));
+mock.module(`${insights}/charts.tsx`, () => ({
+  NetWorthSparkline: "Sparkline", SpendingPaceChart: "Pace", HistoryBarsChart: "History", RenewalStripChart: "Renewal",
+  ComparisonBars: "Bars", DivergingBarsChart: "Diverging", GroupedColumnsChart: "Columns", NetWorthTrendChart: "Trend",
+}));
+const go = mock(() => {});
+const discard = mock(() => {});
+const api = mock(async (path: string) => ({ total: path.includes("categoryId=2") ? 1 : 0 }));
+const money = { settings: { currency: "GBP" }, owner: true, go, api };
+const data = new Map<string, unknown>();
+mock.module(`${root}/money/native.tsx`, () => ({
+  useMoney: () => money, useRead: (path: string) => ({ data: data.get(path) }), useDirty() {}, discard,
+  Page: "Page", Group: "Group", Row: "Row", Sheet: "Sheet", Field: "Field", IconButton: "IconButton", Button: "Button",
+}));
+const { HomeScreen } = await import(`${insights}/Home.tsx`);
+const { BudgetScreen } = await import(`${insights}/Budget.tsx`);
+const { SubscriptionsScreen } = await import(`${insights}/Subscriptions.tsx`);
+const { ReportScreen } = await import(`${insights}/Reports.tsx`);
+const { ActivityScreen } = await import(`${insights}/Activity.tsx`);
+
+type Element = { type: string | ((props: any) => Element); props: Record<string, any> };
+function nodes(tree: unknown): Element[] {
+  if (Array.isArray(tree)) return tree.flatMap(nodes);
+  if (!react.isValidElement(tree)) return [];
+  const element = tree as Element;
+  return [element, ...nodes(element.props.children)];
+}
+function find(tree: Element, name: string, title?: string) {
+  const found = nodes(tree).find(({ type, props }) => (typeof type === "string" ? type : type.name) === name && (!title || props.title === title));
+  if (!found) throw new Error(`Missing ${name} ${title ?? ""}`);
+  return found;
+}
+function render(component: Element["type"], props: Record<string, unknown>) {
+  const values: unknown[] = [];
+  return () => {
+    state = values;
+    slot = 0;
+    if (typeof component !== "function") throw new Error("Expected a component");
+    return component(props);
+  };
+}
+function child(element: Element) { return render(element.type, element.props); }
+
+beforeEach(() => {
+  data.clear(); go.mockClear(); discard.mockClear(); api.mockClear(); money.owner = true;
+  const category = { name: "Food", budgeted: 1000, activity: 0, available: 1000 };
+  data.set("/budget/2026-03", { ...category, toBudget: 0, groups: [
+    { ...category, id: 1, name: "Bills", categories: [{ ...category, id: 1 }, { ...category, id: 2, hidden: true }] },
+    { ...category, id: 2, categories: [{ ...category, id: 3 }] },
+  ] });
+});
+
+test("Home add requires an open account and restricted attention has no live retry", () => {
+  const home = render(HomeScreen, {});
+  for (const accounts of [[], [{ closed: true }]]) {
+    data.set("/accounts", accounts);
+    home().props.action.props.onPress();
+    expect(go).toHaveBeenLastCalledWith("/accounts?add=choose");
+  }
+  data.set("/accounts", [{ closed: false }]);
+  home().props.action.props.onPress();
+  expect(go).toHaveBeenLastCalledWith("/transactions/new");
+  money.owner = false;
+  data.set("/attention", { items: [{ id: "ibkr", text: "Failed", who: "person", action: { label: "Retry", post: "/api/connections/ibkr/pull" } }] });
+  const brief = child(find(home(), "FinancialBrief"));
+  const needs = child(find(brief(), "NeedsYouBlock"));
+  const row = find(needs(), "Row", "Failed");
+  expect(row.props.onPress).toBeUndefined();
+  expect(row.props.subtitle).toContain("computer");
+});
+
+test("Custom opens on the report dates without navigating until Apply", () => {
+  data.set("/reports/net-worth", { from: "2026-03-01", to: "2026-03-20" });
+  const reports = render(ReportScreen, { reportId: "net-worth", search: {} });
+  find(reports(), "FilterButton").props.onPress();
+  const dates = child(find(reports(), "DateRangeSheet"));
+  nodes(dates()).find(node => node.type === "Pressable" && nodes(node).some(item => item.props.children === "Custom"))!.props.onPress();
+  expect(go).not.toHaveBeenCalled();
+  find(dates(), "DatePicker").props.onValueChange(null, new Date(2026, 2, 8));
+  find(dates(), "Button", "Apply Custom Range").props.onPress();
+  expect(go).toHaveBeenCalledWith("/reports/net-worth?range=custom&from=2026-03-08&to=2026-03-20", { replace: true });
+});
+
+test("past balances stay unavailable instead of using the live account when closing FX is missing", () => {
+  data.set("/accounts", [{ id: 1, currency: "USD", balance: 90000 }]);
+  data.set("/reports/net-worth", { from: "2026-03-01", to: "2026-03-20", missingRates: true, leftOut: ["Cash"],
+    points: [{ date: "2026-03-20", netWorth: 0 }], accounts: [{ id: 1, name: "Cash", group: "cash", change: null, end: null }] });
+  const reports = render(ReportScreen, { reportId: "net-worth", search: {} });
+  const view = child(find(reports(), "NetWorthView"))();
+  expect(find(view, "Row", "Cash").props.value).toBe("—");
+  expect(nodes(view).some(node => node.props.children === "Missing FX rates")).toBe(true);
+});
+
+test("Activity keeps page requests separate by filter and stops at the last cursor", () => {
+  const page = (source: string) => {
+    render(ActivityScreen, { search: { source }, refreshToken: 0 })();
+    return infinite.mock.calls.at(-1)![0];
+  };
+  const first = page("person");
+  expect(first.queryKey).not.toEqual(page("mcp:").queryKey);
+  expect(first.getNextPageParam({ next: 2 })).toBe(2);
+  expect(first.getNextPageParam({ next: null })).toBeUndefined();
+});
+
+test("folded Hide guards edits, and Move, Edit and Delete wait for dismissal before opening their own pickers", async () => {
+  for (const [action, editor, field] of [["onMove", "MoveBudgetSheet", "From"], ["onMove", "MoveBudgetSheet", "To"],
+    ["onEdit", "CategoryEditorSheet", "Group"], ["onDelete", "DeleteCategorySheet", "Move transactions to"]]) {
+    const budget = render(BudgetScreen, { month: "2026-03", search: { categoryId: 1 } });
+    const inspector = () => find(budget(), "CategoryInspectorBody").props;
+    inspector().onPlanInputChange("20");
+    inspector().onToggleHidden();
+    expect(discard).toHaveBeenCalled();
+    expect(inspector().planInput).toBe("20");
+    expect(api.mock.calls.some(([path]) => path.startsWith("/categories/"))).toBe(false);
+    inspector().onPlanInputChange("10");
+    inspector()[action]();
+    expect(find(budget(), "Sheet").props.visible).toBe(false);
+    expect(nodes(budget()).some(node => typeof node.type === "function" && node.type.name === editor)).toBe(false);
+    find(budget(), "Sheet").props.onDismiss();
+    const sheet = child(find(budget(), editor));
+    if (action === "onDelete") {
+      api.mockResolvedValueOnce({ total: 1 });
+      sheet();
+      await Promise.resolve();
+    }
+    find(sheet(), "Row", field).props.onPress();
+    expect(find(find(sheet(), "Sheet"), "ChoiceSheet")).toBeDefined();
+  }
+});
+
+test("group deletion counts hidden categories and never moves transactions inside that group", async () => {
+  const budget = render(BudgetScreen, { month: "2026-03", search: {} });
+  nodes(budget()).find(node => node.type === "Pressable" && nodes(node).some(item => item.props.children === "Bills"))!.props.onPress();
+  const deletion = find(budget(), "DeleteCategorySheet");
+  expect(deletion.props.categoryIds).toEqual([1, 2]);
+  expect(deletion.props.replacementChoices.map(({ id }: { id: number }) => id)).toEqual([3]);
+  const sheet = child(deletion);
+  sheet();
+  await Promise.resolve(); await Promise.resolve();
+  expect(find(sheet(), "Row", "Move transactions to")).toBeDefined();
+});
+
+test("subscription picker is nested and schedule-only edits and tracking toggles guard changes", () => {
+  const today = "2026-05-01";
+  data.set("/subscriptions", { today, currency: "GBP", totals: [], subscriptions: [{ id: 1, name: "Gym", active: true,
+    amount: 1000, anchor: today, nextRenewal: today, currency: "GBP", cadence: "monthly", charges: [] }] });
+  const subscriptions = render(SubscriptionsScreen, { initialOpen: "new" });
+  subscriptions();
+  const editor = find(subscriptions(), "SubscriptionEditorSheet");
+  const create = child(editor);
+  find(create(), "Row", "Currency").props.onPress();
+  find(find(create(), "Sheet"), "ChoiceSheet").props.onSelect(["USD"]);
+  expect(find(create(), "Sheet").props.dirty).toBe(true);
+  const schedule = child(editor);
+  find(schedule(), "Segments").props.onChange({ nativeEvent: { selectedSegmentIndex: 2 } });
+  expect(find(schedule(), "Sheet").props.dirty).toBe(true);
+  const dates = child(editor);
+  find(dates(), "Row", "Next renewal").props.onPress();
+  find(dates(), "DatePicker").props.onValueChange(null, new Date(2026, 4, 3));
+  expect(find(dates(), "Sheet").props.dirty).toBe(true);
+  const tracked = render(SubscriptionsScreen, { initialOpen: 1 });
+  tracked();
+  const edit = child(find(tracked(), "SubscriptionEditorSheet"));
+  find(edit(), "Field").props.onChangeText("Edited");
+  find(edit(), "Button", "Stop Tracking").props.onPress();
+  expect(discard).toHaveBeenCalledTimes(1);
+  expect(api).not.toHaveBeenCalled();
+});

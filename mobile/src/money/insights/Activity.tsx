@@ -1,4 +1,4 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { SymbolView, type SymbolViewProps } from "expo-symbols";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -22,6 +22,7 @@ import {
   today as todayIso,
 } from "./format";
 import {
+  activityEntries,
   activityHasDetail,
   activityHeadline,
   budgetMonthsFromLines,
@@ -404,12 +405,10 @@ export function ActivityScreen({
   onToggleRun: (id: number) => void;
   refreshToken: number;
 }) {
-  const { go, api, settings } = useMoney();
+  const { go, api, settings, suspended } = useMoney();
   const today = todayIso();
+  const zone = settings.effectiveTimeZone || settings.timeZone;
 
-  const [extraPages, setExtraPages] = useState<ActivityEntry[]>([]);
-  const [cursor, setCursor] = useState<number | null>(null);
-  const [loadingMore, setLoadingMore] = useState(false);
   const [showSourceSheet, setShowSourceSheet] = useState(false);
   const [showKindSheet, setShowKindSheet] = useState(false);
   const [showDateSheet, setShowDateSheet] = useState(false);
@@ -421,26 +420,15 @@ export function ActivityScreen({
     return (accountId: number) => map.get(accountId) ?? fallback;
   }, [accountsQ.data, settings.currency]);
 
-  const filter = useMemo(() => toActivityFilter(search), [search]);
-  const filterKey = useMemo(
-    () =>
-      qs({
-        source: filter.source,
-        kind: filter.kind,
-        from: filter.from,
-        to: filter.to,
-      }),
-    [filter],
-  );
-
-  useEffect(() => {
-    setExtraPages([]);
-    setCursor(null);
-  }, [filterKey]);
-
-  const firstPath = `/activity${filterKey}`;
+  const filter = useMemo(() => toActivityFilter(search), [search, zone]);
+  const firstPath = `/activity${qs(filter)}`;
   const client = useQueryClient();
-  const pageQ = useRead<ActivityPage>(firstPath, {
+  const pageQ = useInfiniteQuery({
+    queryKey: [firstPath, "pages"],
+    enabled: !suspended,
+    initialPageParam: null as number | null,
+    queryFn: ({ pageParam, signal }) => api<ActivityPage>(`/activity${qs({ ...filter, before: pageParam })}`, undefined, signal),
+    getNextPageParam: last => last.next ?? undefined,
     refetchInterval: 30_000,
   });
   const sourcesQ = useRead<Actor[]>("/activity/sources");
@@ -453,12 +441,7 @@ export function ActivityScreen({
 
   // If deep-linked to a specific entry that isn't in the loaded list, fetch it directly.
   const linkedEntryId = search.entry;
-  const allLoaded = useMemo(() => {
-    const first = pageQ.data?.items ?? [];
-    if (!extraPages.length) return first;
-    const seen = new Set(first.map((e) => e.id));
-    return [...first, ...extraPages.filter((e) => !seen.has(e.id))];
-  }, [pageQ.data, extraPages]);
+  const allLoaded = useMemo(() => activityEntries(pageQ.data?.pages ?? []), [pageQ.data]);
 
   const linkedMissing =
     linkedEntryId !== undefined &&
@@ -481,32 +464,11 @@ export function ActivityScreen({
     return allLoaded;
   }, [allLoaded, linkedQ.data]);
 
-  const nextBefore = cursor ?? pageQ.data?.next ?? null;
-
-  const loadMore = async () => {
-    if (nextBefore === null || loadingMore) return;
-    setLoadingMore(true);
-    try {
-      const morePath = `/activity${qs({
-        source: filter.source,
-        kind: filter.kind,
-        from: filter.from,
-        to: filter.to,
-        before: nextBefore,
-      })}`;
-      const page = await api<ActivityPage>(morePath);
-      setExtraPages((prev) => [...prev, ...page.items]);
-      setCursor(page.next);
-    } finally {
-      setLoadingMore(false);
-    }
-  };
-
   // Group entries by calendar day, then fold consecutive runs inside each day.
   const daySections = useMemo(() => {
     const map = new Map<string, ActivityEntry[]>();
     for (const e of entries) {
-      const day = e.at.slice(0, 10);
+      const day = todayIso(new Date(e.at));
       const list = map.get(day) ?? [];
       list.push(e);
       map.set(day, list);
@@ -516,7 +478,7 @@ export function ActivityScreen({
       heading: formatDayHeading(day),
       items: foldRuns(list, { keep: linkedEntryId }),
     }));
-  }, [entries, linkedEntryId]);
+  }, [entries, linkedEntryId, zone, today]);
 
   const sourceList = useMemo(
     () => sourceOptions(sourcesQ.data ?? []),
@@ -682,13 +644,13 @@ export function ActivityScreen({
             </Group>
           ))}
 
-          {nextBefore ? (
+          {pageQ.hasNextPage ? (
             <Surface>
               <Row
-                title={loadingMore ? "Loading…" : "Load earlier activity"}
+                title={pageQ.isFetchingNextPage ? "Loading…" : "Load earlier activity"}
                 color={C.tint}
-                disabled={loadingMore}
-                onPress={() => void loadMore()}
+                disabled={pageQ.isFetching || suspended}
+                onPress={() => void pageQ.fetchNextPage()}
               />
             </Surface>
           ) : null}

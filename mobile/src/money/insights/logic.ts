@@ -12,6 +12,7 @@ import {
   formatMonth,
   formatMonthShort,
   formatQuantity,
+  getInsightsTimeZone,
   lastDay,
   localiseAmounts,
   planText,
@@ -24,6 +25,7 @@ import type {
   Account,
   ActivityEntry,
   ActivityFilter,
+  ActivityPage,
   Actor,
   AttentionItem,
   BudgetCategory,
@@ -32,6 +34,7 @@ import type {
   Cadence,
   HistoryLine,
   NetWorthAccount,
+  NetWorthReport,
   ReportBase,
   ReportQuery,
   SpendingByDay,
@@ -283,11 +286,29 @@ export function wealthComposition(
   ];
 }
 
+export function netWorthSummary(report: NetWorthReport) {
+  const missingClose = report.accounts.length > 0 && report.accounts.every(account => account.end === null);
+  const latest = missingClose ? null : report.points.at(-1)?.netWorth ?? null;
+  let change = 0;
+  for (const account of report.accounts) {
+    if (account.change === null) return { latest, change: null };
+    change += account.change;
+  }
+  return { latest, change: latest === null ? null : change };
+}
+
 // ---------------------------------------------------------------- Attention & connections
 
-export function groupAttentionItems(items: AttentionItem[]): AttentionItem[][] {
+export function attentionPostPath(path: string) {
+  return path.replace(/^\/api\//, "/");
+}
+
+export function groupAttentionItems(items: AttentionItem[], uncategorized = 0, overspent: { id: number }[] = []): AttentionItem[][] {
   const byKey = new Map<string, AttentionItem[]>();
+  const represented = new Set(overspent.map(category => `overspent:${category.id}`));
+  if (uncategorized > 0) represented.add("uncategorized");
   for (const item of items) {
+    if (represented.has(item.id)) continue;
     const key = `${item.text}\u0000${item.action.label}`;
     byKey.set(key, [...(byKey.get(key) ?? []), item]);
   }
@@ -407,7 +428,7 @@ export function collectConnectionIssues(
     });
   }
 
-  if (ibkr?.configured && ibkr.lastError) {
+  if (!handled.has("ibkr") && ibkr?.configured && ibkr.lastError) {
     const rec = ibkrRecovery(ibkr.lastError);
     const next = ibkr.nextPullAllowedAt;
     const wait =
@@ -1022,15 +1043,34 @@ export function budgetMonthsFromLines(lines: string[]): string[] {
   return [...months];
 }
 
+function midnight(date: string): string {
+  if (!getInsightsTimeZone()) return new Date(`${date}T00:00:00`).toISOString();
+  const utc = Date.parse(`${date}T00:00:00Z`);
+  let start = utc - 86_400_000;
+  let end = utc + 86_400_000;
+  while (start < end) {
+    const middle = Math.floor((start + end) / 2);
+    if (today(new Date(middle)) < date) start = middle + 1;
+    else end = middle;
+  }
+  return new Date(start).toISOString();
+}
+
 export function toActivityFilter(search: ActivitySearch): ActivityFilter {
-  const midnight = (date: string) => new Date(`${date}T00:00:00`).toISOString();
   return {
     source: search.source,
     kind: search.kind,
     from: search.from ? midnight(search.from) : undefined,
     to: search.to ? midnight(addDays(search.to, 1)) : undefined,
-    entry: search.entry,
   };
+}
+
+export function activityEntries(pages: ActivityPage[]): ActivityEntry[] {
+  const entries = new Map<number, ActivityEntry>();
+  for (const page of pages) {
+    for (const entry of page.items) if (!entries.has(entry.id)) entries.set(entry.id, entry);
+  }
+  return [...entries.values()];
 }
 
 export function activityHasDetail(entry: ActivityEntry): boolean {
@@ -1041,9 +1081,8 @@ export function activityHasDetail(entry: ActivityEntry): boolean {
   );
 }
 
-export function payeeLabel(t: Pick<Transaction, "payeeName" | "importedPayee" | "transferAccountName">): string {
-  if (t.transferAccountName) return `Transfer to ${t.transferAccountName}`;
-  return t.payeeName || t.importedPayee || "No payee";
+export function payeeLabel(t: Pick<Transaction, "payeeName" | "importedPayee" | "transferAccountName" | "amount">): string {
+  return transferLabel(t) || t.payeeName || t.importedPayee || "No payee";
 }
 
 export function transferLabel(t: Pick<Transaction, "transferAccountName" | "amount">): string | null {
