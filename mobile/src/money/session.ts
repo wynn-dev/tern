@@ -39,6 +39,7 @@ export function moneySession(find: ReturnType<typeof createFind>, context: strin
     if (current() && !active()) await new Promise<void>(resolve => pending.add(() => resolve()));
     if (!active()) throw new Error("Money has closed.");
   };
+  const changesLedger = (path: string, method = "GET") => method !== "GET" && !/\/(import-preview|rules\/test)$/.test(path);
   const api: Api = async <T>(path: string, { method = "GET", body }: Parameters<Api>[1] = {}, cancel?: AbortSignal) => {
     if (!active() || cancel?.aborted) throw new Error("Money is not active.");
     const request = new AbortController();
@@ -56,14 +57,21 @@ export function moneySession(find: ReturnType<typeof createFind>, context: strin
         const message = (reply.body as { error?: unknown })?.error;
         throw new Error(typeof message === "string" && message !== "Operation refused" ? message : "Check the details and try again.");
       }
-      if (method !== "GET" && !/\/(import-preview|rules\/test)$/.test(path)) invalidate();
+      if (changesLedger(path, method)) invalidate();
       return reply.body as T;
     } finally {
       signal.removeEventListener("abort", stop);
       cancel?.removeEventListener("abort", stop);
     }
   };
-  return { api, active, ready, signal, guard, watch() {
+  function forActivation(): Api {
+    const allowed = guard();
+    return async (path, init, cancel) => {
+      if (changesLedger(path, init?.method) && !allowed(role)) throw new Error("Money was interrupted. Check the details and try again.");
+      return api(path, init, cancel);
+    };
+  }
+  return { api, active, ready, signal, guard, forActivation, watch() {
     const unsubscribe = find.store.subscribe((state, last) => {
       if (state.suspended && !last.suspended) generation++;
       if (!current()) controller.abort();

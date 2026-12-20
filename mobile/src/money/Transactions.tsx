@@ -48,10 +48,11 @@ export function Register({ accounts, account }: { accounts: Account[]; account?:
     initialPageParam: 0, getNextPageParam: (last, _, offset) => last.items.length && offset + last.items.length < last.total ? offset + last.items.length : undefined });
   const match = useRead<TransactionPage>(pinned ? `/transactions${search({ ...query, transactionId: pinned, limit: 1 })}` : null);
   const rows = useMemo(() => page.data?.pages.flatMap(part => part.items) ?? [], [page.data]);
-  const remove = useDeleteEntries(async () => {
+  const reload = async () => {
     const updated = await page.refetch({ throwOnError: true });
     return updated.data?.pages.flatMap(part => part.items) ?? [];
-  });
+  };
+  const remove = useDeleteEntries(reload);
   const followed = useRef(false);
   const linked = match.data?.items.find(row => row.id === pinned);
   useEffect(() => {
@@ -191,7 +192,7 @@ export function Register({ accounts, account }: { accounts: Account[]; account?:
       close={() => show(undefined)} next={next ? () => show(next) : undefined} />}
     {panel === "csv" && owner && <Import accounts={accounts} accountId={scoped} close={() => show(undefined)} />}
     {panel === "review" && <Review rows={rows} accounts={accounts} busy={page.isFetching} error={page.error} retry={page.refetch} more={more} close={() => show(undefined)} />}
-    {panel === "category" && <BatchCategory rows={selected} accounts={accounts} close={() => show(undefined)} done={() => { show(undefined); select(null); }} />}
+    {panel === "category" && <BatchCategory rows={selected} reload={reload} accounts={accounts} close={() => show(undefined)} done={() => { show(undefined); select(null); }} />}
   </View>;
 }
 
@@ -242,8 +243,9 @@ function Filters({ value, fixed, accounts, apply, close }: {
   </Sheet>;
 }
 
-function BatchCategory({ rows, accounts, close, done }: { rows: Transaction[]; accounts: Account[]; close(): void; done(): void }) {
+function BatchCategory({ rows: selection, accounts, reload, close, done }: { rows: Transaction[]; accounts: Account[]; reload(): Promise<Transaction[]>; close(): void; done(): void }) {
   const { api, notify } = useMoney();
+  const [rows] = useState(selection);
   const categories = useCategories();
   const { run } = useAction();
   if (rows.some(row => !takesCategory(accounts, row.accountId, row.transferAccountId))) {
@@ -251,6 +253,7 @@ function BatchCategory({ rows, accounts, close, done }: { rows: Transaction[]; a
   }
   return <ChoiceSheet title="Category" onClose={close} choices={[{ id: null, name: "Uncategorized" }, ...categories.items.filter(item => !item.hidden)]}
     selected={[]} pick={categoryId => run(async () => {
+      checkEntries(rows, await reload());
       await api("/transactions", { method: "PATCH", body: { ids: rows.map(row => row.id), patch: { categoryId } } });
       done(); notify("Category updated");
     })} />;
@@ -274,6 +277,7 @@ function Review({ rows, accounts, busy, error, retry, more, close }: {
       <View style={styles.actions}>
         {row && <Button title="Skip" disabled={action.busy} onPress={() => setSkip([...skip, row.id])} />}
         {last && <Button title="Undo" disabled={action.busy} onPress={() => action.run(async () => {
+          checkEntries([last], [await api<Transaction>(`/transactions/${last.id}`)]);
           await api(`/transactions/${last.id}`, { method: "PATCH", body: { categoryId: null } });
           setSkip(skip.filter(id => id !== last.id)); remember(undefined);
         })} />}
@@ -281,8 +285,9 @@ function Review({ rows, accounts, busy, error, retry, more, close }: {
     </View>}
     pick={categoryId => action.run(async () => {
       if (!row) return;
-      await api(`/transactions/${row.id}`, { method: "PATCH", body: { categoryId } });
-      setSkip([...skip, row.id]); remember(row);
+      checkEntries([row], [await api<Transaction>(`/transactions/${row.id}`)]);
+      const saved = await api<Transaction>(`/transactions/${row.id}`, { method: "PATCH", body: { categoryId } });
+      setSkip([...skip, row.id]); remember(saved);
     })} />;
 }
 

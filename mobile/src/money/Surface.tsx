@@ -44,8 +44,9 @@ export function Surface(props: Props) {
 function Ledger({ find, context, role, open, onBack, onFind, onSections, client }: Props & { client: QueryClient }) {
   const refresh = useCallback(() => refreshMoney(client), [client]);
   const session = useMemo(() => moneySession(find, context, role, refresh), [find, context, role, refresh]);
-  const { api, active, ready, signal } = session;
+  const { active, ready, signal } = session;
   const suspended = useStore(find.store, state => !!state.suspended);
+  const api = useMemo(() => session.forActivation(), [session, suspended]);
   const grant = `${role}:${context}`;
   const [initial] = useState(() => open ? `/transactions/${open}` : moneyArrive(grant, "/", true) ?? "/");
   const serial = useRef(0);
@@ -120,7 +121,8 @@ function Ledger({ find, context, role, open, onBack, onFind, onSections, client 
     if (active()) setNotice({ message, undo });
   }, [active]);
   useEffect(() => {
-    if (!notice || suspended) return;
+    if (suspended) { setNotice(undefined); return; }
+    if (!notice) return;
     AccessibilityInfo.announceForAccessibility(notice.message);
     const timer = setTimeout(() => setNotice(undefined), notice.undo ? 6000 : 3500);
     return () => clearTimeout(timer);

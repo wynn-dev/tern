@@ -79,6 +79,22 @@ test("suspending during write preflight cancels the unsent edit even after a suc
   close();
 });
 
+test("an earlier confirmation or a multi-step save cannot start its write after suspension", async () => {
+  const { session, find, close, pause, calls } = await fixture();
+  const api = session.forActivation();
+  const gate = pause();
+  const save = api("/transactions/9").then(() => api("/transactions/9", edit));
+  find.suspend();
+  await find.resume();
+  gate.resolve();
+  await expect(save).rejects.toThrow("interrupted");
+  await expect(api("/transactions/9", edit)).rejects.toThrow("interrupted");
+  expect(calls.filter(url => url.endsWith("/operation"))).toHaveLength(1);
+  await session.forActivation()("/transactions/9", edit);
+  expect(calls.filter(url => url.endsWith("/operation"))).toHaveLength(2);
+  close();
+});
+
 test("failed revalidation, role change, revoke and context rotation destroy drafts and refuse pending work", async () => {
   for (const changed of [{ ...linked, role: "ledger" }, { ...linked, context: "new" }, { state: "unavailable" }, { state: "revoked" }] as const) {
     const { session, find, close, set, calls } = await fixture();
