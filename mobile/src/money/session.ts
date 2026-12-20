@@ -18,6 +18,11 @@ export function moneySession(find: ReturnType<typeof createFind>, context: strin
     return !signal.aborted && screen.kind === "money" && access?.state === "linked" && access.context === context && access.role === role;
   };
   const active = () => current() && !find.store.getState().suspended;
+  let generation = 0;
+  const guard = () => {
+    const start = generation;
+    return (verified: Role) => start === generation && verified === role && active();
+  };
   const pending = new Set<() => void>();
   const release = () => {
     for (const proceed of pending) proceed();
@@ -34,7 +39,7 @@ export function moneySession(find: ReturnType<typeof createFind>, context: strin
     signal.addEventListener("abort", stop);
     cancel?.addEventListener("abort", stop);
     try {
-      const reply = await find.api.operation(context, { method, path, body }, request.signal).catch(async () => {
+      const reply = await find.api.operation(context, { method, path, body }, request.signal, guard()).catch(async () => {
         if (!request.signal.aborted && active()) await find.refresh();
         throw new Error(method === "GET" ? "Couldn’t load this from Tern." : "Couldn’t confirm the change. Check the entry before trying again.");
       });
@@ -51,8 +56,9 @@ export function moneySession(find: ReturnType<typeof createFind>, context: strin
       cancel?.removeEventListener("abort", stop);
     }
   };
-  return { api, active, ready, signal, watch() {
-    const unsubscribe = find.store.subscribe(() => {
+  return { api, active, ready, signal, guard, watch() {
+    const unsubscribe = find.store.subscribe((state, last) => {
+      if (state.suspended && !last.suspended) generation++;
       if (!current()) controller.abort();
       if (signal.aborted || active()) release();
     });

@@ -1,0 +1,84 @@
+import { expect, test } from "bun:test";
+import type { Transaction } from "../../../money/src/shared/types";
+import { decimal, minor, type Api, type RequestOptions } from "./data";
+import { changes, deletion, filters, undoImport } from "./ledger";
+
+const row: Transaction = {
+  id: 8, date: "2026-04-04", accountId: 1, accountName: "Card", amount: -300, payeeName: "Shop", payeeId: 3,
+  categoryId: null, categoryName: null, notes: " delivery ", status: "pending", transferId: null, transferAmount: null,
+  transferAccountId: null, transferAccountName: null, transferKept: false, startingBalance: false,
+  importedId: null, importedPayee: null, bookedDate: null,
+};
+const first = { ...row, payeeName: null, payeeId: null, transferId: 9, transferAccountId: 2, transferAmount: 289 };
+const second = { ...first, id: 9, transferId: 8, accountId: 2, transferAccountId: 1, amount: 289, transferAmount: -300, categoryId: 7 };
+function fixture(...responses: unknown[]) {
+  const calls: [string, RequestOptions | undefined][] = [];
+  const api: Api = async <Result>(path: string, init?: RequestOptions) => {
+    calls.push([path, init]);
+    return responses.shift() as Result;
+  };
+  return { calls, api };
+}
+
+test("Undo sends only editable fields and keeps pending amounts and explicit null categories", async () => {
+  const { calls, api } = fixture();
+  const plan = await deletion(api, [row], "ledger");
+  await plan.undo?.();
+  expect(calls).toEqual([["/transactions", { method: "POST", body: [{ accountId: 1, amount: -300, categoryId: null,
+    payeeId: 3, date: row.date, notes: row.notes, status: "pending" }] }]]);
+});
+
+test("one imported, linked or opening row makes the entire selection irreversible", async () => {
+  const { calls, api } = fixture();
+  for (const data of [{ importedId: "er:20" }, { importedId: "h:1" }, { importedId: "pend:3" }, { importedId: "csv:3" },
+    { importedPayee: "Market" }, { bookedDate: row.date }, { startingBalance: true }, { ...first, transferKept: true }]) {
+    const plan = await deletion(api, [row, { ...row, ...data, id: 4 }], "owner");
+    expect(plan.undo).toBeUndefined();
+    expect(plan.message).toContain("can’t be undone");
+    if (data.importedId && !data.importedId.startsWith("csv")) expect(plan.message).toContain("won’t return on sync");
+  }
+  expect(calls).toHaveLength(0);
+});
+
+test("generated transfer Undo restores the categorized leg and FX amount only once, even from its opposite side", async () => {
+  for (const rows of [[first], [first, second], [second, first]]) {
+    const { api, calls } = fixture(second);
+    const plan = await deletion(api, rows, "owner");
+    expect(plan.count).toBe(2);
+    expect(plan.message.includes("Also deletes")).toBe(rows.length === 1);
+    if (rows.length === 1) expect(calls[0][0]).toBe("/transactions/9");
+    await plan.undo?.();
+    expect(calls.filter(([, options]) => options)).toEqual([["/transactions", { method: "POST", body: [{ accountId: 2,
+      amount: 289, transferAccountId: 1, transferAmount: -300, categoryId: 7, status: "pending", date: row.date, notes: row.notes }] }]]);
+  }
+});
+
+test("linked entries stay unlinked unless selected, and a changed leg cannot be guessed from fields", async () => {
+  const { api } = fixture({ ...second, id: 90 });
+  const linked = { ...first, transferKept: true };
+  const plan = await deletion(api, [linked], "owner");
+  expect(plan.count).toBe(1);
+  expect(plan.message).toContain("stay, unlinked");
+  expect(plan.undo).toBeUndefined();
+  const both = await deletion(api, [linked, { ...second, transferKept: true }], "owner");
+  expect(both.message).not.toContain("stay, unlinked");
+  expect(both.undo).toBeUndefined();
+  await expect(deletion(api, [first], "ledger")).rejects.toThrow("transfer changed");
+});
+
+test("whole-import Undo reads all pages before deleting only exact created ids in one operation", async () => {
+  const { api, calls } = fixture({ total: 3, items: [{ ...row, createdInChange: true }, { ...row, id: 3, createdInChange: false }] },
+    { total: 3, items: [{ ...row, id: 12, createdInChange: true }] });
+  await undoImport(api, 4);
+  expect(calls).toEqual([["/transactions?change=4&limit=200&offset=0", undefined], ["/transactions?change=4&limit=200&offset=2", undefined],
+    ["/transactions", { method: "DELETE", body: { ids: [8, 12] } }]]);
+});
+
+test("a notes edit never rewrites dates, pending status, FX or import metadata", () => {
+  const imported = { ...first, importedId: "h:3", bookedDate: row.date };
+  expect(changes(imported, { ...imported, transferAccountId: 2, transferAmount: 289, notes: "new" })).toEqual({ notes: "new" });
+  expect(filters("/transactions?scope=goal&from=2026-03-02&to=2026-05-01&accountIds=1,2&categoryIds=7,9&change=88"))
+    .toMatchObject({ scope: "goal", from: "2026-03-02", to: "2026-05-01", accountIds: [1, 2], categoryIds: [7, 9], change: 88 });
+  for (const currency of ["JPY", "EUR", "KWD"]) expect(minor(decimal(-789, currency), currency)).toBe(-789);
+  expect(minor("1.234", "EUR")).toBeNull();
+});

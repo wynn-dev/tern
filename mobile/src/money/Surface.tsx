@@ -146,7 +146,7 @@ function Ledger({ find, context, role, open, onBack, onFind, onSections, client 
   const share = (kind: "transactions" | "database") => {
     if (!owner || !active()) return;
     void shareExport(async () => {
-      const bytes = await find.api.export(context, kind, signal);
+      const bytes = await find.api.export(context, kind, signal, session.guard());
       await ready();
       return bytes;
     }, kind, signal, { ...exportIO, say: notify });

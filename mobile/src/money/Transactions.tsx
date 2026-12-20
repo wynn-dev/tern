@@ -142,7 +142,7 @@ export function Register({ accounts, account }: { accounts: Account[]; account?:
     </View>
     {detail != null && <View style={styles.detail}><Entry key={detail} id={detail} close={() => open(undefined)} /></View>}
     {panel === "filter" && <Filters accounts={accounts} value={filter} fixed={!!account} apply={apply} close={() => show(undefined)} />}
-    {(panel === "add" || typeof panel === "object") && <EntryEditor accounts={accounts} row={typeof panel === "object" ? panel : undefined} accountId={scoped}
+    {(panel === "add" || typeof panel === "object") && <EntryEditor key={typeof panel === "object" ? panel.id : panel} accounts={accounts} row={typeof panel === "object" ? panel : undefined} accountId={scoped}
       close={() => show(undefined)} next={typeof panel === "object" ? () => show(rows[rows.findIndex(row => row.id === panel.id) + 1]) : undefined} />}
     {panel === "csv" && owner && <Import accounts={accounts} accountId={scoped} close={() => show(undefined)} />}
     {panel === "review" && <Review rows={rows} busy={page.isFetching} more={more} close={() => show(undefined)} />}

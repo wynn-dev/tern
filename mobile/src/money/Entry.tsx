@@ -7,7 +7,7 @@ import type { Account, CategoryGroup, NewTransaction, Page as Result, Payee, Tra
 import { ChoiceSheet, confirm, DateRow, Picker, SegmentedControl, SwitchRow, useAction, useDebounce } from "./Controls";
 import { decimal, minor, search, today } from "./data";
 import { transactionDay } from "./format";
-import { changes, restore, takesCategory, transactionTitle } from "./ledger";
+import { changes, deletion, takesCategory, transactionTitle } from "./ledger";
 import { Amount, Button, Field, Group, IconButton, Load, Page, Row, Sheet, useMoney, useRead } from "./native";
 
 export function usePayees(text: string) {
@@ -40,28 +40,23 @@ export function useCategories() {
 }
 
 export function useDeleteEntries() {
-  const { api, notify } = useMoney();
+  const { api, notify, owner } = useMoney();
   const { run } = useAction();
-  return (rows: Transaction[], done: () => void) => {
-    const ids = rows.map(row => row.id);
-    const other = rows.filter(row => row.transferId && !ids.includes(row.transferId));
-    const extra = other.filter(row => !row.transferKept).length;
-    const count = rows.length + extra;
-    const message = [rows.length === 1 ? transactionTitle(rows[0]) : `${rows.length} selected`,
-      extra ? `Also deletes ${extra} matching transfer ${extra === 1 ? "entry" : "entries"}.` : "",
-      other.length > extra ? "Separately recorded entries stay, unlinked." : ""].filter(Boolean).join("\n");
+  return (rows: Transaction[], done: () => void) => run(async () => {
+    const { ids, count, message, undo } = await deletion(api, rows, owner ? "owner" : "ledger");
     confirm(`Delete ${count === 1 ? "Transaction" : `${count} Transactions`}?`, message, "Delete", () => run(async () => {
       await api("/transactions", { method: "DELETE", body: { ids } });
       done();
-      notify(count === 1 ? "Transaction deleted" : `${count} transactions deleted`, () => restore(api, rows));
+      notify(count === 1 ? "Transaction deleted" : `${count} transactions deleted`, undo);
     }));
-  };
+  });
 }
 
-export function EntryEditor({ row, accounts, accountId, close, next }: {
+export function EntryEditor({ row: original, accounts, accountId, close, next }: {
   row?: Transaction; accounts: Account[]; accountId?: number; close(): void; next?(): void;
 }) {
   const { settings, api, notify } = useMoney();
+  const [row] = useState(original);
   const source = accounts.find(account => account.id === (row?.accountId ?? accountId)) ?? accounts.find(account => !account.closed);
   const target = accounts.find(account => account.id === row?.transferAccountId);
   const [initial] = useState(() => ({
@@ -88,7 +83,7 @@ export function EntryEditor({ row, accounts, accountId, close, next }: {
     if (!account || amount == null || amount < 0) throw new Error("Choose an account and enter the amount without a sign.");
     if (fx && (received == null || received <= 0)) throw new Error(`Enter the amount in ${other.currency}.`);
     const input: NewTransaction = {
-      accountId: account.id, date: draft.date, amount: draft.incoming ? amount : -amount, notes: draft.notes.trim(),
+      accountId: account.id, date: draft.date, amount: draft.incoming ? amount : -amount, notes: draft.notes,
       categoryId: draft.categoryId, status: draft.pending ? "pending" : "cleared",
       ...(other ? { transferAccountId: other.id, transferAmount: received === null ? undefined : draft.incoming ? -received : received } :
         draft.payee.id || !draft.payee.name ? { payeeId: draft.payee.id } : { payeeName: draft.payee.name }),
