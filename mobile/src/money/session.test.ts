@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { homeReads } from "./data";
 import { createFind } from "./find";
 import { moneySession, refreshMoney } from "./session";
 import { transport, type Access } from "./transport";
@@ -7,6 +8,45 @@ import { transport, type Access } from "./transport";
 const server = "https://phone.example.test:8543/tern";
 const linked = { state: "linked", role: "owner", context: "synthetic" } as const;
 const edit = { method: "PATCH", body: { notes: "Lunch" } } as const;
+
+test("Home loads alongside settings only for the verified role and reuses only matching ledger dates", async () => {
+  for (const role of ["ledger", "owner"] as const) {
+    const calls: string[] = [];
+    const settings = Promise.withResolvers<void>();
+    const api = transport(server, async (url, init) => {
+      if (url.endsWith("/status")) return Response.json({ ...linked, role });
+      const { method, path } = JSON.parse(String(init.body));
+      calls.push(`${method} ${path}`);
+      if (path === "/settings") await settings.promise;
+      return Response.json({ path });
+    }, () => {}, "synthetic-phone");
+    const find = createFind(api, "money");
+    await find.resume();
+    const session = moneySession(find, linked.context, role, () => {});
+    const close = session.watch();
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: 15_000 } } });
+    const now = new Date(2026, 11, 1, 0, 5);
+    const pending = session.api("/settings");
+    session.prefetchHome(client, now);
+    const account = await client.fetchQuery({ queryKey: ["/accounts"], queryFn: () => session.api("/accounts") });
+    expect(account).toEqual({ path: "/accounts" });
+    expect(calls.filter(call => call === "GET /accounts")).toHaveLength(1);
+    expect(calls.filter(call => call.startsWith("GET /connections/"))).toHaveLength(role === "owner" ? 3 : 0);
+    expect(calls).toHaveLength(role === "owner" ? 12 : 9);
+    expect(calls).toContain("GET /budget/2026-12");
+    settings.resolve();
+    await pending;
+    const priorDay = homeReads("2026-11-30", role === "owner");
+    for (const path of [priorDay.spending, priorDay.budget, priorDay.netWorth]) {
+      expect(client.getQueryData([path])).toBeUndefined();
+    }
+    client.clear();
+    find.suspend();
+    session.prefetchHome(client, now);
+    expect(client.getQueryCache().getAll()).toHaveLength(0);
+    close();
+  }
+});
 
 test("a refresh replaces earlier reads, even if a stale reply arrives last, without replaying consent", async () => {
   const client = new QueryClient();

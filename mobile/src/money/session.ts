@@ -2,7 +2,7 @@ import type { QueryClient, QueryFilters } from "@tanstack/react-query";
 import type { Pairing } from "@/lib/session";
 import { protectedServer, transport } from "./transport";
 import type { createFind } from "./find";
-import type { Api } from "./data";
+import { homeReads, type Api } from "./data";
 import type { Role } from "./operation";
 
 export async function refreshMoney(client: QueryClient) {
@@ -71,7 +71,14 @@ export function moneySession(find: ReturnType<typeof createFind>, context: strin
       return api(path, init, cancel);
     };
   }
-  return { api, active, ready, signal, guard, forActivation, watch() {
+  function prefetchHome(client: QueryClient, now = new Date()) {
+    if (!active()) return;
+    const localDay = new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+    for (const path of Object.values(homeReads(localDay, role === "owner"))) {
+      if (path) void client.prefetchQuery({ queryKey: [path], queryFn: ({ signal }) => api(path, undefined, signal) });
+    }
+  }
+  return { api, active, ready, signal, guard, forActivation, prefetchHome, watch() {
     const unsubscribe = find.store.subscribe((state, last) => {
       if (state.suspended && !last.suspended) generation++;
       if (!current()) controller.abort();

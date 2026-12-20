@@ -106,6 +106,9 @@ function Ledger({ find, context, role, open, onBack, onFind, onSections, client 
   const settings = useQuery({ queryKey: ["/settings"], enabled: !suspended,
     queryFn: ({ signal }) => api<Settings>("/settings", undefined, signal) });
   useEffect(() => {
+    if (initial === "/") session.prefetchHome(client);
+  }, [client, initial, session]);
+  useEffect(() => {
     if (!active()) return;
     const paths = open ? ["/accounts", `/transactions/${open}`, `/activity/transactions/${open}`] : initial === "/" ?
       ["/accounts", "/attention", "/reports/spending-by-day", "/subscriptions", "/transactions?uncategorized=true&limit=1"] : ["/accounts"];
