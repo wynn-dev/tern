@@ -750,12 +750,12 @@ function ConceptA({ data }: { data: HomeData }) {
 
   if (wide) {
     return (
-      <View style={{ gap: 20 }}>
+      <View key="wide" style={{ gap: 20 }}>
         <View style={styles.wideColumns}>
-          <View style={{ flex: 1.25, minWidth: 0, gap: 20 }}>
+          <View style={{ flex: 1.25, flexBasis: 0, minWidth: 0, gap: 20 }}>
             {spendingSurface}
           </View>
-          <View style={{ flex: 0.9, minWidth: 0, gap: 20 }}>
+          <View style={{ flex: 0.9, flexBasis: 0, minWidth: 0, gap: 20 }}>
             <NeedsYouBlock data={data} />
             <PlanBlock data={data} />
             <UpcomingBlock data={data} />
@@ -767,7 +767,7 @@ function ConceptA({ data }: { data: HomeData }) {
   }
 
   return (
-    <View style={{ gap: 20 }}>
+    <View key="narrow" style={{ gap: 20 }}>
       {spendingSurface}
       <NeedsYouBlock data={data} />
       <PlanBlock data={data} />
@@ -1015,11 +1015,11 @@ function ConceptB({ data }: { data: HomeData }) {
 
   if (wide) {
     return (
-      <View style={{ gap: 20 }}>
+      <View key="wide" style={{ gap: 20 }}>
         {topLedger}
         <View style={styles.wideColumns}>
-          <View style={{ flex: 1.2, minWidth: 0, gap: 20 }}>{unifiedInstrument}</View>
-          <View style={{ flex: 0.95, minWidth: 0, gap: 20 }}>
+          <View style={{ flex: 1.2, flexBasis: 0, minWidth: 0, gap: 20 }}>{unifiedInstrument}</View>
+          <View style={{ flex: 0.95, flexBasis: 0, minWidth: 0, gap: 20 }}>
             <NeedsYouBlock data={data} />
             {driversGroup}
             <UpcomingBlock data={data} />
@@ -1030,7 +1030,7 @@ function ConceptB({ data }: { data: HomeData }) {
   }
 
   return (
-    <View style={{ gap: 20 }}>
+    <View key="narrow" style={{ gap: 20 }}>
       {topLedger}
       <NeedsYouBlock data={data} />
       {unifiedInstrument}
@@ -1271,9 +1271,9 @@ function ConceptC({ data }: { data: HomeData }) {
 
   if (wide) {
     return (
-      <View style={styles.wideColumns}>
-        <View style={{ flex: 1.25, minWidth: 0, gap: 20 }}>{lensCard}</View>
-        <View style={{ flex: 0.9, minWidth: 0, gap: 20 }}>
+      <View key="wide" style={styles.wideColumns}>
+        <View style={{ flex: 1.25, flexBasis: 0, minWidth: 0, gap: 20 }}>{lensCard}</View>
+        <View style={{ flex: 0.9, flexBasis: 0, minWidth: 0, gap: 20 }}>
           <NeedsYouBlock data={data} />
           {snapshot}
           <UpcomingBlock data={data} />
@@ -1283,7 +1283,7 @@ function ConceptC({ data }: { data: HomeData }) {
   }
 
   return (
-    <View style={{ gap: 20 }}>
+    <View key="narrow" style={{ gap: 20 }}>
       {lensCard}
       {snapshot}
       <NeedsYouBlock data={data} />

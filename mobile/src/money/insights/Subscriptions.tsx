@@ -708,18 +708,18 @@ export function SubscriptionsScreen({
           onAction={() => setSheet({ kind: "new" })}
         />
       ) : wide ? (
-        <View style={styles.wideSplit}>
-          <View style={{ flex: 1.05, minWidth: 0, gap: 20 }}>
+        <View key="wide" style={styles.wideSplit}>
+          <View style={{ flex: 1.05, flexBasis: 0, minWidth: 0, gap: 20 }}>
             {summaryBlock}
             {suggestionsList}
           </View>
-          <View style={{ flex: 1, minWidth: 0, gap: 20 }}>
+          <View style={{ flex: 1, flexBasis: 0, minWidth: 0, gap: 20 }}>
             {trackingList}
             {stoppedList}
           </View>
         </View>
       ) : (
-        <View style={{ gap: 20 }}>
+        <View key="narrow" style={{ gap: 20 }}>
           {summaryBlock}
           {trackingList}
           {suggestionsList}
