@@ -71,13 +71,8 @@ const guardedFetch = (async (input: string | URL | Request, init?: RequestInit) 
     console.error(`[perf-fixture] BLOCKED non-loopback outbound fetch to host=${check.host}`);
     throw new Error(`Blocked non-loopback outbound request in synthetic perf fixture (host=${check.host})`);
   }
-  return nativeFetch(input, init);
+  return nativeFetch(input, { ...init, redirect: "manual" });
 }) as typeof fetch;
-if ("preconnect" in nativeFetch) {
-  (guardedFetch as unknown as { preconnect?: unknown }).preconnect = (
-    nativeFetch as unknown as { preconnect?: unknown }
-  ).preconnect;
-}
 globalThis.fetch = guardedFetch;
 
 type Opts = {

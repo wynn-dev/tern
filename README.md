@@ -263,6 +263,8 @@ bun test
 bun run typecheck
 ```
 
+For iPhone performance checks, run `bun run build:money` first so earlier phones get the full embedded UI. Then start `./scripts/run-mobile-perf-fixture.sh`. It creates a private temporary home with synthetic mail, events and a ledger, and serves it on loopback only. The simulator can use port `17420` directly or `17421` with 60 ms round-trip latency, 10 ms jitter and 25 Mbps simulated bandwidth. The printed pairing endpoint issues one-time links for this fixture only. On the proxy port, `POST /__perf/reset` resets counters and `GET /__perf/stats` reports calls and bytes by route. Mail actions change only the temporary database. Stop with Ctrl-C to remove the fixture.
+
 To test `install.sh` or the updater without a release, build a binary, serve it with its checksums and `build.json`, and point the script (or a running Tern, through the same variable) at that server:
 
 ```sh
