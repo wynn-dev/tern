@@ -1,5 +1,4 @@
 import DateTimePicker from "@react-native-community/datetimepicker";
-import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { C } from "@/components/theme";
@@ -313,8 +312,7 @@ export function SubscriptionsScreen({
 }: {
   initialOpen?: number | "new";
 }) {
-  const { settings, api, notify } = useMoney();
-  const client = useQueryClient();
+  const { settings, api, notify, refresh } = useMoney();
   const wide = useWideLayout();
 
   const subsQ = useRead<Subscriptions>("/subscriptions");
@@ -337,11 +335,7 @@ export function SubscriptionsScreen({
     }
   }, [initialOpen, data, handledInitial]);
 
-  const invalidate = () =>
-    Promise.all([
-      client.invalidateQueries({ queryKey: ["/subscriptions"] }),
-      client.invalidateQueries(),
-    ]);
+  const invalidate = () => refresh();
 
   const active = useMemo(
     () =>
