@@ -21,6 +21,7 @@ import Svg, {
 import { C } from "@/components/theme";
 import { haptic } from "@/lib/haptics";
 import {
+  addDays,
   formatDate,
   formatMoney,
   formatMonthShort,
@@ -162,10 +163,11 @@ export function SpendingPaceChart({
   const ink = useThemeInk();
   const [width, onLayout] = useMeasuredWidth();
 
-  const padLeft = 4;
-  const padRight = 56;
-  const padTop = 12;
-  const padBottom = 24;
+  // Full-bleed, no axes or gridlines: the figure above the chart carries the value.
+  const padLeft = 2;
+  const padRight = 2;
+  const padTop = 14;
+  const padBottom = 22;
   const plotW = Math.max(40, width - padLeft - padRight);
   const plotH = Math.max(40, height - padTop - padBottom);
   const baseY = padTop + plotH;
@@ -185,8 +187,8 @@ export function SpendingPaceChart({
       rawMin = Math.min(rawMin, v);
       rawMax = Math.max(rawMax, v);
     }
-    const minV = rawMin < 0 ? -niceMax(-rawMin) : 0;
-    const maxV = rawMax > 0 ? niceMax(rawMax) : rawMin < 0 ? 0 : 100;
+    const minV = rawMin < 0 ? rawMin * 1.08 : 0;
+    const maxV = rawMax > 0 ? rawMax * 1.04 : rawMin < 0 ? 0 : 100;
     const span = maxV - minV || 100;
     const xAt = (i: number) =>
       totalDays <= 1 ? padLeft : padLeft + (i / (totalDays - 1)) * plotW;
@@ -202,6 +204,8 @@ export function SpendingPaceChart({
     padLeft,
     plotWidth: plotW,
     onIndex: (idx) => onActiveDayChange(Math.min(maxScrubDay, idx + 1)),
+    // Like Stocks: lifting the finger returns the figure to today.
+    onEnd: () => onActiveDayChange(null),
   });
 
   const span = maxVal - minVal || 100;
@@ -225,66 +229,44 @@ export function SpendingPaceChart({
       : null;
 
   const firstLabel = formatDate(domain.startDate);
-  const midLabel = formatDate(domain.midDate);
   const lastLabel = formatDate(domain.endDate);
-  const yTicks = minVal < 0 ? [0, 0.5, 1] : [0.5, 1];
 
   return (
     <Pressable
       onLayout={onLayout}
-      onPress={responder.onPress}
+      onPress={(e) => {
+        // A tap pins a day; a second tap returns to today.
+        if (activeDay !== null) onActiveDayChange(null);
+        else responder.onPress(e);
+      }}
+      accessibilityRole="adjustable"
+      accessibilityLabel="Spending by day"
+      accessibilityValue={{
+        text:
+          activeCurrent !== undefined && activeIdx !== null
+            ? `${formatDate(addDays(domain.startDate, activeIdx))}: ${formatMoney(activeCurrent, currency)}`
+            : lastCurrentPt
+              ? formatMoney(domain.currentDays[domain.currentDays.length - 1] ?? 0, currency)
+              : "",
+      }}
+      onAccessibilityAction={(event) => {
+        const current = activeDay ?? maxScrubDay;
+        if (event.nativeEvent.actionName === "increment") onActiveDayChange(Math.min(maxScrubDay, current + 1));
+        if (event.nativeEvent.actionName === "decrement") onActiveDayChange(Math.max(1, current - 1));
+      }}
+      accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
       style={[styles.chartBox, { height }]}
       {...responder.panHandlers}
     >
       <Svg width={width} height={height} style={StyleSheet.absoluteFill} pointerEvents="none">
-        <Defs>
-          <LinearGradient id="paceFill" x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0%" stopColor={ink.accent} stopOpacity={ink.dark ? 0.16 : 0.1} />
-            <Stop offset="100%" stopColor={ink.accent} stopOpacity={0} />
-          </LinearGradient>
-        </Defs>
-
-        {[0, 0.5, 1].map((t) => {
-          const y = baseY - t * plotH;
-          return (
-            <Line
-              key={t}
-              x1={padLeft}
-              y1={y}
-              x2={padLeft + plotW}
-              y2={y}
-              stroke={ink.separator}
-              strokeWidth={t === 0 ? 1 : StyleSheet.hairlineWidth}
-            />
-          );
-        })}
-
-        {yTicks.map((t) => {
-          const y = baseY - t * plotH;
-          const val = Math.round(minVal + span * t);
-          return (
-            <SvgText
-              key={`y-${t}`}
-              x={padLeft + plotW + 6}
-              y={y + 4}
-              fontSize={11}
-              fill={ink.secondary}
-            >
-              {compactMoney(val, currency)}
-            </SvgText>
-          );
-        })}
-
-        {minVal < 0 && maxVal > 0 ? (
-          <Line
-            x1={padLeft}
-            y1={zeroY}
-            x2={padLeft + plotW}
-            y2={zeroY}
-            stroke={ink.tertiary}
-            strokeWidth={1}
-          />
-        ) : null}
+        <Line
+          x1={padLeft}
+          y1={zeroY}
+          x2={padLeft + plotW}
+          y2={zeroY}
+          stroke={ink.separator}
+          strokeWidth={1}
+        />
 
         {goalY !== null && goalAmount ? (
           <>
@@ -293,17 +275,17 @@ export function SpendingPaceChart({
               y1={goalY}
               x2={padLeft + plotW}
               y2={goalY}
-              stroke={ink.tint}
-              strokeWidth={1.25}
-              strokeDasharray="4 4"
-              opacity={0.75}
+              stroke={ink.secondary}
+              strokeWidth={1}
+              strokeDasharray="2 4"
             />
             <SvgText
-              x={padLeft + 4}
-              y={Math.max(padTop + 10, goalY - 5)}
-              fontSize={10}
-              fontWeight="600"
-              fill={ink.tint}
+              x={padLeft + plotW}
+              y={Math.max(padTop - 2, goalY - 5)}
+              fontSize={11}
+              fontWeight="500"
+              textAnchor="end"
+              fill={ink.secondary}
             >
               Goal {compactMoney(goalAmount, currency)}
             </SvgText>
@@ -316,40 +298,49 @@ export function SpendingPaceChart({
             fill="none"
             stroke={ink.prior}
             strokeWidth={1.5}
-            strokeDasharray="4 4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
           />
         ) : null}
 
         {currentPts.length > 1 ? (
-          <Path d={areaPath(currentPts, zeroY)} fill="url(#paceFill)" />
-        ) : null}
-        {currentPts.length > 1 ? (
           <Path
-            d={polylinePath(currentPts)}
+            d={polylinePath(
+              activeIdx !== null ? currentPts.slice(0, activeIdx + 1) : currentPts,
+            )}
             fill="none"
             stroke={ink.accent}
-            strokeWidth={2.25}
+            strokeWidth={2.5}
             strokeLinecap="round"
             strokeLinejoin="round"
           />
         ) : currentPts.length === 1 ? (
           <Circle cx={currentPts[0].x} cy={currentPts[0].y} r={3.5} fill={ink.accent} />
         ) : null}
+        {currentPts.length > 1 && activeIdx !== null ? (
+          <Path
+            d={polylinePath(currentPts.slice(activeIdx))}
+            fill="none"
+            stroke={ink.accent}
+            strokeOpacity={0.3}
+            strokeWidth={2.5}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        ) : null}
 
         {lastCurrentPt && activeIdx === null ? (
-          <Circle
-            cx={lastCurrentPt.x}
-            cy={lastCurrentPt.y}
-            r={3.5}
-            fill={ink.accent}
-          />
+          <>
+            <Circle cx={lastCurrentPt.x} cy={lastCurrentPt.y} r={7} fill={ink.accent} opacity={0.14} />
+            <Circle cx={lastCurrentPt.x} cy={lastCurrentPt.y} r={3.5} fill={ink.accent} />
+          </>
         ) : null}
 
         {activeX !== null ? (
           <>
             <Line
               x1={activeX}
-              y1={padTop}
+              y1={padTop - 8}
               x2={activeX}
               y2={baseY}
               stroke={ink.tertiary}
@@ -359,10 +350,8 @@ export function SpendingPaceChart({
               <Circle
                 cx={activeX}
                 cy={yAt(activePrevious)}
-                r={3.5}
-                fill={ink.surface}
-                stroke={ink.secondary}
-                strokeWidth={1.75}
+                r={3}
+                fill={ink.prior}
               />
             ) : null}
             {activeCurrent !== undefined ? (
@@ -371,32 +360,19 @@ export function SpendingPaceChart({
                 cy={yAt(activeCurrent)}
                 r={4.5}
                 fill={ink.accent}
-                stroke={ink.surface}
-                strokeWidth={2}
               />
             ) : null}
           </>
         ) : null}
 
-        <SvgText x={padLeft} y={height - 4} fontSize={11} fill={ink.secondary}>
+        <SvgText x={padLeft} y={height - 4} fontSize={12} fill={ink.secondary}>
           {firstLabel}
         </SvgText>
-        {totalDays > 6 ? (
-          <SvgText
-            x={padLeft + plotW / 2}
-            y={height - 4}
-            fontSize={11}
-            textAnchor="middle"
-            fill={ink.secondary}
-          >
-            {midLabel}
-          </SvgText>
-        ) : null}
         {totalDays > 1 ? (
           <SvgText
             x={padLeft + plotW}
             y={height - 4}
-            fontSize={11}
+            fontSize={12}
             textAnchor="end"
             fill={ink.secondary}
           >
@@ -425,8 +401,8 @@ export function NetWorthSparkline({
   const [width, onLayout] = useMeasuredWidth(160);
   const stroke = positive ? ink.green : ink.red;
 
-  const { line, area } = useMemo(() => {
-    if (points.length < 2) return { line: "", area: "" };
+  const { line } = useMemo(() => {
+    if (points.length < 2) return { line: "" };
     const values = points.map((p) => p.value);
     const min = Math.min(...values);
     const max = Math.max(...values);
@@ -437,29 +413,19 @@ export function NetWorthSparkline({
       x: (i / (points.length - 1)) * width,
       y: padY + plotH - ((p.value - min) / span) * plotH,
     }));
-    return {
-      line: polylinePath(coords),
-      area: areaPath(coords, height),
-    };
+    return { line: polylinePath(coords) };
   }, [points, width, height]);
 
   if (points.length < 2) return null;
 
   return (
-    <View onLayout={onLayout} style={[styles.chartBox, { height }]}>
+    <View onLayout={onLayout} style={[styles.chartBox, { height }]} accessible={false}>
       <Svg width={width} height={height} style={StyleSheet.absoluteFill}>
-        <Defs>
-          <LinearGradient id="nwSpark" x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0%" stopColor={stroke} stopOpacity={ink.dark ? 0.22 : 0.14} />
-            <Stop offset="100%" stopColor={stroke} stopOpacity={0} />
-          </LinearGradient>
-        </Defs>
-        <Path d={area} fill="url(#nwSpark)" />
         <Path
           d={line}
           fill="none"
           stroke={stroke}
-          strokeWidth={2}
+          strokeWidth={1.75}
           strokeLinecap="round"
           strokeLinejoin="round"
         />

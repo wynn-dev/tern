@@ -21,7 +21,7 @@ import { BAR_TEXT_MAX, C, GROUP_RADIUS } from "@/components/theme";
 import { haptic } from "@/lib/haptics";
 import { useSizeClass } from "@/lib/useSizeClass";
 import { Button, Group, Row, Sheet, useMoney } from "../native";
-import { formatDate, fromPickerDate, pickerDate } from "./format";
+import { formatDate, formatMoney, fromPickerDate, pickerDate, splitAmount, type MoneyOptions } from "./format";
 
 export type ThemeInk = {
   dark: boolean;
@@ -676,7 +676,344 @@ export function DateRangeSheet<P extends string>({
   );
 }
 
+// ---------------------------------------------------------------------------
+// Money's iPhone type: one large figure per page, a plain sentence under it,
+// title-case section titles and full-bleed rows (no boxed panels, no caps labels).
+// ---------------------------------------------------------------------------
+
+/**
+ * The page's focal amount: large tabular figure with its cents set smaller, so the
+ * whole number reads at a glance and the exact value stays one look away.
+ */
+export function Figure({
+  amount,
+  currency,
+  options,
+  text,
+  size = 44,
+  color,
+  accessibilityLabel,
+}: {
+  amount?: number;
+  currency: string;
+  options?: MoneyOptions;
+  /** Preformatted text (e.g. "—") instead of an amount. */
+  text?: string;
+  size?: number;
+  color?: ColorValue;
+  accessibilityLabel?: string;
+}) {
+  const full = text ?? formatMoney(amount ?? 0, currency, options);
+  const [whole, fraction, suffix] = text ? [text, "", ""] : splitAmount(full, currency);
+  const small = Math.round(size * 0.56);
+  return (
+    <Text
+      accessibilityLabel={accessibilityLabel ?? full}
+      numberOfLines={1}
+      adjustsFontSizeToFit
+      minimumFontScale={0.6}
+      style={[
+        styles.figure,
+        { fontSize: size, lineHeight: Math.round(size * 1.14), letterSpacing: size >= 34 ? -1.1 : -0.5 },
+        color != null && { color },
+      ]}
+    >
+      {whole}
+      {fraction ? (
+        <Text style={[styles.figureFraction, { fontSize: small, letterSpacing: -0.2 }]}>{fraction}</Text>
+      ) : null}
+      {suffix}
+    </Text>
+  );
+}
+
+/** One plain-language line under a figure. Colour only when it carries meaning. */
+export function Lede({
+  children,
+  tone,
+  numberOfLines = 2,
+}: {
+  children: ReactNode;
+  tone?: "good" | "warn" | "bad";
+  numberOfLines?: number;
+}) {
+  return (
+    <Text
+      numberOfLines={numberOfLines}
+      style={[
+        styles.lede,
+        tone === "good" && { color: C.green },
+        tone === "warn" && { color: C.orange },
+        tone === "bad" && { color: C.red },
+      ]}
+    >
+      {children}
+    </Text>
+  );
+}
+
+/** Small secondary line above a figure ("Spent in December"). Sentence case, never caps. */
+export function Overline({ children }: { children: ReactNode }) {
+  return (
+    <Text numberOfLines={1} style={styles.overline}>
+      {children}
+    </Text>
+  );
+}
+
+/** Section title: 20 pt semibold, title case. A tap target only when the whole section drills in. */
+export function SectionTitle({
+  title,
+  detail,
+  onPress,
+}: {
+  title: string;
+  detail?: string;
+  onPress?: () => void;
+}) {
+  const body = (
+    <>
+      <Text accessibilityRole="header" numberOfLines={1} style={styles.sectionTitleText}>
+        {title}
+      </Text>
+      {detail ? (
+        <Text numberOfLines={1} style={styles.sectionDetail}>
+          {detail}
+        </Text>
+      ) : null}
+      {onPress ? (
+        <SymbolView name="chevron.right" size={13} weight="bold" tintColor={C.tertiary} />
+      ) : null}
+    </>
+  );
+  return onPress ? (
+    <Pressable
+      accessibilityRole="button"
+      onPress={() => {
+        haptic.select();
+        onPress();
+      }}
+      hitSlop={6}
+      style={({ pressed }) => [styles.sectionTitleRow, pressed && styles.pressedOpacity]}
+    >
+      {body}
+    </Pressable>
+  ) : (
+    <View style={styles.sectionTitleRow}>{body}</View>
+  );
+}
+
+/** A plain full-bleed list: rows separated by hairlines, no box, no fill. */
+export function List({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  const items = Array.isArray(children) ? children.flat().filter(Boolean) : [children].filter(Boolean);
+  return (
+    <View style={style}>
+      {items.map((child, index) => (
+        <View key={(child as { key?: string | null })?.key ?? index}>
+          {index > 0 ? <View style={styles.listLine} /> : null}
+          {child}
+        </View>
+      ))}
+    </View>
+  );
+}
+
+/** A list row: title over an optional detail, an amount on the right, chevron when it drills in. */
+export function ListRow({
+  title,
+  detail,
+  detailTone,
+  amount,
+  amountTone,
+  trailing,
+  leading,
+  onPress,
+  onLongPress,
+  disabled,
+  muted,
+  selected,
+  accessibilityLabel,
+  accessibilityHint,
+  children,
+}: {
+  title: string;
+  detail?: string;
+  detailTone?: "good" | "warn" | "bad";
+  amount?: string;
+  amountTone?: "good" | "warn" | "bad" | "muted";
+  trailing?: ReactNode;
+  leading?: ReactNode;
+  onPress?: () => void;
+  onLongPress?: () => void;
+  disabled?: boolean;
+  muted?: boolean;
+  selected?: boolean;
+  accessibilityLabel?: string;
+  accessibilityHint?: string;
+  children?: ReactNode;
+}) {
+  const toneColor = (tone?: "good" | "warn" | "bad" | "muted") =>
+    tone === "good" ? C.green : tone === "warn" ? C.orange : tone === "bad" ? C.red : tone === "muted" ? C.secondary : undefined;
+  const body = (
+    <>
+      <View style={styles.listRowMain}>
+        {leading}
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <View style={styles.listRowTop}>
+            <Text numberOfLines={1} style={[styles.listTitle, muted && { color: C.secondary }]}>
+              {title}
+            </Text>
+            {amount ? (
+              <Text
+                numberOfLines={1}
+                style={[styles.listAmount, toneColor(amountTone) != null && { color: toneColor(amountTone) }]}
+              >
+                {amount}
+              </Text>
+            ) : null}
+            {trailing}
+          </View>
+          {detail ? (
+            <Text
+              numberOfLines={2}
+              style={[styles.listDetail, toneColor(detailTone) != null && { color: toneColor(detailTone) }]}
+            >
+              {detail}
+            </Text>
+          ) : null}
+          {children}
+        </View>
+        {onPress ? (
+          <SymbolView name="chevron.right" size={12} weight="semibold" tintColor={C.tertiary} />
+        ) : null}
+      </View>
+    </>
+  );
+  if (!onPress && !onLongPress) {
+    return (
+      <View accessible accessibilityLabel={accessibilityLabel} style={styles.listRow}>
+        {body}
+      </View>
+    );
+  }
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      accessibilityHint={accessibilityHint}
+      accessibilityState={{ disabled, selected }}
+      disabled={disabled}
+      onPress={
+        onPress
+          ? () => {
+              haptic.select();
+              onPress();
+            }
+          : undefined
+      }
+      onLongPress={onLongPress}
+      style={({ pressed }) => [
+        styles.listRow,
+        (pressed || selected) && styles.listRowPressed,
+        disabled && { opacity: 0.45 },
+      ]}
+    >
+      {body}
+    </Pressable>
+  );
+}
+
+/** Keeps unfolded content in one readable column instead of a dashboard grid. */
+export function Column({ children, gap = 28 }: { children: ReactNode; gap?: number }) {
+  return <View style={[styles.column, { gap }]}>{children}</View>;
+}
+
 const styles = StyleSheet.create({
+  figure: {
+    color: C.label,
+    fontWeight: "600",
+    fontVariant: ["tabular-nums"],
+  },
+  figureFraction: {
+    fontWeight: "600",
+    color: C.secondary,
+  },
+  lede: {
+    fontSize: 15,
+    lineHeight: 20,
+    color: C.secondary,
+  },
+  overline: {
+    fontSize: 15,
+    fontWeight: "500",
+    color: C.secondary,
+  },
+  sectionTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    minHeight: 30,
+  },
+  sectionTitleText: {
+    fontSize: 20,
+    fontWeight: "600",
+    letterSpacing: -0.3,
+    color: C.label,
+    flexShrink: 1,
+  },
+  sectionDetail: {
+    flex: 1,
+    fontSize: 15,
+    color: C.secondary,
+    textAlign: "right",
+  },
+  listLine: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: C.separator,
+  },
+  listRow: {
+    paddingVertical: 11,
+    minHeight: 52,
+    justifyContent: "center",
+  },
+  listRowPressed: {
+    backgroundColor: C.selected,
+    marginHorizontal: -16,
+    paddingHorizontal: 16,
+  },
+  listRowMain: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  listRowTop: {
+    flexDirection: "row",
+    alignItems: "baseline",
+    gap: 12,
+  },
+  listTitle: {
+    flex: 1,
+    fontSize: 17,
+    color: C.label,
+  },
+  listAmount: {
+    fontSize: 17,
+    color: C.label,
+    fontVariant: ["tabular-nums"],
+    textAlign: "right",
+    flexShrink: 0,
+    maxWidth: "62%",
+  },
+  listDetail: {
+    fontSize: 15,
+    lineHeight: 20,
+    color: C.secondary,
+  },
+  column: {
+    width: "100%",
+    maxWidth: 640,
+    alignSelf: "center",
+  },
   sectionHeader: {
     flexDirection: "row",
     alignItems: "baseline",
