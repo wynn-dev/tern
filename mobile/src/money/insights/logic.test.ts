@@ -11,6 +11,7 @@ import {
   describeBudgetChange,
   describeSyncResult,
   foldRuns,
+  isPlanDraftDirty,
   monthPeriod,
   perMonth,
   planProgress,
@@ -301,6 +302,18 @@ describe("insights domain logic", () => {
     expect(
       describeSyncResult({ added: 3, updated: 1, matched: 2, removed: 0 }, "Monzo"),
     ).toBe("3 added, 1 updated");
+  });
+
+  it("tracks budget plan draft dirtiness across unchanged, modified, and invalid edits", () => {
+    expect(isPlanDraftDirty(undefined, 40000, "GBP")).toBe(false);
+    expect(isPlanDraftDirty("400", 40000, "GBP")).toBe(false);
+    expect(isPlanDraftDirty("400.00", 40000, "GBP")).toBe(false);
+    expect(isPlanDraftDirty("450", 40000, "GBP")).toBe(true);
+    expect(isPlanDraftDirty("", 40000, "GBP")).toBe(true);
+    expect(isPlanDraftDirty("abc", 40000, "GBP")).toBe(true);
+    expect(isPlanDraftDirty("0", 0, "GBP")).toBe(false);
+    expect(isPlanDraftDirty("500", 500, "JPY")).toBe(false);
+    expect(isPlanDraftDirty("501", 500, "JPY")).toBe(true);
   });
 
   it("contains zero middle-dot separators or Florin branding in insights UI files", () => {

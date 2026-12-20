@@ -44,6 +44,7 @@ import {
   budgetEntries,
   budgetShortfalls,
   describeBudgetChange,
+  isPlanDraftDirty,
   previewMove,
   type BudgetMove,
 } from "./logic";
@@ -660,49 +661,40 @@ function CategoryInspectorBody({
   group,
   category,
   currency,
+  planInput,
+  onPlanInputChange,
+  planDirty,
+  selectedHistoryMonth,
+  onSelectHistoryMonth,
   onAssign,
   onMove,
   onEdit,
   onToggleHidden,
   onDelete,
   onNavigate,
-  onDirtyChange,
 }: {
   month: string;
   group: BudgetGroup;
   category: BudgetCategory;
   currency: string;
+  planInput: string;
+  onPlanInputChange: (text: string) => void;
+  planDirty: boolean;
+  selectedHistoryMonth: string;
+  onSelectHistoryMonth: (month: string) => void;
   onAssign: (amount: number) => Promise<void>;
   onMove: () => void;
   onEdit: () => void;
   onToggleHidden: () => Promise<void>;
   onDelete: () => void;
   onNavigate: (url: string) => void;
-  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const detailQ = useRead<BudgetCategoryDetail>(
     `/budget/${month}/${category.id}`,
   );
-  const [planInput, setPlanInput] = useState(() =>
-    planText(category.budgeted, currency),
-  );
   const [savingPlan, setSavingPlan] = useState(false);
-  const [selectedHistoryMonth, setSelectedHistoryMonth] = useState(month);
-
-  useEffect(() => {
-    setPlanInput(planText(category.budgeted, currency));
-    setSelectedHistoryMonth(month);
-  }, [category.id, category.budgeted, currency, month]);
 
   const parsedPlan = readPlan(planInput, currency);
-  const planDirty =
-    planInput.trim() !== planText(category.budgeted, currency).trim() &&
-    (parsedPlan === null || parsedPlan !== category.budgeted);
-
-  useEffect(() => {
-    onDirtyChange?.(planDirty);
-    return () => onDirtyChange?.(false);
-  }, [planDirty, onDirtyChange]);
   const spent = -category.activity;
   const carry = budgetCarry(category);
 
@@ -727,7 +719,7 @@ function CategoryInspectorBody({
         <Field
           label={`Planned (${currency})`}
           value={planInput}
-          onChangeText={setPlanInput}
+          onChangeText={onPlanInputChange}
           keyboardType="decimal-pad"
           returnKeyType="done"
           onSubmitEditing={() => {
@@ -847,7 +839,7 @@ function CategoryInspectorBody({
               history={history}
               currency={currency}
               selectedMonth={selectedHistoryMonth}
-              onSelectMonth={setSelectedHistoryMonth}
+              onSelectMonth={onSelectHistoryMonth}
             />
           </View>
         ) : (
@@ -922,34 +914,10 @@ export function BudgetScreen({
     categoryIds: number[];
   } | null>(null);
   const [covering, setCovering] = useState(false);
-  const [inspectorDirty, setInspectorDirty] = useState(false);
-
-  // Protect unsaved inline planned-amount edits in unfolded split view.
-  useDirty(wide && inspectorDirty);
-
-  const selectCategory = (id: number | null) => {
-    if (id === selectedId) return;
-    if (wide && inspectorDirty) {
-      discard(() => {
-        setInspectorDirty(false);
-        setSelectedId(id);
-      });
-      return;
-    }
-    setSelectedId(id);
-  };
-
-  const switchMonth = (nextMonth: string) => {
-    if (nextMonth === month) return;
-    if (wide && inspectorDirty) {
-      discard(() => {
-        setInspectorDirty(false);
-        go(budgetUrl(nextMonth), { replace: true });
-      });
-      return;
-    }
-    go(budgetUrl(nextMonth), { replace: true });
-  };
+  // Lifted above the wide / !wide split so unsaved planned-amount drafts and
+  // history selection survive folding/unfolding iPhone Duo with keyboard open.
+  const [draftPlans, setDraftPlans] = useState<Record<string, string>>({});
+  const [historySelection, setHistorySelection] = useState<Record<string, string>>({});
 
   useEffect(() => {
     if (search.categoryId !== undefined) setSelectedId(search.categoryId);
@@ -958,6 +926,76 @@ export function BudgetScreen({
   const budgetPath = `/budget/${month}`;
   const budgetQ = useRead<BudgetMonth>(budgetPath, { keepPrevious: true });
   const data = budgetQ.data;
+
+  const selectedPair = useMemo(() => {
+    if (!data || selectedId === null) return null;
+    for (const g of data.groups) {
+      const c = g.categories.find((item) => item.id === selectedId);
+      if (c) return { group: g, category: c };
+    }
+    return null;
+  }, [data, selectedId]);
+
+  const activeDraftKey = selectedPair
+    ? `${month}:${selectedPair.category.id}`
+    : null;
+  const activePlanInput =
+    selectedPair && activeDraftKey
+      ? (draftPlans[activeDraftKey] ??
+          planText(selectedPair.category.budgeted, currency))
+      : "";
+  const inspectorDirty = Boolean(
+    selectedPair &&
+      activeDraftKey &&
+      isPlanDraftDirty(
+        draftPlans[activeDraftKey],
+        selectedPair.category.budgeted,
+        currency,
+      ),
+  );
+  const activeHistoryMonth = activeDraftKey
+    ? (historySelection[activeDraftKey] ?? month)
+    : month;
+
+  const setDraftPlan = (key: string, text: string) => {
+    setDraftPlans((prev) => ({ ...prev, [key]: text }));
+  };
+
+  const clearDraftPlan = (key: string | null) => {
+    if (!key) return;
+    setDraftPlans((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
+
+  // Unconditionally keep dirty protection active while the inspector has
+  // unsaved edits so folding/unfolding never drops the dirty lock for a frame.
+  useDirty(inspectorDirty);
+
+  const leaveInspector = (action: () => void) => {
+    if (inspectorDirty) {
+      discard(() => {
+        clearDraftPlan(activeDraftKey);
+        action();
+      });
+      return;
+    }
+    clearDraftPlan(activeDraftKey);
+    action();
+  };
+
+  const selectCategory = (id: number | null) => {
+    if (id === selectedId) return;
+    leaveInspector(() => setSelectedId(id));
+  };
+
+  const switchMonth = (nextMonth: string) => {
+    if (nextMonth === month) return;
+    leaveInspector(() => go(budgetUrl(nextMonth), { replace: true }));
+  };
 
   const invalidate = () =>
     Promise.all([
@@ -980,6 +1018,7 @@ export function BudgetScreen({
         method: "PUT",
         body: { amount },
       });
+      clearDraftPlan(`${month}:${categoryId}`);
       await invalidate();
     } catch (err) {
       rollback();
@@ -1059,15 +1098,6 @@ export function BudgetScreen({
       });
     }
   };
-
-  const selectedPair = useMemo(() => {
-    if (!data || selectedId === null) return null;
-    for (const g of data.groups) {
-      const c = g.categories.find((item) => item.id === selectedId);
-      if (c) return { group: g, category: c };
-    }
-    return null;
-  }, [data, selectedId]);
 
   const shortfalls = useMemo(
     () => (data ? budgetShortfalls(data) : []),
@@ -1487,7 +1517,17 @@ export function BudgetScreen({
                   group={selectedPair.group}
                   category={selectedPair.category}
                   currency={currency}
-                  onDirtyChange={setInspectorDirty}
+                  planInput={activePlanInput}
+                  onPlanInputChange={(text) => {
+                    if (activeDraftKey) setDraftPlan(activeDraftKey, text);
+                  }}
+                  planDirty={inspectorDirty}
+                  selectedHistoryMonth={activeHistoryMonth}
+                  onSelectHistoryMonth={(m) => {
+                    if (activeDraftKey) {
+                      setHistorySelection((prev) => ({ ...prev, [activeDraftKey]: m }));
+                    }
+                  }}
                   onAssign={(amt) =>
                     assignCategory(
                       selectedPair.category.id,
@@ -1526,7 +1566,7 @@ export function BudgetScreen({
                       categoryIds: [selectedPair.category.id],
                     })
                   }
-                  onNavigate={(url) => go(url)}
+                  onNavigate={(url) => leaveInspector(() => go(url))}
                 />
               </View>
             ) : (
@@ -1548,7 +1588,7 @@ export function BudgetScreen({
           title={selectedPair.category.name}
           dirty={inspectorDirty}
           onClose={() => {
-            setInspectorDirty(false);
+            clearDraftPlan(activeDraftKey);
             setSelectedId(null);
           }}
         >
@@ -1557,7 +1597,17 @@ export function BudgetScreen({
             group={selectedPair.group}
             category={selectedPair.category}
             currency={currency}
-            onDirtyChange={setInspectorDirty}
+            planInput={activePlanInput}
+            onPlanInputChange={(text) => {
+              if (activeDraftKey) setDraftPlan(activeDraftKey, text);
+            }}
+            planDirty={inspectorDirty}
+            selectedHistoryMonth={activeHistoryMonth}
+            onSelectHistoryMonth={(m) => {
+              if (activeDraftKey) {
+                setHistorySelection((prev) => ({ ...prev, [activeDraftKey]: m }));
+              }
+            }}
             onAssign={(amt) =>
               assignCategory(
                 selectedPair.category.id,
@@ -1571,14 +1621,18 @@ export function BudgetScreen({
                 selectedPair.category.available < 0
                   ? -selectedPair.category.available
                   : undefined;
-              setSelectedId(null);
-              setMoveState({ from: null, to: id, amount: need });
+              leaveInspector(() => {
+                setSelectedId(null);
+                setMoveState({ from: null, to: id, amount: need });
+              });
             }}
             onEdit={() => {
               const gId = selectedPair.group.id;
               const cat = selectedPair.category;
-              setSelectedId(null);
-              setCatEditor({ groupId: gId, existing: cat });
+              leaveInspector(() => {
+                setSelectedId(null);
+                setCatEditor({ groupId: gId, existing: cat });
+              });
             }}
             onToggleHidden={async () => {
               await api(`/categories/${selectedPair.category.id}`, {
@@ -1586,21 +1640,26 @@ export function BudgetScreen({
                 body: { hidden: !selectedPair.category.hidden },
               });
               await invalidate();
+              clearDraftPlan(activeDraftKey);
               setSelectedId(null);
             }}
             onDelete={() => {
               const cat = selectedPair.category;
-              setSelectedId(null);
-              setDeleteTarget({
-                kind: "category",
-                id: cat.id,
-                name: cat.name,
-                categoryIds: [cat.id],
+              leaveInspector(() => {
+                setSelectedId(null);
+                setDeleteTarget({
+                  kind: "category",
+                  id: cat.id,
+                  name: cat.name,
+                  categoryIds: [cat.id],
+                });
               });
             }}
             onNavigate={(url) => {
-              setSelectedId(null);
-              go(url);
+              leaveInspector(() => {
+                setSelectedId(null);
+                go(url);
+              });
             }}
           />
         </Sheet>
