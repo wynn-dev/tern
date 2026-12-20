@@ -855,11 +855,24 @@ function ConceptB({ data }: { data: HomeData }) {
           numberOfLines={1}
           style={[
             styles.briefDelta,
-            pace?.tone === "good" && { color: C.green },
-            pace?.tone === "warn" && { color: C.orange },
+            plan && plan.target > 0
+              ? plan.used > plan.target
+                ? { color: C.red }
+                : { color: C.secondary }
+              : pace?.tone === "good"
+                ? { color: C.green }
+                : pace?.tone === "warn"
+                  ? { color: C.orange }
+                  : null,
           ]}
         >
-          {pace ? pace.text : formatMonthShort(data.month)}
+          {plan && plan.target > 0
+            ? plan.used > plan.target
+              ? `${formatMoney(plan.used - plan.target, data.currency)} over plan`
+              : `${formatMoney(plan.target - plan.used, data.currency)} left in plan`
+            : pace
+              ? pace.text
+              : formatMonthShort(data.month)}
         </Text>
         {plan && plan.target > 0 ? (
           <View style={{ marginTop: 14 }}>
@@ -875,6 +888,19 @@ function ConceptB({ data }: { data: HomeData }) {
     </View>
   );
 
+  const briefScrubIdx =
+    scrubDay !== null && data.spendingByDay
+      ? Math.max(0, Math.min(data.spendingByDay.current.days.length - 1, scrubDay - 1))
+      : null;
+  const briefScrubAmt =
+    briefScrubIdx !== null && data.spendingByDay
+      ? (data.spendingByDay.current.days[briefScrubIdx] ?? spentNow)
+      : spentNow;
+  const briefScrubPrev =
+    briefScrubIdx !== null && data.spendingByDay
+      ? data.spendingByDay.previous.days[briefScrubIdx]
+      : undefined;
+
   const unifiedInstrument = data.spendingByDay ? (
     <View style={styles.sectionBlock}>
       <SectionHeader
@@ -883,14 +909,55 @@ function ConceptB({ data }: { data: HomeData }) {
         onAction={() => go(budgetUrl(data.month))}
       />
       <Surface>
-        <PaceHeader
-          report={data.spendingByDay}
-          dataFrom={data.spending?.dataFrom}
-          currency={data.currency}
-          scrubDay={scrubDay}
-          onClearScrub={() => setScrubDay(null)}
-          onOpenReport={() => go(reportUrl("spending", { range: "this-month" }))}
-        />
+        <View style={styles.paceHeader}>
+          <View style={styles.paceTopRow}>
+            <Text style={styles.kicker}>
+              {scrubDay !== null
+                ? formatDate(addDays(firstDay(data.spendingByDay.current.month), scrubDay - 1)).toUpperCase()
+                : "PACE VS LAST MONTH"}
+            </Text>
+            {scrubDay !== null ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setScrubDay(null)}
+                hitSlop={8}
+              >
+                <Text style={styles.linkSm}>Reset</Text>
+              </Pressable>
+            ) : (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => go(reportUrl("spending", { range: "this-month" }))}
+                hitSlop={8}
+              >
+                <Text style={styles.linkSm}>Report</Text>
+              </Pressable>
+            )}
+          </View>
+          {scrubDay !== null ? (
+            <>
+              <TabularText style={styles.mediumNumber}>
+                {formatMoney(briefScrubAmt, data.currency)}
+              </TabularText>
+              <Text numberOfLines={1} style={styles.subLine}>
+                {briefScrubPrev !== undefined
+                  ? `${formatMoney(briefScrubPrev, data.currency)} in ${formatMonthShort(data.spendingByDay.previous.month)} (${formatMoney(briefScrubAmt - briefScrubPrev, data.currency, { signed: true })})`
+                  : "No prior-month data for this day"}
+              </Text>
+            </>
+          ) : (
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.briefPaceHeadline,
+                pace?.tone === "good" && { color: C.green },
+                pace?.tone === "warn" && { color: C.orange },
+              ]}
+            >
+              {pace ? pace.text : formatMonth(data.month)}
+            </Text>
+          )}
+        </View>
         <View style={styles.chartPad}>
           <SpendingPaceChart
             data={data.spendingByDay}
@@ -898,7 +965,7 @@ function ConceptB({ data }: { data: HomeData }) {
             goalAmount={data.budget?.goal?.amount ?? null}
             activeDay={scrubDay}
             onActiveDayChange={setScrubDay}
-            height={180}
+            height={176}
           />
         </View>
         {data.budget ? (
@@ -977,9 +1044,6 @@ function ConceptC({ data }: { data: HomeData }) {
     data.spendingByDay?.current.days[
       data.spendingByDay.current.days.length - 1
     ] ?? 0;
-  const upcomingCount = data.subscriptions
-    ? renewalSummary(data.subscriptions, 14).upcoming.length
-    : 0;
 
   const lensCard = (
     <View style={{ gap: 12 }}>
@@ -1181,12 +1245,6 @@ function ConceptC({ data }: { data: HomeData }) {
           onPress={() => setLens(2)}
         />
       ) : null}
-      <Row
-        title="Upcoming renewals"
-        subtitle="Next 14 days"
-        value={upcomingCount > 0 ? String(upcomingCount) : "None"}
-        onPress={() => go(subscriptionsUrl())}
-      />
     </Group>
   );
 
@@ -1583,6 +1641,12 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "500",
     color: C.secondary,
+  },
+  briefPaceHeadline: {
+    fontSize: 18,
+    fontWeight: "600",
+    letterSpacing: -0.3,
+    color: C.label,
   },
   emptyHero: {
     paddingHorizontal: 24,
