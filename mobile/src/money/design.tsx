@@ -28,6 +28,8 @@ export const tone = {
   quiet: support,
 } as const;
 export type Tone = keyof typeof tone;
+/** The faint wash behind money coming in. */
+export const positiveFill = DynamicColorIOS({ light: "#E2F2E5", dark: "#16361F" });
 
 /** The type scale: SF throughout, figures tabular so columns of amounts line up. */
 export const type = StyleSheet.create({
@@ -154,9 +156,9 @@ export function TextAction({ title, onPress, destructive, disabled, align = "lef
   title: string; onPress(): void; destructive?: boolean; disabled?: boolean; align?: "left" | "center"; icon?: Symbol;
 }) {
   const color = destructive ? tone.negative : C.tint;
-  return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} hitSlop={6}
+  return <Pressable accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress} hitSlop={6}
     style={({ pressed }) => [styles.textAction, align === "center" && { justifyContent: "center" }, (pressed || disabled) && { opacity: 0.4 }]}>
-    {icon ? <SymbolView name={icon} size={18} tintColor={color} style={styles.icon} /> : null}
+    {icon ? <SymbolView name={icon} size={18} tintColor={color} style={styles.icon} accessibilityElementsHidden importantForAccessibility="no" /> : null}
     <Text style={[type.body, { color }]}>{title}</Text>
   </Pressable>;
 }
@@ -218,8 +220,9 @@ export function Mark({ text, hue, icon, size = 38 }: { text: string; hue: string
 /** A transaction's mark, from its category: what Transactions' rows and an entry's own page both show. */
 export function EntryMark({ category, transfer, uncategorized, size }: { category: string; transfer?: boolean; uncategorized?: boolean; size?: number }) {
   if (transfer) return <Mark text="" hue="Transfer" icon="arrow.left.arrow.right" size={size} />;
-  if (uncategorized || !category) return <View style={{ width: size ?? 38, height: size ?? 38, borderRadius: (size ?? 38) / 2, borderWidth: 1.5, borderStyle: "dashed", borderColor: C.tertiary, alignItems: "center", justifyContent: "center" }}>
-    <SymbolView name="questionmark" size={(size ?? 38) * 0.4} weight="semibold" tintColor={C.secondary} />
+  // not sorted yet: a plain grey tray, quiet rather than a placeholder waiting for artwork
+  if (uncategorized || !category) return <View style={{ width: size ?? 38, height: size ?? 38, borderRadius: (size ?? 38) / 2, backgroundColor: C.fill, alignItems: "center", justifyContent: "center" }}>
+    <SymbolView name="tray" size={(size ?? 38) * 0.42} weight="medium" tintColor={C.secondary} />
   </View>;
   return <Mark text={category} hue={category} icon={symbolOf(category)} size={size} />;
 }

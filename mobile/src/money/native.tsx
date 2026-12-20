@@ -1,10 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { SymbolView, type SymbolViewProps } from "expo-symbols";
-import { Children, createContext, Fragment, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Alert, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View,
+import { Children, createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { ActivityIndicator, Alert, Keyboard, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View,
   type ColorValue, type ScrollViewInstance, type StyleProp, type TextInputProps, type TextStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BAR_TEXT_MAX, C, GROUP_RADIUS } from "@/components/theme";
+import { support } from "./design";
 import { haptic } from "@/lib/haptics";
 import { useSheetInsets } from "@/lib/useSheetInsets";
 import type { Settings } from "../../../money/src/shared/types";
@@ -68,6 +69,8 @@ export function useBar(spec: Bar | null) {
 }
 
 export const MoneyContext = createContext<Money | null>(null);
+/** Rows inside a plain group sit at the page's margin, straight on the page, as design.tsx's lists do. */
+const Plain = createContext(false);
 export function useMoney() {
   const money = useContext(MoneyContext);
   if (!money) throw new Error("Money isn’t open.");
@@ -111,31 +114,31 @@ export function Heading({ title, action }: HeadingProps) {
  * A Money page: the plain system ground, its large title at the side margin, then what the page holds edge to edge
  * (design.tsx's lists and sections bring their own margin). Pull to refresh; the keyboard never hides a field.
  */
-export function Page({ title, action, children, bare }: Partial<HeadingProps> & Content & { bare?: boolean }) {
+export function Page({ title, bar, children, bare }: Content & { title?: string; bar?: BarItem[]; bare?: boolean }) {
   const { refresh } = useMoney();
+  useBar(title && !bare ? { title, items: bar } : null);
   const [busy, setBusy] = useState(false);
   const { bottom } = useSafeAreaInsets();
   return <ScrollView style={styles.plain} keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled"
     refreshControl={<RefreshControl refreshing={busy} onRefresh={() => { setBusy(true); void refresh().finally(() => setBusy(false)); }} />}
     contentContainerStyle={{ paddingBottom: bottom + 40 }}>
-    {title && !bare ? <Heading title={title} action={action} /> : null}
-    {children}
+    <Plain value>{children}</Plain>
   </ScrollView>;
 }
 
-/** Rows inside a plain group sit at the page's margin, straight on the page, as design.tsx's lists do. */
-const Plain = createContext(false);
 
-export function Group({ title, footer, children, plain }: Content & { title?: string; footer?: string; plain?: boolean }) {
+export function Group({ title, footer, children, plain: own }: Content & { title?: string; footer?: string; plain?: boolean }) {
+  const inherited = useContext(Plain);
+  const plain = own ?? inherited;
   if (plain) return <Plain value>
-    {title ? <Text accessibilityRole="header" style={[styles.caption, { marginHorizontal: 20, marginTop: 22, marginBottom: 2 }]}>{title}</Text> : null}
+    {title ? <Text accessibilityRole="header" style={[styles.caption, { marginHorizontal: 20, marginTop: 28, marginBottom: 4 }]}>{title}</Text> : null}
     {Children.toArray(children).map((child, index) => <Fragment key={typeof child === "object" && "key" in child ? child.key : index}>
       {index > 0 && <View style={[styles.line, { marginLeft: 20 }]} />}
       {child}
     </Fragment>)}
     {footer ? <Text style={[styles.foot, { marginHorizontal: 20, marginTop: 8 }]}>{footer}</Text> : null}
   </Plain>;
-  return <View style={{ gap: 7 }}>
+  return <Plain value={false}><View style={{ gap: 7 }}>
     {title ? <Text accessibilityRole="header" style={styles.caption}>{title}</Text> : null}
     <View style={styles.group}>
       {Children.toArray(children).map((child, index) => <Fragment key={typeof child === "object" && "key" in child ? child.key : index}>
@@ -144,7 +147,7 @@ export function Group({ title, footer, children, plain }: Content & { title?: st
       </Fragment>)}
     </View>
     {footer ? <Text style={styles.foot}>{footer}</Text> : null}
-  </View>;
+  </View></Plain>;
 }
 
 type Action = { title: string; icon?: Icon; onPress?: () => void; disabled?: boolean };
@@ -159,7 +162,7 @@ export function Row({ title, subtitle, icon, color, value, children, onPress, di
       <Text style={[styles.text, color != null && { color }]}>{title}</Text>
       {subtitle ? <Text style={styles.secondary}>{subtitle}</Text> : null}
     </View>
-    {typeof value === "string" || typeof value === "number" ? <Text style={styles.value}>{value}</Text> : value}
+    {typeof value === "string" || typeof value === "number" ? <Text numberOfLines={1} style={styles.value}>{value}</Text> : value}
     {children}
     {onPress && <SymbolView name="chevron.right" size={13} weight="semibold" tintColor={C.tertiary} />}
   </>;
@@ -168,8 +171,20 @@ export function Row({ title, subtitle, icon, color, value, children, onPress, di
     <View style={frame}>{body}</View>;
 }
 
+/** Whether the keyboard is up, so a sheet can offer to put away keypads that have no return key. */
+function useKeyboardUp() {
+  const [up, set] = useState(false);
+  useEffect(() => {
+    const show = Keyboard.addListener("keyboardWillShow", () => set(true));
+    const hide = Keyboard.addListener("keyboardWillHide", () => set(false));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
+  return up;
+}
+
 export function Field({ label, style, ...input }: TextInputProps & { label: string }) {
-  return <View style={[styles.row, input.multiline && { flexDirection: "column", alignItems: "stretch" }]}>
+  const plain = useContext(Plain);
+  return <View style={[styles.row, plain && styles.plainRow, input.multiline && { flexDirection: "column", alignItems: "stretch" }]}>
     {label && <Text style={styles.text}>{label}</Text>}
     <TextInput accessibilityLabel={label} placeholderTextColor={C.tertiary} clearButtonMode="while-editing" {...input}
       style={[styles.text, { flex: 1, minHeight: 34, textAlign: input.multiline || !label ? "left" : "right" }, input.multiline && { minHeight: 80 }, style]} />
@@ -205,7 +220,7 @@ export function discard(leave: () => void) {
   ]);
 }
 
-export function Sheet({ title, onClose, onSave, onNext, saveLabel, dirty, disabled, children, list, plain, visible = true, onDismiss }: Content & {
+export function Sheet({ title, onClose, onSave, onNext, saveLabel, dirty, disabled, children, list, plain = true, visible = true, onDismiss }: Content & {
   visible?: boolean; onDismiss?: () => void; plain?: boolean;
   title: string; onClose(): void; onSave?: () => void | Promise<void>; onNext?: () => Promise<void>; saveLabel?: string; dirty?: boolean; disabled?: boolean; list?: boolean;
 }) {
@@ -215,6 +230,7 @@ export function Sheet({ title, onClose, onSave, onNext, saveLabel, dirty, disabl
   const saving = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const keyboard = useKeyboardUp();
   useDirty(!!dirty || busy);
   const close = () => { if (!saving.current && !suspended) dirty ? discard(onClose) : onClose(); };
   const save = async (submit: () => void | Promise<void>) => {
@@ -233,6 +249,7 @@ export function Sheet({ title, onClose, onSave, onNext, saveLabel, dirty, disabl
         <View style={styles.bar}>
           <IconButton title={onSave ? "Cancel" : "Close"} icon="xmark" onPress={close} disabled={busy} />
           <Text accessibilityRole="header" numberOfLines={1} maxFontSizeMultiplier={BAR_TEXT_MAX} style={styles.barTitle}>{title}</Text>
+          {keyboard && <IconButton title="Hide Keyboard" icon="keyboard.chevron.compact.down" onPress={Keyboard.dismiss} />}
           {busy ? <ActivityIndicator style={styles.icon} /> : onSave ? <Pressable accessibilityRole="button" accessibilityLabel={saveLabel ?? "Save"}
             onPress={() => save(onSave)} disabled={disabled} style={({ pressed }) => [styles.save, (disabled || pressed) && styles.dim]}>
             {saveLabel ? <Text style={styles.saveLabel} maxFontSizeMultiplier={BAR_TEXT_MAX}>{saveLabel}</Text> :
@@ -245,7 +262,7 @@ export function Sheet({ title, onClose, onSave, onNext, saveLabel, dirty, disabl
             const field = TextInput.State.currentlyFocusedInput();
             if (field) form.current?.scrollResponderScrollNativeHandleToKeyboard(field, event.nativeEvent.layout.y + 20, true);
           }}
-          contentContainerStyle={[styles.page, plain && { paddingHorizontal: 0 }, { paddingBottom: 52 }]}><Plain value={!!plain}>{children}</Plain>
+          contentContainerStyle={[styles.page, plain && { paddingHorizontal: 0, gap: 0, paddingTop: 0 }, { paddingBottom: 52 }]}><Plain value={!!plain}>{children}</Plain>
           {onNext && <Button title="Save and Next" disabled={disabled || busy} onPress={() => save(onNext)} />}
         </ScrollView>}
       </View>
@@ -259,16 +276,16 @@ const styles = StyleSheet.create({
   plain: { flex: 1, backgroundColor: C.bg },
   heading: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, paddingHorizontal: 20, paddingTop: 6, paddingBottom: 4 },
   title: { color: C.label, fontWeight: "700", fontSize: 34, letterSpacing: -0.8, flex: 1 },
-  caption: { fontSize: 15, fontWeight: "600", color: C.secondary, marginHorizontal: 16 },
-  foot: { fontSize: 13, color: C.secondary, marginHorizontal: 16 },
+  caption: { fontSize: 15, fontWeight: "600", color: support, marginHorizontal: 16 },
+  foot: { fontSize: 13, color: support, marginHorizontal: 16 },
   group: { backgroundColor: C.cell, borderRadius: GROUP_RADIUS, borderCurve: "continuous", overflow: "hidden" },
   line: { height: StyleSheet.hairlineWidth, marginLeft: 18, backgroundColor: C.separator },
-  plainRow: { paddingHorizontal: 20, minHeight: 52 },
+  plainRow: { paddingHorizontal: 20, minHeight: 48 },
   row: { paddingHorizontal: 18, paddingVertical: 8, minHeight: 50, flexDirection: "row", gap: 10, alignItems: "center" },
   text: { fontSize: 17, color: C.label },
   amount: { fontSize: 17, color: C.label, fontVariant: ["tabular-nums"], flexShrink: 1 },
   value: { fontSize: 17, color: C.label, opacity: 0.75, textAlign: "right", maxWidth: "60%" },
-  secondary: { fontSize: 15, color: C.label, opacity: 0.72 },
+  secondary: { fontSize: 15, color: support },
   dim: { opacity: 0.4 },
   icon: { width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: 22 },
   bar: { paddingHorizontal: 14, paddingVertical: 12, flexDirection: "row", alignItems: "center", gap: 8 },

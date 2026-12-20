@@ -3,6 +3,7 @@ import { FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Circle, Line, Polyline } from "react-native-svg";
 import { C } from "@/components/theme";
+import { haptic } from "@/lib/haptics";
 import { dayLabel, fromIsoDay, isoDay } from "@/lib/calendar";
 import type { Account, AccountType, AccountValue, Holding, NewAccount } from "../../../money/src/shared/types";
 import { AccountConnection } from "./Connections";
@@ -12,7 +13,7 @@ import { transactionDay } from "./format";
 import { Import } from "./Import";
 import { accountGroups, grouping, holdingSummary, subtotal, timeAxis } from "./ledger";
 import { Figure, Hero, Item, List, MARGIN, SectionTitle, support, TextAction, tone, type } from "./design";
-import { Amount, Button, Field, Group, Heading, Load, Page, Row, Sheet, useBar, useMoney, useRead, type BarItem } from "./native";
+import { Button, Field, Group, Load, Page, Row, Sheet, useBar, useMoney, useRead, type BarItem } from "./native";
 import { Register } from "./Transactions";
 
 export const currencies = "EUR USD GBP CHF SEK NOK DKK ISK PLN CZK HUF RON BGN TRY JPY CNY HKD SGD KRW INR IDR MYR PHP THB AUD NZD CAD MXN BRL ILS ZAR".split(" ").map(name => ({ name, id: name }));
@@ -66,7 +67,7 @@ export function Accounts() {
       </Page>
     </View>}
     {account && <View style={{ flex: 1, borderLeftColor: C.separator, borderLeftWidth: split ? StyleSheet.hairlineWidth : 0 }}>
-      <AccountDetail key={account.id} account={account} accounts={all} sheet={sheet} show={show} />
+      <AccountDetail key={account.id} account={account} accounts={all} sheet={sheet} show={show} named={split} />
     </View>}
     {adding && <AddAccount step={owner ? adding : "manual"} set={add} close={close} />}
   </View>;
@@ -189,7 +190,8 @@ function AddAccount({ step, set, close }: { step: string; set(value: string): vo
   </Sheet>;
 }
 
-function AccountDetail({ account, accounts, sheet, show }: { account: Account; accounts: Account[]; sheet: SheetName; show(value: SheetName): void }) {
+/** named: the bar shows the list's title beside it, so the account names itself above its balance. */
+function AccountDetail({ account, accounts, sheet, show, named }: { account: Account; accounts: Account[]; sheet: SheetName; show(value: SheetName): void; named: boolean }) {
   const { owner, format, settings, go } = useMoney();
   const route = `/accounts/${account.id}`;
   const investment = account.type === "investment";
@@ -198,12 +200,14 @@ function AccountDetail({ account, accounts, sheet, show }: { account: Account; a
   const latest = values.data?.at(-1);
   const series = !values.data || latest ? values : balances;
   const close = () => show(undefined);
+  const kind = account.closed ? "Closed" : latest ? `Valued ${transactionDay(latest.date).toLowerCase()}` : types[account.type] !== account.name ? types[account.type] : undefined;
   const lines = [
+    named && kind,
     account.currency !== settings.currency && (account.budgetBalance == null ? "No exchange rate" : `${format(account.budgetBalance)} in ${settings.currency}`),
     account.balance !== account.clearedBalance && `${format(account.balance - account.clearedBalance, account.currency)} pending`,
   ].filter(Boolean).join(", ");
   return <Page bare>
-    <Hero caption={account.closed ? "Closed" : latest ? `Valued ${transactionDay(latest.date).toLowerCase()}` : types[account.type] !== account.name ? types[account.type] : undefined} line={lines || undefined} style={{ paddingTop: 8 }}>
+    <Hero caption={named ? account.name : kind} line={lines || undefined} style={{ paddingTop: 8 }}>
       <Figure text={format(account.balance, account.currency)} currency={account.currency} size={46} />
     </Hero>
     {series.data && !series.error ? <History account={account} points={series.data} snapshots={!!latest} /> : <Load error={series.error} retry={series.refetch} />}
@@ -259,6 +263,7 @@ function History({ points, account, snapshots }: { points: AccountValue[]; accou
   const [start, opening] = useState<string>();
   const [end, closing] = useState<string>();
   const [width, measure] = useState(300);
+  const [scrubbing, scrub] = useState(false);
   if (points.length < 2) return null;
   const current = today(settings);
   const min = range === 2 ? current.slice(0, 4) + "-01-01" : monthsAgo(current, [1, 3, 0, 12, 0][range]);
@@ -268,8 +273,13 @@ function History({ points, account, snapshots }: { points: AccountValue[]; accou
   const low = Math.min(...shown.map(item => item.value));
   const high = Math.max(...shown.map(item => item.value));
   const axis = timeAxis(shown);
-  const pointX = (index: number) => 6 + axis[index] * (width - 12);
+  const pointX = (index: number) => 2 + axis[index] * (width - 4);
   const pointY = (value: number) => high === low ? 65 : 118 - 106 * (value - low) / (high - low);
+  const pick = (touch: number) => {
+    const index = axis.reduce((nearest, _, index) => Math.abs(pointX(index) - touch) < Math.abs(pointX(nearest) - touch) ? index : nearest, 0);
+    const date = shown[Math.max(index, 1)].date;
+    if (date !== end) { haptic.select(); closing(date); }
+  };
   const options = shown.map(item => ({ id: item.date, name: transactionDay(item.date), detail: format(item.value, account.currency) }));
   const from = new Date(fromIsoDay(first?.date ?? current));
   const date = (item: AccountValue) => dayLabel(fromIsoDay(item.date), { day: "numeric", month: "short", year: item.date.slice(0, 4) === current.slice(0, 4) ? undefined : "numeric" });
@@ -277,20 +287,21 @@ function History({ points, account, snapshots }: { points: AccountValue[]; accou
     <SegmentedControl style={{ marginHorizontal: MARGIN }} values={snapshots ? ["1M", "3M", "YTD", "1Y", "All"] : ["1M", "3M", "YTD", "1Y"]} selectedIndex={range}
       onChange={event => { setRange(event.nativeEvent.selectedSegmentIndex); opening(undefined); closing(undefined); }} />
     {first && last && first.date < last.date ? <>
-      <Pressable accessibilityRole="adjustable" accessibilityLabel={`Balance from ${first.date}, ${format(first.value, account.currency)} to`} accessibilityValue={{ text: `${last.date} ${format(last.value, account.currency)}` }}
+      <View accessible accessibilityRole="adjustable" accessibilityLabel={`Balance from ${first.date}, ${format(first.value, account.currency)} to`} accessibilityValue={{ text: `${last.date} ${format(last.value, account.currency)}` }}
         accessibilityActions={[{ name: "increment" }, { name: "decrement" }]} onAccessibilityAction={event => closing(shown[Math.max(1, Math.min(shown.length - 1, shown.indexOf(last) + (event.nativeEvent.actionName === "increment" ? 1 : -1)))].date)}
-        onLayout={event => measure(event.nativeEvent.layout.width)} onPress={event => {
-          const touch = event.nativeEvent.locationX;
-          const index = axis.reduce((nearest, _, index) => Math.abs(pointX(index) - touch) < Math.abs(pointX(nearest) - touch) ? index : nearest, 0);
-          closing(shown[Math.max(index, 1)].date);
-        }}>
+        onLayout={event => measure(event.nativeEvent.layout.width)} style={{ marginHorizontal: MARGIN, paddingVertical: 6 }}
+        onStartShouldSetResponder={() => true} onResponderTerminationRequest={() => false}
+        onResponderGrant={event => { scrub(true); pick(event.nativeEvent.locationX); }} onResponderMove={event => pick(event.nativeEvent.locationX)}
+        onResponderRelease={() => scrub(false)} onResponderTerminate={() => scrub(false)}>
         <Svg width={width} height={130} pointerEvents="none">
-          <Line x1={6} x2={width - 6} y1={pointY(first.value)} y2={pointY(first.value)} stroke={C.separator} strokeDasharray="4 4" />
-          <Polyline points={shown.map((item, index) => `${pointX(index)},${pointY(item.value)}`).join(" ")} fill="none" stroke={C.label} strokeWidth={2.5} strokeLinejoin="round" />
-          {[first, last].map(item => <Line key={item.date} x1={pointX(shown.indexOf(item))} x2={pointX(shown.indexOf(item))} y1={pointY(item.value)} y2={129} stroke={C.tint} strokeWidth={1} />)}
-          {[first, last].map(item => <Circle key={item.date} cx={pointX(shown.indexOf(item))} cy={pointY(item.value)} r={5} fill={C.tint} />)}
+          <Line x1={0} x2={width} y1={pointY(first.value)} y2={pointY(first.value)} stroke={C.separator} strokeDasharray="3 5" />
+          <Polyline points={shown.map((item, index) => `${pointX(index)},${pointY(item.value)}`).join(" ")} fill="none" stroke={C.label} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+          {(scrubbing || end) && <>
+            <Line x1={pointX(shown.indexOf(last))} x2={pointX(shown.indexOf(last))} y1={0} y2={130} stroke={C.secondary} strokeWidth={1} />
+            <Circle cx={pointX(shown.indexOf(last))} cy={pointY(last.value)} r={4.5} fill={C.label} stroke={C.bg} strokeWidth={2} />
+          </>}
         </Svg>
-      </Pressable>
+      </View>
       <Group plain>
         <Picker title="Opening" subtitle={date(first)} display={format(first.value, account.currency)} choices={options.filter(item => item.id < last.date)} value={first.date} set={opening} />
         <Picker title="Closing" subtitle={date(last)} display={format(last.value, account.currency)} choices={options.filter(item => item.id > first.date)} value={last.date} set={closing} />
@@ -308,6 +319,7 @@ function Holdings({ account }: { account: Account }) {
   const { bottom } = useSafeAreaInsets();
   const [asset, choose] = useState<string | null>(null);
   const [detail, open] = useState<Holding>();
+  useBar({ title: "Holdings" });
   if (!holdings.data) return <Load error={holdings.error} retry={holdings.refetch} />;
   const all = holdings.data;
   const summary = holdingSummary(all, values.data?.at(-1));
@@ -315,15 +327,18 @@ function Holdings({ account }: { account: Account }) {
   const amount = (value: number) => format(value, account.currency);
   return <View style={{ flex: 1, backgroundColor: C.bg }}>
     <FlatList data={filtered} contentContainerStyle={{ paddingBottom: bottom + 24 }}
-      refreshing={holdings.isRefetching} onRefresh={refresh} ListHeaderComponent={<View style={{ padding: 16, gap: 14 }}>
-        <Heading title="Holdings" />
-        {all.length > 0 && !summary && <Text style={styles.label}>Holdings from different dates</Text>}
-        {summary && <><Text style={styles.label}>{transactionDay(summary.date)}</Text><Amount amount={summary.total} currency={account.currency} style={styles.balance} />
-          {!!summary.difference && <Text style={styles.label}>Account value less holdings: {amount(summary.difference)}. Weights use holdings only.</Text>}
-          <Picker title="Allocation" value={asset} set={choose} choices={[{ id: null, name: "All" }, ...Array.from(new Set(all.map(item => item.assetClass)), id => ({
+      refreshing={holdings.isRefetching} onRefresh={refresh} ListHeaderComponent={<View style={{ paddingBottom: 6 }}>
+        {all.length > 0 && !summary && <Text style={[type.subhead, { marginHorizontal: MARGIN, paddingTop: 8 }]}>Holdings from different dates</Text>}
+        {summary && <><Hero caption={`${account.name}, valued ${transactionDay(summary.date).toLowerCase()}`} style={{ paddingTop: 8 }}
+          line={summary.difference ? `Account value less holdings: ${amount(summary.difference)}. Weights use holdings only.` : undefined}>
+          <Figure text={amount(summary.total)} currency={account.currency} />
+        </Hero>
+          <Group plain><Picker title="Allocation" value={asset} set={choose} choices={[{ id: null, name: "All" }, ...Array.from(new Set(all.map(item => item.assetClass)), id => ({
             id, name: id.toUpperCase(), detail: amount(all.filter(item => item.assetClass === id).reduce((sum, item) => sum + item.value, 0)),
-          }))]} /></>}
-      </View>} ListEmptyComponent={<Row title="No Holdings Reported" />} renderItem={({ item }) => <Row title={item.symbol} subtitle={item.name} value={amount(item.value)} onPress={() => open(item)} />} />
+          }))]} /></Group></>}
+      </View>} ListEmptyComponent={<Item title="No Holdings Reported" />}
+      ItemSeparatorComponent={() => <View style={{ height: StyleSheet.hairlineWidth, marginLeft: MARGIN, backgroundColor: C.separator }} />}
+      renderItem={({ item }) => <Item title={item.symbol} subtitle={item.name} value={amount(item.value)} onPress={() => open(item)} />} />
     {detail && <Sheet title={detail.symbol} onClose={() => open(undefined)}><Group title={detail.name}>
       <Row title="Value" value={amount(detail.value)} />
       <Row title="Quantity" value={String(detail.quantity)} />

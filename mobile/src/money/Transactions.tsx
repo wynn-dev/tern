@@ -15,7 +15,7 @@ import { transactionDay } from "./format";
 import { Import } from "./Import";
 import { checkEntries, filters, takesCategory, transactionTitle } from "./ledger";
 import { ContextMenu, DayHeader, EntryMark, Item, MARGIN, TextAction, tone, type, type MenuAction } from "./design";
-import { Amount, Button, Group, Load, Row, Sheet, useBar, useMoney, useRead } from "./native";
+import { Button, Group, Load, Row, Sheet, useBar, useMoney, useRead } from "./native";
 
 const scopes = { cash: "Net cash flow", income: "Income", goal: "Goal spending", spending: "Spending", budget: "Budget activity" };
 
@@ -166,7 +166,7 @@ export function Register({ accounts, account }: { accounts: Account[]; account?:
   });
   const scope = filter.scope ? scopes[filter.scope] : filter.uncategorized ? "Uncategorized" : active ? "Filtered" : null;
   return <View style={styles.root} onLayout={event => setWide(event.nativeEvent.layout.width >= 580)}>
-    <View style={[styles.register, !!detail && !wide && { display: "none" }]} onLayout={event => setListWidth(event.nativeEvent.layout.width)}>
+    <View style={[styles.register, !!detail && (wide ? { flex: 1.35 } : { display: "none" })]} onLayout={event => setListWidth(event.nativeEvent.layout.width)}>
       <FlatList ref={list} data={rows} keyExtractor={row => String(row.id)} initialNumToRender={13} windowSize={7}
         contentContainerStyle={{ paddingBottom: bottom + 32 }} automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled"
         onEndReached={more} onEndReachedThreshold={0.75} refreshing={page.isRefetching} onRefresh={refresh}

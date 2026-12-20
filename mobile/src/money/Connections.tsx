@@ -45,15 +45,15 @@ export function AccountConnection({ account }: { account: Account }) {
   const provider = account.provider;
   const links = useRead<BankLink[]>(provider === "enablebanking" ? `${banking}/links` : null);
   const broker = useRead<IbkrStatus | SnapTradeStatus>(provider === "ibkr" ? ibkr : provider === "snaptrade" ? snap : null);
-  if (!provider) return <Group><Row title={account.type === "investment" ? "Link a Brokerage" : "Connect a Bank"}
+  if (!provider) return <Group plain><Row icon={account.type === "investment" ? "link" : "building.columns"} title={account.type === "investment" ? "Link a Brokerage" : "Connect a Bank"}
     onPress={() => go(`${connections}#${account.type === "investment" ? "snaptrade" : "enable-banking"}`)} /></Group>;
   if (provider === "enablebanking") {
     const link = links.data?.find(item => item.accounts.some(bank => bank.accountId === account.id));
-    return link ? <LinkedBank link={link} /> : <Group><Row title="Enable Banking" onPress={() => go(`${connections}#enable-banking`)} /></Group>;
+    return link ? <LinkedBank link={link} /> : <Group plain><Row icon="building.columns" title="Enable Banking" onPress={() => go(`${connections}#enable-banking`)} /></Group>;
   }
   const remote = broker.data?.accounts.find(item => item.id === account.id);
   const error = remote && "lastError" in remote ? remote.lastError : broker.data?.lastError;
-  return <Group footer={error ?? undefined}>
+  return <Group plain title="Connection" footer={error ?? undefined}>
     <Row title={provider === "ibkr" ? "Interactive Brokers" : "SnapTrade"} subtitle={remote?.asOf ? `Valued ${remote.asOf}` : "Waiting for a valuation"} onPress={() => go(`${connections}#${provider}`)} />
     {broker.data && <BrokerSync status={broker.data} />}
   </Group>;
@@ -76,7 +76,7 @@ function Assistants() {
   const { run } = useAction();
   const url = query.data?.url;
   const close = () => { show(undefined); add(false); enter(""); };
-  return <Page title="Assistants" action={<IconButton title="New Token" icon="plus" onPress={() => add(true)} />}>
+  return <Page title="Assistants" bar={["space", { key: "add", label: "New Token", icon: "plus", onPress: () => add(true) }]}>
     {url && <Group footer="Assistants can read and change Money, not Mail or Calendar."><Copy label="MCP endpoint" value={url} /></Group>}
     {!query.data ? <Load error={query.error} retry={query.refetch} /> : <Group title="Access tokens">
       {query.data.items.map(item => <Row key={item.id} title={item.name} subtitle={item.lastUsedAt ? `Last used ${date(item.lastUsedAt)}` : "Not used yet"}>
