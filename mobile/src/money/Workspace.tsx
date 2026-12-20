@@ -1,7 +1,7 @@
 import { fetch } from "expo/fetch";
 import { router, Stack, useIsFocused } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, AppState, View } from "react-native";
+import { Alert, AppState, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useStore } from "zustand";
 import { Empty } from "@/components/EmptyState";
@@ -42,6 +42,7 @@ export function Workspace({ start }: { start: "money" | "find" }) {
   const [active, setActive] = useState(AppState.currentState === "active");
   const { left, right, bottom } = useSafeAreaInsets();
   const regular = useSizeClass().sizeClass === "regular";
+  const { fontScale } = useWindowDimensions();
   // Money's places, once the Money open here says where it is: Tern draws them, Money draws none of its own
   const [sections, setSections] = useState<(Where & { go: (to: Place) => void; nested: boolean }) | null>(null);
   useEffect(() => {
@@ -113,8 +114,10 @@ export function Workspace({ start }: { start: "money" | "find" }) {
   const pages = places ? pagesOf(places.section, owner) : [];
   return (
     <>
-      <Stack.Screen options={{ title: screen.kind === "money" ? (places && bar?.title) || "Money" : screen.kind === "find" ? "Find" : "Mail",
+      <Stack.Screen options={{ title: screen.kind === "money" ? (places && bar?.title != null ? bar.title : "Money") : screen.kind === "find" ? "Find" : "Mail",
         headerStyle: screen.kind === "find" ? { backgroundColor: C.groupedBg } : undefined,
+        // the page's name in Mail's own title style (its Inbox unfolded), so Money has one title, not a bar's and a page's
+        headerTitleStyle: screen.kind === "money" ? { fontSize: Math.round(22 * Math.min(fontScale, 1.5)), fontWeight: "700" } : undefined,
         headerTransparent: screen.kind === "mail", headerBackVisible: !customBack && !straight, gestureEnabled: !customBack }} />
       <Stack.Toolbar placement="left">
         <Stack.Toolbar.Button hidden={!showBack} icon="chevron.left" accessibilityLabel={inside ? "Back in Money" : detail ? "Back to Find" : "Back"} onPress={back}>{inside || !detail ? "Back" : "Find"}</Stack.Toolbar.Button>
@@ -135,10 +138,16 @@ export function Workspace({ start }: { start: "money" | "find" }) {
               ))}
             </Stack.Toolbar.Menu>
           ) : null}
+          {/* folded, Unlink sits at the end of this menu, so the rail keeps room for the page's own actions */}
+          {context && !suspended ? (
+            <Stack.Toolbar.Menu inline>
+              <Stack.Toolbar.MenuAction destructive icon="minus.circle" onPress={unlink}>Unlink Money</Stack.Toolbar.MenuAction>
+            </Stack.Toolbar.Menu>
+          ) : null}
         </Stack.Toolbar.Menu>
       </Stack.Toolbar>
       <Stack.Toolbar placement="right">
-        <Stack.Toolbar.Menu hidden={screen.kind !== "money" || !context || !!suspended} icon="ellipsis" accessibilityLabel="Money options">
+        <Stack.Toolbar.Menu hidden={screen.kind !== "money" || !context || !!suspended || (!!places && !regular)} icon="ellipsis" accessibilityLabel="Money options">
           <Stack.Toolbar.MenuAction destructive icon="minus.circle" onPress={unlink}>Unlink Money</Stack.Toolbar.MenuAction>
         </Stack.Toolbar.Menu>
         {/* Find, across Mail, Calendar and Money, as from Calendar: it asks first about unsaved changes */}

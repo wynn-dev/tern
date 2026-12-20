@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ActionSheetIOS, FlatList, Pressable, StyleSheet, Text, View } from "react-native";
+import { FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Circle, Line, Polyline } from "react-native-svg";
 import { C } from "@/components/theme";
@@ -11,7 +11,8 @@ import { decimal, digits, minor, today } from "./data";
 import { transactionDay } from "./format";
 import { Import } from "./Import";
 import { accountGroups, grouping, holdingSummary, subtotal, timeAxis } from "./ledger";
-import { Amount, Button, Field, Group, Heading, IconButton, Load, Page, Row, Sheet, useMoney, useRead } from "./native";
+import { Figure, Hero, Item, List, MARGIN, SectionTitle, support, TextAction, tone, type } from "./design";
+import { Amount, Button, Field, Group, Heading, Load, Page, Row, Sheet, useBar, useMoney, useRead, type BarItem } from "./native";
 import { Register } from "./Transactions";
 
 export const currencies = "EUR USD GBP CHF SEK NOK DKK ISK PLN CZK HUF RON BGN TRY JPY CNY HKD SGD KRW INR IDR MYR PHP THB AUD NZD CAD MXN BRL ILS ZAR".split(" ").map(name => ({ name, id: name }));
@@ -19,13 +20,14 @@ const types = { checking: "Checking", savings: "Savings", credit: "Credit card",
 const providers = { enablebanking: "Enable Banking", ibkr: "Interactive Brokers", snaptrade: "SnapTrade" };
 
 export function Accounts() {
-  const { path, go, back, owner, settings, format, active: isActive } = useMoney();
+  const { path, go, back, owner, settings, format } = useMoney();
   const id = Number(path.split("?")[0].split("/")[2]);
   const query = new URLSearchParams(path.split("?")[1]);
   const register = query.has("from") || query.has("to") || query.has("register");
   const [adding, add] = useState(query.get("add"));
   const [groupBy, setGroup] = useState<typeof grouping[number]>("Type");
   const [width, setWidth] = useState(0);
+  const [sheet, show] = useState<SheetName>(path.includes("import=schwab") ? "import" : undefined);
   const accounts = useRead<Account[]>("/accounts");
   if (!accounts.data) return <Load error={accounts.error} retry={accounts.refetch} />;
   const all = accounts.data;
@@ -39,41 +41,59 @@ export function Accounts() {
   const active = all.filter(item => !item.closed);
   const total = subtotal(active, false);
   const split = width >= 585;
-  const groupAccounts = () => ActionSheetIOS.showActionSheetWithOptions({
-    title: "Group Accounts By", options: [...grouping, "Cancel"], cancelButtonIndex: grouping.length,
-  }, index => { if (isActive() && grouping[index]) setGroup(grouping[index]); });
   const close = () => { add(null); if (query.has("add")) go("/accounts", { replace: true }); };
   return <View style={styles.root} onLayout={event => setWidth(event.nativeEvent.layout.width)}>
+    <AccountsBar account={account} split={split} groupBy={groupBy} group={active.length > 1 ? setGroup : undefined} add={() => add(owner ? "choose" : "manual")}
+      sheet={sheet} show={show} />
     {(!account || split) && <View style={account ? { width: Math.min(330, width * 0.43) } : { flex: 1 }}>
-      <Page title="Accounts" action={<View style={{ flexDirection: "row" }}>
-        {active.length > 1 && <IconButton title={`Group Accounts by ${groupBy}`} icon="arrow.up.arrow.down" onPress={groupAccounts} />}
-        <IconButton title="Add Account" icon="plus" onPress={() => add(owner ? "choose" : "manual")} />
-      </View>}>
-        {active.length > 0 && <View style={styles.head}>
-          <Text style={styles.label}>{total.missing ? "Known balances" : "Net worth"}{active.some(item => item.currency !== settings.currency) ? ` in ${settings.currency}` : ""}</Text>
-          {total.amount != null && <Amount amount={total.amount} style={styles.balance} />}
-          {!!total.missing && <Text style={styles.label}>Missing rates for {total.missing} {total.missing === 1 ? "account" : "accounts"}</Text>}
-        </View>}
-        {!all.length && <Group><Button title="Add Account" icon="plus" onPress={() => add(owner ? "choose" : "manual")} /></Group>}
+      <Page bare>
+        {active.length > 0 && <Hero caption={`${total.missing ? "Known balances" : "Net worth"}${active.some(item => item.currency !== settings.currency) ? ` in ${settings.currency}` : ""}`}
+          line={total.missing ? `Missing rates for ${total.missing} ${total.missing === 1 ? "account" : "accounts"}` : `Across ${active.length} ${active.length === 1 ? "account" : "accounts"}`}
+          lineTone={total.missing ? "warning" : "quiet"} style={{ paddingTop: 8 }}>
+          {total.amount != null && <Figure text={format(total.amount)} currency={settings.currency} size={account ? 34 : 46} />}
+        </Hero>}
+        {!all.length && <TextAction title="Add Account" icon="plus" onPress={() => add(owner ? "choose" : "manual")} />}
         {accountGroups(all, groupBy).map(({ items, title }) => {
           const native = groupBy === "Currency";
           const { amount, missing } = subtotal(items, native);
-          return <View style={{ gap: 7 }} key={title}>
-            <View style={styles.groupTitle}>
-              <Text accessibilityRole="header" style={styles.caption}>{title}</Text>
-              {!items[0].closed && items.length > 1 && <Text style={styles.caption}>{missing && amount != null ? "Known " : ""}{amount == null ? "—" : format(amount, native ? title : undefined)}</Text>}
-            </View>
-            <Group>{items.map(item => <AccountRow key={item.id} item={item} selected={id === item.id} compact={!!account} wide={split && !account}
-              onPress={() => go(`/accounts/${item.id}`, { replace: !!account })} />)}</Group>
+          const sum = !items[0].closed && items.length > 1 ? `${missing && amount != null ? "Known " : ""}${amount == null ? "—" : format(amount, native ? title : undefined)}` : undefined;
+          return <View key={title}>
+            <SectionTitle title={title} detail={sum} style={account ? { paddingTop: 20 } : undefined} />
+            <List>{items.map(item => <AccountRow key={item.id} item={item} selected={id === item.id} compact={!!account} wide={split && !account}
+              onPress={() => go(`/accounts/${item.id}`, { replace: !!account })} />)}</List>
           </View>;
         })}
       </Page>
     </View>}
     {account && <View style={{ flex: 1, borderLeftColor: C.separator, borderLeftWidth: split ? StyleSheet.hairlineWidth : 0 }}>
-      <AccountDetail key={account.id} account={account} accounts={all} />
+      <AccountDetail key={account.id} account={account} accounts={all} sheet={sheet} show={show} />
     </View>}
     {adding && <AddAccount step={owner ? adding : "manual"} set={add} close={close} />}
   </View>;
+}
+
+type SheetName = "edit" | "import" | "value" | undefined;
+
+/** The bar: the list's grouping and Add, and with an account open its own options, beside the list or on its own. */
+function AccountsBar({ account, split, groupBy, group, add, show }: {
+  account?: Account; split: boolean; groupBy: typeof grouping[number]; group?: (value: typeof grouping[number]) => void; add(): void;
+  sheet: SheetName; show(value: SheetName): void;
+}) {
+  const { owner, go } = useMoney();
+  const investment = account?.type === "investment";
+  const options: BarItem | null = account ? { key: "options", label: "Account Options", icon: "ellipsis", items: [
+    { key: "edit", label: "Edit Account", icon: "pencil", onPress: () => show("edit") },
+    { key: "value", label: "Record Value", icon: "chart.line.uptrend.xyaxis", hidden: !(investment && !account.provider), onPress: () => show("value") },
+    { key: "import", label: investment ? "Import Schwab Files" : "Import CSV", icon: "square.and.arrow.down",
+      hidden: !(owner && (!investment || (!account.provider && account.currency === "USD"))), onPress: () => show("import") },
+  ] } : null;
+  const groupMenu: BarItem[] = group ? [{ key: "group", label: "Group By", title: "Group By", items: grouping.map(name => ({
+    key: `by-${name}`, label: name, on: name === groupBy, onPress: () => group(name) })) }] : [];
+  useBar(account && !split ? { title: account.name, items: ["space", options!] } : { title: "Accounts", items: [
+    ...(groupMenu.length || options ? [{ key: "more", label: "Account Options", icon: "ellipsis" as const, items: [...(options?.items ?? []), ...groupMenu] }] : []),
+    "space", { key: "add", label: "Add Account", icon: "plus", onPress: add },
+  ] });
+  return null;
 }
 
 function AccountRow({ item, selected, compact, wide, onPress }: { item: Account; selected: boolean; compact: boolean; wide: boolean; onPress(): void }) {
@@ -91,26 +111,27 @@ function AccountRow({ item, selected, compact, wide, onPress }: { item: Account;
   const low = Math.min(...points.map(point => point.value));
   const high = Math.max(...points.map(point => point.value));
   const valued = values.data?.at(-1);
-  const subtitle = history.error ? "History unavailable" : valued ? `Valued ${transactionDay(valued.date)}` : investment && values.data ? "No valuation" :
+  const subtitle = history.error ? "History unavailable" : valued ? `Valued ${transactionDay(valued.date).toLowerCase()}` : investment && values.data ? "No valuation" :
     item.provider ? providers[item.provider] : !item.onBudget ? "Tracking only" : types[item.type] !== item.name ? types[item.type] : undefined;
   const foreign = item.currency !== settings.currency;
-  return <Pressable accessibilityRole="button" accessibilityState={{ selected }} onPress={onPress}
-    style={({ pressed }) => [styles.account, (pressed || selected) && { backgroundColor: C.selected }]}>
-    <View style={{ flex: 1, gap: 3 }}>
-      <Text style={styles.name}>{item.name}</Text>
-      {subtitle && !compact && <Text style={styles.label}>{subtitle}</Text>}
-      {compact && <Amount amount={item.balance} currency={item.currency} style={styles.label} />}
+  const ink = change == null || change === 0 ? support : change > 0 ? tone.positive : tone.negative;
+  const trend = change != null && `${format(change, item.currency, true)} in 3 months`;
+  const label = [item.name, subtitle, format(item.balance, item.currency), foreign && item.budgetBalance != null && format(item.budgetBalance), trend].filter(Boolean).join(", ");
+  return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected }} onPress={onPress}
+    style={({ pressed }) => [styles.block, compact && { paddingVertical: 10 }, (pressed || selected) && { backgroundColor: C.selected }]}>
+    <View style={{ flex: 1, gap: 1 }}>
+      <Text numberOfLines={1} style={[type.body, { fontWeight: "500" }]}>{item.name}</Text>
+      <Figure text={format(item.balance, item.currency)} currency={item.currency} size={compact ? 17 : 28} weight={compact ? "500" : "600"} color={compact ? support : C.label} style={{ alignSelf: "flex-start" }} />
+      {!compact && (subtitle || foreign) ? <Text numberOfLines={1} style={type.footnote}>
+        {[subtitle, foreign && (item.budgetBalance == null ? "no exchange rate" : `${format(item.budgetBalance)} in ${settings.currency}`)].filter(Boolean).join(", ")}
+      </Text> : null}
     </View>
-    {change != null && <View accessible accessibilityLabel={`Three months, ${format(change, item.currency, true)}`} style={{ alignItems: "center", gap: 3 }}>
-      <Svg height={28} width={wide ? 100 : 56} viewBox="0 0 100 28" preserveAspectRatio="none">
+    {change != null && !compact && <View style={{ alignItems: "flex-end", gap: 4 }}>
+      <Svg height={34} width={wide ? 132 : 92} viewBox="0 0 100 28" preserveAspectRatio="none">
         <Polyline points={points.map((point, index) => `${2 + 96 * axis[index]},${high === low ? 14 : 25 - 22 * (point.value - low) / (high - low)}`).join(" ")}
-          stroke={C.label} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" fill="none" />
+          stroke={ink} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" fill="none" vectorEffect="non-scaling-stroke" />
       </Svg>
-      {wide && <Text style={[styles.label, { fontSize: 13 }]}>{format(change, item.currency, true)} in 3M</Text>}
-    </View>}
-    {!compact && <View style={{ alignItems: "flex-end", gap: 3, minWidth: wide ? 144 : undefined, maxWidth: "42%" }}>
-      <Amount amount={item.balance} currency={item.currency} style={{ fontWeight: "500" }} />
-      {foreign && <Text style={styles.label}>{item.budgetBalance == null ? "No rate" : format(item.budgetBalance)}</Text>}
+      <Text numberOfLines={1} style={[type.footnote, { color: ink, fontVariant: ["tabular-nums"], fontWeight: "500" }]}>{trend}</Text>
     </View>}
   </Pressable>;
 }
@@ -168,9 +189,8 @@ function AddAccount({ step, set, close }: { step: string; set(value: string): vo
   </Sheet>;
 }
 
-function AccountDetail({ account, accounts }: { account: Account; accounts: Account[] }) {
-  const { owner, format, settings, go, path } = useMoney();
-  const [sheet, show] = useState<"edit" | "import" | "value" | undefined>(path.includes("import=schwab") ? "import" : undefined);
+function AccountDetail({ account, accounts, sheet, show }: { account: Account; accounts: Account[]; sheet: SheetName; show(value: SheetName): void }) {
+  const { owner, format, settings, go } = useMoney();
   const route = `/accounts/${account.id}`;
   const investment = account.type === "investment";
   const values = useRead<AccountValue[]>(`${route}/values`);
@@ -178,20 +198,19 @@ function AccountDetail({ account, accounts }: { account: Account; accounts: Acco
   const latest = values.data?.at(-1);
   const series = !values.data || latest ? values : balances;
   const close = () => show(undefined);
-  return <Page title={account.name} action={<IconButton title="Account Options" icon="ellipsis" onPress={() => show("edit")} />}>
-    <View style={styles.head}>
-      <Text style={styles.label}>{account.closed ? "Closed" : latest ? `Valued ${transactionDay(latest.date)}` : types[account.type]}</Text>
-      <Amount amount={account.balance} currency={account.currency} style={styles.balance} />
-      {account.currency !== settings.currency && <Text style={styles.label}>{account.budgetBalance == null ? "No exchange rate" : format(account.budgetBalance)}</Text>}
-      {account.balance !== account.clearedBalance && <Text style={styles.label}>{format(account.clearedBalance, account.currency)} cleared, {format(account.balance - account.clearedBalance, account.currency)} pending</Text>}
-    </View>
+  const lines = [
+    account.currency !== settings.currency && (account.budgetBalance == null ? "No exchange rate" : `${format(account.budgetBalance)} in ${settings.currency}`),
+    account.balance !== account.clearedBalance && `${format(account.balance - account.clearedBalance, account.currency)} pending`,
+  ].filter(Boolean).join(", ");
+  return <Page bare>
+    <Hero caption={account.closed ? "Closed" : latest ? `Valued ${transactionDay(latest.date).toLowerCase()}` : types[account.type] !== account.name ? types[account.type] : undefined} line={lines || undefined} style={{ paddingTop: 8 }}>
+      <Figure text={format(account.balance, account.currency)} currency={account.currency} size={46} />
+    </Hero>
     {series.data && !series.error ? <History account={account} points={series.data} snapshots={!!latest} /> : <Load error={series.error} retry={series.refetch} />}
-    <Group>
-      <Row title="Transactions" icon="arrow.left.arrow.right" onPress={() => go(`${route}?register=true`)} />
-      {investment && <Row title="Holdings" icon="chart.pie" onPress={() => go(`${route}/holdings`)} />}
-      {investment && !account.provider && <Row title="Record Value" icon="chart.line.uptrend.xyaxis" onPress={() => show("value")} />}
-      {owner && (!investment || (!account.provider && account.currency === "USD")) && <Row title={investment ? "Import Schwab Files" : "Import CSV"} icon="square.and.arrow.down" onPress={() => show("import")} />}
-    </Group>
+    <List inset={MARGIN + 38}>
+      <Item icon="list.bullet" title="Transactions" onPress={() => go(`${route}?register=true`)} />
+      {investment && <Item icon="chart.pie" title="Holdings" onPress={() => go(`${route}/holdings`)} />}
+    </List>
     {owner && <AccountConnection account={account} />}
     {sheet === "edit" && <EditAccount account={account} close={close} />}
     {sheet === "import" && <Import accounts={accounts} accountId={account.id} schwab={investment} close={close} />}
@@ -254,8 +273,8 @@ function History({ points, account, snapshots }: { points: AccountValue[]; accou
   const options = shown.map(item => ({ id: item.date, name: transactionDay(item.date), detail: format(item.value, account.currency) }));
   const from = new Date(fromIsoDay(first?.date ?? current));
   const date = (item: AccountValue) => dayLabel(fromIsoDay(item.date), { day: "numeric", month: "short", year: item.date.slice(0, 4) === current.slice(0, 4) ? undefined : "numeric" });
-  return <View style={{ gap: 12 }}>
-    <SegmentedControl values={snapshots ? ["1M", "3M", "YTD", "1Y", "All"] : ["1M", "3M", "YTD", "1Y"]} selectedIndex={range}
+  return <View style={{ gap: 12, paddingBottom: 12 }}>
+    <SegmentedControl style={{ marginHorizontal: MARGIN }} values={snapshots ? ["1M", "3M", "YTD", "1Y", "All"] : ["1M", "3M", "YTD", "1Y"]} selectedIndex={range}
       onChange={event => { setRange(event.nativeEvent.selectedSegmentIndex); opening(undefined); closing(undefined); }} />
     {first && last && first.date < last.date ? <>
       <Pressable accessibilityRole="adjustable" accessibilityLabel={`Balance from ${first.date}, ${format(first.value, account.currency)} to`} accessibilityValue={{ text: `${last.date} ${format(last.value, account.currency)}` }}
@@ -272,13 +291,13 @@ function History({ points, account, snapshots }: { points: AccountValue[]; accou
           {[first, last].map(item => <Circle key={item.date} cx={pointX(shown.indexOf(item))} cy={pointY(item.value)} r={5} fill={C.tint} />)}
         </Svg>
       </Pressable>
-      <Group>
+      <Group plain>
         <Picker title="Opening" subtitle={date(first)} display={format(first.value, account.currency)} choices={options.filter(item => item.id < last.date)} value={first.date} set={opening} />
         <Picker title="Closing" subtitle={date(last)} display={format(last.value, account.currency)} choices={options.filter(item => item.id > first.date)} value={last.date} set={closing} />
         <Row title={snapshots ? "Value change" : "Balance change"} subtitle={snapshots && first.value > 0 ? `${((last.value / first.value - 1) * 100).toFixed(1)}% change, not return` : undefined}
           value={format(last.value - first.value, account.currency, true)} onPress={() => go(`/accounts/${account.id}?from=${isoDay(from.setDate(from.getDate() + 1))}&to=${last.date}`)} />
       </Group>
-    </> : <Text style={styles.label}>Choose a longer range to compare balances.</Text>}
+    </> : <Text style={[styles.label, { marginHorizontal: MARGIN }]}>Choose a longer range to compare balances.</Text>}
   </View>;
 }
 
@@ -319,7 +338,8 @@ function Holdings({ account }: { account: Account }) {
 
 const styles = StyleSheet.create({
   root: { flex: 1, flexDirection: "row" }, head: { gap: 6, paddingHorizontal: 4 },
-  account: { paddingHorizontal: 16, paddingVertical: 12, minHeight: 62, flexDirection: "row", alignItems: "center", gap: 10 },
+  account: { paddingHorizontal: MARGIN, paddingVertical: 10, minHeight: 60, flexDirection: "row", alignItems: "center", gap: 12 },
+  block: { paddingHorizontal: MARGIN, paddingVertical: 14, flexDirection: "row", alignItems: "center", gap: 12 },
   groupTitle: { flexDirection: "row", justifyContent: "space-between", flexWrap: "wrap", marginHorizontal: 16, gap: 4 },
   caption: { fontSize: 15, fontWeight: "600", color: C.label, opacity: 0.72 },
   label: { fontSize: 15, color: C.label, opacity: 0.75 }, name: { fontSize: 17, color: C.label, fontWeight: "500" },
