@@ -60,7 +60,6 @@ import {
   Surface,
   TabularText,
   useMenu,
-  useWideLayout,
 } from "./ui";
 
 const GROUP_LABELS: Record<AccountGroup, string> = {
@@ -146,7 +145,6 @@ function NetWorthView({
   currency: string;
 }) {
   const { go } = useMoney();
-  const wide = useWideLayout();
   const [scrubIdx, setScrubIdx] = useState<number | null>(null);
 
   const hasFxGap = report.missingRates || report.leftOut.length > 0;
@@ -373,18 +371,6 @@ function NetWorthView({
     </Group>
   ));
 
-  if (wide) {
-    return (
-      <View style={styles.wideSplit}>
-        <View style={{ flex: 1.15, gap: 20 }}>
-          {chartCard}
-          {moversCard}
-        </View>
-        <View style={{ flex: 0.9, gap: 20 }}>{accountGroups}</View>
-      </View>
-    );
-  }
-
   return (
     <View style={{ gap: 20 }}>
       {chartCard}
@@ -534,13 +520,11 @@ function SpendingView({
                 </Text>
               );
             })()
-          ) : (
+          ) : activeGroup ? (
             <Text style={styles.subLine}>
-              {report.months > 1
-                ? `${formatMoney(avgPerMonth, currency)} monthly average`
-                : "Total spending"}
+              {`${activeGroup.name} (${report.total > 0 ? formatPercent(activeGroup.amount / report.total) : "0%"})`}
             </Text>
-          )}
+          ) : null}
         </View>
 
         <Hairline />
@@ -566,10 +550,26 @@ function SpendingView({
             </TabularText>
           </Pressable>
           <View style={[styles.biCell, styles.biBorder]}>
-            <Text style={styles.biLabel}>Prior period</Text>
-            <TabularText style={styles.biVal}>
-              {comparable ? formatMoney(report.previousTotal, currency) : "—"}
-            </TabularText>
+            {comparable ? (
+              <>
+                <Text style={styles.biLabel}>Prior period</Text>
+                <TabularText style={styles.biVal}>
+                  {formatMoney(report.previousTotal, currency)}
+                </TabularText>
+              </>
+            ) : report.groups[0] ? (
+              <>
+                <Text style={styles.biLabel}>Top group</Text>
+                <TabularText style={styles.biVal}>
+                  {`${report.groups[0].name} (${report.total > 0 ? formatPercent(report.groups[0].amount / report.total) : "0%"})`}
+                </TabularText>
+              </>
+            ) : (
+              <>
+                <Text style={styles.biLabel}>Prior period</Text>
+                <TabularText style={styles.biVal}>—</TabularText>
+              </>
+            )}
           </View>
         </View>
       </Surface>

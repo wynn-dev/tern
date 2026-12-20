@@ -93,19 +93,42 @@ export type MoneyOptions = {
 export function formatMoney(cents: number, currency: string, options: MoneyOptions = {}): string {
   const { signed = false, symbol = true, compact = false, whole = false } = options;
   const digits = currencyDigits(currency);
-  const key = `money:${currency}:${signed}:${symbol}:${compact}:${whole}`;
+  const major = cents / 10 ** digits;
+
+  if (compact) {
+    const abs = Math.abs(major);
+    const [scale, suffix] =
+      abs >= 1_000_000_000
+        ? [1_000_000_000, "B"]
+        : abs >= 1_000_000
+          ? [1_000_000, "M"]
+          : abs >= 1_000
+            ? [1_000, "k"]
+            : [1, ""];
+    const scaled = major / scale;
+    const maxFrac = suffix && Math.abs(scaled) < 100 ? 1 : 0;
+    const key = `compact:${currency}:${signed}:${symbol}:${maxFrac}`;
+    const fmt = numberFormat(key, {
+      ...(symbol
+        ? { style: "currency", currency, currencyDisplay: "symbol" }
+        : { style: "decimal" }),
+      minimumFractionDigits: 0,
+      maximumFractionDigits: maxFrac,
+      signDisplay: signed ? "exceptZero" : "auto",
+    });
+    const base = fmt.format(scaled).replace(/-/g, MINUS);
+    return suffix ? base.replace(/(\d)(?=[^\d]*$)/, `$1${suffix}`) : base;
+  }
+
+  const key = `money:${currency}:${signed}:${symbol}:${whole}`;
   const fmt = numberFormat(key, {
     ...(symbol
       ? { style: "currency", currency, currencyDisplay: "symbol" }
       : { style: "decimal", minimumFractionDigits: digits, maximumFractionDigits: digits }),
-    ...(compact
-      ? { notation: "compact", minimumFractionDigits: 0, maximumFractionDigits: 1 }
-      : whole
-        ? { minimumFractionDigits: 0, maximumFractionDigits: 0 }
-        : {}),
+    ...(whole ? { minimumFractionDigits: 0, maximumFractionDigits: 0 } : {}),
     signDisplay: signed ? "exceptZero" : "auto",
   });
-  return fmt.format(cents / 10 ** digits).replace(/-/g, MINUS);
+  return fmt.format(major).replace(/-/g, MINUS);
 }
 
 export function formatLeft(available: number, currency: string): string {
@@ -130,7 +153,10 @@ export function formatQuantity(value: number, digits = 4): string {
 }
 
 function decimalSeparator(): string {
-  return numberFormat("decimal", {}).formatToParts(1.5).find((p) => p.type === "decimal")?.value ?? ".";
+  // Avoid Intl.NumberFormat.prototype.formatToParts (absent in Hermes iOS ICU).
+  const sample = numberFormat("decimal", {}).format(1.5);
+  const match = sample.match(/1([^\d]+)5/);
+  return match ? match[1] : ".";
 }
 
 export function formatAmountInput(cents: number, currency: string): string {
@@ -186,12 +212,17 @@ function isoDate(date: Date): string {
   if (!timeZone) return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
   let fmt = dateFormats.get("iso");
   if (!fmt) {
-    fmt = new Intl.DateTimeFormat("en-US", { year: "numeric", month: "2-digit", day: "2-digit", timeZone });
+    fmt = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", timeZone });
     dateFormats.set("iso", fmt);
   }
-  const parts = fmt.formatToParts(date);
-  const part = (type: string) => parts.find((p) => p.type === type)?.value;
-  return `${part("year")}-${part("month")}-${part("day")}`;
+  const formatted = fmt.format(date);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(formatted)) return formatted;
+  if (typeof fmt.formatToParts === "function") {
+    const parts = fmt.formatToParts(date);
+    const part = (type: string) => parts.find((p) => p.type === type)?.value;
+    return `${part("year")}-${part("month")}-${part("day")}`;
+  }
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
 export function today(now: Date = new Date()): string {
@@ -327,21 +358,40 @@ export function formatDayTime(iso: string, now: Date = new Date()): string {
   return `${formatDate(isoDate(then), now)} ${formatTime(iso)}`;
 }
 
+function formatRelativeUnit(value: number, unit: "minute" | "hour" | "day"): string {
+  if (typeof Intl.RelativeTimeFormat === "function") {
+    let fmt = relativeFormats.get("short");
+    if (!fmt) {
+      try {
+        fmt = new Intl.RelativeTimeFormat(englishLocale(), { numeric: "auto", style: "short" });
+        relativeFormats.set("short", fmt);
+      } catch {
+        fmt = undefined;
+      }
+    }
+    if (fmt) return fmt.format(value, unit);
+  }
+  if (unit === "day") {
+    if (value === 0) return "today";
+    if (value === -1) return "yesterday";
+    if (value === 1) return "tomorrow";
+  }
+  const abs = Math.abs(value);
+  const label =
+    unit === "minute" ? "min" : unit === "hour" ? "hr" : abs === 1 ? "day" : "days";
+  return value < 0 ? `${abs} ${label} ago` : `in ${abs} ${label}`;
+}
+
 export function formatRelative(iso: string, now: Date = new Date()): string {
   const then = new Date(iso);
   const seconds = Math.round((then.getTime() - now.getTime()) / 1000);
   const abs = Math.abs(seconds);
   if (abs < 45) return "just now";
-  let fmt = relativeFormats.get("short");
-  if (!fmt) {
-    fmt = new Intl.RelativeTimeFormat(englishLocale(), { numeric: "auto", style: "short" });
-    relativeFormats.set("short", fmt);
-  }
-  if (abs < 3600) return fmt.format(Math.round(seconds / 60), "minute");
-  if (abs < 6 * 3600) return fmt.format(Math.round(seconds / 3600), "hour");
+  if (abs < 3600) return formatRelativeUnit(Math.round(seconds / 60), "minute");
+  if (abs < 6 * 3600) return formatRelativeUnit(Math.round(seconds / 3600), "hour");
   const days = Math.round((utc(isoDate(then)).getTime() - utc(isoDate(now)).getTime()) / 86_400_000);
-  if (days === 0) return fmt.format(Math.round(seconds / 3600), "hour");
-  if (Math.abs(days) <= 7) return fmt.format(days, "day");
+  if (days === 0) return formatRelativeUnit(Math.round(seconds / 3600), "hour");
+  if (Math.abs(days) <= 7) return formatRelativeUnit(days, "day");
   return formatDate(isoDate(then), now);
 }
 
@@ -401,12 +451,11 @@ export function localiseAmounts(text: string): string {
   if (!storedAmount) {
     const currencies = new Map<string, string>();
     for (const currency of STORED_CURRENCIES) {
+      // Avoid Intl.NumberFormat.prototype.formatToParts (absent in Hermes iOS ICU).
       const prefix = new Intl.NumberFormat("en", { style: "currency", currency })
-        .formatToParts(1)
-        .filter((p) => p.type === "currency" || p.type === "literal")
-        .map((p) => p.value)
-        .join("");
-      currencies.set(prefix.trim(), currency);
+        .format(1)
+        .replace(/[\d.,\s\u00a0]/g, "");
+      if (prefix) currencies.set(prefix, currency);
     }
     const symbols = [...currencies.keys()]
       .sort((a, b) => b.length - a.length)

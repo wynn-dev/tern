@@ -200,13 +200,19 @@ function EmptyHome() {
 
 function NeedsYouBlock({ data }: { data: HomeData }) {
   const { go } = useMoney();
-  const topOverspent = data.overspent.slice(0, 3);
-  const extraOverspent = Math.max(0, data.overspent.length - 3);
+  const overspentTotal = useMemo(
+    () => data.overspent.reduce((sum, c) => sum + Math.abs(c.available), 0),
+    [data.overspent],
+  );
+  const overspentNames = useMemo(
+    () => data.overspent.slice(0, 3).map((c) => c.name).join(", "),
+    [data.overspent],
+  );
   const hasAnything =
     data.connIssues.length > 0 ||
     data.attentionGroups.length > 0 ||
     data.uncategorizedCount > 0 ||
-    topOverspent.length > 0;
+    data.overspent.length > 0;
 
   if (!hasAnything) return null;
 
@@ -252,32 +258,40 @@ function NeedsYouBlock({ data }: { data: HomeData }) {
       {data.uncategorizedCount > 0 ? (
         <Row
           icon="tray"
-          title="Uncategorized transactions"
-          subtitle="Assign categories to keep reports accurate"
-          value={String(data.uncategorizedCount)}
+          title="Uncategorized"
+          value={
+            <TabularText style={styles.rowAmount}>
+              {String(data.uncategorizedCount)}
+            </TabularText>
+          }
           onPress={() => go(transactionsUrl({ uncategorized: true }))}
         />
       ) : null}
 
-      {topOverspent.map((cat) => (
+      {data.overspent.length === 1 ? (
         <Row
-          key={`over-${cat.id}`}
           icon="exclamationmark.circle"
-          color={C.red}
-          title={cat.name}
+          title={data.overspent[0].name}
           subtitle="Over plan"
           value={
             <TabularText style={[styles.rowAmount, { color: C.red }]}>
-              {formatMoney(-cat.available, data.currency)}
+              {formatMoney(-data.overspent[0].available, data.currency)}
             </TabularText>
           }
-          onPress={() => go(budgetUrl(data.month, { categoryId: cat.id }))}
+          onPress={() =>
+            go(budgetUrl(data.month, { categoryId: data.overspent[0].id }))
+          }
         />
-      ))}
-
-      {extraOverspent > 0 ? (
+      ) : data.overspent.length > 1 ? (
         <Row
-          title={`${extraOverspent} more over plan`}
+          icon="exclamationmark.circle"
+          title={`${data.overspent.length} over plan`}
+          subtitle={overspentNames}
+          value={
+            <TabularText style={[styles.rowAmount, { color: C.red }]}>
+              {formatMoney(overspentTotal, data.currency)}
+            </TabularText>
+          }
           onPress={() => go(budgetUrl(data.month))}
         />
       ) : null}
@@ -466,10 +480,12 @@ function PlanBlock({
       ]}
     >
       <View style={styles.planTop}>
-        <View style={{ flex: 1, gap: 2 }}>
-          <Text style={styles.kicker}>
-            {goalAmount !== null ? "MONTHLY GOAL" : "MONTHLY PLAN"}
-          </Text>
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          {embedded ? (
+            <Text style={styles.kicker}>
+              {goalAmount !== null ? "MONTHLY GOAL" : "MONTHLY PLAN"}
+            </Text>
+          ) : null}
           <TabularText style={styles.mediumNumber}>
             {formatMoney(plan.used, data.currency)}
           </TabularText>
@@ -519,7 +535,7 @@ function PlanBlock({
   return (
     <View style={styles.sectionBlock}>
       <SectionHeader
-        title="Plan"
+        title={goalAmount !== null ? "Monthly Goal" : "Monthly Plan"}
         actionLabel={formatMonthShort(data.month)}
         onAction={() => go(budgetUrl(data.month))}
       />
@@ -528,7 +544,7 @@ function PlanBlock({
   );
 }
 
-function NetWorthBlock({ data }: { data: HomeData }) {
+function NetWorthBlock({ data, fullWidth }: { data: HomeData; fullWidth?: boolean }) {
   const { go } = useMoney();
   const nw = data.netWorth;
   if (!nw) return null;
@@ -562,8 +578,7 @@ function NetWorthBlock({ data }: { data: HomeData }) {
             pressed && { backgroundColor: C.selected },
           ]}
         >
-          <View style={{ flex: 1, gap: 4 }}>
-            <Text style={styles.kicker}>TOTAL</Text>
+          <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
             {hasFxGap ? (
               <View style={{ gap: 2 }}>
                 {nativeTotals.slice(0, 3).map((item) => (
@@ -579,6 +594,9 @@ function NetWorthBlock({ data }: { data: HomeData }) {
             )}
             {!hasFxGap && change !== null ? (
               <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.85}
                 style={[
                   styles.subLine,
                   change >= 0 ? { color: C.green } : { color: C.red },
@@ -590,8 +608,12 @@ function NetWorthBlock({ data }: { data: HomeData }) {
           </View>
 
           {!hasFxGap && points.length > 1 ? (
-            <View style={{ width: 112 }}>
-              <NetWorthSparkline points={points} positive={(change ?? 0) >= 0} />
+            <View style={{ width: fullWidth ? 168 : 96 }}>
+              <NetWorthSparkline
+                points={points}
+                positive={(change ?? 0) >= 0}
+                height={fullWidth ? 52 : 42}
+              />
             </View>
           ) : null}
         </Pressable>
@@ -626,8 +648,15 @@ function NetWorthBlock({ data }: { data: HomeData }) {
                     pressed && { backgroundColor: C.selected },
                   ]}
                 >
-                  <Text style={styles.compLabel}>{bucket.label}</Text>
-                  <TabularText style={styles.compValue}>
+                  <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.85}
+                    style={styles.compLabel}
+                  >
+                    {bucket.label}
+                  </Text>
+                  <TabularText minimumFontScale={0.8} style={styles.compValue}>
                     {formatMoney(bucket.value, data.currency)}
                   </TabularText>
                 </Pressable>
@@ -729,24 +758,26 @@ function ConceptA({ data }: { data: HomeData }) {
 
   if (wide) {
     return (
-      <View style={styles.wideColumns}>
-        <View style={{ flex: 1.25, gap: 20 }}>
-          <NeedsYouBlock data={data} />
-          {spendingSurface}
+      <View style={{ gap: 20 }}>
+        <View style={styles.wideColumns}>
+          <View style={{ flex: 1.25, minWidth: 0, gap: 20 }}>
+            {spendingSurface}
+          </View>
+          <View style={{ flex: 0.9, minWidth: 0, gap: 20 }}>
+            <NeedsYouBlock data={data} />
+            <PlanBlock data={data} />
+            <UpcomingBlock data={data} />
+          </View>
         </View>
-        <View style={{ flex: 0.9, gap: 20 }}>
-          <PlanBlock data={data} />
-          <NetWorthBlock data={data} />
-          <UpcomingBlock data={data} />
-        </View>
+        <NetWorthBlock data={data} fullWidth />
       </View>
     );
   }
 
   return (
     <View style={{ gap: 20 }}>
-      <NeedsYouBlock data={data} />
       {spendingSurface}
+      <NeedsYouBlock data={data} />
       <PlanBlock data={data} />
       <NetWorthBlock data={data} />
       <UpcomingBlock data={data} />
@@ -910,32 +941,20 @@ function ConceptB({ data }: { data: HomeData }) {
       />
       <Surface>
         <View style={styles.paceHeader}>
-          <View style={styles.paceTopRow}>
-            <Text style={styles.kicker}>
-              {scrubDay !== null
-                ? formatDate(addDays(firstDay(data.spendingByDay.current.month), scrubDay - 1)).toUpperCase()
-                : "PACE VS LAST MONTH"}
-            </Text>
-            {scrubDay !== null ? (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => setScrubDay(null)}
-                hitSlop={8}
-              >
-                <Text style={styles.linkSm}>Reset</Text>
-              </Pressable>
-            ) : (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => go(reportUrl("spending", { range: "this-month" }))}
-                hitSlop={8}
-              >
-                <Text style={styles.linkSm}>Report</Text>
-              </Pressable>
-            )}
-          </View>
           {scrubDay !== null ? (
             <>
+              <View style={styles.paceTopRow}>
+                <Text style={styles.kicker}>
+                  {formatDate(addDays(firstDay(data.spendingByDay.current.month), scrubDay - 1)).toUpperCase()}
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setScrubDay(null)}
+                  hitSlop={8}
+                >
+                  <Text style={styles.linkSm}>Reset</Text>
+                </Pressable>
+              </View>
               <TabularText style={styles.mediumNumber}>
                 {formatMoney(briefScrubAmt, data.currency)}
               </TabularText>
@@ -946,16 +965,26 @@ function ConceptB({ data }: { data: HomeData }) {
               </Text>
             </>
           ) : (
-            <Text
-              numberOfLines={1}
-              style={[
-                styles.briefPaceHeadline,
-                pace?.tone === "good" && { color: C.green },
-                pace?.tone === "warn" && { color: C.orange },
-              ]}
-            >
-              {pace ? pace.text : formatMonth(data.month)}
-            </Text>
+            <View style={styles.paceTopRow}>
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.briefPaceHeadline,
+                  { flex: 1 },
+                  pace?.tone === "good" && { color: C.green },
+                  pace?.tone === "warn" && { color: C.orange },
+                ]}
+              >
+                {pace ? pace.text : formatMonth(data.month)}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => go(reportUrl("spending", { range: "this-month" }))}
+                hitSlop={8}
+              >
+                <Text style={styles.linkSm}>Report</Text>
+              </Pressable>
+            </View>
           )}
         </View>
         <View style={styles.chartPad}>
@@ -997,8 +1026,8 @@ function ConceptB({ data }: { data: HomeData }) {
       <View style={{ gap: 20 }}>
         {topLedger}
         <View style={styles.wideColumns}>
-          <View style={{ flex: 1.2, gap: 20 }}>{unifiedInstrument}</View>
-          <View style={{ flex: 0.95, gap: 20 }}>
+          <View style={{ flex: 1.2, minWidth: 0, gap: 20 }}>{unifiedInstrument}</View>
+          <View style={{ flex: 0.95, minWidth: 0, gap: 20 }}>
             <NeedsYouBlock data={data} />
             {driversGroup}
             <UpcomingBlock data={data} />
@@ -1251,8 +1280,8 @@ function ConceptC({ data }: { data: HomeData }) {
   if (wide) {
     return (
       <View style={styles.wideColumns}>
-        <View style={{ flex: 1.25, gap: 20 }}>{lensCard}</View>
-        <View style={{ flex: 0.9, gap: 20 }}>
+        <View style={{ flex: 1.25, minWidth: 0, gap: 20 }}>{lensCard}</View>
+        <View style={{ flex: 0.9, minWidth: 0, gap: 20 }}>
           <NeedsYouBlock data={data} />
           {snapshot}
           <UpcomingBlock data={data} />

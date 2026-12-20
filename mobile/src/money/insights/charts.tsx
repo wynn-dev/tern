@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import {
   PanResponder,
   Pressable,
@@ -219,9 +219,10 @@ export function SpendingPaceChart({
     <Pressable
       onLayout={onLayout}
       onPress={responder.onPress}
+      style={[styles.chartBox, { height }]}
       {...responder.panHandlers}
     >
-      <Svg width={width} height={height} pointerEvents="none">
+      <Svg width={width} height={height} style={StyleSheet.absoluteFill} pointerEvents="none">
         <Defs>
           <LinearGradient id="paceFill" x1="0" y1="0" x2="0" y2="1">
             <Stop offset="0%" stopColor={ink.accent} stopOpacity={ink.dark ? 0.16 : 0.1} />
@@ -420,8 +421,8 @@ export function NetWorthSparkline({
   if (points.length < 2) return null;
 
   return (
-    <View onLayout={onLayout} style={{ height }}>
-      <Svg width={width} height={height}>
+    <View onLayout={onLayout} style={[styles.chartBox, { height }]}>
+      <Svg width={width} height={height} style={StyleSheet.absoluteFill}>
         <Defs>
           <LinearGradient id="nwSpark" x1="0" y1="0" x2="0" y2="1">
             <Stop offset="0%" stopColor={stroke} stopOpacity={ink.dark ? 0.22 : 0.14} />
@@ -502,9 +503,10 @@ export function NetWorthTrendChart({
     <Pressable
       onLayout={onLayout}
       onPress={responder.onPress}
+      style={[styles.chartBox, { height }]}
       {...responder.panHandlers}
     >
-      <Svg width={width} height={height} pointerEvents="none">
+      <Svg width={width} height={height} style={StyleSheet.absoluteFill} pointerEvents="none">
         <Defs>
           <LinearGradient id="nwTrend" x1="0" y1="0" x2="0" y2="1">
             <Stop offset="0%" stopColor={ink.accent} stopOpacity={ink.dark ? 0.18 : 0.1} />
@@ -798,9 +800,10 @@ export function GroupedColumnsChart({
     <Pressable
       onLayout={onLayout}
       onPress={responder.onPress}
+      style={[styles.chartBox, { height }]}
       {...responder.panHandlers}
     >
-      <Svg width={width} height={height} pointerEvents="none">
+      <Svg width={width} height={height} style={StyleSheet.absoluteFill} pointerEvents="none">
         {[0, 0.5, 1].map((t) => {
           const y = baseY - t * plotH;
           return (
@@ -945,9 +948,10 @@ export function DivergingBarsChart({
     <Pressable
       onLayout={onLayout}
       onPress={responder.onPress}
+      style={[styles.chartBox, { height }]}
       {...responder.panHandlers}
     >
-      <Svg width={width} height={height} pointerEvents="none">
+      <Svg width={width} height={height} style={StyleSheet.absoluteFill} pointerEvents="none">
         <Line
           x1={padLeft}
           y1={zeroY}
@@ -1092,9 +1096,10 @@ export function HistoryBarsChart({
     <Pressable
       onLayout={onLayout}
       onPress={responder.onPress}
+      style={[styles.chartBox, { height }]}
       {...responder.panHandlers}
     >
-      <Svg width={width} height={height} pointerEvents="none">
+      <Svg width={width} height={height} style={StyleSheet.absoluteFill} pointerEvents="none">
         <Line
           x1={padLeft}
           y1={zeroY}
@@ -1172,14 +1177,25 @@ export function RenewalStripChart({
   onSelectDate: (date: string | null) => void;
 }) {
   const ink = useThemeInk();
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const weights = useMemo(
     () => days.map((d) => renewalDayWeight(data, d.items)),
     [data, days],
   );
   const maxWeight = Math.max(...weights, 1);
 
+  useEffect(() => {
+    if (!selectedDate) return;
+    const idx = days.findIndex((d) => d.date === selectedDate);
+    if (idx >= 0) {
+      const targetX = Math.max(0, idx * 36 - 72);
+      scrollRef.current?.scrollTo({ x: targetX, animated: true });
+    }
+  }, [selectedDate, days]);
+
   return (
     <ScrollView
+      ref={scrollRef}
       horizontal
       showsHorizontalScrollIndicator={false}
       contentContainerStyle={styles.stripContent}
@@ -1248,6 +1264,12 @@ export function RenewalStripChart({
 }
 
 const styles = StyleSheet.create({
+  chartBox: {
+    width: "100%",
+    minWidth: 0,
+    overflow: "hidden",
+    position: "relative",
+  },
   barRow: {
     paddingHorizontal: 18,
     paddingVertical: 12,

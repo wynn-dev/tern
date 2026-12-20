@@ -9,6 +9,7 @@ import {
   formatLeft,
   formatMoney,
   formatPercent,
+  formatRelative,
   fromPickerDate,
   inDaysLabel,
   lastDay,
@@ -67,6 +68,18 @@ describe("insights format", () => {
     expect(dates).toEqual(["2026-01-31", "2026-02-28", "2026-03-31", "2026-04-30"]);
     const weekly = renewalDates("2026-05-01", "weekly", "2026-05-01", "2026-05-16");
     expect(weekly).toEqual(["2026-05-01", "2026-05-08", "2026-05-15"]);
+  });
+
+  it("formats compact chart axis amounts reliably without Intl notation:compact", () => {
+    setInsightsLocale("en-GB");
+    expect(formatMoney(2727070, "EUR", { compact: true })).toBe("€27.3k");
+    expect(formatMoney(600000, "EUR", { compact: true })).toBe("€6k");
+    expect(formatMoney(-300000, "EUR", { compact: true })).toBe("−€3k");
+    expect(formatMoney(45000, "EUR", { compact: true })).toBe("€450");
+    expect(formatMoney(125000000, "USD", { compact: true })).toBe("US$1.3M");
+    expect(
+      formatRelative("2026-12-20T14:00:00Z", new Date("2026-12-20T14:05:00Z")),
+    ).toContain("5");
   });
 
   it("localises server-formatted currency amounts into the active locale", () => {
