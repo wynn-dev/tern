@@ -309,7 +309,7 @@ export function groupAttentionItems(items: AttentionItem[], uncategorized = 0, o
   if (uncategorized > 0) represented.add("uncategorized");
   for (const item of items) {
     if (represented.has(item.id)) continue;
-    const key = `${item.text}\u0000${item.action.label}`;
+    const key = "post" in item.action ? item.id : `${item.text}\u0000${item.action.label}`;
     byKey.set(key, [...(byKey.get(key) ?? []), item]);
   }
   return [...byKey.values()];

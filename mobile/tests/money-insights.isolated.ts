@@ -38,7 +38,7 @@ mock.module(`${insights}/charts.tsx`, () => ({
 const go = mock(() => {});
 const discard = mock(() => {});
 const api = mock(async (path: string) => ({ total: path.includes("categoryId=2") ? 1 : 0 }));
-const money = { settings: { currency: "GBP" }, owner: true, go, api };
+const money = { settings: { currency: "GBP" }, owner: true, go, api, notify() {} };
 const data = new Map<string, unknown>();
 mock.module(`${root}/money/native.tsx`, () => ({
   useMoney: () => money, useRead: (path: string) => ({ data: data.get(path) }), useDirty() {}, discard,
@@ -99,6 +99,25 @@ test("Home add requires an open account and restricted attention has no live ret
   const row = find(needs(), "Row", "Failed");
   expect(row.props.onPress).toBeUndefined();
   expect(row.props.subtitle).toContain("computer");
+});
+
+test("identical bank failures each have a named Retry for the right link", async () => {
+  const links = ["North Bank", "South Bank"].map((bank, index) => ({
+    id: index + 1, bank, state: "active", daysLeft: 30, lastError: "Timed out",
+  }));
+  data.set("/accounts", [{ closed: false }]);
+  data.set("/connections/enable-banking", { links });
+  data.set("/attention", { items: links.map(({ id }) => ({
+    id: `bank:${id}`, text: "Bank sync failed: timed out", who: "person",
+    action: { label: "Retry", post: `/api/connections/enable-banking/links/${id}/sync` },
+  })) });
+  const home = render(HomeScreen, {});
+  const brief = child(find(home(), "FinancialBrief"));
+  const needs = child(find(brief(), "NeedsYouBlock"));
+  const retries = nodes(needs()).filter(node => node.props.value === "Retry");
+  expect(retries.map(node => node.props.title)).toEqual(links.map(link => link.bank));
+  for (const retry of retries) await retry.props.onPress();
+  expect(api.mock.calls.map(([path]) => path)).toEqual(links.map(link => `/connections/enable-banking/links/${link.id}/sync`));
 });
 
 test("Custom opens on the report dates without navigating until Apply", () => {

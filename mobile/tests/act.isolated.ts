@@ -389,6 +389,23 @@ test("an archive made offline, the app then closed, is done again as it next ope
   expect(files.get("waiting-actions.json")).toBeUndefined();
 });
 
+test("a refused replay of offline Star reconciles a reader loaded while the request was pending", async () => {
+  const requested = Promise.withResolvers<void>();
+  const response = Promise.withResolvers<Response>();
+  globalThis.fetch = (() => { requested.resolve(); return response.promise; }) as unknown as typeof fetch;
+  files.set("waiting-actions.json", [{ server: "http://tern", account: "a1", thread: "t1", action: "star", undo: false }]);
+  useSession.setState({ loaded: false });
+  useSession.setState({ loaded: true, pairing: { server: "http://tern", token: "tok", deviceId: null } });
+  await requested.promise;
+  const query = { queryKey: ["thread", "a1", "t1"], staleTime: 60_000, queryFn: async () => ({ thread: row("t1", 3) }) };
+  await queryClient.prefetchQuery(query);
+  expect(queryClient.getQueryData<{ thread: Thread }>(query.queryKey)?.thread.starred).toBe(1);
+  response.resolve(new Response("{}", { status: 500 }));
+  await tick();
+  expect(files.has("waiting-actions.json")).toBe(false);
+  expect((await queryClient.fetchQuery(query)).thread.starred).toBe(0);
+});
+
 test("an action waiting for one Tern isn't asked of the next one paired", async () => {
   window.width = 900;
   const tern = offline();

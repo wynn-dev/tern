@@ -340,13 +340,14 @@ function resumeActions() {
     unanswered.add(op);
     selfEcho.record(k.account, k.thread);
     void ask(k)
-      .catch(() => {
-        selfEcho.release(k.account, k.thread);
-        void queryClient.invalidateQueries({ queryKey: ["threads"] });
-      })
       .finally(() => {
         unanswered.delete(op);
         scheduleAccountsRefresh();
+      })
+      .catch(() => {
+        selfEcho.release(k.account, k.thread);
+        void queryClient.invalidateQueries({ queryKey: ["threads"] });
+        void queryClient.invalidateQueries({ queryKey: ["thread", k.account, k.thread], exact: true });
       });
   }
 }

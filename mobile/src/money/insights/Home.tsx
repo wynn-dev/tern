@@ -79,6 +79,7 @@ type HomeData = {
   netWorth?: NetWorthReport;
   subscriptions?: Subscriptions;
   attentionGroups: AttentionItem[][];
+  bankLinks: EnableBankingStatus["links"];
   connIssues: ConnectionIssue[];
   uncategorizedCount: number;
   overspent: { id: number; name: string; available: number }[];
@@ -169,7 +170,11 @@ function NeedsYouBlock({ data }: { data: HomeData }) {
 
       {data.attentionGroups.map((group) => {
         const first = group[0];
-        const [title, detail] = splitAttentionText(localiseAmounts(first.text));
+        const text = localiseAmounts(first.text);
+        const [title, detail] = splitAttentionText(text);
+        const bank = first.id.startsWith("bank:") && "post" in first.action && first.action.post.endsWith("/sync")
+          ? data.bankLinks.find(link => `bank:${link.id}` === first.id)?.bank ?? `Bank connection ${first.id.slice(5)}`
+          : undefined;
         const key = `att-${first.id}`;
         const restricted = !owner && ("post" in first.action || first.action.to === "/settings");
         return (
@@ -177,8 +182,8 @@ function NeedsYouBlock({ data }: { data: HomeData }) {
             key={key}
             icon={first.who === "person" ? "exclamationmark.circle" : "bell"}
             color={first.who === "person" ? ink.orange : C.label}
-            title={title}
-            subtitle={restricted ? "Manage this connection on your computer." : detail}
+            title={bank ?? title}
+            subtitle={restricted ? "Manage this connection on your computer." : bank ? text : detail}
             value={
               restricted ? undefined : data.busyKey === key
                 ? "Working…"
@@ -853,6 +858,7 @@ export function HomeScreen({ through }: { through?: string }) {
     netWorth: netWorthQ.data,
     subscriptions: subsQ.data,
     attentionGroups: groupAttentionItems(attentionQ.data?.items ?? [], uncatQ.data?.total, overspent),
+    bankLinks: ebQ.data?.links ?? [],
     connIssues,
     uncategorizedCount: uncatQ.data?.total ?? 0,
     overspent,
