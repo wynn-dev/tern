@@ -1,5 +1,5 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { C } from "@/components/theme";
 import type { HistoryLine } from "../../../money/src/shared/activity";
@@ -7,6 +7,7 @@ import type { Account, CategoryGroup, NewTransaction, Page as Result, Payee, Tra
 import { ChoiceSheet, confirm, DateRow, Picker, SegmentedControl, SwitchRow, useAction, useDebounce } from "./Controls";
 import { decimal, minor, search, today } from "./data";
 import { transactionDay } from "./format";
+import { sourceName } from "./insights/logic";
 import { changes, deletion, takesCategory, transactionTitle } from "./ledger";
 import { Amount, Button, Field, Group, IconButton, Load, Page, Row, Sheet, useMoney, useRead } from "./native";
 
@@ -69,7 +70,6 @@ export function EntryEditor({ row: original, accounts, accountId, close, next }:
   const [draft, setDraft] = useState(initial);
   const change = (patch: Partial<typeof initial>) => setDraft(previous => ({ ...previous, ...patch }));
   const [picking, show] = useState(false);
-  const advance = useRef(false);
   const categories = useCategories();
   const account = accounts.find(item => item.id === draft.accountId);
   const other = accounts.find(item => item.id === draft.transferId);
@@ -79,7 +79,7 @@ export function EntryEditor({ row: original, accounts, accountId, close, next }:
   const quote = useRead<{ amount: number | null }>(fx && amount && !draft.received ? `/fx/convert${search({ amount, from: account!.currency, to: other.currency, date: draft.date })}` : null);
   const last = useRead<TransactionPage>(draft.payee.id && draft.payee.id !== initial.payee.id && !draft.categoryId && !other ? `/transactions?payeeId=${draft.payee.id}&limit=1` : null);
   const recent = last.data?.items[0];
-  const save = async () => {
+  const save = async (after: () => void) => {
     if (!account || amount == null || amount < 0) throw new Error("Choose an account and enter the amount without a sign.");
     if (fx && (received == null || received <= 0)) throw new Error(`Enter the amount in ${other.currency}.`);
     const input: NewTransaction = {
@@ -94,17 +94,21 @@ export function EntryEditor({ row: original, accounts, accountId, close, next }:
       if (Object.keys(patch).length) await api(`/transactions/${row.id}`, { method: "PATCH", body: patch });
     }
     notify(row ? "Changes saved" : "Transaction added");
-    if (advance.current && next) next(); else close();
+    after();
   };
-  const action = useAction();
   const canCategorize = account && takesCategory(accounts, account.id, draft.transferId);
   return <Sheet title={row ? "Edit Transaction" : "New Transaction"} dirty={JSON.stringify(initial) !== JSON.stringify(draft)}
-    onClose={close} disabled={action.busy} onSave={() => { advance.current = false; return save(); }}>
+    onClose={close} onSave={() => save(close)} onNext={next && (() => save(next))}>
     <SegmentedControl values={["Money Out", "Money In"]} selectedIndex={Number(draft.incoming)} onChange={event => change({ incoming: !!event.nativeEvent.selectedSegmentIndex })} />
     <Group>
       <Field label={account?.currency ?? "Amount"} keyboardType="decimal-pad" value={draft.value} placeholder="0" onChangeText={value => change({ value })} style={styles.figure} />
       <Picker title="Account" value={draft.accountId ?? null} choices={accounts.filter(item => !item.closed || item.id === draft.accountId)}
-        set={id => id && change({ accountId: id, transferId: id === draft.transferId ? null : draft.transferId, received: "" })} />
+        set={id => {
+          if (!id || id === draft.accountId) return;
+          const currency = accounts.find(item => item.id === id)?.currency;
+          change({ accountId: id, transferId: id === draft.transferId ? null : draft.transferId,
+            ...(currency !== account?.currency && { value: "", received: "" }) });
+        }} />
       <DateRow title="Date" value={draft.date} set={date => change({ date })} />
       <SwitchRow title="Pending" value={draft.pending} set={pending => change({ pending })} />
     </Group>
@@ -122,12 +126,11 @@ export function EntryEditor({ row: original, accounts, accountId, close, next }:
       {canCategorize && recent?.categoryId && <Button title={`Use ${recent.categoryName}`} onPress={() => change({ categoryId: recent.categoryId })} />}
     </Group>
     <Group><Field label="Notes" value={draft.notes} multiline onChangeText={notes => change({ notes })} /></Group>
-    {next && <Button title="Save and Next" onPress={() => action.run(async () => { advance.current = true; await save(); })} disabled={action.busy} />}
     {picking && <PayeePicker create onClose={() => show(false)} pick={payee => change({ payee: { id: payee.id, name: payee.name } })} />}
   </Sheet>;
 }
 
-export function Entry({ id, close, next }: { id: number; close?: () => void; next?: () => void }) {
+export function Entry({ id, close, split }: { id: number; close?: () => void; split?: boolean }) {
   const { go, back } = useMoney();
   const [edit, show] = useState(false);
   const accounts = useRead<Account[]>("/accounts");
@@ -139,7 +142,7 @@ export function Entry({ id, close, next }: { id: number; close?: () => void; nex
   const currency = (key: number) => accounts.data?.find(item => item.id === key)?.currency;
   return <Page title="Transaction" action={<View style={{ flexDirection: "row" }}>
     <IconButton title="Edit" icon="pencil" onPress={() => show(true)} />
-    {close && <IconButton title="Close" icon="xmark" onPress={close} />}
+    {split && <IconButton title="Close" icon="xmark" onPress={close} />}
   </View>}>
     <View style={{ alignItems: "center", gap: 6, paddingVertical: 16 }}>
       <Text style={styles.name}>{transactionTitle(row)}</Text>
@@ -157,10 +160,10 @@ export function Entry({ id, close, next }: { id: number; close?: () => void; nex
       {row.bookedDate && <Row title="Booked" value={transactionDay(row.bookedDate)} />}
     </Group>
     {history.data?.length ? <Group title="History">{history.data.map(line => <Row key={line.id} title={line.text}
-      subtitle={new Date(line.at).toLocaleString()} onPress={() => go(`/activity?entry=${line.batch}`)} />)}</Group> :
+      subtitle={`${sourceName(line.actor)}, ${new Date(line.at).toLocaleString()}`} onPress={() => go(`/activity?entry=${line.batch}`)} />)}</Group> :
       history.error && <Load error={history.error} retry={history.refetch} />}
     <Button title="Delete Transaction" destructive onPress={() => remove([row], close ?? back)} />
-    {edit && <EntryEditor row={row} accounts={accounts.data} close={() => show(false)} next={next} />}
+    {edit && <EntryEditor row={row} accounts={accounts.data} close={() => show(false)} />}
   </Page>;
 }
 

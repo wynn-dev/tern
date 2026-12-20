@@ -33,8 +33,10 @@ export const PAGES = {
 export type Page = (typeof PAGES)[keyof typeof PAGES][number]["to"];
 export type Place = Section | Page;
 
-export const pagesOf = (section: Section): readonly { to: Page; label: string }[] =>
-  (PAGES as Partial<Record<Section, readonly { to: Page; label: string }[]>>)[section] ?? [];
+export function pagesOf(section: Section, owner = true): readonly { to: Page; label: string }[] {
+  const pages = (PAGES as Partial<Record<Section, readonly { to: Page; label: string }[]>>)[section] ?? [];
+  return owner ? pages : pages.filter(page => page.to !== "/settings?section=connections");
+}
 
 export function pageOf(section: Section, value: unknown): Page | null {
   const pages = pagesOf(section);

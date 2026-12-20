@@ -176,6 +176,28 @@ test("a periodic check cannot cancel a transaction tap or open stale results", a
   }
 });
 
+test("Find remembers position but not results on Back and resets on a new scope, query or grant", async () => {
+  const { find, run, state, status } = fixture();
+  await find.resume();
+  await run();
+  find.remember(460);
+  await find.open(hit.id);
+  find.remember(0);
+  expect(state().results).toEqual({});
+  find.back();
+  await tick();
+  expect(find.position()).toBe(460);
+  find.scope("money");
+  expect(find.position()).toBe(0);
+  find.remember(32);
+  await run("other");
+  expect(find.position()).toBe(0);
+  find.remember(100);
+  status({ ...linked, context: "other" });
+  await find.refresh();
+  expect(find.position()).toBe(0);
+});
+
 test("temporary inactivity conceals the same editor until the latest check succeeds", async () => {
   const { find, state, run } = fixture();
   await find.resume(); await run(); await find.open(hit.id);

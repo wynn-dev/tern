@@ -1,6 +1,6 @@
 import { fetch } from "expo/fetch";
 import { router, Stack, useIsFocused } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, AppState, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useStore } from "zustand";
@@ -12,7 +12,6 @@ import { useSession } from "@/lib/session";
 import { heldGuard, setLeaveGuard } from "@/lib/leave";
 import { useSizeClass } from "@/lib/useSizeClass";
 import { usePlaces } from "@/components/PlaceButtons";
-import { moneyArrive } from "@/lib/places";
 import { createFind } from "./find";
 import { Closed, PAIR_FIRST, UNLINK_MESSAGE } from "./Closed";
 import { Results } from "./Results";
@@ -43,7 +42,7 @@ export function Workspace({ start }: { start: "money" | "find" }) {
   const { left, right, bottom } = useSafeAreaInsets();
   const regular = useSizeClass().sizeClass === "regular";
   // Money's places, once the Money open here says where it is: Tern draws them, Money draws none of its own
-  const [sections, setSections] = useState<(Where & { go: (to: Place) => void }) | null>(null);
+  const [sections, setSections] = useState<(Where & { go: (to: Place) => void; nested: boolean }) | null>(null);
   useEffect(() => {
     clearExports();
     beforeSignOut.add(find.exit);
@@ -104,18 +103,11 @@ export function Workspace({ start }: { start: "money" | "find" }) {
   // another place asks first about unsaved changes, as leaving does; Money's own Back history keeps the way back.
   // The place you're in, chosen again, goes back to its start and closes an open editor, as on the computer
   const go = (to: Place) => {
-    if (!places || stays(to, places)) return;
+    if (!places || (!places.nested && stays(to, places))) return;
     find.navigate(() => places.go(to), confirmDiscard);
   };
-  // a tap to Calendar and back opens a new Money: it goes back to the section it was left at (lib/places)
-  const arrived = useRef(false);
-  useEffect(() => {
-    if (start !== "money" || !places || access?.state !== "linked") return;
-    const back = moneyArrive(`${access.role}:${access.context}`, places.page ?? places.section, !arrived.current);
-    arrived.current = true;
-    if (back) places.go(back as Place);
-  }, [start, places, access]);
-  const pages = places ? pagesOf(places.section) : [];
+  const owner = access?.state === "linked" && access.role === "owner";
+  const pages = places ? pagesOf(places.section, owner) : [];
   return (
     <>
       <Stack.Screen options={{ title: screen.kind === "money" ? "Money" : screen.kind === "find" ? "Find" : "Mail",
@@ -153,7 +145,7 @@ export function Workspace({ start }: { start: "money" | "find" }) {
       <View style={{ flex: 1, flexDirection: "row", backgroundColor: C.bg, paddingLeft: left, paddingRight: right, opacity: suspended ? 0 : 1 }}
         pointerEvents={suspended ? "none" : "auto"} accessibilityElementsHidden={suspended} onAccessibilityEscape={back}>
         {/* before Money in the row, which keeps its place in the tree when the Duo folds: an edit open in it stays */}
-        {places && regular ? <Sidebar where={places} bottom={bottom} onGo={go} /> : null}
+        {places && regular ? <Sidebar where={places} bottom={bottom} owner={owner} onGo={go} /> : null}
         <View style={{ flex: 1, paddingBottom: screen.kind === "mail" ? bottom : 0 }}>
         {!server ? <Empty icon="lock" title="Pair with Tern First" line={PAIR_FIRST} /> : !active && !suspended ? null :
           screen.kind === "mail" ? <Reader standalone account={screen.account} thread={screen.thread} /> :

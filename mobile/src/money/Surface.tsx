@@ -7,6 +7,7 @@ import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useStore } from "zustand";
 import { C } from "@/components/theme";
+import { moneyArrive } from "@/lib/places";
 import type { Settings } from "../../../money/src/shared/types";
 import { Accounts } from "./Accounts";
 import { externalPage, formatter } from "./data";
@@ -28,7 +29,7 @@ type Props = {
   open?: number;
   onBack(handler: (() => void) | null): void;
   onFind(): void;
-  onSections(sections: (Where & { go(to: Place): void }) | null): void;
+  onSections(sections: (Where & { go(to: Place): void; nested: boolean }) | null): void;
 };
 
 type Notice = { message: string; undo?: () => void | Promise<void> };
@@ -41,12 +42,20 @@ export function Surface(props: Props) {
 }
 
 function Ledger({ find, context, role, open, onBack, onFind, onSections, client }: Props & { client: QueryClient }) {
-  const refresh = useCallback(() => client.invalidateQueries(), [client]);
+  const refresh = useCallback(async () => {
+    await client.cancelQueries();
+    await client.invalidateQueries();
+  }, [client]);
   const session = useMemo(() => moneySession(find, context, role, refresh), [find, context, role, refresh]);
   const { api, active, ready, signal } = session;
   const suspended = useStore(find.store, state => !!state.suspended);
-  const [stack, setStack] = useState([open ? `/transactions/${open}` : "/"]);
-  const path = stack[stack.length - 1];
+  const grant = `${role}:${context}`;
+  const [initial] = useState(() => open ? `/transactions/${open}` : moneyArrive(grant, "/", true) ?? "/");
+  const serial = useRef(0);
+  const [stack, setStack] = useState([{ path: initial, key: 0 }]);
+  const { path } = stack[stack.length - 1];
+  const [dismissDetail, setDismissDetail] = useState<(() => void) | null>(null);
+  const detailBack = useCallback((action: (() => void) | null) => setDismissDetail(() => action), []);
   const [notice, setNotice] = useState<Notice>();
   const [pendingBank, waitForBank] = useState<{ flow: string; expires: number }>();
   const { bottom } = useSafeAreaInsets();
@@ -61,28 +70,33 @@ function Ledger({ find, context, role, open, onBack, onFind, onSections, client 
     mark(Symbol(), false);
     return () => { close(); client.clear(); onBack(null); onSections(null); };
   }, [session, client, mark, onBack, onSections]);
-  const go = useCallback((to: string, opts?: { replace?: boolean }) => {
+  const go = useCallback((to: string, opts?: { replace?: boolean; discarded?: boolean }) => {
     if (!active()) return;
     Keyboard.dismiss();
+    const key = ++serial.current;
     setStack(previous => {
-      if (opts?.replace) return [...previous.slice(0, -1), to];
-      const index = previous.indexOf(to);
-      return index >= 0 ? previous.slice(0, index + 1) : [...previous, to];
+      if (opts?.replace) return [...previous.slice(0, -1), { ...previous[previous.length - 1], path: to }];
+      const history = opts?.discarded ? previous.slice(0, -1) : previous;
+      const index = history.findIndex(item => item.path === to);
+      return index >= 0 ? history.slice(0, index + 1) : [...history, { key, path: to }];
     });
   }, [active]);
   const back = useCallback(() => {
     if (!active()) return;
     Keyboard.dismiss();
-    if (stack.length > 1) setStack(stack.slice(0, -1));
+    if (dismissDetail) dismissDetail();
+    else if (stack.length > 1) setStack(stack.slice(0, -1));
     else if (open) find.back();
     else go("/", { replace: true });
-  }, [active, stack, open, find, go]);
+  }, [active, stack, open, find, go, dismissDetail]);
   useLayoutEffect(() => {
-    onSections({ ...location(path), go });
-    onBack(stack.length > 1 ? back : null);
-  }, [onSections, onBack, path, stack, go, back]);
+    const where = location(path);
+    if (!open) moneyArrive(grant, where.page ?? where.section, false);
+    onSections({ ...where, nested: path.includes("#"), go: to => go(to, { discarded: dirty.current.size > 0 }) });
+    onBack(stack.length > 1 || dismissDetail ? back : null);
+  }, [onSections, onBack, path, stack, go, back, grant, open, dismissDetail]);
   const swipe = usePanGesture({
-    enabled: !suspended && (stack.length > 1 || !!open), runOnJS: true,
+    enabled: !suspended && (stack.length > 1 || !!open || !!dismissDetail), runOnJS: true,
     hitSlop: { left: 0, width: 24 }, activeOffsetX: 16, failOffsetY: [-12, 12],
     onDeactivate: event => {
       if (!event.canceled && (event.translationX > 80 || event.velocityX > 600)) find.navigate(back, discard);
@@ -92,9 +106,15 @@ function Ledger({ find, context, role, open, onBack, onFind, onSections, client 
     queryFn: ({ signal }) => api<Settings>("/settings", undefined, signal) });
   useEffect(() => {
     if (!active()) return;
-    const paths = open ? ["/accounts", `/transactions/${open}`, `/activity/transactions/${open}`] : ["/accounts", "/attention"];
+    const paths = open ? ["/accounts", `/transactions/${open}`, `/activity/transactions/${open}`] : initial === "/" ?
+      ["/accounts", "/attention", "/reports/spending-by-day", "/subscriptions", "/transactions?uncategorized=true&limit=1"] : ["/accounts"];
     for (const route of paths) void client.prefetchQuery({ queryKey: [route], queryFn: ({ signal }) => api(route, undefined, signal) });
-  }, [active, api, client, open]);
+  }, [active, api, client, open, initial]);
+  const hidden = useRef(false);
+  useEffect(() => {
+    if (!suspended && hidden.current && active()) void refresh();
+    hidden.current = suspended;
+  }, [active, refresh, suspended]);
   const format = useMemo(() => settings.data && formatter(settings.data), [settings.data]);
   const notify = useCallback((message: string, undo?: Notice["undo"]) => {
     if (active()) setNotice({ message, undo });
@@ -154,11 +174,11 @@ function Ledger({ find, context, role, open, onBack, onFind, onSections, client 
   const Pill = isLiquidGlassAvailable() ? GlassView : View;
   return <GestureDetector gesture={swipe}>
     <View style={{ flex: 1 }}>
-      {stack.map((route, index) => {
+      {stack.map(({ path: route, key }, index) => {
         const section = location(route).section;
         const Screen = section === "/accounts" ? Accounts : section === "/transactions" ? Transactions : section === "/settings" ? Preferences : Insights;
-        return <Activity key={index} mode={index === stack.length - 1 ? "visible" : "hidden"}>
-          <MoneyContext value={{ path: route, go, back, find: onFind, owner, settings: settings.data!, api, refresh, share, format, notify, followBank, mark, suspended }}>
+        return <Activity key={key} mode={index === stack.length - 1 ? "visible" : "hidden"}>
+          <MoneyContext value={{ path: route, go, back, detailBack, find: onFind, owner, settings: settings.data!, api, refresh, share, format, notify, followBank, mark, suspended }}>
             <Screen />
           </MoneyContext>
         </Activity>;

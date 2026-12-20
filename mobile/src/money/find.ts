@@ -22,9 +22,11 @@ export function createFind(api: ReturnType<typeof transport>, start: "money" | "
   let query: AbortController | undefined;
   let unlinking: AbortController | undefined;
   let active = false;
+  let scroll = 0;
   let interrupted: string | undefined;
 
   function clear() {
+    scroll = 0;
     interrupted = undefined;
     input.stop();
     query?.abort();
@@ -98,12 +100,17 @@ export function createFind(api: ReturnType<typeof transport>, start: "money" | "
   const input = searchInput(run);
   function edit(text: string, scope = get().scope) {
     if (!active) return;
+    scroll = 0;
     query?.abort();
     set({ text, scope, results: {} });
     input.typed(text);
   }
   return {
     store, edit, refresh, api,
+    position: () => scroll,
+    remember(offset: number) {
+      if (active && get().screen.kind === "find" && get().text) scroll = Math.max(0, offset);
+    },
     editor({ editorId, dirty }: { editorId?: number | null; dirty?: boolean }) {
       if ((!active && !get().suspended) || get().screen.kind !== "money") return;
       const valid = editorId === null || (typeof editorId === "number" && Number.isSafeInteger(editorId) && editorId > 0);

@@ -1,6 +1,6 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { SymbolView } from "expo-symbols";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ActionSheetIOS, ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 import Swipeable from "react-native-gesture-handler/ReanimatedSwipeable";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -28,7 +28,7 @@ export function Transactions() {
 }
 
 export function Register({ accounts, account }: { accounts: Account[]; account?: Account }) {
-  const { path, api, go, owner, format, notify, suspended } = useMoney();
+  const { path, api, go, detailBack, owner, format, notify, suspended } = useMoney();
   const { bottom } = useSafeAreaInsets();
   const [filter, setFilter] = useState(() => filters(path));
   const [text, setText] = useState(filter.search ?? "");
@@ -49,8 +49,22 @@ export function Register({ accounts, account }: { accounts: Account[]; account?:
     initialPageParam: 0, getNextPageParam: (last, _, offset) => last.items.length && offset + last.items.length < last.total ? offset + last.items.length : undefined });
   const match = useRead<TransactionPage>(pinned ? `/transactions${search({ ...query, transactionId: pinned, limit: 1 })}` : null);
   const rows = useMemo(() => page.data?.pages.flatMap(part => part.items) ?? [], [page.data]);
+  const followed = useRef(false);
+  const linked = match.data?.items.find(row => row.id === pinned);
+  useEffect(() => {
+    if (followed.current || !pinned || !match.data) return;
+    followed.current = true;
+    if (linked) open(linked.id);
+    else { pin(undefined); notify("This entry is no longer in these results."); }
+  }, [pinned, linked, match.data, notify]);
+  useLayoutEffect(() => {
+    if (detail == null) return;
+    detailBack(() => open(undefined));
+    return () => detailBack(null);
+  }, [detail, detailBack]);
   const summary = page.data?.pages[0];
   const selected = rows.filter(row => selection?.includes(row.id));
+  const next = typeof panel === "object" && rows.findIndex(row => row.id === panel.id) >= 0 ? rows[rows.findIndex(row => row.id === panel.id) + 1] : undefined;
   const currency = (id: number) => accounts.find(item => item.id === id)?.currency;
   const apply = (value: TransactionFilter) => {
     list.current?.scrollToOffset({ offset: 0, animated: false });
@@ -79,7 +93,7 @@ export function Register({ accounts, account }: { accounts: Account[]; account?:
       } });
     });
   });
-  const view = (row: Transaction) => selection ? toggle(row.id) : wide ? open(row.id) : go(`/transactions/${row.id}`);
+  const view = (row: Transaction) => selection ? toggle(row.id) : open(row.id);
   const more = () => { if (!page.isFetching && page.hasNextPage) void page.fetchNextPage(); };
   const totals = summary?.sums.map(sum => format(filter.scope && filter.scope !== "income" && filter.scope !== "cash" ? -sum.amount : sum.amount, sum.currency, !filter.scope));
   const add = () => accounts.some(item => !item.closed) ? show("add") : go("/accounts?add=choose");
@@ -109,7 +123,8 @@ export function Register({ accounts, account }: { accounts: Account[]; account?:
       <FlatList ref={list} data={rows} keyExtractor={row => String(row.id)} initialNumToRender={13} windowSize={7}
         contentContainerStyle={{ paddingBottom: bottom + 32 }} automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled"
         onEndReached={more} onEndReachedThreshold={0.75} refreshing={page.isRefetching} onRefresh={page.refetch}
-        ListHeaderComponent={match.data?.items[0] && pinned ? <Row title="Linked Entry" subtitle={transactionTitle(match.data.items[0])} onPress={() => view(match.data!.items[0])} /> : undefined}
+        ListHeaderComponent={match.error && pinned ? <Load error={match.error} retry={match.refetch} /> :
+          linked && !selection && !rows.some(row => row.id === pinned) ? <Row title="Linked Entry" subtitle={transactionTitle(linked)} onPress={() => view(linked)} /> : undefined}
         ListEmptyComponent={page.isPending ? <Load /> : !page.error ? <View style={{ margin: 28, gap: 12, alignItems: "center" }}>
           <Text style={styles.primary}>{active || text ? "No Matches" : "No Transactions Yet"}</Text>
           <Button title={active || text ? "Clear Search and Filters" : "Add Transaction"} onPress={() => { if (active || text) { setText(""); apply({}); } else add(); }} />
@@ -117,7 +132,7 @@ export function Register({ accounts, account }: { accounts: Account[]; account?:
         ListFooterComponent={page.error ? <Load error={page.error} retry={page.refetch} /> : page.isFetchingNextPage ? <ActivityIndicator /> : undefined}
         renderItem={({ item, index }) => {
           const label = item.transferId ? item.categoryName ?? "Transfer" : item.categoryName ?? (takesCategory(accounts, item.accountId) ? "Uncategorized" : "");
-          const selectedRow = selection ? selection.includes(item.id) : item.id === detail;
+          const selectedRow = selection ? selection.includes(item.id) : item.id === (detail ?? pinned);
           return <>
             {rows[index - 1]?.date !== item.date && <Text style={styles.date}>{transactionDay(item.date)}</Text>}
             <Swipeable enabled={!selection} overshootRight={false} renderRightActions={(_, __, swipe) => <>
@@ -140,12 +155,12 @@ export function Register({ accounts, account }: { accounts: Account[]; account?:
           </>;
         }} />
     </View>
-    {detail != null && <View style={styles.detail}><Entry key={detail} id={detail} close={() => open(undefined)} /></View>}
+    {detail != null && <View style={styles.detail}><Entry key={detail} id={detail} close={() => open(undefined)} split={wide} /></View>}
     {panel === "filter" && <Filters accounts={accounts} value={filter} fixed={!!account} apply={apply} close={() => show(undefined)} />}
     {(panel === "add" || typeof panel === "object") && <EntryEditor key={typeof panel === "object" ? panel.id : panel} accounts={accounts} row={typeof panel === "object" ? panel : undefined} accountId={scoped}
-      close={() => show(undefined)} next={typeof panel === "object" ? () => show(rows[rows.findIndex(row => row.id === panel.id) + 1]) : undefined} />}
+      close={() => show(undefined)} next={next ? () => show(next) : undefined} />}
     {panel === "csv" && owner && <Import accounts={accounts} accountId={scoped} close={() => show(undefined)} />}
-    {panel === "review" && <Review rows={rows} busy={page.isFetching} more={more} close={() => show(undefined)} />}
+    {panel === "review" && <Review rows={rows} accounts={accounts} busy={page.isFetching} error={page.error} retry={page.refetch} more={more} close={() => show(undefined)} />}
     {panel === "category" && <BatchCategory rows={selected} accounts={accounts} close={() => show(undefined)} done={() => { show(undefined); select(null); }} />}
   </View>;
 }
@@ -166,11 +181,13 @@ function Filters({ value, fixed, accounts, apply, close }: {
   const range = (delta: number) => {
     const current = new Date(fromIsoDay(date));
     const from = isoDay(new Date(current.getFullYear(), current.getMonth() + delta, 1).getTime());
-    const to = isoDay(new Date(current.getFullYear(), current.getMonth() + delta + 1, 0).getTime());
+    const to = isoDay(new Date(current.getFullYear(), current.getMonth() + (delta === -2 ? 0 : delta) + 1, 0).getTime());
     patch({ from, to });
   };
   return <Sheet title="Filters" onClose={close} onSave={() => apply(draft)} saveLabel="Apply">
     <Group>
+      {draft.scope && <Button title={`Remove ${scopes[draft.scope]} Filter`} onPress={() => patch({ scope: undefined })} />}
+      {!!draft.change && <Button title="Remove Activity Filter" onPress={() => patch({ change: undefined })} />}
       {!fixed && <Row title="Accounts" value={ids.length ? accounts.filter(item => ids.includes(item.id)).map(item => item.name).join(", ") : "All"} onPress={() => choose("accounts")} />}
       <Row title="Categories" value={categoryIds.length ? groups.items.filter(item => categoryIds.includes(item.id)).map(item => item.name).join(", ") : "All"} onPress={() => choose("categories")} />
       <SwitchRow title="Uncategorized" value={!!draft.uncategorized} set={uncategorized => patch({ uncategorized, categoryIds: undefined })} />
@@ -180,6 +197,7 @@ function Filters({ value, fixed, accounts, apply, close }: {
     </Group>
     <Group title="Dates">
       <View style={styles.actions}><Button title="This Month" onPress={() => range(0)} /><Button title="Last Month" onPress={() => range(-1)} /></View>
+      <View style={styles.actions}><Button title="Last 3 Months" onPress={() => range(-2)} /><Button title="This Year" onPress={() => patch({ from: `${date.slice(0, 4)}-01-01`, to: `${date.slice(0, 4)}-12-31` })} /></View>
       {(["from", "to"] as const).map(key => draft[key] ? <DateRow key={key} title={key === "from" ? "From" : "Through"} value={draft[key]} set={day => patch({ [key]: day })} /> :
         <Row key={key} title={key === "from" ? "From" : "Through"} value="Any Date" onPress={() => patch({ [key]: date })} />)}
       {(draft.from || draft.to) && <Button title="All Dates" onPress={() => patch({ from: undefined, to: undefined })} />}
@@ -208,20 +226,23 @@ function BatchCategory({ rows, accounts, close, done }: { rows: Transaction[]; a
     })} />;
 }
 
-function Review({ rows, busy, more, close }: { rows: Transaction[]; busy: boolean; more(): void; close(): void }) {
+function Review({ rows, accounts, busy, error, retry, more, close }: {
+  rows: Transaction[]; accounts: Account[]; busy: boolean; error: Error | null; retry(): void; more(): void; close(): void;
+}) {
   const { api, format } = useMoney();
   const [skip, setSkip] = useState<number[]>([]);
-  const accounts = useRead<Account[]>("/accounts");
   const categories = useCategories();
   const action = useAction();
   const [last, remember] = useState<Transaction>();
-  const row = rows.find(item => !item.categoryId && !skip.includes(item.id));
-  return <ChoiceSheet title="Review" choices={row ? categories.items.filter(item => !item.hidden) : []} selected={[]} onClose={close} more={more}
+  const row = rows.find(item => !item.categoryId && !skip.includes(item.id) && takesCategory(accounts, item.accountId, item.transferAccountId));
+  useEffect(() => { if (!row && !error && !busy) more(); }, [row, error, busy, more]);
+  return <ChoiceSheet title="Review" choices={row ? categories.items.filter(item => !item.hidden) : []} selected={[]} onClose={close}
     header={<View style={{ margin: 16, gap: 8 }}>
-      {row ? <Group><Row title={transactionTitle(row)} subtitle={`${transactionDay(row.date)}, ${row.accountName}`} value={format(row.amount, accounts.data?.find(item => item.id === row.accountId)?.currency)} /></Group> :
+      {error ? <Load error={error} retry={retry} /> : row ? <Group><Row title={transactionTitle(row)} subtitle={`${transactionDay(row.date)}, ${row.accountName}`} value={format(row.amount, accounts.find(item => item.id === row.accountId)?.currency)} /></Group> :
         busy ? <Load /> : <Text style={styles.primary}>Review complete</Text>}
+      {categories.error && <Load error={categories.error} retry={categories.refetch} />}
       <View style={styles.actions}>
-        {row && <Button title="Skip" disabled={action.busy} onPress={() => { setSkip([...skip, row.id]); more(); }} />}
+        {row && <Button title="Skip" disabled={action.busy} onPress={() => setSkip([...skip, row.id])} />}
         {last && <Button title="Undo" disabled={action.busy} onPress={() => action.run(async () => {
           await api(`/transactions/${last.id}`, { method: "PATCH", body: { categoryId: null } });
           setSkip(skip.filter(id => id !== last.id)); remember(undefined);
