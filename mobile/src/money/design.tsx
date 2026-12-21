@@ -155,10 +155,12 @@ export function Note({ children, style }: { children: ReactNode; style?: StylePr
  * The amount a sheet is about, typed straight into a large figure: a sign you tap to flip (money in turns green), the
  * digits growing smaller as they lengthen so they never clip, the currency beside them. No form field around it.
  */
-export function AmountField({ value, set, currency, incoming, flip, autoFocus, label, balance, keyboardType = "decimal-pad", inputRef }: {
+export function AmountField({ value, set, currency, incoming, flip, autoFocus, label, balance, keyboardType = "decimal-pad", inputRef, onCurrencyPress }: {
   value: string; set(value: string): void; currency?: string; incoming?: boolean; flip?: () => void; autoFocus?: boolean; label?: string;
   /** A balance, not a movement: the sign reads positive or negative and the figure keeps the label's ink. */
   balance?: boolean; keyboardType?: "decimal-pad" | "numbers-and-punctuation"; inputRef?: Ref<TextInputInstance>;
+  /** The currency is a choice: its code becomes a button that opens the picker. */
+  onCurrencyPress?: () => void;
 }) {
   const ink = incoming && !balance ? tone.positive : C.label;
   const signs = balance ? ["Positive balance", "Negative balance"] : ["Money in", "Money out"];
@@ -170,7 +172,11 @@ export function AmountField({ value, set, currency, incoming, flip, autoFocus, l
     <TextInput ref={inputRef} accessibilityLabel={label ?? `Amount in ${currency ?? ""}`} keyboardType={keyboardType} autoFocus={autoFocus}
       value={value} placeholder="0" placeholderTextColor={C.tertiary} onChangeText={set} selectionColor={C.tint} maxFontSizeMultiplier={1.3}
       style={[styles.figure, { color: ink, fontSize: Math.max(28, Math.min(52, Math.round(52 * 8 / Math.max(8, value.length + 1)))) }]} />
-    {currency ? <Text style={[type.title, { color: support, fontWeight: "500" }]}>{currency}</Text> : null}
+    {currency && onCurrencyPress ? <Pressable accessibilityRole="button" accessibilityLabel={`Currency, ${currency}`} accessibilityHint="Choose the currency" hitSlop={10}
+      onPress={onCurrencyPress} style={({ pressed }) => [styles.currency, pressed && { opacity: 0.5 }]}>
+      <Text style={[type.title, { color: support, fontWeight: "500" }]} maxFontSizeMultiplier={1.3}>{currency}</Text>
+      <SymbolView name="chevron.up.chevron.down" size={13} weight="semibold" tintColor={support} />
+    </Pressable> : currency ? <Text style={[type.title, { color: support, fontWeight: "500" }]} maxFontSizeMultiplier={1.3}>{currency}</Text> : null}
   </View>;
 }
 
@@ -280,6 +286,7 @@ export function ContextMenu({ id, actions, children, enabled = true }: { id: str
 const styles = StyleSheet.create({
   amount: { flexDirection: "row", alignItems: "center", gap: 10, paddingTop: 2 },
   sign: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
+  currency: { flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 6 },
   figure: { fontSize: 52, letterSpacing: -1.2, fontWeight: "600", fontVariant: ["tabular-nums"], minWidth: 40, flexShrink: 1, padding: 0 },
   contents: { display: "contents" },
   day: { flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between", gap: 12, paddingHorizontal: MARGIN, paddingTop: 22, paddingBottom: 6 },

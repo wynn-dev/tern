@@ -31,7 +31,7 @@ import {
 import { BAR_TEXT_MAX, C, GROUP_RADIUS } from "@/components/theme";
 import { haptic } from "@/lib/haptics";
 import { useSizeClass } from "@/lib/useSizeClass";
-import { Figure, tone as tone_, MARGIN, support } from "../design";
+import { AmountField, Figure, tone as tone_, MARGIN, support } from "../design";
 import { Button, Group, Row, Sheet, useMoney } from "../native";
 import { formatDate, fromPickerDate, pickerDate } from "./format";
 
@@ -833,47 +833,10 @@ export function AmountLead({
   autoFocus?: boolean;
   inputRef?: Ref<TextInputInstance>;
 }) {
-  const code = (
-    <Text style={styles.amountCurrency} maxFontSizeMultiplier={1.3}>
-      {currency}
-    </Text>
-  );
   return (
     <View style={styles.amountLead}>
       {typeof top === "string" ? <Overline>{top}</Overline> : top}
-      <View style={styles.amountRow}>
-        <TextInput
-          ref={inputRef}
-          accessibilityLabel={`Amount in ${currency}`}
-          value={value}
-          onChangeText={onChangeText}
-          keyboardType="decimal-pad"
-          placeholder="0"
-          placeholderTextColor={C.tertiary}
-          selectionColor={C.tint}
-          autoFocus={autoFocus}
-          maxFontSizeMultiplier={1.3}
-          style={[
-            styles.amountInput,
-            { fontSize: Math.max(28, Math.min(52, Math.round((52 * 8) / Math.max(8, value.length + 1)))) },
-          ]}
-        />
-        {onCurrencyPress ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`Currency, ${currency}`}
-            accessibilityHint="Choose the currency"
-            hitSlop={10}
-            onPress={onCurrencyPress}
-            style={({ pressed }) => [styles.amountPicker, pressed && { opacity: 0.5 }]}
-          >
-            {code}
-            <SymbolView name="chevron.up.chevron.down" size={13} weight="semibold" tintColor={support} />
-          </Pressable>
-        ) : (
-          code
-        )}
-      </View>
+      <AmountField value={value} set={onChangeText} currency={currency} onCurrencyPress={onCurrencyPress} autoFocus={autoFocus} inputRef={inputRef} />
       <Text
         style={[styles.amountLine, lineTone ? { color: tone_[lineTone === "good" ? "positive" : lineTone === "warn" ? "warning" : "negative"] } : null]}
         maxFontSizeMultiplier={1.6}
@@ -913,19 +876,6 @@ export function Column({
 
 const styles = StyleSheet.create({
   amountLead: { alignItems: "center", gap: 4, paddingHorizontal: MARGIN, paddingTop: 12, paddingBottom: 16 },
-  amountRow: { flexDirection: "row", alignItems: "center", gap: 10 },
-  amountInput: {
-    color: C.label,
-    fontSize: 52,
-    letterSpacing: -1.2,
-    fontWeight: "600",
-    fontVariant: ["tabular-nums"],
-    minWidth: 40,
-    flexShrink: 1,
-    padding: 0,
-  },
-  amountPicker: { flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 6 },
-  amountCurrency: { fontSize: 22, fontWeight: "500", color: support },
   amountLine: { fontSize: 15, color: support, fontVariant: ["tabular-nums"], textAlign: "center" },
   sheetBody: { flex: 1, backgroundColor: C.bg },
   sheetBodyContent: { paddingTop: 12, paddingBottom: 52 },
