@@ -1,6 +1,6 @@
 import { SymbolView } from "expo-symbols";
 import { useMemo, useState } from "react";
-import { PixelRatio, Pressable, StyleSheet, Text, View } from "react-native";
+import { PixelRatio, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { C } from "@/components/theme";
 import { haptic } from "@/lib/haptics";
 import { homeReads } from "../data";
@@ -217,6 +217,7 @@ function NeedsYouBlock({ data }: { data: HomeData }) {
         {data.uncategorizedCount > 0 ? (
           <Item
             key="uncategorized"
+            lines={2}
             title={data.uncategorizedCount === 1 ? "1 transaction to categorize" : `${data.uncategorizedCount} transactions to categorize`}
             onPress={() => go(transactionsUrl({ uncategorized: true }))}
           />
@@ -226,6 +227,7 @@ function NeedsYouBlock({ data }: { data: HomeData }) {
           <Item
             key="overspent"
             title={data.overspent[0].name}
+            lines={2}
             subtitle="Over its plan"
             value={formatMoney(-data.overspent[0].available, data.currency)}
             valueTone="negative"
@@ -236,6 +238,7 @@ function NeedsYouBlock({ data }: { data: HomeData }) {
         ) : data.overspent.length > 1 ? (
           <Item
             key="overspent"
+            lines={2}
             title={`${data.overspent.length} categories over plan`}
             subtitle={data.overspent
               .slice(0, 3)
@@ -471,6 +474,8 @@ function FinancialBrief({ data }: { data: HomeData }) {
         ? "good"
         : "bad";
 
+  // At accessibility text sizes two figures can't share a line: stack them, each with its sentence, nothing cut off.
+  const stacked = useWindowDimensions().fontScale >= 1.35;
   const openSpending = () => go(reportUrl("spending", { range: "this-month" }));
   const openNetWorth = () => go(reportUrl("net-worth"));
 
@@ -533,9 +538,9 @@ function FinancialBrief({ data }: { data: HomeData }) {
       {pace?.comparable ? (
         <View style={styles.legend} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
           <View style={[styles.legendSwatch, { backgroundColor: ink.accent }]} />
-          <Text style={styles.legendText}>{`${formatMonthName(byDay.current.month)} so far`}</Text>
+          <Text style={styles.legendText} maxFontSizeMultiplier={1.6}>{`${formatMonthName(byDay.current.month)} so far`}</Text>
           <View style={[styles.legendSwatch, { backgroundColor: ink.prior }]} />
-          <Text style={styles.legendText}>{formatMonthName(byDay.previous.month)}</Text>
+          <Text style={styles.legendText} maxFontSizeMultiplier={1.6}>{formatMonthName(byDay.previous.month)}</Text>
         </View>
       ) : null}
     </View>
@@ -544,6 +549,31 @@ function FinancialBrief({ data }: { data: HomeData }) {
   return (
     <Column gap={0}>
       <View style={styles.lead}>
+        {stacked ? (
+          <View style={styles.stack}>
+            <View>
+              {spending}
+              {sentence ? <Lede tone={sentence.tone}>{sentence.text}</Lede> : null}
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityHint="Opens the net worth report"
+              onPress={() => {
+                haptic.select();
+                openNetWorth();
+              }}
+              style={({ pressed }) => [styles.figureBlock, pressed && styles.dim]}
+            >
+              <Overline>{nwLabel}</Overline>
+              <Figure
+                text={nwLatest === null ? "—" : formatMoney(nwLatest, data.currency)}
+                currency={data.currency}
+                size={32}
+              />
+              <Lede tone={nwTone}>{nwSentence}</Lede>
+            </Pressable>
+          </View>
+        ) : (
         <View>
           <View style={styles.pair}>
             {spending}
@@ -564,6 +594,7 @@ function FinancialBrief({ data }: { data: HomeData }) {
             </View>
           </View>
         </View>
+        )}
         {chart}
       </View>
       <NeedsYouBlock data={data} />
@@ -777,8 +808,12 @@ const styles = StyleSheet.create({
   chart: {
     gap: 6,
   },
+  stack: {
+    gap: 18,
+  },
   legend: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "center",
     gap: 6,

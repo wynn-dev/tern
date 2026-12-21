@@ -808,14 +808,12 @@ function CategoryInspectorBody({
         ) : null}
       </List>
 
-      <SectionTitle
-        title="Last 12 Months"
-        detail={
-          pickedHist
-            ? `${formatMonthShort(pickedHist.month)}: ${formatMoney(pickedHist.spent, currency)}`
-            : undefined
-        }
-      />
+      <SectionTitle title="Last 12 Months" />
+      {pickedHist ? (
+        <Text style={styles.histPick}>
+          {`${formatMoney(pickedHist.spent, currency)} spent in ${formatMonthName(pickedHist.month)}`}
+        </Text>
+      ) : null}
       {detailQ.isLoading ? (
         <View style={styles.centerPad}>
           <ActivityIndicator />
@@ -1375,7 +1373,7 @@ export function BudgetScreen({
                   value={
                     over
                       ? `${formatMoney(-cat.available, currency)} over`
-                      : formatMoney(cat.available, currency)
+                      : `${formatMoney(cat.available, currency)} left`
                   }
                   valueTone={
                     over
@@ -1889,6 +1887,14 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     color: C.label,
     fontVariant: ["tabular-nums"],
+  },
+  histPick: {
+    fontSize: 15,
+    letterSpacing: -0.2,
+    color: support,
+    fontVariant: ["tabular-nums"],
+    paddingHorizontal: MARGIN,
+    marginTop: -4,
   },
   chartPad: {
     paddingHorizontal: MARGIN,

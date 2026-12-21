@@ -1178,9 +1178,14 @@ export function RenewalStripChart({
             hitSlop={{ top: 8, bottom: 8 }}
             style={styles.stripDay}
           >
-            <Text style={styles.stripMonthTag}>
-              {showMonthTag ? formatMonthShort(day.date) : " "}
-            </Text>
+            {/* the month starts where its first day's number does, so the first one lines up with the page margin */}
+            <View style={styles.stripMonthSlot}>
+              {showMonthTag ? (
+                <Text numberOfLines={1} style={styles.stripMonthTag}>
+                  {formatMonthShort(day.date)}
+                </Text>
+              ) : null}
+            </View>
             <View style={styles.stripBarArea}>
               <View
                 style={[
@@ -1278,7 +1283,8 @@ const styles = StyleSheet.create({
     backgroundColor: C.separator,
   },
   stripContent: {
-    paddingHorizontal: 8,
+    // the first day's number on the page margin (MARGIN 20, less the 10 between a day's edge and a two-digit number)
+    paddingHorizontal: 10,
     paddingTop: 22,
     paddingBottom: 8,
   },
@@ -1286,11 +1292,17 @@ const styles = StyleSheet.create({
     width: 36,
     alignItems: "center",
   },
+  stripMonthSlot: {
+    alignSelf: "stretch",
+    height: 16,
+  },
   stripMonthTag: {
+    position: "absolute",
+    left: 10,
+    width: 64,
     fontSize: 12,
     fontWeight: "600",
     color: C.label,
-    height: 16,
   },
   stripBarArea: {
     height: 64,
