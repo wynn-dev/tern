@@ -21,7 +21,7 @@ mock.module("react", () => ({ ...react, ...hooks, default: { ...react, ...hooks 
 mock.module("react-native", () => ({
   StyleSheet: { create: (styles: unknown) => styles }, Platform: { OS: "ios" }, useColorScheme: () => "light",
   ActionSheetIOS: { showActionSheetWithOptions: ({ options }: { options: string[] }, pick: (index: number) => void) => pick(options.indexOf("Delete Group")) },
-  Pressable: "Pressable", View: "View", Text: "Text", Switch: "Switch", TextInput: "TextInput", ActivityIndicator: "Spinner", ScrollView: "ScrollView", Alert: {}, PixelRatio: { getFontScale: () => 1 },
+  Pressable: "Pressable", View: "View", Text: "Text", Switch: "Switch", TextInput: "TextInput", ActivityIndicator: "Spinner", ScrollView: "ScrollView", Alert: {}, PixelRatio: { getFontScale: () => 1 }, useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
 }));
 mock.module("@react-native-community/datetimepicker", () => ({ default: "DatePicker" }));
 mock.module("@react-native-segmented-control/segmented-control", () => ({ default: "Segments" }));
