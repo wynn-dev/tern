@@ -3,6 +3,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Empty } from "@/components/EmptyState";
 import { C } from "@/components/theme";
 import { support } from "./design";
+import { formatDayTime } from "./insights/format";
 import { moneyNotice } from "./Results";
 import { protectedServer, type Access } from "./transport";
 
@@ -29,7 +30,7 @@ export function Closed({ access, retry, server }: { access?: Access; retry: () =
             unavailable ? "Check that Tern is up to date and running. Mail and Calendar still work without Money." :
             phone ? `In Tern’s browser settings, open Phone and allow Money for “${phone.name}”. Check the pairing date below. Money will open here automatically.` :
             "Make sure Tern is up to date on your computer. You can allow this iPhone in the Money owner’s Settings › Phone."} />
-        {phone && <Text style={styles.label}>Paired {new Date(phone.pairedAt).toLocaleString()}</Text>}
+        {phone && <Text style={styles.label}>Paired {formatDayTime(new Date(phone.pairedAt).toISOString())}</Text>}
         {access && unavailable ? <Pressable onPress={retry} accessibilityRole="button" style={styles.retry}>
           <Text style={styles.button}>Try Again</Text>
         </Pressable> : null}

@@ -9,6 +9,7 @@ import type { Account, CategoryGroup, NewTransaction, Page as Result, Payee, Tra
 import { ChoiceSheet, confirm, DateRow, Picker, SwitchRow, useAction, useDebounce } from "./Controls";
 import { decimal, minor, search, today } from "./data";
 import { transactionDay } from "./format";
+import { formatDayTime } from "./insights/format";
 import { sourceName } from "./insights/logic";
 import { changes, checkEntries, deletion, takesCategory, transactionTitle } from "./ledger";
 import { AmountField, EntryMark, Figure, Hero, Item, List, SectionTitle, support, TextAction, tone, type } from "./design";
@@ -198,7 +199,7 @@ export function Entry({ id, close, split }: { id: number; close?: () => void; sp
     {history.data?.length ? <>
       <SectionTitle title="History" />
       <List>{history.data.map(line => <Item key={line.id} title={line.text} lines={2}
-        subtitle={`${sourceName(line.actor)}, ${new Date(line.at).toLocaleString()}`} onPress={() => go(`/activity?entry=${line.batch}`)} />)}</List>
+        subtitle={`${sourceName(line.actor)}, ${formatDayTime(line.at)}`} onPress={() => go(`/activity?entry=${line.batch}`)} />)}</List>
     </> : history.error && <Load error={history.error} retry={history.refetch} />}
     {split && <View style={{ paddingTop: 24 }}><TextAction title="Delete Transaction" destructive onPress={() => remove([row], close ?? back)} /></View>}
     {edit && <EntryEditor row={row} accounts={accounts.data} close={() => show(false)} />}

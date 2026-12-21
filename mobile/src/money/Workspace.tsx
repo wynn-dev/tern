@@ -112,6 +112,11 @@ export function Workspace({ start }: { start: "money" | "find" }) {
   };
   const owner = access?.state === "linked" && access.role === "owner";
   const pages = places ? pagesOf(places.section, owner) : [];
+  // unfolded, a page with its own "…" menu takes Unlink Money as its last item, so the rail shows one "…", not two
+  const pageMenu = !!places && regular && !!bar?.items?.some(item => item !== "space" && item.icon === "ellipsis" && !!item.items && !item.hidden);
+  const unlinkItem: BarItem = { key: "unlink", label: "", items: [{ key: "unlink-money", label: "Unlink Money", icon: "minus.circle", destructive: true, onPress: unlink }] };
+  const pageItems = (places && !suspended && bar?.items ? bar.items : []).map(item =>
+    pageMenu && context && item !== "space" && item.icon === "ellipsis" && item.items && !item.hidden ? { ...item, items: [...item.items, unlinkItem] } : item);
   return (
     <>
       <Stack.Screen options={{ title: screen.kind === "money" ? (places && bar?.title != null ? bar.title : "Money") : screen.kind === "find" ? "Find" : "Mail",
@@ -147,7 +152,7 @@ export function Workspace({ start }: { start: "money" | "find" }) {
         </Stack.Toolbar.Menu>
       </Stack.Toolbar>
       <Stack.Toolbar placement="right">
-        <Stack.Toolbar.Menu hidden={screen.kind !== "money" || !context || !!suspended || (!!places && !regular)} icon="ellipsis" accessibilityLabel="Money options">
+        <Stack.Toolbar.Menu hidden={screen.kind !== "money" || !context || !!suspended || (!!places && (!regular || pageMenu))} icon="ellipsis" accessibilityLabel="Money options">
           <Stack.Toolbar.MenuAction destructive icon="minus.circle" onPress={unlink}>Unlink Money</Stack.Toolbar.MenuAction>
         </Stack.Toolbar.Menu>
         {/* Find, across Mail, Calendar and Money, as from Calendar: it asks first about unsaved changes */}
@@ -156,7 +161,7 @@ export function Workspace({ start }: { start: "money" | "find" }) {
       </Stack.Toolbar>
       {/* the page's own actions along the bottom, as Calendar keeps Today and New Event there */}
       <Stack.Toolbar>
-        {(places && !suspended && bar?.items ? bar.items : []).map((item, index) => barItem(item, index))}
+        {pageItems.map((item, index) => barItem(item, index))}
       </Stack.Toolbar>
       <View style={{ flex: 1, flexDirection: "row", backgroundColor: C.bg, paddingLeft: left, paddingRight: right, opacity: suspended ? 0 : 1 }}
         pointerEvents={suspended ? "none" : "auto"} accessibilityElementsHidden={suspended} onAccessibilityEscape={back}>
