@@ -365,7 +365,7 @@ function Review({ rows, accounts, busy, error, retry, more, close }: {
       if (!row) return;
       checkEntries([row], [await api<Transaction>(`/transactions/${row.id}`)]);
       const saved = await api<Transaction>(`/transactions/${row.id}`, { method: "PATCH", body: { categoryId } });
-      haptic.light(); setSkip([...skip, row.id]); remember(saved);
+      haptic.select(); setSkip([...skip, row.id]); remember(saved);
     })} />;
 }
 
