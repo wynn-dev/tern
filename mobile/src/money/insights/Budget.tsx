@@ -75,6 +75,7 @@ import {
   tone,
 } from "../design";
 import {
+  AmountLead,
   ChoiceSheet,
   EmptyState,
   InlineLoad,
@@ -188,17 +189,16 @@ function GoalSheet({
         onClose();
       }}
     >
-      <Group footer="Track total monthly spending against one headline target. Categories marked outside the goal are excluded.">
-        <Field
-          label={`Goal (${currency})`}
-          value={text}
-          onChangeText={setText}
-          keyboardType="decimal-pad"
-          placeholder="0.00"
-          autoFocus
-        />
-      </Group>
+      <AmountLead
+        top="Spend at Most, Each Month"
+        value={text}
+        onChangeText={setText}
+        currency={currency}
+        line="Categories outside the goal don’t count"
+        autoFocus
+      />
       {currentGoal !== null ? (
+        <View style={styles.sheetActions}>
         <Group>
           <Button
             title={removing ? "Removing…" : "Remove Monthly Goal"}
@@ -218,6 +218,7 @@ function GoalSheet({
             }}
           />
         </Group>
+        </View>
       ) : null}
     </Sheet>
   );
@@ -350,6 +351,24 @@ function MoveBudgetSheet({
           await commit();
         }}
       >
+        <AmountLead
+          value={amountText}
+          onChangeText={setAmountText}
+          currency={currency}
+          line={
+            fromId === toId
+              ? "Choose two different places"
+              : fromId === null
+                ? fromBefore < 0
+                  ? `Planned ${formatMoney(-fromBefore, currency)} more than you have`
+                  : `${formatMoney(fromBefore, currency)} not planned yet`
+                : fromBefore < 0
+                  ? `${labelOf(fromId)} is ${formatMoney(-fromBefore, currency)} over`
+                  : `${formatMoney(fromBefore, currency)} left in ${labelOf(fromId)}`
+          }
+          lineTone={fromId === toId ? "warn" : undefined}
+          autoFocus={!initialAmount}
+        />
         <Group>
           <Row
             title="From"
@@ -361,21 +380,13 @@ function MoveBudgetSheet({
             value={labelOf(toId)}
             onPress={() => setPicking("to")}
           />
-          <Field
-            label={`Amount (${currency})`}
-            value={amountText}
-            onChangeText={setAmountText}
-            keyboardType="decimal-pad"
-            placeholder="0.00"
-            autoFocus={!initialAmount}
-          />
         </Group>
 
         {preview ? (
           <Group title="After Move">
             <Row
               title={labelOf(fromId)}
-              subtitle={`${formatLeft(fromBefore, currency)} → ${formatLeft(fromAfter, currency)}`}
+              subtitle={`Now ${formatLeft(fromBefore, currency)}`}
               value={
                 <TabularText
                   style={[styles.valBold, fromAfter < 0 && { color: C.red }]}
@@ -386,7 +397,7 @@ function MoveBudgetSheet({
             />
             <Row
               title={labelOf(toId)}
-              subtitle={`${formatLeft(toBefore, currency)} → ${formatLeft(toAfter, currency)}`}
+              subtitle={`Now ${formatLeft(toBefore, currency)}`}
               value={
                 <TabularText
                   style={[
@@ -1758,6 +1769,7 @@ export function BudgetScreen({
 }
 
 const styles = StyleSheet.create({
+  sheetActions: { paddingTop: 24 },
   lead: {
     paddingHorizontal: MARGIN,
     paddingTop: 2,

@@ -420,6 +420,9 @@ function SpendingView({
 
   const diff = report.total - report.previousTotal;
   const ratio = report.previousTotal > 0 ? diff / report.previousTotal : null;
+  const priorLabel = formatPeriodDates({ from: report.previousFrom, to: report.previousTo })
+    .replace(/ /g, "\u00A0")
+    .replace("–", "\u2060–\u2060");
   const share = (amount: number) =>
     report.total > 0 ? formatPercent(amount / report.total) : "0%";
 
@@ -448,15 +451,17 @@ function SpendingView({
           activeGroup
             ? `${share(activeGroup.amount)} of spending, ${formatPeriodDates(report)}`
             : cmp
-              ? `${formatMoney(Math.abs(diff), currency)} ${diff <= 0 ? "less" : "more"} than the period before${
-                  ratio !== null ? ` (${formatPercent(ratio, { signed: true })})` : ""
-                }`
+              ? diff === 0
+                ? `Same as ${priorLabel}`
+                : `${formatMoney(Math.abs(diff), currency)} ${diff < 0 ? "below" : "above"} ${priorLabel}${
+                    ratio !== null && Math.abs(ratio) >= 0.01 ? ` (${formatPercent(ratio, { signed: true })})` : ""
+                  }`
               : `${formatMoney(avgPerMonth, currency)} a month on average`
         }
-        sentenceTone={!activeGroup && cmp ? (diff <= 0 ? "good" : "warn") : undefined}
+        sentenceTone={!activeGroup && cmp ? (diff < 0 ? "good" : diff > 0 ? "warn" : undefined) : undefined}
       />
 
-      {!activeGroup && cmp ? (
+      {!activeGroup && cmp && report.months > 1 ? (
         <View style={styles.leadMore}>
           <Lede>{`${formatMoney(avgPerMonth, currency)} a month on average`}</Lede>
         </View>
