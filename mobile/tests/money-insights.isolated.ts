@@ -193,6 +193,37 @@ test("folded Hide guards edits, and Move, Edit and Delete wait for dismissal bef
   }
 });
 
+test("Move Budget warns only once someone picks the same place at both ends", () => {
+  const budget = render(BudgetScreen, { month: "2026-03", search: {} });
+  budget();
+  const more = barAction("more") as unknown as { items: { key: string; onPress: () => void }[] };
+  more.items.find(item => item.key === "move")!.onPress();
+  const sheet = child(find(budget(), "MoveBudgetSheet"));
+  // fresh from the menu both ends are the unplanned money, which isn't a mistake yet
+  expect(find(sheet(), "Row", "From").props.value).toBe(find(sheet(), "Row", "To").props.value);
+  expect(find(sheet(), "AmountLead").props.lineTone).toBeUndefined();
+  expect(find(sheet(), "AmountLead").props.line).not.toBe("Choose two different places");
+  for (const end of ["From", "To"]) {
+    find(sheet(), "Row", end).props.onPress();
+    find(find(sheet(), "Sheet"), "ChoiceSheet").props.onSelect(["1"]);
+  }
+  expect(find(sheet(), "AmountLead").props.line).toBe("Choose two different places");
+  expect(find(sheet(), "AmountLead").props.lineTone).toBe("warn");
+});
+
+test("Move Budget opened with its amount filled in isn't an edit until something changes", () => {
+  const category = { name: "Food", budgeted: 1000, activity: -1500, available: -500 };
+  data.set("/budget/2026-03", { ...category, toBudget: 0, groups: [{ ...category, id: 1, name: "Bills", categories: [{ ...category, id: 1 }] }] });
+  const budget = render(BudgetScreen, { month: "2026-03", search: {} });
+  find(budget(), "Item", "1\u00a0category over plan").props.onPress();
+  const sheet = child(find(budget(), "MoveBudgetSheet"));
+  const moveSheet = () => find(sheet(), "Sheet");
+  expect(find(sheet(), "AmountLead").props.value).not.toBe("");
+  expect(moveSheet().props.dirty).toBe(false);
+  find(sheet(), "AmountLead").props.onChangeText("4");
+  expect(moveSheet().props.dirty).toBe(true);
+});
+
 test("group deletion counts hidden categories and never moves transactions inside that group", async () => {
   const budget = render(BudgetScreen, { month: "2026-03", search: {} });
   nodes(budget()).find(node => node.type === "Pressable" && node.props.accessibilityLabel === "Bills options")!.props.onPress();
