@@ -1188,8 +1188,8 @@ export function BudgetScreen({
               style={data.available < 0 ? { color: tone.negative } : undefined}
             >
               {data.available < 0
-                ? `${formatMoney(-data.available, currency)} over`
-                : `${formatMoney(data.available, currency)} left`}
+                ? `${formatMoney(-data.available, currency)}\u00a0over`
+                : `${formatMoney(data.available, currency)}\u00a0left`}
             </Text>
           </Lede>
         </Pressable>
