@@ -15,6 +15,7 @@ import {
   useMoney,
   useRead,
 } from "../native";
+import { useAction } from "../Controls";
 import { RenewalStripChart } from "./charts";
 import {
   addDays,
@@ -354,6 +355,8 @@ export function SubscriptionsScreen({
   initialOpen?: number | "new";
 }) {
   const { settings, api, notify } = useMoney();
+  // The quick actions (long press, Track) close before they finish, so a failure shows as an alert.
+  const { run } = useAction();
 
   const subsQ = useRead<Subscriptions>("/subscriptions");
   const accountsQ = useRead<Account[]>("/accounts");
@@ -497,14 +500,14 @@ export function SubscriptionsScreen({
 
   const trackSuggestion = (s: SubscriptionSuggestion) => {
     haptic.select();
-    void createSub({
+    void run(() => createSub({
       name: s.name,
       amount: s.amount,
       currency: s.currency,
       cadence: s.cadence,
       anchor: s.anchor,
       suggestionKey: s.key,
-    });
+    }));
   };
 
   const day = data && selectedDayObj ? daySum(data, selectedDayObj.items) : null;
@@ -564,7 +567,7 @@ export function SubscriptionsScreen({
         id={`subscription-${sub.id}`}
         actions={() => [
           [{ id: "edit", title: "Edit", icon: "pencil", onSelected: () => setSheet({ kind: "edit", subscription: sub }) }],
-          [{ id: "stop", title: "Stop Tracking", icon: "minus.circle", destructive: true, onSelected: () => void toggleActive(sub, false) }],
+          [{ id: "stop", title: "Stop Tracking", icon: "minus.circle", destructive: true, onSelected: () => void run(() => toggleActive(sub, false)) }],
         ]}
       >
         <Item
@@ -612,7 +615,7 @@ export function SubscriptionsScreen({
               id={`suggestion-${s.key}`}
               actions={() => [
                 [{ id: "track", title: "Track", icon: "plus.circle", onSelected: () => trackSuggestion(s) }],
-                [{ id: "dismiss", title: "Dismiss", icon: "xmark.circle", onSelected: () => void dismissSuggestion(s) }],
+                [{ id: "dismiss", title: "Dismiss", icon: "xmark.circle", onSelected: () => void run(() => dismissSuggestion(s)) }],
               ]}
             >
               <Item
@@ -644,7 +647,7 @@ export function SubscriptionsScreen({
               chevron={false}
               trailing={<QuickAction title="Track" label={`Track ${sub.name} again`} onPress={() => {
                 haptic.select();
-                void toggleActive(sub, true);
+                void run(() => toggleActive(sub, true));
               }} />}
             />
           ))}

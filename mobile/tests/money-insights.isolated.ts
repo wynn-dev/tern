@@ -18,10 +18,11 @@ const hooks = {
   useRef: (current: unknown) => ({ current }),
 };
 mock.module("react", () => ({ ...react, ...hooks, default: { ...react, ...hooks } }));
+const alerts: unknown[][] = [];
 mock.module("react-native", () => ({
   StyleSheet: { create: (styles: unknown) => styles }, Platform: { OS: "ios" }, useColorScheme: () => "light",
   ActionSheetIOS: { showActionSheetWithOptions: ({ options }: { options: string[] }, pick: (index: number) => void) => pick(options.indexOf("Delete Group")) },
-  Pressable: "Pressable", View: "View", Text: "Text", Switch: "Switch", TextInput: "TextInput", ActivityIndicator: "Spinner", ScrollView: "ScrollView", Alert: {}, PixelRatio: { getFontScale: () => 1 }, useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
+  Pressable: "Pressable", View: "View", Text: "Text", Switch: "Switch", TextInput: "TextInput", ActivityIndicator: "Spinner", ScrollView: "ScrollView", FlatList: "FlatList", Alert: { alert: (...args: unknown[]) => alerts.push(args) }, PixelRatio: { getFontScale: () => 1 }, useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
 }));
 mock.module("@react-native-community/datetimepicker", () => ({ default: "DatePicker" }));
 mock.module("@react-native-segmented-control/segmented-control", () => ({ default: "Segments" }));
@@ -39,7 +40,7 @@ const go = mock(() => {});
 const discard = mock(() => {});
 const api = mock(async (path: string) => ({ total: path.includes("categoryId=2") ? 1 : 0 }));
 let bar: { items?: (string | { key: string; onPress?: () => void })[] } = {};
-const money = { settings: { currency: "GBP" }, owner: true, go, api, notify() {} };
+const money = { settings: { currency: "GBP" }, owner: true, go, api, notify() {}, active: () => true };
 const data = new Map<string, unknown>();
 mock.module(`${root}/money/native.tsx`, () => ({
   useMoney: () => money, useRead: (path: string) => ({ data: data.get(path) }), useDirty() {}, discard,
@@ -60,6 +61,7 @@ const { BudgetScreen } = await import(`${insights}/Budget.tsx`);
 const { SubscriptionsScreen } = await import(`${insights}/Subscriptions.tsx`);
 const { ReportScreen } = await import(`${insights}/Reports.tsx`);
 const { ActivityScreen } = await import(`${insights}/Activity.tsx`);
+const { reportApiQuery, reportQuery } = await import(`${insights}/logic.ts`);
 
 type Element = { type: string | ((props: any) => Element); props: Record<string, any> };
 function nodes(tree: unknown): Element[] {
@@ -85,7 +87,7 @@ function render(component: Element["type"], props: Record<string, unknown>) {
 function child(element: Element) { return render(element.type, element.props); }
 
 beforeEach(() => {
-  data.clear(); go.mockClear(); discard.mockClear(); api.mockClear(); money.owner = true;
+  data.clear(); alerts.length = 0; go.mockClear(); discard.mockClear(); api.mockClear(); money.owner = true;
   const category = { name: "Food", budgeted: 1000, activity: 0, available: 1000 };
   data.set("/budget/2026-03", { ...category, toBudget: 0, groups: [
     { ...category, id: 1, name: "Bills", categories: [{ ...category, id: 1 }, { ...category, id: 2, hidden: true }] },
@@ -274,4 +276,41 @@ test("subscription picker is nested and schedule-only edits and tracking toggles
   find(edit(), "Button", "Stop Tracking").props.onPress();
   expect(discard).toHaveBeenCalledTimes(1);
   expect(api).not.toHaveBeenCalled();
+});
+
+test("a point picked on a longer report is dropped when a cached shorter one shows", () => {
+  const path = `/reports/cash-flow${reportApiQuery(reportQuery({}))}`;
+  const month = (i: number) => ({ month: `2026-${String(i + 1).padStart(2, "0")}`, inflow: 200, outflow: 80, transfers: 0, net: 120, starting: 0, ending: 0 });
+  data.set(path, { from: "2026-01-01", to: "2026-12-31", months: Array.from({ length: 12 }, (_, i) => month(i)) });
+  const reports = render(ReportScreen, { reportId: "cash-flow", search: {} });
+  const view = find(reports(), "CashFlowView");
+  const props = { ...view.props };
+  const cashFlow = render(view.type, props);
+  find(cashFlow(), "Diverging").props.onActiveIndexChange(10);
+  expect(find(cashFlow(), "Diverging").props.activeIndex).toBe(10);
+  props.report = { from: "2026-10-01", to: "2026-12-31", months: Array.from({ length: 3 }, (_, i) => month(i + 9)) };
+  expect(find(cashFlow(), "Diverging").props.activeIndex).toBeNull();
+});
+
+test("a new empty group stays on Budget with a way to add its first category", () => {
+  const empty = { name: "Travel", budgeted: 0, activity: 0, available: 0 };
+  const month = data.get("/budget/2026-03") as { groups: unknown[] };
+  data.set("/budget/2026-03", { ...month, groups: [...month.groups, { ...empty, id: 9, categories: [] }] });
+  const budget = render(BudgetScreen, { month: "2026-03", search: {} });
+  const add = nodes(budget()).find(node => node.type === "TextAction" && node.props.title === "Add Category");
+  expect(add).toBeDefined();
+  add!.props.onPress();
+  expect(find(budget(), "CategoryEditorSheet").props.initialGroupId).toBe(9);
+});
+
+test("long-press Stop Tracking that fails says so instead of closing quietly", async () => {
+  const today = "2026-05-01";
+  data.set("/subscriptions", { today, currency: "GBP", totals: [], subscriptions: [{ id: 1, name: "Gym", active: true,
+    amount: 1000, anchor: today, nextRenewal: today, currency: "GBP", cadence: "monthly", charges: [] }] });
+  api.mockImplementationOnce(async () => { throw new Error("Tern isn’t reachable"); });
+  const subscriptions = render(SubscriptionsScreen, {});
+  const menu = find(subscriptions(), "ContextMenu");
+  menu.props.actions()[1][0].onSelected();
+  await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+  expect(alerts).toEqual([["Couldn’t Finish", "Tern isn’t reachable"]]);
 });

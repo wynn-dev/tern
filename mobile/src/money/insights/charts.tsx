@@ -7,7 +7,9 @@ import {
   StyleSheet,
   Text,
   View,
+  type GestureResponderHandlers,
   type LayoutChangeEvent,
+  type PressableProps,
 } from "react-native";
 import Svg, {
   Circle,
@@ -129,6 +131,20 @@ function useScrubResponder({
   return { panHandlers: responder.panHandlers, onPress };
 }
 
+// The drag handlers sit on a View around the Pressable: Pressable puts its own
+// responder handlers over any passed to it, and once it holds a touch the
+// responder system offers the moves only to its ancestors.
+function ScrubArea({
+  panHandlers,
+  ...rest
+}: PressableProps & { panHandlers: GestureResponderHandlers }) {
+  return (
+    <View {...panHandlers}>
+      <Pressable {...rest} />
+    </View>
+  );
+}
+
 // A tap pins a point and a second tap on it clears; a drag scrubs and the
 // reading stays where the finger lifts. VoiceOver swipes up and down to step.
 function pickIndex(onChange: (index: number | null) => void, active: number | null) {
@@ -143,7 +159,8 @@ function scrubProps(
   onChange: (index: number | null) => void,
   describe: (index: number) => string,
 ) {
-  const current = active ?? count - 1;
+  // A shorter report can arrive with a later point still selected.
+  const current = active !== null && active < count ? active : count - 1;
   return {
     accessible: true,
     accessibilityRole: "adjustable" as const,
@@ -266,7 +283,8 @@ export function SpendingPaceChart({
   const lastLabel = formatDate(domain.endDate);
 
   return (
-    <Pressable
+    <ScrubArea
+      panHandlers={responder.panHandlers}
       onLayout={onLayout}
       onPress={(e) => {
         // A tap pins a day; a second tap returns to today.
@@ -290,7 +308,6 @@ export function SpendingPaceChart({
       }}
       accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
       style={[styles.chartBox, { height }]}
-      {...responder.panHandlers}
     >
       <Svg width={width} height={height} style={StyleSheet.absoluteFill} pointerEvents="none">
         <Line
@@ -421,7 +438,7 @@ export function SpendingPaceChart({
           </SvgText>
         ) : null}
       </Svg>
-    </Pressable>
+    </ScrubArea>
   );
 }
 
@@ -530,14 +547,14 @@ export function NetWorthTrendChart({
   const last = points[points.length - 1];
 
   return (
-    <Pressable
+    <ScrubArea
+      panHandlers={responder.panHandlers}
       onLayout={onLayout}
       onPress={responder.onPress}
       style={[styles.chartBox, { height }]}
       {...scrubProps("Net worth over time", points.length, activeIndex, onActiveIndexChange, (i) =>
         `${formatDate(points[i].date)}: ${formatMoney(points[i].value, currency)}`,
       )}
-      {...responder.panHandlers}
     >
       <Svg width={width} height={height} style={StyleSheet.absoluteFill} pointerEvents="none">
         {coords.length > 1 ? (
@@ -613,7 +630,7 @@ export function NetWorthTrendChart({
           </SvgText>
         ) : null}
       </Svg>
-    </Pressable>
+    </ScrubArea>
   );
 }
 
@@ -799,14 +816,14 @@ export function GroupedColumnsChart({
   const step = Math.max(1, Math.ceil(months.length / 6));
 
   return (
-    <Pressable
+    <ScrubArea
+      panHandlers={responder.panHandlers}
       onLayout={onLayout}
       onPress={responder.onPress}
       style={[styles.chartBox, { height }]}
       {...scrubProps("Income and expenses by month", months.length, activeIndex, onActiveIndexChange, (i) =>
         `${formatMonthShort(months[i].month)}: income ${formatMoney(months[i].income, currency)}, expenses ${formatMoney(months[i].expenses, currency)}`,
       )}
-      {...responder.panHandlers}
     >
       <Svg width={width} height={height} style={StyleSheet.absoluteFill} pointerEvents="none">
         <Line
@@ -868,7 +885,7 @@ export function GroupedColumnsChart({
           );
         })}
       </Svg>
-    </Pressable>
+    </ScrubArea>
   );
 }
 
@@ -930,14 +947,14 @@ export function DivergingBarsChart({
   const step = Math.max(1, Math.ceil(months.length / 6));
 
   return (
-    <Pressable
+    <ScrubArea
+      panHandlers={responder.panHandlers}
       onLayout={onLayout}
       onPress={responder.onPress}
       style={[styles.chartBox, { height }]}
       {...scrubProps("Net cash flow by month", months.length, activeIndex, onActiveIndexChange, (i) =>
         `${formatMonthShort(months[i].month)}: ${formatMoney(months[i].net, currency, { signed: true })}`,
       )}
-      {...responder.panHandlers}
     >
       <Svg width={width} height={height} style={StyleSheet.absoluteFill} pointerEvents="none">
         <Line
@@ -992,7 +1009,7 @@ export function DivergingBarsChart({
           );
         })}
       </Svg>
-    </Pressable>
+    </ScrubArea>
   );
 }
 
@@ -1057,11 +1074,11 @@ export function HistoryBarsChart({
   });
 
   return (
-    <Pressable
+    <ScrubArea
+      panHandlers={responder.panHandlers}
       onLayout={onLayout}
       onPress={responder.onPress}
       style={[styles.chartBox, { height }]}
-      {...responder.panHandlers}
     >
       <Svg width={width} height={height} style={StyleSheet.absoluteFill} pointerEvents="none">
         <Line
@@ -1114,7 +1131,7 @@ export function HistoryBarsChart({
           );
         })}
       </Svg>
-    </Pressable>
+    </ScrubArea>
   );
 }
 
