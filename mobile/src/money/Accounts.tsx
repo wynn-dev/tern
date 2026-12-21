@@ -235,7 +235,11 @@ function EditAccount({ account, close }: { account: Account; close(): void }) {
   return <Sheet title="Edit Account" onClose={close} dirty={name !== account.name} disabled={!name.trim() || busy} onSave={async () => {
     await api(route, { method: "PATCH", body: { name: name.trim() } }); close();
   }}>
-    <Group><Field label="Name" value={name} onChangeText={set} /></Group>
+    <View style={styles.lead}>
+      <TextInput accessibilityLabel="Account name" placeholder="Account Name" placeholderTextColor={C.tertiary} value={name} onChangeText={set}
+        returnKeyType="done" selectionColor={C.tint} maxFontSizeMultiplier={1.3} style={styles.naming} />
+      <Text style={styles.hint}>{counts.data ? `${counts.data.total.toLocaleString("en")} ${counts.data.total === 1 ? "transaction" : "transactions"}` : " "}</Text>
+    </View>
     <Group>
       <Button title={account.closed ? "Reopen Account" : "Close Account"} disabled={busy || name !== account.name} onPress={() => run(async () => {
         await toggle(!account.closed); close(); notify(account.closed ? "Account reopened" : "Account closed", () => toggle(account.closed));

@@ -130,3 +130,13 @@ test("a notes edit never rewrites dates, pending status, FX or import metadata",
   for (const currency of ["JPY", "EUR", "KWD"]) expect(minor(decimal(-789, currency), currency)).toBe(-789);
   expect(minor("1.234", "EUR")).toBeNull();
 });
+
+test("the amount keypad's comma is a decimal point: 42,80 is exactly 42.80", () => {
+  expect(minor("42,80", "EUR")).toBe(4280);
+  expect(minor("42,80", "EUR")).toBe(minor("42.80", "EUR"));
+  expect(minor("42,8", "EUR")).toBe(4280);
+  expect(minor(",5", "EUR")).toBe(50);
+  expect(minor("1234567,89", "EUR")).toBe(123456789);
+  expect(minor("42,801", "EUR")).toBeNull();
+  expect(minor("1,234.50", "EUR")).toBeNull();
+});
