@@ -314,3 +314,14 @@ test("long-press Stop Tracking that fails says so instead of closing quietly", a
   await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
   expect(alerts).toEqual([["Couldn’t Finish", "Tern isn’t reachable"]]);
 });
+
+test("a large net worth change wraps onto a second line with \"in 90 days\" kept whole", () => {
+  data.set("/accounts", [{ closed: false }]);
+  const home = render(HomeScreen, {});
+  const brief = find(home(), "FinancialBrief");
+  const netWorth = { missingRates: false, leftOut: [], accounts: [], points: [{ date: "2026-09-22", netWorth: 2_087_821 }, { date: "2026-12-21", netWorth: 117_016_290 }] };
+  const shown = render(brief.type, { data: { ...brief.props.data, netWorth } })();
+  const line = nodes(shown).find(node => typeof node.type === "function" && node.type.name === "Lede" && String(node.props.children).includes("days"))!;
+  expect(line.props.children).toBe("+£1,149,284.69 in 90 days");
+  expect(line.props.numberOfLines).toBe(2);
+});

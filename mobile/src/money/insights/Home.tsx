@@ -464,7 +464,8 @@ function FinancialBrief({ data }: { data: HomeData }) {
   const nwSentence = nw?.leftOut.length
     ? `Leaves out ${nw.leftOut.join(", ")} (missing rates)`
     : nwChange !== null
-      ? `${formatMoney(nwChange, data.currency, { signed: true })} in 90 days`
+      // a large change wraps before "in 90 days", which stays whole
+      ? `${formatMoney(nwChange, data.currency, { signed: true })} in\u00a090\u00a0days`
       : "Last 90 days";
   const nwTone = nw?.leftOut.length
     ? "warn"
@@ -588,7 +589,7 @@ function FinancialBrief({ data }: { data: HomeData }) {
               ) : null}
             </View>
             <View style={styles.nwSentence}>
-              <Lede tone={nwTone} numberOfLines={nw?.leftOut.length ? 2 : 1}>
+              <Lede tone={nwTone} numberOfLines={2}>
                 {nwSentence}
               </Lede>
             </View>
