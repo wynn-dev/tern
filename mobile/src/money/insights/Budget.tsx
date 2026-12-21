@@ -264,6 +264,7 @@ function MoveBudgetSheet({
 
   const amount = readPlan(amountText, currency);
   const valid = amount !== null && amount > 0 && fromId !== toId;
+  const sameCategory = fromId !== null && fromId === toId;
 
   const preview = useMemo(() => {
     if (!valid || !amount) return null;
@@ -356,7 +357,8 @@ function MoveBudgetSheet({
           onChangeText={setAmountText}
           currency={currency}
           line={
-            fromId === toId
+            // fresh from the menu both ends are the unplanned money: no warning until someone picks the same place twice
+            sameCategory
               ? "Choose two different places"
               : fromId === null
                 ? fromBefore < 0
@@ -366,7 +368,7 @@ function MoveBudgetSheet({
                   ? `${labelOf(fromId)} is ${formatMoney(-fromBefore, currency)} over`
                   : `${formatMoney(fromBefore, currency)} left in ${labelOf(fromId)}`
           }
-          lineTone={fromId === toId ? "warn" : undefined}
+          lineTone={sameCategory ? "warn" : undefined}
           autoFocus={!initialAmount}
         />
         <Group>
@@ -389,7 +391,7 @@ function MoveBudgetSheet({
               subtitle={`Now ${formatLeft(fromBefore, currency)}`}
               value={
                 <TabularText
-                  style={[styles.valBold, fromAfter < 0 && { color: C.red }]}
+                  style={[styles.valBold, fromAfter < 0 && { color: tone.negative }]}
                 >
                   {formatLeft(fromAfter, currency)}
                 </TabularText>
@@ -402,7 +404,7 @@ function MoveBudgetSheet({
                 <TabularText
                   style={[
                     styles.valBold,
-                    toAfter < 0 ? { color: C.red } : { color: C.green },
+                    toAfter < 0 ? { color: tone.negative } : { color: tone.positive },
                   ]}
                 >
                   {formatLeft(toAfter, currency)}
@@ -1366,7 +1368,7 @@ export function BudgetScreen({
                   titleStyle={cat.hidden ? { color: C.secondary } : undefined}
                   selected={isSelected}
                   chevron={!wide}
-                  label={`${cat.name}, ${formatLeft(cat.available, currency)}${over ? "" : " left"}, ${formatMoney(spent, currency)} spent of ${formatMoney(cat.budgeted, currency)} planned`}
+                  label={`${cat.name}, ${formatLeft(cat.available, currency)}, ${formatMoney(spent, currency)} spent of ${formatMoney(cat.budgeted, currency)} planned`}
                   onPress={() => {
                     haptic.select();
                     selectCategory(cat.id);

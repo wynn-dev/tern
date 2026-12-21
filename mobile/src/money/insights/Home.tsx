@@ -360,7 +360,7 @@ function PlanSection({ data }: { data: HomeData }) {
           {plan.target > 0 ? (
             <Text
               numberOfLines={1}
-              style={[styles.planVariance, { color: plan.over ? C.red : C.green }]}
+              style={[styles.planVariance, { color: plan.over ? tone.negative : tone.positive }]}
             >
               {formatMoney(Math.abs(plan.variance), data.currency)} {plan.over ? "over" : "left"}
             </Text>

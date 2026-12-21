@@ -38,7 +38,7 @@ describe("insights format", () => {
     expect(formatMoney(150000, "EUR", { compact: true, signed: true })).toBe("+€1.5k");
     expect(formatMoney(500, "JPY")).toContain("500");
     expect(formatLeft(-450, "GBP")).toBe("£4.50 over");
-    expect(formatLeft(450, "GBP")).toBe("£4.50");
+    expect(formatLeft(450, "GBP")).toBe("£4.50 left");
     expect(formatPercent(0.246, { signed: true })).toBe("+25%");
     expect(formatPercent(-0.246, { signed: true })).toBe("−25%");
     expect(formatPercent(0, { signed: true })).toBe("0%");
