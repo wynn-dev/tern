@@ -2,7 +2,7 @@ import { SymbolView, type SymbolViewProps } from "expo-symbols";
 // UIKit's own context menu, the one Mail's rows use: the row lifts under a finger held on it and its actions open beside it
 import { NativeLinkPreview, NativeLinkPreviewAction } from "expo-router/build/link/preview/native";
 import { Children, Fragment, isValidElement, useState, type ReactNode, type Ref } from "react";
-import { DynamicColorIOS, Pressable, StyleSheet, Text, TextInput, View, type TextInputInstance, type ColorValue, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
+import { DynamicColorIOS, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions, type TextInputInstance, type ColorValue, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
 import { C } from "@/components/theme";
 import { haptic } from "@/lib/haptics";
 import { digits } from "./data";
@@ -125,17 +125,20 @@ export function Item({ title, subtitle, value, valueTone = "neutral", detail, ic
   leading?: ReactNode; trailing?: ReactNode; onPress?: () => void; onLongPress?: () => void; selected?: boolean; disabled?: boolean;
   chevron?: boolean; label?: string; hint?: string; style?: StyleProp<ViewStyle>; titleStyle?: StyleProp<TextStyle>; lines?: number;
 }) {
+  // at accessibility text sizes the figure goes under the title, so neither loses letters or digits
+  const big = useWindowDimensions().fontScale >= 1.35;
+  const words = <View style={[{ gap: 2 }, !big && { flex: 1 }]}>
+    <Text numberOfLines={big ? Math.max(lines, 2) : lines} style={[type.body, titleStyle]}>{title}</Text>
+    {typeof subtitle === "string" ? <Text numberOfLines={big ? 4 : 2} style={type.subhead}>{subtitle}</Text> : subtitle}
+  </View>;
+  const figures = value != null || detail != null ? <View style={big ? { alignItems: "flex-start", gap: 2 } : { alignItems: "flex-end", gap: 2, maxWidth: "55%" }}>
+    {typeof value === "string" || typeof value === "number" ? <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} style={[type.figure, { color: tone[valueTone] }]}>{value}</Text> : value}
+    {typeof detail === "string" ? <Text numberOfLines={big ? 2 : 1} style={[type.subhead, { fontVariant: ["tabular-nums"] }]}>{detail}</Text> : detail}
+  </View> : null;
   const body = <>
     {leading}
     {icon ? <SymbolView name={icon} size={20} tintColor={iconTint ?? C.label} style={styles.icon} /> : null}
-    <View style={{ flex: 1, gap: 2 }}>
-      <Text numberOfLines={lines} style={[type.body, titleStyle]}>{title}</Text>
-      {typeof subtitle === "string" ? <Text numberOfLines={2} style={type.subhead}>{subtitle}</Text> : subtitle}
-    </View>
-    {value != null || detail != null ? <View style={{ alignItems: "flex-end", gap: 2, maxWidth: "55%" }}>
-      {typeof value === "string" || typeof value === "number" ? <Text numberOfLines={1} style={[type.figure, { color: tone[valueTone] }]}>{value}</Text> : value}
-      {typeof detail === "string" ? <Text numberOfLines={1} style={[type.subhead, { fontVariant: ["tabular-nums"] }]}>{detail}</Text> : detail}
-    </View> : null}
+    {big ? <View style={{ flex: 1, gap: 4 }}>{words}{figures}</View> : <>{words}{figures}</>}
     {trailing}
     {onPress && chevron !== false ? <SymbolView name="chevron.right" size={13} weight="semibold" tintColor={C.tertiary} /> : null}
   </>;
@@ -166,10 +169,13 @@ export function AmountField({ value, set, currency, incoming, flip, autoFocus, l
   const signs = balance ? ["Positive balance", "Negative balance"] : ["Money in", "Money out"];
   return <View style={styles.amount}>
     {flip ? <Pressable accessibilityRole="button" accessibilityLabel={incoming ? signs[0] : signs[1]} accessibilityHint={`Switches to ${(incoming ? signs[1] : signs[0]).toLowerCase()}`}
-      onPress={() => { haptic.select(); flip(); }} hitSlop={10} style={({ pressed }) => [styles.sign, { backgroundColor: incoming && !balance ? positiveFill : C.fill }, pressed && { opacity: 0.5 }]}>
+      onPress={() => { haptic.select(); flip(); }} hitSlop={14} style={({ pressed }) => [styles.sign, { backgroundColor: incoming && !balance ? positiveFill : C.fill }, pressed && { opacity: 0.5 }]}>
       <SymbolView name={incoming ? "plus" : "minus"} size={20} weight="bold" tintColor={ink} />
     </Pressable> : null}
-    <TextInput ref={inputRef} accessibilityLabel={label ?? `Amount in ${currency ?? ""}`} keyboardType={keyboardType} autoFocus={autoFocus}
+    <TextInput ref={inputRef} accessibilityLabel={label ?? `Amount in ${currency ?? ""}`}
+      accessibilityValue={flip ? { text: `${value || "0"}, ${(incoming ? signs[0] : signs[1]).toLowerCase()}` } : undefined}
+      accessibilityActions={flip ? [{ name: "flip", label: `Switch to ${(incoming ? signs[1] : signs[0]).toLowerCase()}` }] : undefined}
+      onAccessibilityAction={event => { if (flip && event.nativeEvent.actionName === "flip") { haptic.select(); flip(); } }} keyboardType={keyboardType} autoFocus={autoFocus}
       value={value} placeholder="0" placeholderTextColor={C.tertiary} onChangeText={set} selectionColor={C.tint} maxFontSizeMultiplier={1.3}
       style={[styles.figure, { color: ink, fontSize: Math.max(28, Math.min(52, Math.round(52 * 8 / Math.max(8, value.length + 1)))) }]} />
     {currency && onCurrencyPress ? <Pressable accessibilityRole="button" accessibilityLabel={`Currency, ${currency}`} accessibilityHint="Choose the currency" hitSlop={10}
@@ -285,7 +291,7 @@ export function ContextMenu({ id, actions, children, enabled = true }: { id: str
 
 const styles = StyleSheet.create({
   amount: { flexDirection: "row", alignItems: "center", gap: 10, paddingTop: 2 },
-  sign: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
+  sign: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
   currency: { flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 6 },
   figure: { fontSize: 52, letterSpacing: -1.2, fontWeight: "600", fontVariant: ["tabular-nums"], minWidth: 40, flexShrink: 1, padding: 0 },
   contents: { display: "contents" },
