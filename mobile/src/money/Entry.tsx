@@ -159,14 +159,16 @@ export function Entry({ id, close, split }: { id: number; close?: () => void; sp
   const remove = useDeleteEntries();
   const row = entry.data;
   // its own bar, folded or on its own; beside the register unfolded the bar stays the register's
-  useBar(split || !row || !accounts.data ? null : { title: "", items: [
+  useBar(split || !row || !accounts.data?.some(item => item.id === row.accountId) ? null : { title: "", items: [
     { key: "delete", label: "Delete Transaction", icon: "trash", onPress: () => remove([row], close ?? back) },
     "space",
     { key: "edit", label: "Edit", icon: "pencil", onPress: () => show(true) },
   ] });
   if (!row || !accounts.data) return <Load error={entry.error ?? accounts.error} retry={() => { void entry.refetch(); void accounts.refetch(); }} />;
   const currency = (key: number) => accounts.data?.find(item => item.id === key)?.currency;
-  const unit = currency(row.accountId) ?? "";
+  const unit = currency(row.accountId);
+  // the account went away (deleted here or on the computer) while this entry was still cached
+  if (!unit) return <Load error={new Error("This transaction’s account no longer exists.")} retry={() => { void entry.refetch(); void accounts.refetch(); }} />;
   const name = transactionTitle(row);
   const label = row.transferId ? row.categoryName ?? "Transfer" : row.categoryName ?? "";
   const uncategorized = !row.transferId && !row.categoryName && takesCategory(accounts.data, row.accountId, row.transferAccountId);
@@ -193,8 +195,8 @@ export function Entry({ id, close, split }: { id: number; close?: () => void; sp
       {row.categoryName && <Item title="Category" value={row.categoryName} valueTone="quiet" />}
       {!row.categoryName && !row.transferId && <Item title="Category" value="None" valueTone="quiet" onPress={() => show(true)} />}
       {row.bookedDate && <Item title="Booked" value={transactionDay(row.bookedDate)} valueTone="quiet" />}
-      {row.importedPayee && <Item title="Bank description" subtitle={row.importedPayee} lines={1} />}
-      {row.notes && <Item title="Notes" subtitle={row.notes} />}
+      {row.importedPayee && <Item title="Bank description" subtitle={<Text selectable style={type.subhead}>{row.importedPayee}</Text>} lines={1} />}
+      {row.notes && <Item title="Notes" subtitle={<Text selectable style={type.subhead}>{row.notes}</Text>} />}
     </List>
     {history.data?.length ? <>
       <SectionTitle title="History" />

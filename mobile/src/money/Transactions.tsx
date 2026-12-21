@@ -14,7 +14,7 @@ import { search, today } from "./data";
 import { Entry, EntryEditor, PayeePicker, useCategories, useDeleteEntries } from "./Entry";
 import { transactionDay } from "./format";
 import { Import } from "./Import";
-import { checkEntries, filters, takesCategory, transactionTitle } from "./ledger";
+import { checkEntries, dayTotals, filterPeriod, filters, takesCategory, transactionTitle } from "./ledger";
 import { ContextMenu, DayHeader, EntryMark, Figure, Item, MARGIN, Note, TextAction, tone, type, type MenuAction } from "./design";
 import { Button, Group, Load, Row, Sheet, useBar, useMoney, useRead } from "./native";
 
@@ -125,18 +125,7 @@ export function Register({ accounts, account }: { accounts: Account[]; account?:
   const more = () => { if (!page.isFetching && page.hasNextPage) void page.fetchNextPage(); };
   const totals = summary?.sums.map(sum => format(filter.scope && filter.scope !== "income" && filter.scope !== "cash" ? -sum.amount : sum.amount, sum.currency, !filter.scope));
   const add = () => accounts.some(item => !item.closed) ? show("add") : go("/accounts?add=choose");
-  // the day's net beside its heading, from what's loaded, when the day's entries share one currency (transfers and
-  // opening balances aside: they move money, they don't spend it)
-  const days = useMemo(() => {
-    const net = new Map<string, { currency?: string; amount: number; mixed: boolean }>();
-    for (const row of rows) {
-      if (row.transferId || row.startingBalance) continue;
-      const unit = accounts.find(item => item.id === row.accountId)?.currency;
-      const day = net.get(row.date) ?? { currency: unit, amount: 0, mixed: false };
-      net.set(row.date, { currency: day.currency, amount: day.amount + row.amount, mixed: day.mixed || day.currency !== unit });
-    }
-    return net;
-  }, [rows, accounts]);
+  const days = useMemo(() => dayTotals(rows, accounts, !!page.hasNextPage), [rows, accounts, page.hasNextPage]);
   // a wide list (unfolded, nothing open beside it) sets each day's date in a column of its own, as a statement does;
   // folded, the day heads its rows with its net, so names and amounts keep the width
   const [listWidth, setListWidth] = useState(0);
@@ -246,7 +235,7 @@ export function Register({ accounts, account }: { accounts: Account[]; account?:
           ];
           return <>
             {monthChange && <Text accessibilityRole="header" style={styles.month}>{when.toLocaleDateString(settings.locale || undefined, { month: "long", year: "numeric" })}</Text>}
-            {!statement && first && <DayHeader title={transactionDay(item.date)} detail={day && !day.mixed && day.amount ? format(day.amount, day.currency, true) : undefined} />}
+            {!statement && first && <DayHeader title={transactionDay(item.date)} detail={day && day.amount ? format(day.amount, day.currency, true) : undefined} />}
             {selection ? line : <SwipeRow edit={() => show(item)} erase={erase}>
               <ContextMenu id={`entry-${item.id}`} actions={menu}>{line}</ContextMenu>
             </SwipeRow>}
@@ -273,6 +262,8 @@ function Filters({ value, fixed, accounts, apply, close }: {
   const [draft, set] = useState(value);
   const [pick, choose] = useState<"accounts" | "categories" | "payee">();
   const [payee, name] = useState("");
+  // Custom Dates stays chosen even while its dates still match a preset, so From and Through show to change them
+  const [custom, setCustom] = useState(false);
   const groups = useCategories();
   const patch = (change: TransactionFilter) => set({ ...draft, ...change });
   const date = today(settings);
@@ -285,7 +276,7 @@ function Filters({ value, fixed, accounts, apply, close }: {
       isoDay(new Date(current.getFullYear(), current.getMonth() + (delta === -2 ? 0 : delta) + 1, 0).getTime())];
   };
   const spans: Record<string, string[]> = { month: span(0), last: span(-1), quarter: span(-2), year: [`${date.slice(0, 4)}-01-01`, `${date.slice(0, 4)}-12-31`] };
-  const period = !draft.from && !draft.to ? "any" : Object.keys(spans).find(key => spans[key][0] === draft.from && spans[key][1] === draft.to) ?? "custom";
+  const period = filterPeriod(draft, spans, custom);
   return <Sheet title="Filters" onClose={close} onSave={() => apply(draft)} saveLabel="Apply">
     <Group>
       {draft.scope && <Button title={`Remove ${scopes[draft.scope]} Filter`} onPress={() => patch({ scope: undefined })} />}
@@ -298,8 +289,8 @@ function Filters({ value, fixed, accounts, apply, close }: {
       <Row title="Payee" value={draft.payeeId ? payee || "Selected" : "All"} onPress={() => choose("payee")} />
     </Group>
     <Group title="Dates">
-      <Picker title="Period" value={period} choices={periods} set={key => key === "any" ? patch({ from: undefined, to: undefined }) :
-        key === "custom" ? patch({ from: draft.from ?? date, to: draft.to }) : patch({ from: spans[key][0], to: spans[key][1] })} />
+      <Picker title="Period" value={period} choices={periods} set={key => { setCustom(key === "custom"); return key === "any" ? patch({ from: undefined, to: undefined }) :
+        key === "custom" ? patch({ from: draft.from ?? date, to: draft.to }) : patch({ from: spans[key][0], to: spans[key][1] }); }} />
       {period === "custom" && (["from", "to"] as const).map(key => draft[key] ? <DateRow key={key} title={key === "from" ? "From" : "Through"} value={draft[key]} set={day => patch({ [key]: day })} /> :
         <Row key={key} title={key === "from" ? "From" : "Through"} value="Any Date" onPress={() => patch({ [key]: date })} />)}
     </Group>
@@ -340,6 +331,8 @@ function Review({ rows, accounts, busy, error, retry, more, close }: {
   const row = rows.find(item => !item.categoryId && !skip.includes(item.id) && takesCategory(accounts, item.accountId, item.transferAccountId));
   useEffect(() => { if (!row && !error && !busy) more(); }, [row, error, busy, more]);
   const currency = row && accounts.find(item => item.id === row.accountId)?.currency;
+  // skipped entries are still uncategorized: reaching the end then isn't "everything has a category"
+  const skipped = rows.filter(item => !item.categoryId && skip.includes(item.id)).length;
   return <ChoiceSheet title="Categorize" choices={row ? categories.items.filter(item => !item.hidden) : []} selected={[]} onClose={close}
     lead={<View style={styles.review}>
       {error ? <Load error={error} retry={retry} /> : row ? <View accessible style={styles.reviewLead}>
@@ -347,7 +340,10 @@ function Review({ rows, accounts, busy, error, retry, more, close }: {
         <Text numberOfLines={2} style={styles.reviewName}>{transactionTitle(row)}</Text>
         <Figure text={format(row.amount, currency, true)} currency={currency ?? ""} size={40} color={row.amount > 0 ? tone.positive : C.label} />
         <Text style={type.subhead}>{`${transactionDay(row.date)}, ${row.accountName}`}</Text>
-      </View> : busy ? <Load /> : <View accessible style={styles.reviewLead}>
+      </View> : busy ? <Load /> : skipped ? <View accessible style={styles.reviewLead}>
+        <SymbolView name="forward.end.circle.fill" size={52} tintColor={C.secondary} />
+        <Text style={styles.reviewName}>{`${skipped} skipped, still uncategorized`}</Text>
+      </View> : <View accessible style={styles.reviewLead}>
         <SymbolView name="checkmark.circle.fill" size={52} tintColor={tone.positive} />
         <Text style={styles.reviewName}>Everything has a category</Text>
       </View>}
@@ -359,6 +355,7 @@ function Review({ rows, accounts, busy, error, retry, more, close }: {
           setSkip(skip.filter(id => id !== last.id)); remember(undefined);
         })} />}
         {row && <TextAction title="Skip" icon="forward" disabled={action.busy} onPress={() => setSkip([...skip, row.id])} />}
+        {!row && !busy && !error && skipped > 0 && <TextAction title="Review Skipped" icon="arrow.counterclockwise" onPress={() => setSkip([])} />}
       </View>
     </View>}
     pick={categoryId => action.run(async () => {

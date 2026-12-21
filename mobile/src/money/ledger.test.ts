@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Account, Transaction } from "../../../money/src/shared/types";
 import { decimal, minor, type Api, type RequestOptions } from "./data";
-import { accountGroups, changes, checkEntries, deletion, filters, grouping, holdingSummary, subtotal, timeAxis, undoImport } from "./ledger";
+import { accountGroups, changes, checkEntries, dayTotals, filterPeriod, deletion, filters, grouping, holdingSummary, subtotal, timeAxis, undoImport } from "./ledger";
 
 test("the account chart spaces irregular valuations by date, not by sample count", () => {
   const history = ["2026-03-01", "2026-03-03", "2026-03-31"].map(date => ({ date, value: 100 }));
@@ -139,4 +139,38 @@ test("the amount keypad's comma is a decimal point: 42,80 is exactly 42.80", () 
   expect(minor("1234567,89", "EUR")).toBe(123456789);
   expect(minor("42,801", "EUR")).toBeNull();
   expect(minor("1,234.50", "EUR")).toBeNull();
+});
+
+test("a day's total shows only when it is the whole day's plain sum: no transfers, one currency, nothing left to load", () => {
+  const accounts = [{ id: 1, currency: "GBP" }, { id: 2, currency: "GBP" }, { id: 3, currency: "EUR" }];
+  const entry = (id: number, date: string, amount: number, extra: Partial<Transaction> = {}) =>
+    ({ id, date, amount, accountId: 1, transferId: null, startingBalance: false, ...extra }) as Transaction;
+  const rows = [
+    // a £10 purchase beside a £100 transfer from checking to a credit card: a cash flow drill counts the transfer, so no total
+    entry(1, "2026-12-20", -1000), entry(2, "2026-12-20", -10000, { transferId: 3 }), entry(3, "2026-12-20", 10000, { accountId: 2, transferId: 2 }),
+    entry(4, "2026-12-19", -500), entry(5, "2026-12-19", -250),
+    entry(6, "2026-12-18", -100), entry(7, "2026-12-18", -100, { accountId: 3 }),
+    entry(8, "2026-12-17", -100, { startingBalance: true }),
+    entry(9, "2026-12-16", -100),
+  ];
+  const all = dayTotals(rows, accounts, false);
+  expect(all.get("2026-12-20")).toBeUndefined();
+  expect(all.get("2026-12-19")).toEqual({ currency: "GBP", amount: -750, mixed: false } as never);
+  expect(all.get("2026-12-18")).toBeUndefined();
+  expect(all.get("2026-12-17")).toBeUndefined();
+  expect(all.get("2026-12-16")?.amount).toBe(-100);
+  // with another page still to load, the last loaded day may go on into it (81 same-day charges, 80 to a page)
+  const partial = Array.from({ length: 80 }, (_, i) => entry(100 + i, "2026-12-01", -100));
+  expect(dayTotals(partial, accounts, true).get("2026-12-01")).toBeUndefined();
+  expect(dayTotals(partial, accounts, false).get("2026-12-01")?.amount).toBe(-8000);
+  expect(dayTotals([...rows, ...partial], accounts, true).get("2026-12-19")?.amount).toBe(-750);
+});
+
+test("Custom Dates stays chosen on a range that matches a preset, so From and Through can show", () => {
+  const spans = { month: ["2026-12-01", "2026-12-31"], last: ["2026-11-01", "2026-11-30"] };
+  const drilled = { from: "2026-11-01", to: "2026-11-30" };
+  expect(filterPeriod(drilled, spans, false)).toBe("last");
+  expect(filterPeriod(drilled, spans, true)).toBe("custom");
+  expect(filterPeriod({}, spans, false)).toBe("any");
+  expect(filterPeriod({ from: "2026-11-03" }, spans, false)).toBe("custom");
 });

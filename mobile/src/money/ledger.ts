@@ -148,3 +148,28 @@ export async function undoImport(api: Api, change: number) {
   }
   if (ids.size) await api("/transactions", { method: "DELETE", body: { ids: [...ids] } });
 }
+
+/** Each day's net beside its heading, only where it is plainly the sum of the rows under it: every entry of the day is
+ * loaded (with more to load, the last loaded day may go on into the next page), they share one currency, and none is a
+ * transfer or an opening balance (whether those count depends on what the list is scoped to, so a total wouldn't
+ * reconcile with a cash flow or budget drill). Days that can't have one are left out. */
+export function dayTotals(rows: Transaction[], accounts: Pick<Account, "id" | "currency">[], more: boolean) {
+  const net = new Map<string, { currency?: string; amount: number; mixed: boolean }>();
+  for (const row of rows) {
+    const unit = accounts.find(item => item.id === row.accountId)?.currency;
+    const day = net.get(row.date) ?? { currency: unit, amount: 0, mixed: false };
+    net.set(row.date, { currency: day.currency, amount: day.amount + row.amount,
+      mixed: day.mixed || day.currency !== unit || !!row.transferId || !!row.startingBalance });
+  }
+  if (more && rows.length) net.delete(rows[rows.length - 1].date);
+  for (const [date, day] of net) if (day.mixed) net.delete(date);
+  return net as Map<string, { currency?: string; amount: number }>;
+}
+
+/** Which Period the filter's dates read as. Custom Dates, once chosen, stays chosen even while its dates still match a
+ * preset (a drill into a month starts on one), so From and Through show to change them. */
+export function filterPeriod(dates: { from?: string; to?: string }, spans: Record<string, string[]>, custom: boolean) {
+  if (custom) return "custom";
+  if (!dates.from && !dates.to) return "any";
+  return Object.keys(spans).find(key => spans[key][0] === dates.from && spans[key][1] === dates.to) ?? "custom";
+}
