@@ -10,7 +10,8 @@ import { currencies } from "./Accounts";
 import { Connections } from "./Connections";
 import { confirm, Picker, Search, useAction } from "./Controls";
 import { useCategories, usePayees } from "./Entry";
-import { Item, type } from "./design";
+import { Hero, Item, Note, TextAction, tone, type } from "./design";
+import { transactionDay } from "./format";
 import { Button, Field, Group, Load, Page, Row, Sheet, useBar, useMoney, useRead } from "./native";
 import { location } from "./sections";
 
@@ -94,10 +95,11 @@ function Rates({ close }: { close(): void }) {
   const { busy, run } = useAction();
   return <Sheet title="Exchange Rates" onClose={close}>
     {!rates.data ? <Load error={rates.error} retry={rates.refetch} /> : <>
-      <Group footer={rates.data.job.lastError ?? "European Central Bank"}>
-        <Button title={busy ? "Refreshing…" : "Refresh Rates"} disabled={busy} onPress={() => run(async () => { await api("/fx/refresh", { method: "POST" }); })} />
+      <Group title="Latest rate" footer="Rates come from the European Central Bank each working day.">
+        {rates.data.currencies.map(item => <Row key={item.currency} title={item.currency} value={item.latestDate ? transactionDay(item.latestDate) : "No rate yet"} />)}
       </Group>
-      <Group>{rates.data.currencies.map(item => <Row key={item.currency} title={item.currency} value={item.latestDate ?? "No rate"} />)}</Group>
+      {rates.data.job.lastError ? <Note style={{ color: tone.negative }}>{rates.data.job.lastError}</Note> : null}
+      <TextAction title={busy ? "Refreshing…" : "Refresh Rates"} icon="arrow.clockwise" disabled={busy} onPress={() => run(async () => { await api("/fx/refresh", { method: "POST" }); })} />
     </>}
   </Sheet>;
 }
@@ -232,11 +234,13 @@ function Rules() {
       const result = await api<ApplyRulesResult>("/rules/apply", { method: "POST", body: {} });
       show(undefined); notify(`${result.changed} transactions updated`);
     }}>
-      <Group title={`${preview.changed} entries would change`} footer="Manual edits stay in place.">
-        <Row title="Payees set" value={preview.payeesSet} /><Row title="Categories set" value={preview.categoriesSet} />
-        <Row title="Transfers linked" value={preview.transfersLinked} /><Row title="Transfers created" value={preview.transfersCreated} />
-        <Row title="Unused payees removed" value={preview.payeesRemoved} />
-      </Group>
+      <Hero align="center" caption="Applying every rule changes" style={{ paddingTop: 20 }}
+        line={[[preview.payeesSet, "payee set", "payees set"], [preview.categoriesSet, "category set", "categories set"], [preview.transfersLinked, "transfer linked", "transfers linked"],
+          [preview.transfersCreated, "transfer created", "transfers created"], [preview.payeesRemoved, "unused payee removed", "unused payees removed"]]
+          .filter(([count]) => count).map(([count, one, many]) => `${count} ${count === 1 ? one : many}`).join(", ") || "Nothing to change"}>
+        <Text style={styles.count}>{preview.changed} {preview.changed === 1 ? "entry" : "entries"}</Text>
+      </Hero>
+      <Note style={{ textAlign: "center" }}>Entries you edited by hand stay as they are.</Note>
     </Sheet>}
     {editing && <RuleEditor item={editing === "new" ? undefined : editing} count={query.data?.length ?? 0} close={() => edit(undefined)} />}
   </Page>;
@@ -256,7 +260,8 @@ function RuleEditor({ item, count, close }: { item?: Rule; count: number; close(
     disabled={busy || !draft.pattern.trim() || !(draft.payee.trim() || draft.categoryId || draft.transferAccountId)}
     onSave={async () => { await save({ ...draft, id: item?.id, payee: draft.payee.trim() || null }); close(); }}>
     <Group title="Match bank text">
-      <Field label="Pattern" value={draft.pattern} autoCapitalize="none" autoCorrect={false} onChangeText={pattern => { result(undefined); set({ ...draft, pattern }); }} />
+      <Field label="" accessibilityLabel="Pattern" value={draft.pattern} placeholder="Words or a pattern, like ^albert heijn" autoCapitalize="none" autoCorrect={false}
+        autoFocus={!item} spellCheck={false} style={styles.pattern} onChangeText={pattern => { result(undefined); set({ ...draft, pattern }); }} />
       <Picker title="Order" value={draft.position} choices={Array.from({ length: item ? count : count + 1 }, (_, index) => ({ id: index + 1, name: String(index + 1) }))} set={position => set({ ...draft, position })} />
     </Group>
     <Group title="Then">
@@ -276,6 +281,8 @@ function RuleEditor({ item, count, close }: { item?: Rule; count: number; close(
 
 const styles = StyleSheet.create({
   list: { flex: 1, paddingHorizontal: 20, gap: 8, backgroundColor: C.bg },
+  pattern: { fontFamily: "Menlo", fontSize: 16, minHeight: 44 },
+  count: { fontSize: 40, fontWeight: "600", letterSpacing: -1, color: C.label, fontVariant: ["tabular-nums"] },
   actions: { flexDirection: "row", alignItems: "center" },
   payee: { flexDirection: "row", gap: 12, alignItems: "center", minHeight: 52, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: C.separator },
   text: { fontSize: 17, color: C.label, flex: 1 }, secondary: { color: C.secondary, fontSize: 15 },
