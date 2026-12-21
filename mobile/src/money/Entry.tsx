@@ -182,7 +182,7 @@ export function Entry({ id, close, split }: { id: number; close?: () => void; sp
       <Figure text={format(row.amount, unit, true)} currency={unit} size={52} color={row.amount > 0 && !row.transferId ? tone.positive : C.label} />
       <Text style={[type.subhead, { textAlign: "center" }]}>{transactionDay(row.date)}</Text>
       {row.status === "pending" && <View style={styles.pending}>
-        <SymbolView name="clock" size={13} weight="semibold" tintColor={tone.warning} />
+        <SymbolView name="clock" size={13} weight="semibold" tintColor={tone.warning} accessibilityElementsHidden importantForAccessibility="no" />
         <Text style={[type.footnote, { color: tone.warning, fontWeight: "600" }]}>Pending</Text>
       </View>}
     </Hero>

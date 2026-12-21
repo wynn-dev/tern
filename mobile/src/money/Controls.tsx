@@ -40,7 +40,7 @@ export function useDebounce(value: string) {
 
 export function Search({ value, onChange, hint = "Search" }: { value: string; onChange(value: string): void; hint?: string }) {
   return <View style={styles.search}>
-    <SymbolView name="magnifyingglass" size={17} tintColor={C.secondary} />
+    <SymbolView name="magnifyingglass" size={17} tintColor={C.secondary} accessibilityElementsHidden importantForAccessibility="no" />
     <TextInput accessibilityLabel={hint} placeholder={hint} placeholderTextColor={C.secondary} style={styles.input}
       autoCorrect={false} autoCapitalize="none" clearButtonMode="while-editing" returnKeyType="search" value={value} onChangeText={onChange} />
   </View>;
@@ -93,7 +93,7 @@ export function ChoiceSheet<KeyType extends Key>({ title, choices, selected, pic
         <View style={{ flex: 1 }}><Text numberOfLines={2} style={styles.name}>{item.name}</Text>
           {item.detail && <Text style={styles.detail}>{item.detail}</Text>}
         </View>
-        {selected.includes(item.id) && <SymbolView name="checkmark" size={18} weight="semibold" tintColor={C.tint} />}
+        {selected.includes(item.id) && <SymbolView name="checkmark" size={18} weight="semibold" tintColor={C.tint} accessibilityElementsHidden importantForAccessibility="no" />}
       </Pressable>} />
   </Sheet>;
 }

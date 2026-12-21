@@ -129,7 +129,7 @@ function Starter({ close }: { close(): void }) {
         <Pressable accessibilityRole="checkbox" accessibilityLabel={`Use ${item.name || group.name + " category"}`}
           accessibilityState={{ checked: item.included }} onPress={() => update(item, { included: !item.included })}
           style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
-          <SymbolView name={item.included ? "checkmark.circle.fill" : "circle"} size={22} tintColor={item.included ? C.label : C.secondary} />
+          <SymbolView name={item.included ? "checkmark.circle.fill" : "circle"} size={22} tintColor={item.included ? C.label : C.secondary} accessibilityElementsHidden importantForAccessibility="no" />
         </Pressable>
         <View style={{ flex: 1 }}><Field label="" accessibilityLabel={`${group.name} category name`} value={item.name} placeholder="Category"
           style={!item.included && { color: C.secondary, textDecorationLine: "line-through" }} onChangeText={name => update(item, { name })} /></View>
@@ -163,9 +163,9 @@ function Payees() {
       refreshing={query.isRefetching} onRefresh={query.refetch}
       ListEmptyComponent={query.isPending ? <Load /> : <Row title={text ? "No Matches" : "No Payees Yet"} />}
       ListFooterComponent={query.error ? <Load error={query.error} retry={query.refetch} /> : undefined}
-      renderItem={({ item }) => <Pressable accessibilityRole="button" onLongPress={() => toggle(item)} onPress={() => picked ? toggle(item) : edit(item)}
+      renderItem={({ item }) => <Pressable accessibilityRole="button" accessibilityState={picked ? { selected: picked.some(other => other.id === item.id) } : undefined} onLongPress={() => toggle(item)} onPress={() => picked ? toggle(item) : edit(item)}
         style={({ pressed }) => [styles.payee, pressed && { backgroundColor: C.selected }]}>
-        {picked && <SymbolView name={picked.some(other => other.id === item.id) ? "checkmark.circle.fill" : "circle"} tintColor={C.tint} size={22} />}
+        {picked && <SymbolView name={picked.some(other => other.id === item.id) ? "checkmark.circle.fill" : "circle"} tintColor={C.tint} size={22} accessibilityElementsHidden importantForAccessibility="no" />}
         <Text numberOfLines={1} style={[type.body, { flex: 1 }]}>{item.name}</Text>
         <Text style={[type.subhead, { fontVariant: ["tabular-nums"] }]}>{item.transactionCount}</Text>
       </Pressable>} />
