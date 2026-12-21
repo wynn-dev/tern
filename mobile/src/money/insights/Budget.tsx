@@ -257,9 +257,10 @@ function MoveBudgetSheet({
 
   const [fromId, setFromId] = useState<number | null>(initialFrom);
   const [toId, setToId] = useState<number | null>(initialTo);
-  const [amountText, setAmountText] = useState(
+  const [initialText] = useState(
     initialAmount && initialAmount > 0 ? planText(initialAmount, currency) : "",
   );
+  const [amountText, setAmountText] = useState(initialText);
   const [picking, setPicking] = useState<"from" | "to" | null>(null);
 
   const amount = readPlan(amountText, currency);
@@ -327,7 +328,8 @@ function MoveBudgetSheet({
         title="Move Budget"
         onClose={onClose}
         saveLabel="Move"
-        dirty={amountText.length > 0}
+        // a sheet opened with its amount already filled in (Cover, Move from a category) isn't an edit until changed
+        dirty={amountText !== initialText || fromId !== initialFrom || toId !== initialTo}
         disabled={!valid}
         onSave={async () => {
           if (createsShortfall) {
