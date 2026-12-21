@@ -15,7 +15,6 @@ import {
   useMoney,
   useRead,
 } from "../native";
-import { useAction } from "../Controls";
 import { RenewalStripChart } from "./charts";
 import {
   addDays,
@@ -354,9 +353,17 @@ export function SubscriptionsScreen({
 }: {
   initialOpen?: number | "new";
 }) {
-  const { settings, api, notify } = useMoney();
-  // The quick actions (long press, Track) close before they finish, so a failure shows as an alert.
-  const { run } = useAction();
+  const { settings, api, notify, active: live } = useMoney();
+  // The quick actions (long press, Track) close before they finish, so a failure shows as an alert. Each row's action
+  // waits only on itself: Track on one row and then another both go through.
+  const pending = useRef(new Set<string>());
+  const run = (key: string, action: () => Promise<void>) => {
+    if (pending.current.has(key)) return;
+    pending.current.add(key);
+    action()
+      .catch((error) => { if (live()) Alert.alert("Couldn’t Finish", error instanceof Error ? error.message : "Try again."); })
+      .finally(() => pending.current.delete(key));
+  };
 
   const subsQ = useRead<Subscriptions>("/subscriptions");
   const accountsQ = useRead<Account[]>("/accounts");
@@ -500,7 +507,7 @@ export function SubscriptionsScreen({
 
   const trackSuggestion = (s: SubscriptionSuggestion) => {
     haptic.select();
-    void run(() => createSub({
+    run(`suggestion-${s.key}`, () => createSub({
       name: s.name,
       amount: s.amount,
       currency: s.currency,
@@ -567,7 +574,7 @@ export function SubscriptionsScreen({
         id={`subscription-${sub.id}`}
         actions={() => [
           [{ id: "edit", title: "Edit", icon: "pencil", onSelected: () => setSheet({ kind: "edit", subscription: sub }) }],
-          [{ id: "stop", title: "Stop Tracking", icon: "minus.circle", destructive: true, onSelected: () => void run(() => toggleActive(sub, false)) }],
+          [{ id: "stop", title: "Stop Tracking", icon: "minus.circle", destructive: true, onSelected: () => run(`subscription-${sub.id}`, () => toggleActive(sub, false)) }],
         ]}
       >
         <Item
@@ -615,7 +622,7 @@ export function SubscriptionsScreen({
               id={`suggestion-${s.key}`}
               actions={() => [
                 [{ id: "track", title: "Track", icon: "plus.circle", onSelected: () => trackSuggestion(s) }],
-                [{ id: "dismiss", title: "Dismiss", icon: "xmark.circle", onSelected: () => void run(() => dismissSuggestion(s)) }],
+                [{ id: "dismiss", title: "Dismiss", icon: "xmark.circle", onSelected: () => run(`suggestion-${s.key}`, () => dismissSuggestion(s)) }],
               ]}
             >
               <Item
@@ -647,7 +654,7 @@ export function SubscriptionsScreen({
               chevron={false}
               trailing={<QuickAction title="Track" label={`Track ${sub.name} again`} onPress={() => {
                 haptic.select();
-                void run(() => toggleActive(sub, true));
+                run(`subscription-${sub.id}`, () => toggleActive(sub, true));
               }} />}
             />
           ))}

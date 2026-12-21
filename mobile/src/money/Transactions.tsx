@@ -223,8 +223,9 @@ export function Register({ accounts, account }: { accounts: Account[]; account?:
                 </View>
               </View>
               <View style={styles.numbers}>
-                <Text numberOfLines={1} style={[type.figure, income && { color: tone.positive }]}>{format(item.amount, unit, true)}</Text>
-                {item.balance != null && <Text numberOfLines={1} style={[type.subhead, { fontVariant: ["tabular-nums"] }]}>{format(item.balance, unit)}</Text>}
+                {/* a row swiped open to Edit and Delete is narrower: the figures get smaller rather than cut off */}
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} style={[type.figure, income && { color: tone.positive }]}>{format(item.amount, unit, true)}</Text>
+                {item.balance != null && <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} style={[type.subhead, { fontVariant: ["tabular-nums"] }]}>{format(item.balance, unit)}</Text>}
               </View>
             </View>
           </Pressable>;

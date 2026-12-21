@@ -15,7 +15,8 @@ const hooks = {
   useEffect: (run: () => void) => run(),
   useMemo: (compute: () => unknown) => compute(),
   useCallback: (callback: unknown) => callback,
-  useRef: (current: unknown) => ({ current }),
+  // a ref lives as long as the component, as in React, so a guard held in one survives a render
+  useRef: (current: unknown): { current: unknown } => hooks.useState({ current })[0] as { current: unknown },
 };
 mock.module("react", () => ({ ...react, ...hooks, default: { ...react, ...hooks } }));
 const alerts: unknown[][] = [];
@@ -324,4 +325,19 @@ test("a large net worth change wraps onto a second line with \"in 90 days\" kept
   const line = nodes(shown).find(node => typeof node.type === "function" && node.type.name === "Lede" && String(node.props.children).includes("days"))!;
   expect(line.props.children).toBe("+£1,149,284.69 in 90 days");
   expect(line.props.numberOfLines).toBe(2);
+});
+
+test("Track on one untracked subscription and then another sends both, and a failure says so", async () => {
+  const today = "2026-05-01";
+  data.set("/subscriptions", { today, currency: "GBP", totals: [], subscriptions: ["Gym", "Music"].map((name, index) => ({
+    id: index + 1, name, active: false, amount: 1000, anchor: today, nextRenewal: today, currency: "GBP", cadence: "monthly", charges: [] })) });
+  const view = render(SubscriptionsScreen, {});
+  let finish = (_: { total: number }) => {};
+  api.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  api.mockImplementationOnce(() => Promise.reject(new Error("Tern isn’t reachable")));
+  for (const title of ["Gym", "Music"]) child(find(view(), "Item", title).props.trailing)().props.onPress();
+  finish({ total: 0 });
+  for (let i = 0; i < 6; i++) await Promise.resolve();
+  expect(api.mock.calls.map(([path]) => path)).toEqual(["/subscriptions/1", "/subscriptions/2"]);
+  expect(alerts.map(([title]) => title)).toEqual(["Couldn’t Finish"]);
 });
