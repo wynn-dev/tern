@@ -1,5 +1,5 @@
 import { SymbolView } from "expo-symbols";
-import { useMemo, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View, type ColorValue } from "react-native";
 import { C } from "@/components/theme";
 import { haptic } from "@/lib/haptics";
@@ -138,6 +138,19 @@ export function ReportsIndexScreen({ search }: { search: ReportSearch }) {
   );
 }
 
+// The point picked on a chart belongs to the report it was picked on. Switching
+// range can show a cached shorter report on the same screen, so a pick from the
+// longer one would point past its end.
+function useChartPick(of: string) {
+  const [pick, setPick] = useState<{ of: string; index: number | null }>({ of, index: null });
+  const set = useCallback((index: number | null) => setPick({ of, index }), [of]);
+  return [pick.of === of ? pick.index : null, set] as const;
+}
+
+function periodOf(dates: string[]) {
+  return `${dates[0] ?? ""}/${dates[dates.length - 1] ?? ""}/${dates.length}`;
+}
+
 // ---------------------------------------------------------------------------
 // 1. Net Worth Report
 // ---------------------------------------------------------------------------
@@ -150,7 +163,7 @@ function NetWorthView({
   currency: string;
 }) {
   const { go } = useMoney();
-  const [scrubIdx, setScrubIdx] = useState<number | null>(null);
+  const [scrubIdx, setScrubIdx] = useChartPick(periodOf(report.points.map((p) => p.date)));
 
   const hasFxGap = report.missingRates || report.leftOut.length > 0;
   const points = useMemo(
@@ -513,7 +526,7 @@ function IncomeExpensesView({
 }) {
   const { go } = useMoney();
   const openMenu = useMenu();
-  const [scrubIdx, setScrubIdx] = useState<number | null>(null);
+  const [scrubIdx, setScrubIdx] = useChartPick(periodOf(report.months.map((m) => m.month)));
 
   const totals = useMemo(() => {
     let income = 0;
@@ -641,7 +654,7 @@ function CashFlowView({
   currency: string;
 }) {
   const { go } = useMoney();
-  const [scrubIdx, setScrubIdx] = useState<number | null>(null);
+  const [scrubIdx, setScrubIdx] = useChartPick(periodOf(report.months.map((m) => m.month)));
 
   const totals = useMemo(() => {
     let inflow = 0;

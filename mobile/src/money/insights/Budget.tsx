@@ -945,14 +945,16 @@ export function BudgetScreen({
           ? g.categories
           : g.categories.filter((c) => !c.hidden),
       }))
-      .filter((g) => showHidden || g.categories.length > 0);
+      // A group with nothing hidden in it stays, even empty: a new group is
+      // where its first category gets added.
+      .filter((g) => showHidden || g.categories.length > 0 || g.categoryIds.length === 0);
   }, [data, showHidden]);
 
   const autoCategoryId = useMemo(() => {
     if (!data) return null;
     const firstOver = budgetShortfalls(data)[0];
     if (firstOver) return firstOver.id;
-    return visibleGroups[0]?.categories[0]?.id ?? null;
+    return visibleGroups.find((g) => g.categories.length > 0)?.categories[0]?.id ?? null;
   }, [data, visibleGroups]);
 
   const effectiveSelectedId = selectedId ?? (wide ? autoCategoryId : null);
@@ -1352,6 +1354,13 @@ export function BudgetScreen({
             </Text>
           </View>
 
+          {group.categoryIds.length === 0 ? (
+            <TextAction
+              title="Add Category"
+              icon="plus"
+              onPress={() => setCatEditor({ groupId: group.id })}
+            />
+          ) : null}
           <List>
             {group.categories.map((cat) => {
               const spent = -cat.activity;
