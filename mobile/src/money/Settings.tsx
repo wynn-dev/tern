@@ -1,6 +1,6 @@
 import { SymbolView } from "expo-symbols";
 import { useState } from "react";
-import { FlatList, Pressable, StyleSheet, Text, View } from "react-native";
+import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { C } from "@/components/theme";
 import type { FxStatus } from "../../../money/src/shared/jobs";
@@ -10,7 +10,7 @@ import { currencies } from "./Accounts";
 import { Connections } from "./Connections";
 import { confirm, Picker, Search, useAction } from "./Controls";
 import { useCategories, usePayees } from "./Entry";
-import { Hero, Item, Note, TextAction, tone, type } from "./design";
+import { EntryMark, Hero, Item, Note, TextAction, tone, type } from "./design";
 import { transactionDay } from "./format";
 import { Button, Field, Group, Load, Page, Row, Sheet, useBar, useMoney, useRead } from "./native";
 import { location } from "./sections";
@@ -201,9 +201,13 @@ function PayeeEditor({ item, close }: { item?: Payee; close(): void }) {
     else await create(name.trim(), category);
     close();
   }}>
+    <View style={styles.payeeLead}>
+      <EntryMark category={categories.items.find(entry => entry.id === category)?.name ?? ""} size={56} />
+      <TextInput accessibilityLabel="Payee name" autoFocus={!item} placeholder="Payee Name" placeholderTextColor={C.tertiary} value={name} onChangeText={rename}
+        returnKeyType="done" selectionColor={C.tint} maxFontSizeMultiplier={1.3} style={styles.naming} />
+    </View>
     <Group>
-      <Field label="Name" value={name} onChangeText={rename} />
-      <Picker title="Default category" value={category} choices={[{ id: null, name: "None" }, ...categories.items]} set={assign} />
+      <Picker title="Default category" value={category} choices={[{ id: null, name: "None", leading: <EntryMark category="" uncategorized size={30} /> }, ...categories.items]} set={assign} />
       {item && <Row title="Transactions" disabled={dirty} value={item.transactionCount} onPress={() => { close(); go(`/transactions?payeeId=${item.id}`); }} />}
     </Group>
     {item && !item.transactionCount && <Button title="Delete Payee" destructive onPress={() => confirm(`Delete ${item.name}?`, "This removes the unused payee.", "Delete", () => run(async () => {
@@ -280,6 +284,8 @@ function RuleEditor({ item, count, close }: { item?: Rule; count: number; close(
 }
 
 const styles = StyleSheet.create({
+  payeeLead: { alignItems: "center", gap: 8, paddingHorizontal: 20, paddingTop: 16, paddingBottom: 14 },
+  naming: { color: C.label, fontWeight: "600", fontSize: 22, textAlign: "center", alignSelf: "stretch", padding: 0 },
   list: { flex: 1, paddingHorizontal: 20, gap: 8, backgroundColor: C.bg },
   pattern: { fontFamily: "Menlo", fontSize: 16, minHeight: 44 },
   count: { fontSize: 40, fontWeight: "600", letterSpacing: -1, color: C.label, fontVariant: ["tabular-nums"] },

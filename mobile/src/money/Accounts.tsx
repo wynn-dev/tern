@@ -162,9 +162,9 @@ function AddAccount({ step, set, close }: { step: string; set(value: string): vo
       <Row icon="building.columns" title="Connect a Bank" onPress={() => connect("enable-banking")} />
     </Group>
     <Group title="Investments">
-      <Row title="Interactive Brokers" onPress={() => connect("ibkr")} />
-      <Row title="SnapTrade" subtitle="Schwab, tastytrade and more" onPress={() => connect("snaptrade")} />
-      <Row title="Schwab Files" onPress={() => set("schwab")} />
+      <Row icon="chart.line.uptrend.xyaxis" title="Interactive Brokers" onPress={() => connect("ibkr")} />
+      <Row icon="chart.bar" title="SnapTrade" subtitle="Schwab, tastytrade and more" onPress={() => connect("snaptrade")} />
+      <Row icon="doc.text" title="Schwab Files" onPress={() => set("schwab")} />
     </Group>
   </Sheet>;
   const save = async () => {
