@@ -22,6 +22,7 @@ import {
   TextInput,
   View,
   useColorScheme,
+  useWindowDimensions,
   type TextInputInstance,
   type ColorValue,
   type StyleProp,
@@ -735,9 +736,11 @@ export function Lede({
   tone?: "good" | "warn" | "bad";
   numberOfLines?: number;
 }) {
+  // at accessibility text sizes a sentence wraps more, so it gets twice the lines rather than an ellipsis
+  const large = useWindowDimensions().fontScale >= 1.35;
   return (
     <Text
-      numberOfLines={numberOfLines}
+      numberOfLines={large ? numberOfLines * 2 : numberOfLines}
       style={[
         styles.lede,
         tone === "good" && { color: tone_.positive },
@@ -753,7 +756,7 @@ export function Lede({
 /** Small secondary line above a figure ("Spent in December"). Sentence case, never caps. */
 export function Overline({ children }: { children: ReactNode }) {
   return (
-    <Text numberOfLines={1} style={styles.overline}>
+    <Text numberOfLines={2} style={styles.overline}>
       {children}
     </Text>
   );
@@ -888,6 +891,7 @@ const styles = StyleSheet.create({
   overlineRow: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 12 },
   clear: { fontSize: 15, color: C.tint },
   overline: {
+    flexShrink: 1,
     fontSize: 15,
     fontWeight: "500",
     color: support,

@@ -1181,7 +1181,7 @@ export function RenewalStripChart({
             {/* the month starts where its first day's number does, so the first one lines up with the page margin */}
             <View style={styles.stripMonthSlot}>
               {showMonthTag ? (
-                <Text numberOfLines={1} style={styles.stripMonthTag}>
+                <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={styles.stripMonthTag}>
                   {formatMonthShort(day.date)}
                 </Text>
               ) : null}
@@ -1202,6 +1202,8 @@ export function RenewalStripChart({
               />
             </View>
             <Text
+              numberOfLines={1}
+              maxFontSizeMultiplier={1.3}
               style={[
                 styles.stripDayNum,
                 day.isToday && styles.stripTodayNum,

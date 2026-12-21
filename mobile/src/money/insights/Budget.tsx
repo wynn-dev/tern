@@ -1248,7 +1248,8 @@ export function BudgetScreen({
           <Item
             icon="exclamationmark.triangle.fill"
             iconTint={tone.negative}
-            title={`${shortfalls.length} ${shortfalls.length === 1 ? "category" : "categories"} over plan`}
+            title={`${shortfalls.length}\u00a0${shortfalls.length === 1 ? "category" : "categories"} over plan`}
+            lines={3}
             subtitle={`${formatMoney(shortfallTotal, currency)} to cover`}
             hint="Moves budget to the first one"
             chevron={false}
@@ -1272,12 +1273,12 @@ export function BudgetScreen({
                   }}
                   style={({ pressed }) => [(pressed || covering) && styles.dim]}
                 >
-                  <Text style={styles.cover}>
+                  <Text maxFontSizeMultiplier={1.4} style={styles.cover}>
                     {covering ? "Covering…" : "Cover All"}
                   </Text>
                 </Pressable>
               ) : (
-                <Text style={styles.cover}>Cover</Text>
+                <Text maxFontSizeMultiplier={1.4} style={styles.cover}>Cover</Text>
               )
             }
           />
@@ -1822,6 +1823,8 @@ const styles = StyleSheet.create({
   },
   groupHead: {
     flexDirection: "row",
+    // a long name (or a large text size) keeps its words and puts what's left on the next line
+    flexWrap: "wrap",
     alignItems: "center",
     gap: 4,
     paddingHorizontal: MARGIN,
