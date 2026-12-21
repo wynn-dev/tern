@@ -1413,30 +1413,37 @@ export function BudgetScreen({
     </View>
   );
 
+  const monthLabel = (m: string) =>
+    m.slice(0, 4) === thisMonth.slice(0, 4) ? formatMonthName(m) : formatMonth(m);
+  const stepMonths = [
+    {
+      key: "previous",
+      label: "Previous Month",
+      title: monthLabel(addMonths(month, -1)),
+      icon: "chevron.left" as const,
+      onPress: () => {
+        haptic.select();
+        switchMonth(addMonths(month, -1));
+      },
+    },
+    {
+      key: "next",
+      label: "Next Month",
+      title: monthLabel(addMonths(month, 1)),
+      icon: "chevron.right" as const,
+      onPress: () => {
+        haptic.select();
+        switchMonth(addMonths(month, 1));
+      },
+    },
+  ];
+
   useBar({
-    title:
-      month.slice(0, 4) === thisMonth.slice(0, 4)
-        ? formatMonthName(month)
-        : formatMonth(month),
+    title: monthLabel(month),
+    // unfolded, ‹ › sit on the rail; folded, where the rail also holds Back, they lead the one menu instead, so iOS
+    // never folds the menu into an overflow of its own
     items: [
-      {
-        key: "previous",
-        label: "Previous Month",
-        icon: "chevron.left",
-        onPress: () => {
-          haptic.select();
-          switchMonth(addMonths(month, -1));
-        },
-      },
-      {
-        key: "next",
-        label: "Next Month",
-        icon: "chevron.right",
-        onPress: () => {
-          haptic.select();
-          switchMonth(addMonths(month, 1));
-        },
-      },
+      ...(wide ? stepMonths.map(({ title: _title, ...item }) => item) : []),
       "space",
       {
         key: "more",
@@ -1444,6 +1451,7 @@ export function BudgetScreen({
         icon: "ellipsis",
         disabled: !data,
         items: [
+          ...(wide ? [] : [{ key: "months", label: "Months", items: stepMonths }]),
           {
             key: "move",
             label: "Move Budget",

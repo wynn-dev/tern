@@ -193,6 +193,18 @@ test("folded Hide guards edits, and Move, Edit and Delete wait for dismissal bef
   }
 });
 
+test("folded Budget keeps one menu: the months lead it instead of sitting on the rail", () => {
+  const budget = render(BudgetScreen, { month: "2026-03", search: {} });
+  budget();
+  expect(bar.items?.some(item => typeof item !== "string" && (item.key === "previous" || item.key === "next"))).toBe(false);
+  const more = barAction("more") as unknown as { items: { key: string; items?: { key: string; title: string; onPress: () => void }[] }[] };
+  const months = more.items[0];
+  expect(months.key).toBe("months");
+  expect(months.items!.map(item => item.key)).toEqual(["previous", "next"]);
+  months.items![1].onPress();
+  expect(go).toHaveBeenCalled();
+});
+
 test("Move Budget warns only once someone picks the same place at both ends", () => {
   const budget = render(BudgetScreen, { month: "2026-03", search: {} });
   budget();
