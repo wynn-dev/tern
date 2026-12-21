@@ -8,13 +8,14 @@ import type { SnapTradeAccount, SnapTradeStatus } from "../../../money/src/share
 import type { Account } from "../../../money/src/shared/types";
 import { confirm, Picker, useAction } from "./Controls";
 import { pickText } from "./Import";
+import { formatDayTime } from "./insights/format";
 import { Amount, Button, Field, Group, IconButton, Load, Page, Row, Sheet, useMoney, useRead } from "./native";
 
 const banking = "/connections/enable-banking";
 const ibkr = "/connections/ibkr";
 const snap = "/connections/snaptrade";
 const connections = "/settings?section=connections";
-const date = (iso?: string | null) => iso ? new Date(iso).toLocaleString() : "Not yet";
+const date = (iso?: string | null) => iso ? formatDayTime(iso) : "Not yet";
 const clean = (text: string) => text.replace(/ · /g, ", ");
 const synced = (result: SyncResult) => result.error ?? `${result.added} added, ${result.updated} updated, ${result.matched} matched, ${result.removed} pending removed`;
 
