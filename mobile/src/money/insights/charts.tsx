@@ -366,13 +366,6 @@ export function SpendingPaceChart({
           />
         ) : null}
 
-        {lastCurrentPt && activeIdx === null ? (
-          <>
-            <Circle cx={lastCurrentPt.x} cy={lastCurrentPt.y} r={7} fill={ink.accent} opacity={0.14} />
-            <Circle cx={lastCurrentPt.x} cy={lastCurrentPt.y} r={3.5} fill={ink.accent} />
-          </>
-        ) : null}
-
         {activeX !== null ? (
           <>
             <Line
@@ -524,7 +517,6 @@ export function NetWorthTrendChart({
   const activePt = activeIndex !== null ? coords[activeIndex] : null;
   const first = points[0];
   const last = points[points.length - 1];
-  const lastPt = coords[coords.length - 1];
 
   return (
     <Pressable
@@ -591,8 +583,6 @@ export function NetWorthTrendChart({
               strokeWidth={2}
             />
           </>
-        ) : lastPt && coords.length > 1 ? (
-          <Circle cx={lastPt.x} cy={lastPt.y} r={3.5} fill={ink.accent} />
         ) : null}
 
         {first ? (
@@ -1004,7 +994,7 @@ export function HistoryBarsChart({
   currency,
   selectedMonth,
   onSelectMonth,
-  height = 136,
+  height = 148,
 }: {
   history: { month: string; spent: number }[];
   currency: string;
@@ -1016,9 +1006,9 @@ export function HistoryBarsChart({
   const [width, onLayout] = useMeasuredWidth();
 
   const padLeft = 4;
-  const padRight = 52;
-  const padTop = 10;
-  const padBottom = 22;
+  const padRight = 4;
+  const padTop = 18;
+  const padBottom = 26;
   const plotW = Math.max(40, width - padLeft - padRight);
   const plotH = Math.max(36, height - padTop - padBottom);
 
@@ -1039,10 +1029,11 @@ export function HistoryBarsChart({
     };
   }, [history, plotH]);
 
+  const selectedIndex = history.findIndex((h) => h.month === selectedMonth);
   const posH = zeroY - padTop;
   const negH = padTop + plotH - zeroY;
   const slotW = history.length ? plotW / history.length : plotW;
-  const barW = Math.max(6, Math.min(20, slotW * 0.62));
+  const barW = Math.max(6, Math.min(18, slotW * 0.56));
 
   const responder = useScrubResponder({
     count: history.length,
@@ -1070,14 +1061,6 @@ export function HistoryBarsChart({
           stroke={ink.separator}
           strokeWidth={1}
         />
-        <SvgText
-          x={padLeft + plotW + 6}
-          y={padTop + 6}
-          fontSize={10}
-          fill={ink.secondary}
-        >
-          {compactMoney(maxPos, currency)}
-        </SvgText>
         {history.map((h, i) => {
           const cx = padLeft + slotW * (i + 0.5);
           const isSelected = h.month === selectedMonth;
@@ -1095,7 +1078,7 @@ export function HistoryBarsChart({
                 y={y}
                 width={barW}
                 height={Math.max(h.spent === 0 ? 1.5 : 2, barH)}
-                rx={2.5}
+                rx={Math.min(4, barW / 2)}
                 fill={
                   isCredit
                     ? ink.green
@@ -1104,11 +1087,12 @@ export function HistoryBarsChart({
                       : ink.prior
                 }
               />
-              {i === 0 || i === Math.floor(history.length / 2) || i === history.length - 1 ? (
+              {isSelected || ((i === 0 || i === history.length - 1) && Math.abs(i - selectedIndex) > 2) ? (
                 <SvgText
-                  x={cx}
-                  y={height - 4}
-                  fontSize={10}
+                  x={Math.min(Math.max(cx, padLeft + 14), padLeft + plotW - 14)}
+                  y={height - 6}
+                  fontSize={12}
+                  fontWeight={isSelected ? "600" : "400"}
                   textAnchor="middle"
                   fill={isSelected ? ink.label : ink.secondary}
                 >

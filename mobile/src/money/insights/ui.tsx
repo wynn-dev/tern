@@ -9,6 +9,7 @@ import {
   useState,
   type ComponentType,
   type ReactNode,
+  type Ref,
 } from "react";
 import {
   ActionSheetIOS,
@@ -18,8 +19,10 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
   useColorScheme,
+  type TextInputInstance,
   type ColorValue,
   type StyleProp,
   type TextStyle,
@@ -805,6 +808,82 @@ export function Lead({
   );
 }
 
+/**
+ * A form sheet's lead, amount first: an optional caption or name above, the amount as a big figure you type into,
+ * its currency (a picker when `onCurrencyPress` is given) and one live line under it.
+ */
+export function AmountLead({
+  top,
+  value,
+  onChangeText,
+  currency,
+  onCurrencyPress,
+  line,
+  lineTone,
+  autoFocus,
+  inputRef,
+}: {
+  top?: ReactNode;
+  value: string;
+  onChangeText: (text: string) => void;
+  currency: string;
+  onCurrencyPress?: () => void;
+  line?: string | null;
+  lineTone?: "good" | "warn" | "bad";
+  autoFocus?: boolean;
+  inputRef?: Ref<TextInputInstance>;
+}) {
+  const code = (
+    <Text style={styles.amountCurrency} maxFontSizeMultiplier={1.3}>
+      {currency}
+    </Text>
+  );
+  return (
+    <View style={styles.amountLead}>
+      {typeof top === "string" ? <Overline>{top}</Overline> : top}
+      <View style={styles.amountRow}>
+        <TextInput
+          ref={inputRef}
+          accessibilityLabel={`Amount in ${currency}`}
+          value={value}
+          onChangeText={onChangeText}
+          keyboardType="decimal-pad"
+          placeholder="0"
+          placeholderTextColor={C.tertiary}
+          selectionColor={C.tint}
+          autoFocus={autoFocus}
+          maxFontSizeMultiplier={1.3}
+          style={[
+            styles.amountInput,
+            { fontSize: Math.max(28, Math.min(52, Math.round((52 * 8) / Math.max(8, value.length + 1)))) },
+          ]}
+        />
+        {onCurrencyPress ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Currency, ${currency}`}
+            accessibilityHint="Choose the currency"
+            hitSlop={10}
+            onPress={onCurrencyPress}
+            style={({ pressed }) => [styles.amountPicker, pressed && { opacity: 0.5 }]}
+          >
+            {code}
+            <SymbolView name="chevron.up.chevron.down" size={13} weight="semibold" tintColor={support} />
+          </Pressable>
+        ) : (
+          code
+        )}
+      </View>
+      <Text
+        style={[styles.amountLine, lineTone ? { color: tone_[lineTone === "good" ? "positive" : lineTone === "warn" ? "warning" : "negative"] } : null]}
+        maxFontSizeMultiplier={1.6}
+      >
+        {line || " "}
+      </Text>
+    </View>
+  );
+}
+
 /** Keeps unfolded content in one readable column instead of a dashboard grid. */
 // Plain body for a Sheet opened with `list`: systemBackground, no inset boxes,
 // so a sheet reads like the page it came from.
@@ -833,6 +912,21 @@ export function Column({
 }
 
 const styles = StyleSheet.create({
+  amountLead: { alignItems: "center", gap: 4, paddingHorizontal: MARGIN, paddingTop: 12, paddingBottom: 16 },
+  amountRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+  amountInput: {
+    color: C.label,
+    fontSize: 52,
+    letterSpacing: -1.2,
+    fontWeight: "600",
+    fontVariant: ["tabular-nums"],
+    minWidth: 40,
+    flexShrink: 1,
+    padding: 0,
+  },
+  amountPicker: { flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 6 },
+  amountCurrency: { fontSize: 22, fontWeight: "500", color: support },
+  amountLine: { fontSize: 15, color: support, fontVariant: ["tabular-nums"], textAlign: "center" },
   sheetBody: { flex: 1, backgroundColor: C.bg },
   sheetBodyContent: { paddingTop: 12, paddingBottom: 52 },
   lede: {

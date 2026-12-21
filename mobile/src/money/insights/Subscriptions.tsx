@@ -1,13 +1,12 @@
 import DateTimePicker from "@react-native-community/datetimepicker";
 import { ContextMenu, DayHeader, Item, List, Note, SectionTitle, support, TextAction } from "../design";
-import { useEffect, useMemo, useState } from "react";
-import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Alert, Pressable, StyleSheet, Text, TextInput, View, type TextInputInstance } from "react-native";
 import { C } from "@/components/theme";
 import { haptic } from "@/lib/haptics";
 import {
   Button,
   discard,
-  Field,
   Group,
   Page,
   Row,
@@ -48,6 +47,7 @@ import {
   type Subscriptions,
 } from "./types";
 import {
+  AmountLead,
   ChoiceSheet,
   EmptyState,
   InlineLoad,
@@ -146,6 +146,19 @@ function SubscriptionEditorSheet({
     [target, nextDate, initialDate, cadence, initialCadence, today],
   );
 
+  const costLine =
+    amount !== null && amount > 0
+      ? cadence === "monthly"
+        ? `${formatMoney(amount * 12, currency)} a year`
+        : cadence === "yearly"
+          ? `${formatMoney(perMonth({ amount, cadence }), currency)} a month`
+          : `${formatMoney(perMonth({ amount, cadence }), currency)} a month, ${formatMoney(
+              amount * CADENCE_META[cadence].perYear,
+              currency,
+            )} a year`
+      : null;
+  const amountRef = useRef<TextInputInstance>(null);
+
   const charges =
     target.kind === "edit"
       ? target.subscription.charges
@@ -158,7 +171,7 @@ function SubscriptionEditorSheet({
       <Sheet
         title={
           target.kind === "edit"
-            ? target.subscription.name
+            ? "Edit Subscription"
             : target.kind === "suggestion"
               ? "Track Subscription"
               : "New Subscription"
@@ -197,31 +210,33 @@ function SubscriptionEditorSheet({
           onClose();
         }}
       >
-        <Group>
-          <Field
-            label="Name"
-            value={name}
-            onChangeText={setName}
-            placeholder="iCloud+"
-            autoFocus={target.kind === "new"}
-          />
-          <Field
-            label={`Amount (${currency})`}
-            value={amountText}
-            onChangeText={setAmountText}
-            keyboardType="decimal-pad"
-            placeholder="9.99"
-          />
-          <Row
-            title="Currency"
-            value={currency}
-            onPress={() => setShowCurrencyPicker(true)}
-          />
-        </Group>
-
-        <View style={{ gap: 8 }}>
-          <Text style={styles.caption}>Billing Cycle</Text>
+        <AmountLead
+          top={
+            <TextInput
+              accessibilityLabel="Name"
+              value={name}
+              onChangeText={setName}
+              placeholder="Name"
+              placeholderTextColor={C.tertiary}
+              autoFocus={target.kind === "new"}
+              returnKeyType="next"
+              onSubmitEditing={() => amountRef.current?.focus()}
+              submitBehavior="submit"
+              selectionColor={C.tint}
+              maxFontSizeMultiplier={1.4}
+              style={styles.name}
+            />
+          }
+          inputRef={amountRef}
+          value={amountText}
+          onChangeText={setAmountText}
+          currency={currency}
+          onCurrencyPress={() => setShowCurrencyPicker(true)}
+          line={costLine}
+        />
+        <View style={styles.cycle}>
           <SegmentedControl
+            accessibilityLabel="Billing cycle"
             values={CADENCES.map((c) => CADENCE_META[c].label)}
             selectedIndex={CADENCES.indexOf(cadence)}
             onChange={(e) => {
@@ -232,11 +247,10 @@ function SubscriptionEditorSheet({
         </View>
 
         <Group
-          title="Schedule"
           footer={upcomingPreview.length > 0 ? `Renews ${upcomingPreview.map((d) => formatDate(d)).join(", ")}` : undefined}
         >
           <Row
-            title="Next renewal"
+            title="Next Renewal"
             value={formatDate(nextDate)}
             onPress={() => setShowDatePicker((v) => !v)}
           />
@@ -271,6 +285,7 @@ function SubscriptionEditorSheet({
         ) : null}
 
         {target.kind === "edit" ? (
+          <View style={styles.actions}>
           <Group footer="Stops tracking in Money only. It doesn’t cancel the subscription with the provider.">
             <Button
               title={
@@ -291,8 +306,10 @@ function SubscriptionEditorSheet({
               }}
             />
           </Group>
+          </View>
         ) : null}
         {target.kind === "suggestion" ? (
+          <View style={styles.actions}>
           <Group footer="Hides this suggestion. Its charges stay as they are.">
             <Button
               title="Dismiss Suggestion"
@@ -311,6 +328,7 @@ function SubscriptionEditorSheet({
               }}
             />
           </Group>
+          </View>
         ) : null}
         {showCurrencyPicker ? (
           <ChoiceSheet
@@ -731,12 +749,9 @@ const styles = StyleSheet.create({
     fontSize: 16,
     color: support,
   },
-  caption: {
-    fontSize: 15,
-    fontWeight: "600",
-    color: support,
-    marginHorizontal: 16,
-  },
+  name: { alignSelf: "stretch", textAlign: "center", color: C.label, fontSize: 20, fontWeight: "600", paddingVertical: 4 },
+  cycle: { paddingHorizontal: 20, paddingTop: 2, paddingBottom: 18 },
+  actions: { paddingTop: 24 },
   pickerWrap: {
     paddingHorizontal: 8,
     paddingBottom: 8,
