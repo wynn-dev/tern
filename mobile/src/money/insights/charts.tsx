@@ -331,9 +331,20 @@ export function SpendingPaceChart({
 
         {priorPts.length > 1 ? (
           <Path
-            d={polylinePath(priorPts)}
+            d={polylinePath(activeIdx !== null ? priorPts.slice(0, activeIdx + 1) : priorPts)}
             fill="none"
             stroke={ink.prior}
+            strokeWidth={2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        ) : null}
+        {priorPts.length > 1 && activeIdx !== null && activeIdx < priorPts.length - 1 ? (
+          <Path
+            d={polylinePath(priorPts.slice(activeIdx))}
+            fill="none"
+            stroke={ink.prior}
+            strokeOpacity={0.3}
             strokeWidth={2}
             strokeLinecap="round"
             strokeLinejoin="round"
