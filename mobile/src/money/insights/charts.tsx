@@ -1,16 +1,15 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import { support } from "../design";
 import {
-  PanResponder,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
-  type GestureResponderHandlers,
   type LayoutChangeEvent,
   type PressableProps,
 } from "react-native";
+import { GestureDetector, usePanGesture, type PanGesture } from "react-native-gesture-handler";
 import Svg, {
   Circle,
   Line,
@@ -94,32 +93,22 @@ function useScrubResponder({
     }
   }, []);
 
-  const responder = useMemo(
-    () =>
-      PanResponder.create({
-        // Never steal touch-down from vertical ScrollView momentum scrolling.
-        onStartShouldSetPanResponder: () => false,
-        onMoveShouldSetPanResponder: (_, g) =>
-          Math.abs(g.dx) > 6 && Math.abs(g.dx) > Math.abs(g.dy) * 1.25,
-        onPanResponderTerminationRequest: () => false,
-        onPanResponderGrant: (e) => {
-          lastRef.current = null;
-          resolve(e.nativeEvent.locationX);
-        },
-        onPanResponderMove: (e) => {
-          resolve(e.nativeEvent.locationX);
-        },
-        onPanResponderRelease: () => {
-          lastRef.current = null;
-          paramsRef.current.onEnd?.();
-        },
-        onPanResponderTerminate: () => {
-          lastRef.current = null;
-          paramsRef.current.onEnd?.();
-        },
-      }),
-    [resolve],
-  );
+  // A native pan, not a JS responder: at Money's top level iOS 26's swipe-from-anywhere Back would otherwise take a
+  // rightward drag. This one starts after 6pt sideways, before the system Back does, and gives way to vertical scrolling.
+  const gesture = usePanGesture({
+    runOnJS: true,
+    activeOffsetX: [-6, 6],
+    failOffsetY: [-10, 10],
+    onActivate: (e) => {
+      lastRef.current = null;
+      resolve(e.x);
+    },
+    onUpdate: (e) => resolve(e.x),
+    onDeactivate: () => {
+      lastRef.current = null;
+      paramsRef.current.onEnd?.();
+    },
+  });
 
   const onPress = useCallback(
     (e: { nativeEvent: { locationX: number } }) => {
@@ -128,20 +117,17 @@ function useScrubResponder({
     [resolve],
   );
 
-  return { panHandlers: responder.panHandlers, onPress };
+  return { gesture, onPress };
 }
 
-// The drag handlers sit on a View around the Pressable: Pressable puts its own
-// responder handlers over any passed to it, and once it holds a touch the
-// responder system offers the moves only to its ancestors.
-function ScrubArea({
-  panHandlers,
-  ...rest
-}: PressableProps & { panHandlers: GestureResponderHandlers }) {
+// The drag is a gesture on a View around the Pressable; the Pressable keeps taps and VoiceOver.
+function ScrubArea({ gesture, ...rest }: PressableProps & { gesture: PanGesture }) {
   return (
-    <View {...panHandlers}>
-      <Pressable {...rest} />
-    </View>
+    <GestureDetector gesture={gesture}>
+      <View>
+        <Pressable {...rest} />
+      </View>
+    </GestureDetector>
   );
 }
 
@@ -284,7 +270,7 @@ export function SpendingPaceChart({
 
   return (
     <ScrubArea
-      panHandlers={responder.panHandlers}
+      gesture={responder.gesture}
       onLayout={onLayout}
       onPress={(e) => {
         // A tap pins a day; a second tap returns to today.
@@ -548,7 +534,7 @@ export function NetWorthTrendChart({
 
   return (
     <ScrubArea
-      panHandlers={responder.panHandlers}
+      gesture={responder.gesture}
       onLayout={onLayout}
       onPress={responder.onPress}
       style={[styles.chartBox, { height }]}
@@ -817,7 +803,7 @@ export function GroupedColumnsChart({
 
   return (
     <ScrubArea
-      panHandlers={responder.panHandlers}
+      gesture={responder.gesture}
       onLayout={onLayout}
       onPress={responder.onPress}
       style={[styles.chartBox, { height }]}
@@ -948,7 +934,7 @@ export function DivergingBarsChart({
 
   return (
     <ScrubArea
-      panHandlers={responder.panHandlers}
+      gesture={responder.gesture}
       onLayout={onLayout}
       onPress={responder.onPress}
       style={[styles.chartBox, { height }]}
@@ -1075,7 +1061,7 @@ export function HistoryBarsChart({
 
   return (
     <ScrubArea
-      panHandlers={responder.panHandlers}
+      gesture={responder.gesture}
       onLayout={onLayout}
       onPress={responder.onPress}
       style={[styles.chartBox, { height }]}

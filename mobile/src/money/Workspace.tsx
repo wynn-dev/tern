@@ -123,11 +123,8 @@ export function Workspace({ start }: { start: "money" | "find" }) {
         headerStyle: screen.kind === "find" ? { backgroundColor: C.groupedBg } : undefined,
         // the page's name in Mail's own title style (its Inbox unfolded), so Money has one title, not a bar's and a page's
         headerTitleStyle: screen.kind === "money" ? { fontSize: Math.round(22 * Math.min(fontScale, 1.5)), fontWeight: "700" } : undefined,
-        headerTransparent: screen.kind === "mail", headerBackVisible: !customBack && !straight, gestureEnabled: !customBack,
-        // in Money, Back is a swipe from the edge: iOS 26's swipe from anywhere took a rightward drag on a chart as Back.
-        // The swipe has to start in the edge strip (where it is when it begins, ~10pt in), before the charts at 20pt.
-        // Turning the full-screen swipe off instead left no edge Back on iOS 26 either
-        gestureResponseDistance: screen.kind === "money" ? { start: 0, end: 28 } : undefined }} />
+        // Money keeps iOS 26's swipe from anywhere for Back; its charts take a sideways drag with a native pan first
+        headerTransparent: screen.kind === "mail", headerBackVisible: !customBack && !straight, gestureEnabled: !customBack }} />
       <Stack.Toolbar placement="left">
         <Stack.Toolbar.Button hidden={!showBack} icon="chevron.left" accessibilityLabel={inside ? "Back in Money" : detail ? "Back to Find" : "Back"} onPress={back}>{inside || !detail ? "Back" : "Find"}</Stack.Toolbar.Button>
         {/* Mail, Calendar and Money first, where they are on Mail and Calendar (Find has its own Money button) */}
