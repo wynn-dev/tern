@@ -229,7 +229,7 @@ export function Register({ accounts, account }: { accounts: Account[]; account?:
               <View style={{ flex: 1, gap: 2 }}>
                 <Text style={styles.payee} numberOfLines={1}>{name}</Text>
                 <View style={styles.subtitle}>
-                  {pending && <SymbolView name="clock" tintColor={C.secondary} size={13} />}
+                  {pending && <SymbolView name="clock" tintColor={C.secondary} size={13} accessibilityElementsHidden importantForAccessibility="no" />}
                   <Text style={[type.subhead, { flexShrink: 1 }]} numberOfLines={1}>{subtitle}</Text>
                 </View>
               </View>

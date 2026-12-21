@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { SymbolView, type SymbolViewProps } from "expo-symbols";
 import { Children, createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Alert, Keyboard, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View,
+import { ActivityIndicator, Alert, Keyboard, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
   type ColorValue, type ScrollViewInstance, type StyleProp, type TextInputProps, type TextStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BAR_TEXT_MAX, C, GROUP_RADIUS } from "@/components/theme";
@@ -156,13 +156,18 @@ export function Row({ title, subtitle, icon, color, value, children, onPress, di
 }) {
   const plain = useContext(Plain);
   const frame = plain ? [styles.row, styles.plainRow] : styles.row;
+  // at accessibility text sizes a value goes under the title, so neither is squeezed to nothing
+  const big = useWindowDimensions().fontScale >= 1.35 && value != null;
+  const shown = typeof value === "string" || typeof value === "number" ?
+    <Text numberOfLines={big ? 2 : 1} style={[styles.value, big && styles.under]}>{value}</Text> : value;
   const body = <>
     {icon && <SymbolView name={icon} tintColor={color ?? C.label} size={20} style={{ width: 25 }} accessibilityElementsHidden importantForAccessibility="no" />}
     <View style={{ flex: 1, gap: 2 }}>
       <Text style={[styles.text, color != null && { color }]}>{title}</Text>
       {subtitle ? <Text style={styles.secondary}>{subtitle}</Text> : null}
+      {big ? shown : null}
     </View>
-    {typeof value === "string" || typeof value === "number" ? <Text numberOfLines={1} style={styles.value}>{value}</Text> : value}
+    {big ? null : shown}
     {children}
     {onPress && <SymbolView name="chevron.right" size={13} weight="semibold" tintColor={C.tertiary} />}
   </>;
@@ -232,7 +237,11 @@ export function Sheet({ title, onClose, onSave, onNext, saveLabel, dirty, disabl
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const keyboard = useKeyboardUp();
-  const inset = (onSave && saveLabel ? 96 : 64) + (keyboard ? 48 : 0);
+  // the title centres on the sheet when the buttons either side leave it room, as a navigation bar's does;
+  // otherwise it centres in the room between them, so a long title or a big text size never runs into them
+  const [edges, setEdges] = useState({ bar: 0, left: 58, right: 58 });
+  const balanced = Math.max(edges.left, edges.right) + 8;
+  const centred = !edges.bar || edges.bar - 2 * balanced >= 150;
   useDirty(!!dirty || busy);
   const close = () => { if (!saving.current && !suspended) dirty ? discard(onClose) : onClose(); };
   const save = async (submit: () => void | Promise<void>) => {
@@ -248,18 +257,22 @@ export function Sheet({ title, onClose, onSave, onNext, saveLabel, dirty, disabl
     <View style={plain ? styles.plain : styles.screen}>
       <View onAccessibilityEscape={close} pointerEvents={suspended ? "none" : "auto"} accessibilityElementsHidden={suspended}
         style={{ flex: 1, paddingLeft: left, paddingRight: right, opacity: suspended ? 0 : 1 }}>
-        <View style={styles.bar}>
-          <IconButton title={onSave ? "Cancel" : "Close"} icon="xmark" onPress={close} disabled={busy} />
-          <View pointerEvents="none" style={[styles.barCentre, { left: inset, right: inset }]}>
-            <Text accessibilityRole="header" numberOfLines={1} maxFontSizeMultiplier={BAR_TEXT_MAX} style={styles.barTitle}>{title}</Text>
+        <View style={styles.bar} onLayout={event => { const bar = event.nativeEvent.layout.width; setEdges(now => now.bar === bar ? now : { ...now, bar }); }}>
+          <View style={styles.edge} onLayout={event => { const left = event.nativeEvent.layout.x + event.nativeEvent.layout.width; setEdges(now => now.left === left ? now : { ...now, left }); }}>
+            <IconButton title={onSave ? "Cancel" : "Close"} icon="xmark" onPress={close} disabled={busy} />
+          </View>
+          <View pointerEvents="none" style={[styles.barCentre, centred ? { left: balanced, right: balanced } : { left: edges.left + 8, right: edges.right + 8 }]}>
+            <Text accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} maxFontSizeMultiplier={BAR_TEXT_MAX} style={styles.barTitle}>{title}</Text>
           </View>
           <View style={styles.fill} />
-          {keyboard && <IconButton title="Hide Keyboard" icon="keyboard.chevron.compact.down" onPress={Keyboard.dismiss} />}
-          {busy ? <ActivityIndicator style={styles.icon} /> : onSave ? <Pressable accessibilityRole="button" accessibilityLabel={saveLabel ?? "Save"}
-            onPress={() => save(onSave)} disabled={disabled} style={({ pressed }) => [styles.save, (disabled || pressed) && styles.dim]}>
-            {saveLabel ? <Text style={styles.saveLabel} maxFontSizeMultiplier={BAR_TEXT_MAX}>{saveLabel}</Text> :
-              <SymbolView name="checkmark" size={20} weight="semibold" tintColor={C.bg} />}
-          </Pressable> : <View style={styles.icon} />}
+          <View style={styles.edge} onLayout={event => { const right = event.nativeEvent.layout.width + 14; setEdges(now => now.right === right ? now : { ...now, right }); }}>
+            {keyboard && <IconButton title="Hide Keyboard" icon="keyboard.chevron.compact.down" onPress={Keyboard.dismiss} />}
+            {busy ? <ActivityIndicator style={styles.icon} /> : onSave ? <Pressable accessibilityRole="button" accessibilityLabel={saveLabel ?? "Save"}
+              onPress={() => save(onSave)} disabled={disabled} style={({ pressed }) => [styles.save, (disabled || pressed) && styles.dim]}>
+              {saveLabel ? <Text style={styles.saveLabel} numberOfLines={1} maxFontSizeMultiplier={BAR_TEXT_MAX}>{saveLabel}</Text> :
+                <SymbolView name="checkmark" size={20} weight="semibold" tintColor={C.bg} />}
+            </Pressable> : <View style={styles.icon} />}
+          </View>
         </View>
         {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
         {list ? children : <ScrollView ref={form} automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled"
@@ -294,6 +307,8 @@ const styles = StyleSheet.create({
   dim: { opacity: 0.4 },
   icon: { width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: 22 },
   bar: { paddingHorizontal: 14, paddingVertical: 12, flexDirection: "row", alignItems: "center", gap: 8 },
+  under: { textAlign: "left", maxWidth: "100%" },
+  edge: { flexDirection: "row", alignItems: "center", gap: 8 },
   barCentre: { position: "absolute", top: 0, bottom: 0, alignItems: "center", justifyContent: "center" },
   barTitle: { textAlign: "center", color: C.label, fontSize: 17, fontWeight: "600" },
   fill: { flex: 1 },
