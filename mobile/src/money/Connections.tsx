@@ -8,13 +8,14 @@ import type { SnapTradeAccount, SnapTradeStatus } from "../../../money/src/share
 import type { Account } from "../../../money/src/shared/types";
 import { confirm, Picker, useAction } from "./Controls";
 import { pickText } from "./Import";
+import { formatDayTime } from "./insights/format";
 import { Amount, Button, Field, Group, IconButton, Load, Page, Row, Sheet, useMoney, useRead } from "./native";
 
 const banking = "/connections/enable-banking";
 const ibkr = "/connections/ibkr";
 const snap = "/connections/snaptrade";
 const connections = "/settings?section=connections";
-const date = (iso?: string | null) => iso ? new Date(iso).toLocaleString() : "Not yet";
+const date = (iso?: string | null) => iso ? formatDayTime(iso) : "Not yet";
 const clean = (text: string) => text.replace(/ · /g, ", ");
 const synced = (result: SyncResult) => result.error ?? `${result.added} added, ${result.updated} updated, ${result.matched} matched, ${result.removed} pending removed`;
 
@@ -27,11 +28,26 @@ export function Connections() {
     case "mcp": return <Assistants />;
     case "sync": return <Sync />;
   }
+  return <ConnectionList />;
+}
+
+const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+const brokerState = (status?: IbkrStatus | SnapTradeStatus) => !status ? undefined : status.lastError ? "Needs attention" :
+  status.accounts.length ? count(status.accounts.length, "account") : status.configured || ("keys" in status ? status.keys.set : status.token.set) ? "Set up, no accounts yet" : "Not set up";
+
+/** Each way in, with where it stands at a glance. */
+function ConnectionList() {
+  const { go } = useMoney();
+  const bank = useRead<EnableBankingStatus>(banking);
+  const links = useRead<BankLink[]>(`${banking}/links`);
+  const interactive = useRead<IbkrStatus>(ibkr);
+  const trade = useRead<SnapTradeStatus>(snap);
+  const banks = !bank.data ? undefined : links.data?.length ? count(links.data.length, "bank") : bank.data.application ? "Ready to link a bank" : "Not set up";
   return <Page title="Connections">
     <Group title="Banks and brokers">
-      <Row title="Enable Banking" icon="building.columns" onPress={() => go(`${connections}#enable-banking`)} />
-      <Row title="Interactive Brokers" icon="chart.line.uptrend.xyaxis" onPress={() => go(`${connections}#ibkr`)} />
-      <Row title="SnapTrade" icon="chart.bar" onPress={() => go(`${connections}#snaptrade`)} />
+      <Row title="Enable Banking" subtitle={banks} icon="building.columns" onPress={() => go(`${connections}#enable-banking`)} />
+      <Row title="Interactive Brokers" subtitle={brokerState(interactive.data)} icon="chart.line.uptrend.xyaxis" onPress={() => go(`${connections}#ibkr`)} />
+      <Row title="SnapTrade" subtitle={brokerState(trade.data)} icon="chart.bar" onPress={() => go(`${connections}#snaptrade`)} />
     </Group>
     <Group>
       <Row title="Sync Activity" icon="arrow.triangle.2.circlepath" onPress={() => go(`${connections}#sync`)} />
@@ -45,15 +61,15 @@ export function AccountConnection({ account }: { account: Account }) {
   const provider = account.provider;
   const links = useRead<BankLink[]>(provider === "enablebanking" ? `${banking}/links` : null);
   const broker = useRead<IbkrStatus | SnapTradeStatus>(provider === "ibkr" ? ibkr : provider === "snaptrade" ? snap : null);
-  if (!provider) return <Group><Row title={account.type === "investment" ? "Link a Brokerage" : "Connect a Bank"}
+  if (!provider) return <Group plain><Row icon={account.type === "investment" ? "link" : "building.columns"} title={account.type === "investment" ? "Link a Brokerage" : "Connect a Bank"}
     onPress={() => go(`${connections}#${account.type === "investment" ? "snaptrade" : "enable-banking"}`)} /></Group>;
   if (provider === "enablebanking") {
     const link = links.data?.find(item => item.accounts.some(bank => bank.accountId === account.id));
-    return link ? <LinkedBank link={link} /> : <Group><Row title="Enable Banking" onPress={() => go(`${connections}#enable-banking`)} /></Group>;
+    return link ? <LinkedBank link={link} /> : <Group plain><Row icon="building.columns" title="Enable Banking" onPress={() => go(`${connections}#enable-banking`)} /></Group>;
   }
   const remote = broker.data?.accounts.find(item => item.id === account.id);
   const error = remote && "lastError" in remote ? remote.lastError : broker.data?.lastError;
-  return <Group footer={error ?? undefined}>
+  return <Group plain title="Connection" footer={error ?? undefined}>
     <Row title={provider === "ibkr" ? "Interactive Brokers" : "SnapTrade"} subtitle={remote?.asOf ? `Valued ${remote.asOf}` : "Waiting for a valuation"} onPress={() => go(`${connections}#${provider}`)} />
     {broker.data && <BrokerSync status={broker.data} />}
   </Group>;
@@ -76,7 +92,7 @@ function Assistants() {
   const { run } = useAction();
   const url = query.data?.url;
   const close = () => { show(undefined); add(false); enter(""); };
-  return <Page title="Assistants" action={<IconButton title="New Token" icon="plus" onPress={() => add(true)} />}>
+  return <Page title="Assistants" bar={["space", { key: "add", label: "New Token", icon: "plus", onPress: () => add(true) }]}>
     {url && <Group footer="Assistants can read and change Money, not Mail or Calendar."><Copy label="MCP endpoint" value={url} /></Group>}
     {!query.data ? <Load error={query.error} retry={query.refetch} /> : <Group title="Access tokens">
       {query.data.items.map(item => <Row key={item.id} title={item.name} subtitle={item.lastUsedAt ? `Last used ${date(item.lastUsedAt)}` : "Not used yet"}>

@@ -1,6 +1,6 @@
 import { SymbolView } from "expo-symbols";
 import { useState } from "react";
-import { FlatList, Pressable, StyleSheet, Text, View } from "react-native";
+import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { C } from "@/components/theme";
 import type { FxStatus } from "../../../money/src/shared/jobs";
@@ -10,7 +10,9 @@ import { currencies } from "./Accounts";
 import { Connections } from "./Connections";
 import { confirm, Picker, Search, useAction } from "./Controls";
 import { useCategories, usePayees } from "./Entry";
-import { Button, Field, Group, Heading, IconButton, Load, Page, Row, Sheet, useMoney, useRead } from "./native";
+import { EntryMark, Hero, Item, Note, TextAction, tone, type } from "./design";
+import { transactionDay } from "./format";
+import { Button, Field, Group, Load, Page, Row, Sheet, useBar, useMoney, useRead } from "./native";
 import { location } from "./sections";
 
 const regions: Record<string, string> = {
@@ -93,10 +95,11 @@ function Rates({ close }: { close(): void }) {
   const { busy, run } = useAction();
   return <Sheet title="Exchange Rates" onClose={close}>
     {!rates.data ? <Load error={rates.error} retry={rates.refetch} /> : <>
-      <Group footer={rates.data.job.lastError ?? "European Central Bank"}>
-        <Button title={busy ? "Refreshing…" : "Refresh Rates"} disabled={busy} onPress={() => run(async () => { await api("/fx/refresh", { method: "POST" }); })} />
+      <Group title="Latest rate" footer="Rates come from the European Central Bank each working day.">
+        {rates.data.currencies.map(item => <Row key={item.currency} title={item.currency} value={item.latestDate ? transactionDay(item.latestDate) : "No rate yet"} />)}
       </Group>
-      <Group>{rates.data.currencies.map(item => <Row key={item.currency} title={item.currency} value={item.latestDate ?? "No rate"} />)}</Group>
+      {rates.data.job.lastError ? <Note style={{ color: tone.negative }}>{rates.data.job.lastError}</Note> : null}
+      <TextAction title={busy ? "Refreshing…" : "Refresh Rates"} icon="arrow.clockwise" disabled={busy} onPress={() => run(async () => { await api("/fx/refresh", { method: "POST" }); })} />
     </>}
   </Sheet>;
 }
@@ -126,7 +129,7 @@ function Starter({ close }: { close(): void }) {
         <Pressable accessibilityRole="checkbox" accessibilityLabel={`Use ${item.name || group.name + " category"}`}
           accessibilityState={{ checked: item.included }} onPress={() => update(item, { included: !item.included })}
           style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
-          <SymbolView name={item.included ? "checkmark.circle.fill" : "circle"} size={22} tintColor={item.included ? C.label : C.secondary} />
+          <SymbolView name={item.included ? "checkmark.circle.fill" : "circle"} size={22} tintColor={item.included ? C.label : C.secondary} accessibilityElementsHidden importantForAccessibility="no" />
         </Pressable>
         <View style={{ flex: 1 }}><Field label="" accessibilityLabel={`${group.name} category name`} value={item.name} placeholder="Category"
           style={!item.included && { color: C.secondary, textDecorationLine: "line-through" }} onChangeText={name => update(item, { name })} /></View>
@@ -144,24 +147,27 @@ function Payees() {
   const [picked, select] = useState<Payee[] | null>(null);
   const [editing, edit] = useState<Payee | "new" | "merge">();
   const toggle = (item: Payee) => select(previous => previous?.some(other => other.id === item.id) ? previous.filter(other => other.id !== item.id) : [...previous ?? [], item]);
+  useBar(picked ? { title: picked.length ? `${picked.length} Selected` : "Select Payees", items: [
+    { key: "merge", label: "Merge Payees", icon: "arrow.triangle.merge", disabled: picked.length < 2, onPress: () => edit("merge") },
+    "space",
+    { key: "done", label: "Done", icon: "checkmark", prominent: true, onPress: () => select(null) },
+  ] } : { title: "Payees", items: [
+    { key: "select", label: "Select Payees", icon: "checkmark.circle", onPress: () => select([]) },
+    "space",
+    { key: "add", label: "New Payee", icon: "plus", onPress: () => edit("new") },
+  ] });
   return <View style={styles.list}>
-    <Heading title="Payees" action={picked ? <View style={styles.actions}>
-      <Button title="Merge" disabled={picked.length < 2} onPress={() => edit("merge")} />
-      <IconButton title="Cancel" icon="xmark" onPress={() => select(null)} />
-    </View> : <View style={styles.actions}>
-      <IconButton title="Select Payees" icon="checkmark.circle" onPress={() => select([])} />
-      <IconButton title="New Payee" icon="plus" onPress={() => edit("new")} />
-    </View>} />
-    <Search value={text} onChange={set} />
+    <View style={{ paddingHorizontal: 4, paddingTop: 6 }}><Search value={text} onChange={set} /></View>
     <FlatList data={query.items} keyExtractor={item => String(item.id)} contentContainerStyle={{ paddingBottom: bottom + 32 }}
       onEndReached={query.more} keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled"
       refreshing={query.isRefetching} onRefresh={query.refetch}
       ListEmptyComponent={query.isPending ? <Load /> : <Row title={text ? "No Matches" : "No Payees Yet"} />}
       ListFooterComponent={query.error ? <Load error={query.error} retry={query.refetch} /> : undefined}
-      renderItem={({ item }) => <Pressable accessibilityRole="button" onLongPress={() => toggle(item)} onPress={() => picked ? toggle(item) : edit(item)}
+      renderItem={({ item }) => <Pressable accessibilityRole="button" accessibilityState={picked ? { selected: picked.some(other => other.id === item.id) } : undefined} onLongPress={() => toggle(item)} onPress={() => picked ? toggle(item) : edit(item)}
         style={({ pressed }) => [styles.payee, pressed && { backgroundColor: C.selected }]}>
-        {picked && <SymbolView name={picked.some(other => other.id === item.id) ? "checkmark.circle.fill" : "circle"} tintColor={C.tint} size={20} />}
-        <Text style={styles.text}>{item.name}</Text><Text style={styles.secondary}>{item.transactionCount}</Text>
+        {picked && <SymbolView name={picked.some(other => other.id === item.id) ? "checkmark.circle.fill" : "circle"} tintColor={C.tint} size={22} accessibilityElementsHidden importantForAccessibility="no" />}
+        <Text numberOfLines={1} style={[type.body, { flex: 1 }]}>{item.name}</Text>
+        <Text style={[type.subhead, { fontVariant: ["tabular-nums"] }]}>{item.transactionCount}</Text>
       </Pressable>} />
     {editing === "merge" && picked ? <Merge items={picked} close={() => edit(undefined)} done={() => { edit(undefined); select(null); }} /> :
       editing && editing !== "merge" && <PayeeEditor item={editing === "new" ? undefined : editing} close={() => edit(undefined)} />}
@@ -195,9 +201,13 @@ function PayeeEditor({ item, close }: { item?: Payee; close(): void }) {
     else await create(name.trim(), category);
     close();
   }}>
+    <View style={styles.payeeLead}>
+      <EntryMark category={categories.items.find(entry => entry.id === category)?.name ?? ""} size={56} />
+      <TextInput accessibilityLabel="Payee name" autoFocus={!item} placeholder="Payee Name" placeholderTextColor={C.tertiary} value={name} onChangeText={rename}
+        returnKeyType="done" selectionColor={C.tint} maxFontSizeMultiplier={1.3} style={styles.naming} />
+    </View>
     <Group>
-      <Field label="Name" value={name} onChangeText={rename} />
-      <Picker title="Default category" value={category} choices={[{ id: null, name: "None" }, ...categories.items]} set={assign} />
+      <Picker title="Default category" value={category} choices={[{ id: null, name: "None", leading: <EntryMark category="" uncategorized size={30} /> }, ...categories.items]} set={assign} />
       {item && <Row title="Transactions" disabled={dirty} value={item.transactionCount} onPress={() => { close(); go(`/transactions?payeeId=${item.id}`); }} />}
     </Group>
     {item && !item.transactionCount && <Button title="Delete Payee" destructive onPress={() => confirm(`Delete ${item.name}?`, "This removes the unused payee.", "Delete", () => run(async () => {
@@ -212,24 +222,29 @@ function Rules() {
   const [editing, edit] = useState<Rule | "new">();
   const [preview, show] = useState<ApplyRulesResult>();
   const action = useAction();
-  return <Page title="Rules" action={owner && <IconButton title="Add Rule" icon="plus" onPress={() => edit("new")} />}>
+  return <Page title="Rules" bar={owner ? [
+    { key: "apply", label: "Apply to Existing Transactions", icon: "wand.and.stars", hidden: !query.data?.length, disabled: action.busy, onPress: () => action.run(async () => {
+      show(await api<ApplyRulesResult>("/rules/apply", { method: "POST", body: { dryRun: true } }));
+    }) },
+    "space", { key: "add", label: "Add Rule", icon: "plus", onPress: () => edit("new") }] : undefined}>
     {!query.data ? <Load error={query.error} retry={query.refetch} /> : <Group footer="Rules run in order. A later match overrides an earlier one.">
       {!query.data.length && <Row title="No Rules Yet" />}
-      {query.data.map(rule => <Row key={rule.id} title={rule.pattern} subtitle={[rule.payee, rule.categoryName, rule.transferAccountName].filter(Boolean).join(", ")}
+      {query.data.map(rule => <Item key={rule.id} title={[rule.payee && /\$\d/.test(rule.payee) ? "Payee from the bank text" : rule.payee, rule.categoryName, rule.transferAccountName].filter(Boolean).join(", ") || "No change"}
+        subtitle={<Text numberOfLines={2} style={[type.footnote, { fontFamily: "Menlo", fontSize: 13 }]}>{rule.pattern}</Text>}
+        label={`${[rule.payee && /\$\d/.test(rule.payee) ? "Payee from the bank text" : rule.payee, rule.categoryName, rule.transferAccountName].filter(Boolean).join(", ")}, matches ${rule.pattern}`}
         onPress={owner ? () => edit(rule) : undefined} />)}
     </Group>}
-    {owner && !!query.data?.length && <Button title="Apply to Existing Transactions" disabled={action.busy} onPress={() => action.run(async () => {
-      show(await api<ApplyRulesResult>("/rules/apply", { method: "POST", body: { dryRun: true } }));
-    })} />}
     {preview && <Sheet title="Preview" saveLabel="Apply" disabled={!preview.changed} onClose={() => show(undefined)} onSave={async () => {
       const result = await api<ApplyRulesResult>("/rules/apply", { method: "POST", body: {} });
       show(undefined); notify(`${result.changed} transactions updated`);
     }}>
-      <Group title={`${preview.changed} entries would change`} footer="Manual edits stay in place.">
-        <Row title="Payees set" value={preview.payeesSet} /><Row title="Categories set" value={preview.categoriesSet} />
-        <Row title="Transfers linked" value={preview.transfersLinked} /><Row title="Transfers created" value={preview.transfersCreated} />
-        <Row title="Unused payees removed" value={preview.payeesRemoved} />
-      </Group>
+      <Hero align="center" caption="Applying every rule changes" style={{ paddingTop: 20 }}
+        line={[[preview.payeesSet, "payee set", "payees set"], [preview.categoriesSet, "category set", "categories set"], [preview.transfersLinked, "transfer linked", "transfers linked"],
+          [preview.transfersCreated, "transfer created", "transfers created"], [preview.payeesRemoved, "unused payee removed", "unused payees removed"]]
+          .filter(([count]) => count).map(([count, one, many]) => `${count} ${count === 1 ? one : many}`).join(", ") || "Nothing to change"}>
+        <Text style={styles.count}>{preview.changed} {preview.changed === 1 ? "entry" : "entries"}</Text>
+      </Hero>
+      <Note style={{ textAlign: "center" }}>Entries you edited by hand stay as they are.</Note>
     </Sheet>}
     {editing && <RuleEditor item={editing === "new" ? undefined : editing} count={query.data?.length ?? 0} close={() => edit(undefined)} />}
   </Page>;
@@ -249,7 +264,8 @@ function RuleEditor({ item, count, close }: { item?: Rule; count: number; close(
     disabled={busy || !draft.pattern.trim() || !(draft.payee.trim() || draft.categoryId || draft.transferAccountId)}
     onSave={async () => { await save({ ...draft, id: item?.id, payee: draft.payee.trim() || null }); close(); }}>
     <Group title="Match bank text">
-      <Field label="Pattern" value={draft.pattern} autoCapitalize="none" autoCorrect={false} onChangeText={pattern => { result(undefined); set({ ...draft, pattern }); }} />
+      <Field label="" accessibilityLabel="Pattern" value={draft.pattern} placeholder="Words or a pattern, like ^albert heijn" autoCapitalize="none" autoCorrect={false}
+        autoFocus={!item} spellCheck={false} style={styles.pattern} onChangeText={pattern => { result(undefined); set({ ...draft, pattern }); }} />
       <Picker title="Order" value={draft.position} choices={Array.from({ length: item ? count : count + 1 }, (_, index) => ({ id: index + 1, name: String(index + 1) }))} set={position => set({ ...draft, position })} />
     </Group>
     <Group title="Then">
@@ -268,7 +284,11 @@ function RuleEditor({ item, count, close }: { item?: Rule; count: number; close(
 }
 
 const styles = StyleSheet.create({
-  list: { flex: 1, paddingHorizontal: 16, paddingTop: 10, gap: 12, backgroundColor: C.bg },
+  payeeLead: { alignItems: "center", gap: 8, paddingHorizontal: 20, paddingTop: 16, paddingBottom: 14 },
+  naming: { color: C.label, fontWeight: "600", fontSize: 22, textAlign: "center", alignSelf: "stretch", padding: 0 },
+  list: { flex: 1, paddingHorizontal: 20, gap: 8, backgroundColor: C.bg },
+  pattern: { fontFamily: "Menlo", fontSize: 16, minHeight: 44 },
+  count: { fontSize: 40, fontWeight: "600", letterSpacing: -1, color: C.label, fontVariant: ["tabular-nums"] },
   actions: { flexDirection: "row", alignItems: "center" },
   payee: { flexDirection: "row", gap: 12, alignItems: "center", minHeight: 52, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: C.separator },
   text: { fontSize: 17, color: C.label, flex: 1 }, secondary: { color: C.secondary, fontSize: 15 },

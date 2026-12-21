@@ -1,7 +1,16 @@
 import DateTimePicker from "@react-native-community/datetimepicker";
-import Segments, { type SegmentedControlProps } from "@react-native-segmented-control/segmented-control";
+import Segments, {
+  type SegmentedControlProps,
+} from "@react-native-segmented-control/segmented-control";
 import { SymbolView, type SymbolViewProps } from "expo-symbols";
-import { useCallback, useRef, useState, type ComponentType, type ReactNode } from "react";
+import {
+  useCallback,
+  useRef,
+  useState,
+  type ComponentType,
+  type ReactNode,
+  type Ref,
+} from "react";
 import {
   ActionSheetIOS,
   ActivityIndicator,
@@ -10,8 +19,11 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
   useColorScheme,
+  useWindowDimensions,
+  type TextInputInstance,
   type ColorValue,
   type StyleProp,
   type TextStyle,
@@ -20,6 +32,7 @@ import {
 import { BAR_TEXT_MAX, C, GROUP_RADIUS } from "@/components/theme";
 import { haptic } from "@/lib/haptics";
 import { useSizeClass } from "@/lib/useSizeClass";
+import { AmountField, Figure, tone as tone_, MARGIN, support } from "../design";
 import { Button, Group, Row, Sheet, useMoney } from "../native";
 import { formatDate, fromPickerDate, pickerDate } from "./format";
 
@@ -56,7 +69,7 @@ const LIGHT_INK: ThemeInk = {
   red: "#C70014",
   orange: "#B84A00",
   indigo: "#5856D6",
-  prior: "rgba(60, 60, 67, 0.32)",
+  prior: "rgba(60, 60, 67, 0.42)",
   track: "rgba(120, 120, 128, 0.14)",
   fill: "rgba(17, 17, 17, 0.08)",
 };
@@ -75,7 +88,7 @@ const DARK_INK: ThemeInk = {
   red: "#FF5E57",
   orange: "#FFB340",
   indigo: "#5E5CE6",
-  prior: "rgba(235, 235, 245, 0.32)",
+  prior: "rgba(235, 235, 245, 0.56)",
   track: "rgba(120, 120, 128, 0.28)",
   fill: "rgba(255, 255, 255, 0.10)",
 };
@@ -84,7 +97,8 @@ export function useThemeInk(): ThemeInk {
   return useColorScheme() === "dark" ? DARK_INK : LIGHT_INK;
 }
 
-export const SegmentedControl = Segments as unknown as ComponentType<SegmentedControlProps>;
+export const SegmentedControl =
+  Segments as unknown as ComponentType<SegmentedControlProps>;
 
 export function useWideLayout(): boolean {
   return useSizeClass().sizeClass === "regular";
@@ -312,7 +326,9 @@ export function NoticeRow({
   return (
     <View style={styles.noticeRow}>
       <SymbolView name={icon} size={16} weight="medium" tintColor={color} />
-      <Text style={[styles.noticeText, tone === "negative" && { color: C.red }]}>
+      <Text
+        style={[styles.noticeText, tone === "negative" && { color: C.red }]}
+      >
         {text}
       </Text>
       {actionLabel && onAction ? (
@@ -346,8 +362,13 @@ export function EmptyState({
   onAction?: () => void;
 }) {
   return (
-    <Surface style={styles.emptyBox}>
-      <SymbolView name={icon} size={28} weight="light" tintColor={C.secondary} />
+    <View style={styles.emptyBox}>
+      <SymbolView
+        name={icon}
+        size={34}
+        weight="light"
+        tintColor={C.secondary}
+      />
       <Text style={styles.emptyTitle}>{title}</Text>
       {message ? <Text style={styles.emptyMessage}>{message}</Text> : null}
       {actionLabel && onAction ? (
@@ -357,12 +378,15 @@ export function EmptyState({
             haptic.select();
             onAction();
           }}
-          style={({ pressed }) => [styles.emptyAction, pressed && styles.pressedOpacity]}
+          style={({ pressed }) => [
+            styles.emptyAction,
+            pressed && styles.pressedOpacity,
+          ]}
         >
           <Text style={styles.linkText}>{actionLabel}</Text>
         </Pressable>
       ) : null}
-    </Surface>
+    </View>
   );
 }
 
@@ -374,7 +398,7 @@ export function InlineLoad({
   retry?: () => void;
 }) {
   return (
-    <Surface style={styles.emptyBox}>
+    <View style={styles.emptyBox}>
       {error ? (
         <>
           <Text style={styles.emptyTitle}>Couldn’t load</Text>
@@ -383,7 +407,10 @@ export function InlineLoad({
             <Pressable
               accessibilityRole="button"
               onPress={retry}
-              style={({ pressed }) => [styles.emptyAction, pressed && styles.pressedOpacity]}
+              style={({ pressed }) => [
+                styles.emptyAction,
+                pressed && styles.pressedOpacity,
+              ]}
             >
               <Text style={styles.linkText}>Try Again</Text>
             </Pressable>
@@ -392,7 +419,7 @@ export function InlineLoad({
       ) : (
         <ActivityIndicator />
       )}
-    </Surface>
+    </View>
   );
 }
 
@@ -414,7 +441,8 @@ export function showMenu({
         title,
         options: [...options.map((o) => o.label), "Cancel"],
         cancelButtonIndex: options.length,
-        destructiveButtonIndex: destructiveIndex >= 0 ? destructiveIndex : undefined,
+        destructiveButtonIndex:
+          destructiveIndex >= 0 ? destructiveIndex : undefined,
       },
       (index) => {
         if (isSuspended?.()) return;
@@ -432,7 +460,8 @@ export function useMenu() {
   const suspendedRef = useRef(suspended);
   suspendedRef.current = suspended;
   return useCallback(
-    (spec: MenuSpec) => showMenu({ ...spec, isSuspended: () => suspendedRef.current }),
+    (spec: MenuSpec) =>
+      showMenu({ ...spec, isSuspended: () => suspendedRef.current }),
     [],
   );
 }
@@ -506,7 +535,12 @@ export function ChoiceSheet<T extends string = string>({
             }}
           >
             {draft.length === 0 ? (
-              <SymbolView name="checkmark" size={16} weight="semibold" tintColor={C.tint} />
+              <SymbolView
+                name="checkmark"
+                size={16}
+                weight="semibold"
+                tintColor={C.tint}
+              />
             ) : null}
           </Row>
         </Group>
@@ -514,7 +548,9 @@ export function ChoiceSheet<T extends string = string>({
       {[...sections.entries()].map(([section, groupItems]) => (
         <Group key={section || "default"} title={section || undefined}>
           {groupItems.map((item) => {
-            const isSelected = (multiple ? draft : selected).includes(item.value);
+            const isSelected = (multiple ? draft : selected).includes(
+              item.value,
+            );
             return (
               <Pressable
                 key={item.value}
@@ -605,7 +641,9 @@ export function DateRangeSheet<P extends string>({
                 pressed && { backgroundColor: C.selected },
               ]}
             >
-              <Text style={[styles.choiceLabel, { flex: 1 }]}>{preset.label}</Text>
+              <Text style={[styles.choiceLabel, { flex: 1 }]}>
+                {preset.label}
+              </Text>
               {isSelected ? (
                 <SymbolView
                   name="checkmark"
@@ -629,7 +667,12 @@ export function DateRangeSheet<P extends string>({
           ]}
         >
           <Text style={[styles.choiceLabel, { flex: 1 }]}>Start</Text>
-          <Text style={[styles.choiceValue, editing === "from" && { color: C.tint }]}>
+          <Text
+            style={[
+              styles.choiceValue,
+              editing === "from" && { color: C.tint },
+            ]}
+          >
             {formatDate(fromPickerDate(fromDate))}
           </Text>
         </Pressable>
@@ -654,7 +697,9 @@ export function DateRangeSheet<P extends string>({
           ]}
         >
           <Text style={[styles.choiceLabel, { flex: 1 }]}>End</Text>
-          <Text style={[styles.choiceValue, editing === "to" && { color: C.tint }]}>
+          <Text
+            style={[styles.choiceValue, editing === "to" && { color: C.tint }]}
+          >
             {formatDate(fromPickerDate(toDate))}
           </Text>
         </Pressable>
@@ -676,7 +721,186 @@ export function DateRangeSheet<P extends string>({
   );
 }
 
+// ---------------------------------------------------------------------------
+// Money's iPhone type: one large figure per page, a plain sentence under it,
+// title-case section titles and full-bleed rows (no boxed panels, no caps labels).
+// ---------------------------------------------------------------------------
+
+/** One plain-language line under a figure. Colour only when it carries meaning. */
+export function Lede({
+  children,
+  tone,
+  numberOfLines = 2,
+}: {
+  children: ReactNode;
+  tone?: "good" | "warn" | "bad";
+  numberOfLines?: number;
+}) {
+  // at accessibility text sizes a sentence wraps more, so it gets twice the lines rather than an ellipsis
+  const large = useWindowDimensions().fontScale >= 1.35;
+  return (
+    <Text
+      numberOfLines={large ? numberOfLines * 2 : numberOfLines}
+      style={[
+        styles.lede,
+        tone === "good" && { color: tone_.positive },
+        tone === "warn" && { color: tone_.warning },
+        tone === "bad" && { color: tone_.negative },
+      ]}
+    >
+      {children}
+    </Text>
+  );
+}
+
+/** Small secondary line above a figure ("Spent in December"). Sentence case, never caps. */
+export function Overline({ children }: { children: ReactNode }) {
+  return (
+    <Text numberOfLines={2} style={styles.overline}>
+      {children}
+    </Text>
+  );
+}
+
+/**
+ * A page's lead: what the figure is, the figure, one sentence. While a chart pins a point, `onClear` shows a link
+ * back to the whole view.
+ */
+export function Lead({
+  overline,
+  figure,
+  currency,
+  figureColor,
+  sentence,
+  sentenceTone,
+  clearLabel = "Whole Period",
+  clearHint = "Show the whole period",
+  onClear,
+}: {
+  overline: string;
+  figure: string;
+  currency: string;
+  figureColor?: ColorValue;
+  sentence?: ReactNode;
+  sentenceTone?: "good" | "warn" | "bad";
+  clearLabel?: string;
+  clearHint?: string;
+  onClear?: () => void;
+}) {
+  return (
+    <View style={styles.lead}>
+      <View style={styles.overlineRow}>
+        <Overline>{overline}</Overline>
+        {onClear ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={clearHint}
+            hitSlop={10}
+            onPress={() => {
+              haptic.select();
+              onClear();
+            }}
+          >
+            <Text style={styles.clear}>{clearLabel}</Text>
+          </Pressable>
+        ) : null}
+      </View>
+      <Figure text={figure} currency={currency} color={figureColor} />
+      {sentence ? <Lede tone={sentenceTone}>{sentence}</Lede> : null}
+    </View>
+  );
+}
+
+/**
+ * A form sheet's lead, amount first: an optional caption or name above, the amount as a big figure you type into,
+ * its currency (a picker when `onCurrencyPress` is given) and one live line under it.
+ */
+export function AmountLead({
+  top,
+  value,
+  onChangeText,
+  currency,
+  onCurrencyPress,
+  line,
+  lineTone,
+  autoFocus,
+  inputRef,
+}: {
+  top?: ReactNode;
+  value: string;
+  onChangeText: (text: string) => void;
+  currency: string;
+  onCurrencyPress?: () => void;
+  line?: string | null;
+  lineTone?: "good" | "warn" | "bad";
+  autoFocus?: boolean;
+  inputRef?: Ref<TextInputInstance>;
+}) {
+  return (
+    <View style={styles.amountLead}>
+      {typeof top === "string" ? <Overline>{top}</Overline> : top}
+      <AmountField value={value} set={onChangeText} currency={currency} onCurrencyPress={onCurrencyPress} autoFocus={autoFocus} inputRef={inputRef} />
+      <Text
+        style={[styles.amountLine, lineTone ? { color: tone_[lineTone === "good" ? "positive" : lineTone === "warn" ? "warning" : "negative"] } : null]}
+        maxFontSizeMultiplier={1.6}
+      >
+        {line || " "}
+      </Text>
+    </View>
+  );
+}
+
+/** Keeps unfolded content in one readable column instead of a dashboard grid. */
+// Plain body for a Sheet opened with `list`: systemBackground, no inset boxes,
+// so a sheet reads like the page it came from.
+export function SheetBody({ children }: { children: ReactNode }) {
+  return (
+    <ScrollView
+      style={styles.sheetBody}
+      contentContainerStyle={styles.sheetBodyContent}
+      automaticallyAdjustKeyboardInsets
+      keyboardDismissMode="interactive"
+      keyboardShouldPersistTaps="handled"
+    >
+      {children}
+    </ScrollView>
+  );
+}
+
+export function Column({
+  children,
+  gap = 28,
+}: {
+  children: ReactNode;
+  gap?: number;
+}) {
+  return <View style={[styles.column, { gap }]}>{children}</View>;
+}
+
 const styles = StyleSheet.create({
+  amountLead: { alignItems: "center", gap: 4, paddingHorizontal: MARGIN, paddingTop: 12, paddingBottom: 16 },
+  amountLine: { fontSize: 15, color: support, fontVariant: ["tabular-nums"], textAlign: "center" },
+  sheetBody: { flex: 1, backgroundColor: C.bg },
+  sheetBodyContent: { paddingTop: 12, paddingBottom: 52 },
+  lede: {
+    fontSize: 15,
+    lineHeight: 20,
+    color: support,
+  },
+  lead: { paddingHorizontal: MARGIN, paddingTop: 2, gap: 2 },
+  overlineRow: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 12 },
+  clear: { fontSize: 15, color: C.tint },
+  overline: {
+    flexShrink: 1,
+    fontSize: 15,
+    fontWeight: "500",
+    color: support,
+  },
+  column: {
+    width: "100%",
+    maxWidth: 680,
+    alignSelf: "center",
+  },
   sectionHeader: {
     flexDirection: "row",
     alignItems: "baseline",
@@ -687,7 +911,7 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 15,
     fontWeight: "600",
-    color: C.secondary,
+    color: support,
   },
   linkText: {
     fontSize: 15,
@@ -748,7 +972,7 @@ const styles = StyleSheet.create({
   filterText: {
     fontSize: 15,
     fontWeight: "500",
-    color: C.secondary,
+    color: support,
   },
   filterTextActive: {
     color: C.label,
@@ -761,18 +985,18 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-    paddingHorizontal: 18,
+    paddingHorizontal: MARGIN,
     paddingVertical: 12,
   },
   noticeText: {
     flex: 1,
     fontSize: 14,
     lineHeight: 19,
-    color: C.secondary,
+    color: support,
   },
   emptyBox: {
-    paddingHorizontal: 24,
-    paddingVertical: 28,
+    paddingHorizontal: 32,
+    paddingVertical: 48,
     alignItems: "center",
     gap: 8,
   },
@@ -785,7 +1009,7 @@ const styles = StyleSheet.create({
   emptyMessage: {
     fontSize: 15,
     lineHeight: 20,
-    color: C.secondary,
+    color: support,
     textAlign: "center",
   },
   emptyAction: {
@@ -807,11 +1031,11 @@ const styles = StyleSheet.create({
   },
   choiceSub: {
     fontSize: 14,
-    color: C.secondary,
+    color: support,
   },
   choiceValue: {
     fontSize: 17,
-    color: C.secondary,
+    color: support,
     fontVariant: ["tabular-nums"],
   },
   pickerWrap: {

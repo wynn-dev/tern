@@ -1,17 +1,17 @@
 import DateTimePicker from "@react-native-community/datetimepicker";
-import { useEffect, useMemo, useState } from "react";
-import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
+import { ContextMenu, DayHeader, Item, List, Note, SectionTitle, support, TextAction } from "../design";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Alert, Pressable, StyleSheet, Text, TextInput, View, type TextInputInstance } from "react-native";
 import { C } from "@/components/theme";
 import { haptic } from "@/lib/haptics";
 import {
   Button,
   discard,
-  Field,
   Group,
-  IconButton,
   Page,
   Row,
   Sheet,
+  useBar,
   useMoney,
   useRead,
 } from "../native";
@@ -31,6 +31,7 @@ import {
   CADENCE_META,
   combinedSubscriptionTotal,
   currencyChoices,
+  renewalDayTotal,
   perMonth,
   renewalsBetween,
   type Renewal,
@@ -46,15 +47,14 @@ import {
   type Subscriptions,
 } from "./types";
 import {
+  AmountLead,
   ChoiceSheet,
   EmptyState,
-  Hairline,
   InlineLoad,
-  NoticeRow,
+  Lead,
   SegmentedControl,
-  Surface,
   TabularText,
-  useWideLayout,
+  Column,
 } from "./ui";
 
 type SheetTarget =
@@ -70,6 +70,7 @@ function SubscriptionEditorSheet({
   onCreate,
   onUpdate,
   onToggleActive,
+  onDismissSuggestion,
   onClose,
 }: {
   target: SheetTarget;
@@ -79,6 +80,7 @@ function SubscriptionEditorSheet({
   onCreate: (input: NewSubscription) => Promise<void>;
   onUpdate: (id: number, patch: SubscriptionPatch) => Promise<void>;
   onToggleActive: (sub: Subscription, active: boolean) => Promise<void>;
+  onDismissSuggestion: (suggestion: SubscriptionSuggestion) => Promise<void>;
   onClose: () => void;
 }) {
   const initialName =
@@ -144,6 +146,19 @@ function SubscriptionEditorSheet({
     [target, nextDate, initialDate, cadence, initialCadence, today],
   );
 
+  const costLine =
+    amount !== null && amount > 0
+      ? cadence === "monthly"
+        ? `${formatMoney(amount * 12, currency)} a year`
+        : cadence === "yearly"
+          ? `${formatMoney(perMonth({ amount, cadence }), currency)} a month`
+          : `${formatMoney(perMonth({ amount, cadence }), currency)} a month, ${formatMoney(
+              amount * CADENCE_META[cadence].perYear,
+              currency,
+            )} a year`
+      : null;
+  const amountRef = useRef<TextInputInstance>(null);
+
   const charges =
     target.kind === "edit"
       ? target.subscription.charges
@@ -156,7 +171,7 @@ function SubscriptionEditorSheet({
       <Sheet
         title={
           target.kind === "edit"
-            ? target.subscription.name
+            ? "Edit Subscription"
             : target.kind === "suggestion"
               ? "Track Subscription"
               : "New Subscription"
@@ -195,31 +210,33 @@ function SubscriptionEditorSheet({
           onClose();
         }}
       >
-        <Group>
-          <Field
-            label="Name"
-            value={name}
-            onChangeText={setName}
-            placeholder="iCloud+"
-            autoFocus={target.kind === "new"}
-          />
-          <Field
-            label={`Amount (${currency})`}
-            value={amountText}
-            onChangeText={setAmountText}
-            keyboardType="decimal-pad"
-            placeholder="9.99"
-          />
-          <Row
-            title="Currency"
-            value={currency}
-            onPress={() => setShowCurrencyPicker(true)}
-          />
-        </Group>
-
-        <View style={{ gap: 8 }}>
-          <Text style={styles.caption}>Billing Cycle</Text>
+        <AmountLead
+          top={
+            <TextInput
+              accessibilityLabel="Name"
+              value={name}
+              onChangeText={setName}
+              placeholder="Name"
+              placeholderTextColor={C.tertiary}
+              autoFocus={target.kind === "new"}
+              returnKeyType="next"
+              onSubmitEditing={() => amountRef.current?.focus()}
+              submitBehavior="submit"
+              selectionColor={C.tint}
+              maxFontSizeMultiplier={1.4}
+              style={styles.name}
+            />
+          }
+          inputRef={amountRef}
+          value={amountText}
+          onChangeText={setAmountText}
+          currency={currency}
+          onCurrencyPress={() => setShowCurrencyPicker(true)}
+          line={costLine}
+        />
+        <View style={styles.cycle}>
           <SegmentedControl
+            accessibilityLabel="Billing cycle"
             values={CADENCES.map((c) => CADENCE_META[c].label)}
             selectedIndex={CADENCES.indexOf(cadence)}
             onChange={(e) => {
@@ -229,9 +246,11 @@ function SubscriptionEditorSheet({
           />
         </View>
 
-        <Group title="Schedule">
+        <Group
+          footer={upcomingPreview.length > 0 ? `Renews ${upcomingPreview.map((d) => formatDate(d)).join(", ")}` : undefined}
+        >
           <Row
-            title="Next renewal"
+            title="Next Renewal"
             value={formatDate(nextDate)}
             onPress={() => setShowDatePicker((v) => !v)}
           />
@@ -246,12 +265,6 @@ function SubscriptionEditorSheet({
                 }}
               />
             </View>
-          ) : null}
-          {upcomingPreview.length > 0 ? (
-            <Row
-              title="Upcoming"
-              subtitle={upcomingPreview.map((d) => formatDate(d)).join(", ")}
-            />
           ) : null}
         </Group>
 
@@ -272,7 +285,8 @@ function SubscriptionEditorSheet({
         ) : null}
 
         {target.kind === "edit" ? (
-          <Group footer="Stopping only removes this renewal from tracking in Money. It does not cancel your billing with the provider.">
+          <View style={styles.actions}>
+          <Group footer="Stops tracking in Money only. It doesn’t cancel the subscription with the provider.">
             <Button
               title={
                 target.subscription.active ? "Stop Tracking" : "Track Again"
@@ -292,6 +306,29 @@ function SubscriptionEditorSheet({
               }}
             />
           </Group>
+          </View>
+        ) : null}
+        {target.kind === "suggestion" ? (
+          <View style={styles.actions}>
+          <Group footer="Hides this suggestion. Its charges stay as they are.">
+            <Button
+              title="Dismiss Suggestion"
+              destructive
+              onPress={() => {
+                const dismiss = async () => {
+                  try {
+                    await onDismissSuggestion(target.suggestion);
+                    onClose();
+                  } catch (error) {
+                    Alert.alert("Couldn’t Dismiss", error instanceof Error ? error.message : "Try again.");
+                  }
+                };
+                if (dirty) discard(dismiss);
+                else void dismiss();
+              }}
+            />
+          </Group>
+          </View>
         ) : null}
         {showCurrencyPicker ? (
           <ChoiceSheet
@@ -316,8 +353,17 @@ export function SubscriptionsScreen({
 }: {
   initialOpen?: number | "new";
 }) {
-  const { settings, api, notify } = useMoney();
-  const wide = useWideLayout();
+  const { settings, api, notify, active: live } = useMoney();
+  // The quick actions (long press, Track) close before they finish, so a failure shows as an alert. Each row's action
+  // waits only on itself: Track on one row and then another both go through.
+  const pending = useRef(new Set<string>());
+  const run = (key: string, action: () => Promise<void>) => {
+    if (pending.current.has(key)) return;
+    pending.current.add(key);
+    action()
+      .catch((error) => { if (live()) Alert.alert("Couldn’t Finish", error instanceof Error ? error.message : "Try again."); })
+      .finally(() => pending.current.delete(key));
+  };
 
   const subsQ = useRead<Subscriptions>("/subscriptions");
   const accountsQ = useRead<Account[]>("/accounts");
@@ -450,248 +496,178 @@ export function SubscriptionsScreen({
     });
   };
 
-  const summaryBlock = data ? (
-    <Surface>
-      <View style={styles.summaryHead}>
-        <Text style={styles.kicker}>TRACKED COST</Text>
-        {combined ? (
-          <>
-            <TabularText style={styles.heroNum}>
-              {combined.approximate ? "~" : ""}
-              {formatMoney(combined.monthly, combined.currency)}
-              <Text style={styles.perMonthTag}> / month</Text>
-            </TabularText>
-            <Text style={styles.subLine}>
-              {`${formatMoney(combined.yearly, combined.currency)} a year across ${active.length} tracked`}
-            </Text>
-          </>
-        ) : data.totals.length > 0 ? (
-          <View style={{ gap: 6, marginTop: 2 }}>
-            {data.totals.map((t) => (
-              <View key={t.currency} style={styles.nativeRow}>
-                <TabularText style={styles.mediumNum}>
-                  {formatMoney(t.monthly, t.currency)}
-                  <Text style={styles.perMonthTag}> / mo</Text>
-                </TabularText>
-                <TabularText style={styles.subLine}>
-                  {`${formatMoney(t.yearly, t.currency)} / yr`}
-                </TabularText>
-              </View>
-            ))}
-          </View>
-        ) : (
-          <Text style={styles.subLine}>No tracked subscriptions yet</Text>
-        )}
-      </View>
+  const startNew = () => {
+    haptic.select();
+    setSheet({ kind: "new" });
+  };
+  useBar({
+    title: "Subscriptions",
+    items: ["space", { key: "add", label: "Add Subscription", icon: "plus", disabled: !data, onPress: startNew }],
+  });
 
-      {!combined && missingCurrencies.length > 0 ? (
-        <>
-          <Hairline />
-          <NoticeRow
-            tone="warning"
-            text={`Missing exchange rates for ${missingCurrencies.join(", ")}. Totals are kept in their native currencies.`}
-          />
-        </>
-      ) : null}
+  const trackSuggestion = (s: SubscriptionSuggestion) => {
+    haptic.select();
+    run(`suggestion-${s.key}`, () => createSub({
+      name: s.name,
+      amount: s.amount,
+      currency: s.currency,
+      cadence: s.cadence,
+      anchor: s.anchor,
+      suggestionKey: s.key,
+    }));
+  };
 
-      {active.length > 0 ? (
-        <>
-          <Hairline />
-          <View style={styles.stripHead}>
-            <Text style={styles.stripTitle}>Next 5 Weeks</Text>
-            {selectedDay ? (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => setSelectedDay(null)}
-                hitSlop={8}
-              >
-                <Text style={styles.linkSm}>Clear</Text>
-              </Pressable>
-            ) : firstRenewalDay ? (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => {
-                  haptic.select();
-                  setSelectedDay(firstRenewalDay);
-                }}
-                hitSlop={8}
-              >
-                <Text style={styles.linkSm}>
-                  Next on {formatDate(firstRenewalDay)}
-                </Text>
-              </Pressable>
-            ) : null}
-          </View>
-          <RenewalStripChart
-            data={data}
-            days={stripDays}
-            selectedDate={selectedDay}
-            onSelectDate={setSelectedDay}
-          />
-          {selectedDayObj ? (
-            <>
-              <Hairline />
-              {selectedDayObj.items.length > 0 ? (
-                selectedDayObj.items.map((item, idx) => (
-                  <View key={`${item.subscription.id}-${idx}`}>
-                    {idx > 0 ? <Hairline /> : null}
-                    <Row
-                      title={item.subscription.name}
-                      subtitle={formatDate(selectedDayObj.date)}
-                      value={
-                        <TabularText style={styles.valBold}>
-                          {formatMoney(
-                            item.subscription.amount,
-                            item.subscription.currency,
-                          )}
-                        </TabularText>
-                      }
-                      onPress={() =>
-                        setSheet({
-                          kind: "edit",
-                          subscription: item.subscription,
-                        })
-                      }
-                    />
-                  </View>
-                ))
-              ) : (
-                <Row
-                  title={`No renewals on ${formatDate(selectedDayObj.date)}`}
-                />
-              )}
-            </>
-          ) : null}
-        </>
-      ) : null}
-    </Surface>
+  const day = data && selectedDayObj ? daySum(data, selectedDayObj.items) : null;
+  const lead = !data ? null : selectedDayObj && day ? (
+    <Lead
+      overline={`Renewing ${formatDate(selectedDayObj.date)}${day.converted ? ", Converted" : ""}`}
+      figure={day.figure}
+      currency={day.currency}
+      sentence={selectedDayObj.items.length === 0
+        ? "Nothing renews this day"
+        : day.others.length > 0
+          ? `Plus ${day.others.join(", ")}`
+          : joinNames(selectedDayObj.items.map((item) => item.subscription.name))}
+      clearLabel="Each Month"
+      clearHint="Show the monthly total"
+      onClear={() => setSelectedDay(null)}
+    />
+  ) : combined ? (
+    <Lead
+      overline={combined.approximate ? "Each Month, Converted" : "Each Month"}
+      figure={formatMoney(combined.monthly, combined.currency)}
+      currency={combined.currency}
+      sentence={`${formatMoney(combined.yearly, combined.currency)} a year for ${active.length} ${active.length === 1 ? "subscription" : "subscriptions"}`}
+    />
+  ) : data.totals.length > 0 ? (
+    <Lead
+      overline="Each Month"
+      figure={formatMoney(data.totals[0].monthly, data.totals[0].currency)}
+      currency={data.totals[0].currency}
+      sentence={data.totals.length > 1
+        ? `Plus ${data.totals.slice(1).map((t) => formatMoney(t.monthly, t.currency)).join(", ")} a month`
+        : `${formatMoney(data.totals[0].yearly, data.totals[0].currency)} a year`}
+    />
+  ) : (
+    <Lead
+      overline="Each Month"
+      figure={formatMoney(0, data.currency)}
+      currency={data.currency}
+      sentence="Nothing tracked yet"
+    />
+  );
+
+  const strip = data && active.length > 0 ? (
+    <RenewalStripChart
+      data={data}
+      days={stripDays}
+      selectedDate={selectedDay}
+      onSelectDate={setSelectedDay}
+    />
   ) : null;
 
-  const trackingList = (
-    <Group title="Tracking">
-      {active.length > 0 ? (
-        active.map((sub) => {
-          const monthly = perMonth(sub);
-          const subtitle =
-            sub.cadence === "monthly"
-              ? `${inDaysLabel(sub.nextRenewal, data!.today)} (${formatDate(sub.nextRenewal)})`
-              : `${formatMoney(monthly, sub.currency)}/mo, ${inDaysLabel(sub.nextRenewal, data!.today).toLowerCase()}`;
-          return (
-            <Row
-              key={sub.id}
-              title={sub.name}
-              subtitle={subtitle}
-              value={
-                <TabularText style={styles.valBold}>
-                  {formatMoney(sub.amount, sub.currency)}
-                </TabularText>
-              }
-              onPress={() => setSheet({ kind: "edit", subscription: sub })}
-            />
-          );
-        })
-      ) : (
-        <Row
-          title="No tracked subscriptions"
-          subtitle="Tap + to add one, or opt into a suggestion below"
+  const subscriptionItem = (sub: Subscription, date = sub.nextRenewal) => {
+    const monthly = sub.cadence === "monthly";
+    return (
+      <ContextMenu
+        key={`${sub.id}-${date}`}
+        id={`subscription-${sub.id}`}
+        actions={() => [
+          [{ id: "edit", title: "Edit", icon: "pencil", onSelected: () => setSheet({ kind: "edit", subscription: sub }) }],
+          [{ id: "stop", title: "Stop Tracking", icon: "minus.circle", destructive: true, onSelected: () => run(`subscription-${sub.id}`, () => toggleActive(sub, false)) }],
+        ]}
+      >
+        <Item
+          title={sub.name}
+          subtitle={monthly ? undefined : CADENCE_META[sub.cadence].label}
+          value={formatMoney(sub.amount, sub.currency)}
+          detail={monthly ? undefined : `${formatMoney(perMonth(sub), sub.currency)} a month`}
+          onPress={() => setSheet({ kind: "edit", subscription: sub })}
         />
-      )}
-    </Group>
-  );
+      </ContextMenu>
+    );
+  };
+
+  const trackingList = !data ? null : selectedDayObj ? (
+    selectedDayObj.items.length > 0 ? (
+      <View>
+        <SectionTitle title={`On ${formatDate(selectedDayObj.date)}`} />
+        <List>{selectedDayObj.items.map((item) => subscriptionItem(item.subscription, item.date))}</List>
+      </View>
+    ) : null
+  ) : active.length > 0 ? (
+    <View>
+      <SectionTitle title="Coming Up" />
+      {byRenewal(active).map(([date, subs]) => (
+        <View key={date}>
+          <DayHeader title={renewalDay(date, data.today)} detail={headerSum(data, date, subs)} />
+          <List>{subs.map((sub) => subscriptionItem(sub))}</List>
+        </View>
+      ))}
+    </View>
+  ) : suggestions.length === 0 ? (
+    <View style={styles.empty}>
+      <TextAction title="Add Subscription" icon="plus" onPress={startNew} />
+    </View>
+  ) : null;
 
   const suggestionsList =
     suggestions.length > 0 ? (
-      <Group
-        title="Possible Subscriptions"
-        footer="Detected from repeating charges. Nothing is tracked until you opt in."
-      >
-        {suggestions.map((s) => (
-          <View key={s.key} style={styles.suggestionRow}>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => setSheet({ kind: "suggestion", suggestion: s })}
-              style={({ pressed }) => [
-                styles.suggestionBody,
-                pressed && { backgroundColor: C.selected },
+      <View>
+        <SectionTitle title="Possible Subscriptions" />
+        <List>
+          {suggestions.map((s) => (
+            <ContextMenu
+              key={s.key}
+              id={`suggestion-${s.key}`}
+              actions={() => [
+                [{ id: "track", title: "Track", icon: "plus.circle", onSelected: () => trackSuggestion(s) }],
+                [{ id: "dismiss", title: "Dismiss", icon: "xmark.circle", onSelected: () => run(`suggestion-${s.key}`, () => dismissSuggestion(s)) }],
               ]}
             >
-              <View style={{ flex: 1, gap: 2 }}>
-                <Text numberOfLines={1} style={styles.sugTitle}>
-                  {s.name}
-                </Text>
-                <Text numberOfLines={1} style={styles.sugSub}>
-                  {`${CADENCE_META[s.cadence].label}, next ${formatDate(s.nextRenewal)}`}
-                </Text>
-              </View>
-              <TabularText style={styles.valBold}>
-                {formatMoney(s.amount, s.currency)}
-              </TabularText>
-            </Pressable>
-            <View style={styles.sugActions}>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => {
-                  haptic.select();
-                  void createSub({
-                    name: s.name,
-                    amount: s.amount,
-                    currency: s.currency,
-                    cadence: s.cadence,
-                    anchor: s.anchor,
-                    suggestionKey: s.key,
-                  });
-                }}
-                style={({ pressed }) => [styles.actionBtn, pressed && styles.dim]}
-              >
-                <Text style={[styles.actionBtnText, { color: C.tint }]}>
-                  Track
-                </Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => {
-                  haptic.select();
-                  void dismissSuggestion(s);
-                }}
-                style={({ pressed }) => [styles.actionBtn, pressed && styles.dim]}
-              >
-                <Text style={styles.actionBtnText}>Dismiss</Text>
-              </Pressable>
-            </View>
-          </View>
-        ))}
-      </Group>
+              <Item
+                title={s.name}
+                subtitle={`${CADENCE_META[s.cadence].label}, next ${formatDate(s.nextRenewal)}`}
+                value={formatMoney(s.amount, s.currency)}
+                onPress={() => setSheet({ kind: "suggestion", suggestion: s })}
+                chevron={false}
+                trailing={<QuickAction title="Track" label={`Track ${s.name}`} onPress={() => trackSuggestion(s)} />}
+              />
+            </ContextMenu>
+          ))}
+        </List>
+        <Note>Found in repeating charges. Nothing is tracked until you choose Track.</Note>
+      </View>
     ) : null;
 
   const stoppedList =
     stopped.length > 0 ? (
-      <Group title="Not Tracking">
-        {stopped.map((sub) => (
-          <Row
-            key={sub.id}
-            title={sub.name}
-            subtitle={`${formatMoney(sub.amount, sub.currency)} ${CADENCE_META[sub.cadence].every.toLowerCase()}`}
-            value="Track again"
-            onPress={() => void toggleActive(sub, true)}
-          />
-        ))}
-      </Group>
+      <View>
+        <SectionTitle title="Not Tracking" />
+        <List>
+          {stopped.map((sub) => (
+            <Item
+              key={sub.id}
+              title={sub.name}
+              subtitle={`${formatMoney(sub.amount, sub.currency)} every ${CADENCE_META[sub.cadence].every.toLowerCase()}`}
+              onPress={() => setSheet({ kind: "edit", subscription: sub })}
+              chevron={false}
+              trailing={<QuickAction title="Track" label={`Track ${sub.name} again`} onPress={() => {
+                haptic.select();
+                run(`subscription-${sub.id}`, () => toggleActive(sub, true));
+              }} />}
+            />
+          ))}
+        </List>
+      </View>
     ) : null;
 
+  const missingNote = data && !combined && missingCurrencies.length > 0 ? (
+    <Note>{`No exchange rate for ${missingCurrencies.join(", ")}, so each currency is totalled on its own.`}</Note>
+  ) : null;
+
   return (
-    <Page
-      title="Subscriptions"
-      action={
-        <IconButton
-          title="Add subscription"
-          icon="plus"
-          onPress={() => {
-            haptic.select();
-            setSheet({ kind: "new" });
-          }}
-        />
-      }
-    >
+    <Page>
       {subsQ.isLoading && !data ? (
         <InlineLoad />
       ) : subsQ.error ? (
@@ -701,26 +677,17 @@ export function SubscriptionsScreen({
           icon="repeat"
           title="No subscriptions yet"
           actionLabel="Add Subscription"
-          onAction={() => setSheet({ kind: "new" })}
+          onAction={startNew}
         />
-      ) : wide ? (
-        <View key="wide" style={styles.wideSplit}>
-          <View style={{ flex: 1.05, flexBasis: 0, minWidth: 0, gap: 20 }}>
-            {summaryBlock}
-            {suggestionsList}
-          </View>
-          <View style={{ flex: 1, flexBasis: 0, minWidth: 0, gap: 20 }}>
-            {trackingList}
-            {stoppedList}
-          </View>
-        </View>
       ) : (
-        <View key="narrow" style={{ gap: 20 }}>
-          {summaryBlock}
+        <Column gap={0}>
+          {lead}
+          {missingNote}
+          {strip}
           {trackingList}
           {suggestionsList}
           {stoppedList}
-        </View>
+        </Column>
       )}
 
       {sheet && data ? (
@@ -732,6 +699,7 @@ export function SubscriptionsScreen({
           onCreate={createSub}
           onUpdate={updateSub}
           onToggleActive={toggleActive}
+          onDismissSuggestion={dismissSuggestion}
           onClose={() => setSheet(null)}
         />
       ) : null}
@@ -739,120 +707,63 @@ export function SubscriptionsScreen({
   );
 }
 
+function byRenewal(subs: Subscription[]): [string, Subscription[]][] {
+  const days = new Map<string, Subscription[]>();
+  for (const sub of subs) days.set(sub.nextRenewal, [...(days.get(sub.nextRenewal) ?? []), sub]);
+  return [...days];
+}
+
+function renewalDay(date: string, today: string): string {
+  const label = inDaysLabel(date, today);
+  return label.startsWith("In ") ? `${formatDate(date)}, ${label.toLowerCase()}` : label;
+}
+
+function daySum(data: Subscriptions, items: Renewal[]) {
+  const total = renewalDayTotal(data, items);
+  return {
+    figure: formatMoney(total.amount, total.currency),
+    currency: total.currency,
+    converted: total.converted,
+    others: total.others.map((other) => formatMoney(other.amount, other.currency)),
+  };
+}
+
+function headerSum(data: Subscriptions, date: string, subs: Subscription[]): string | undefined {
+  if (subs.length < 2) return undefined;
+  const sum = daySum(data, subs.map((subscription) => ({ date, subscription })));
+  if (sum.others.length > 0) return undefined;
+  return sum.converted ? `About ${sum.figure}` : sum.figure;
+}
+
+function joinNames(names: string[]): string {
+  if (names.length <= 1) return names.join("");
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+/** A row's own small action in the tint ("Track"), apart from opening the row. */
+function QuickAction({ title, label, onPress }: { title: string; label: string; onPress: () => void }) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} hitSlop={10} onPress={onPress}
+      style={({ pressed }) => [styles.quick, pressed && styles.dim]}>
+      <Text style={styles.quickText}>{title}</Text>
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
-  wideSplit: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 20,
-  },
-  summaryHead: {
-    paddingHorizontal: 18,
-    paddingVertical: 16,
-    gap: 4,
-  },
-  kicker: {
-    fontSize: 12,
-    fontWeight: "600",
-    letterSpacing: 0.4,
-    color: C.secondary,
-  },
-  heroNum: {
-    fontSize: 32,
-    fontWeight: "700",
-    letterSpacing: -0.8,
-    color: C.label,
-  },
-  mediumNum: {
-    fontSize: 22,
-    fontWeight: "700",
-    letterSpacing: -0.4,
-    color: C.label,
-  },
-  perMonthTag: {
-    fontSize: 16,
-    fontWeight: "500",
-    color: C.secondary,
-  },
-  subLine: {
-    fontSize: 14,
-    color: C.secondary,
-  },
-  nativeRow: {
-    flexDirection: "row",
-    alignItems: "baseline",
-    justifyContent: "space-between",
-  },
-  stripHead: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 18,
-    paddingTop: 12,
-  },
-  stripTitle: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: C.secondary,
-  },
-  linkSm: {
-    fontSize: 14,
-    fontWeight: "500",
-    color: C.tint,
-  },
+  empty: { paddingHorizontal: 20, paddingTop: 20 },
+  quick: { paddingHorizontal: 4, paddingVertical: 6 },
+  quickText: { fontSize: 17, color: C.tint },
+  dim: { opacity: 0.5 },
   val: {
     fontSize: 16,
-    color: C.secondary,
+    color: support,
   },
-  valBold: {
-    fontSize: 16,
-    fontWeight: "600",
-    color: C.label,
-  },
-  caption: {
-    fontSize: 15,
-    fontWeight: "600",
-    color: C.secondary,
-    marginHorizontal: 16,
-  },
+  name: { alignSelf: "stretch", textAlign: "center", color: C.label, fontSize: 20, fontWeight: "600", paddingVertical: 4 },
+  cycle: { paddingHorizontal: 20, paddingTop: 2, paddingBottom: 18 },
+  actions: { paddingTop: 24 },
   pickerWrap: {
     paddingHorizontal: 8,
     paddingBottom: 8,
   },
-  suggestionRow: {
-    paddingBottom: 10,
-  },
-  suggestionBody: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    paddingHorizontal: 18,
-    paddingTop: 12,
-    paddingBottom: 8,
-  },
-  sugTitle: {
-    fontSize: 17,
-    color: C.label,
-  },
-  sugSub: {
-    fontSize: 14,
-    color: C.secondary,
-  },
-  sugActions: {
-    flexDirection: "row",
-    gap: 8,
-    paddingHorizontal: 18,
-  },
-  actionBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 10,
-    borderCurve: "continuous",
-    backgroundColor: C.selected,
-  },
-  actionBtnText: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: C.secondary,
-  },
-  dim: { opacity: 0.5 },
 });

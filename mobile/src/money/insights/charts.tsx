@@ -1,26 +1,26 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
+import { support } from "../design";
 import {
-  PanResponder,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
   type LayoutChangeEvent,
+  type PressableProps,
 } from "react-native";
+import { GestureDetector, usePanGesture, type PanGesture } from "react-native-gesture-handler";
 import Svg, {
   Circle,
-  Defs,
   Line,
-  LinearGradient,
   Path,
   Rect,
-  Stop,
   Text as SvgText,
 } from "react-native-svg";
 import { C } from "@/components/theme";
 import { haptic } from "@/lib/haptics";
 import {
+  addDays,
   formatDate,
   formatMoney,
   formatMonthShort,
@@ -55,16 +55,6 @@ function polylinePath(points: { x: number; y: number }[]): string {
     .join(" ");
 }
 
-function areaPath(
-  points: { x: number; y: number }[],
-  baselineY: number,
-): string {
-  if (!points.length) return "";
-  const first = points[0];
-  const last = points[points.length - 1];
-  return `${polylinePath(points)} L${last.x.toFixed(1)},${baselineY.toFixed(1)} L${first.x.toFixed(1)},${baselineY.toFixed(1)} Z`;
-}
-
 function useMeasuredWidth(initial = 320): [number, (e: LayoutChangeEvent) => void] {
   const [width, setWidth] = useState(initial);
   const onLayout = useCallback((e: LayoutChangeEvent) => {
@@ -84,14 +74,14 @@ function useScrubResponder({
   count: number;
   padLeft: number;
   plotWidth: number;
-  onIndex: (index: number) => void;
+  onIndex: (index: number, tap?: boolean) => void;
   onEnd?: () => void;
 }) {
   const lastRef = useRef<number | null>(null);
   const paramsRef = useRef({ count, padLeft, plotWidth, onIndex, onEnd });
   paramsRef.current = { count, padLeft, plotWidth, onIndex, onEnd };
 
-  const resolve = useCallback((x: number, force = false) => {
+  const resolve = useCallback((x: number, force = false, tap = false) => {
     const { count: n, padLeft: left, plotWidth: pw, onIndex: emit } = paramsRef.current;
     if (n <= 0 || pw <= 0) return;
     const ratio = Math.max(0, Math.min(1, (x - left) / pw));
@@ -99,45 +89,76 @@ function useScrubResponder({
     if (force || lastRef.current !== idx) {
       lastRef.current = idx;
       haptic.select();
-      emit(idx);
+      emit(idx, tap);
     }
   }, []);
 
-  const responder = useMemo(
-    () =>
-      PanResponder.create({
-        // Never steal touch-down from vertical ScrollView momentum scrolling.
-        onStartShouldSetPanResponder: () => false,
-        onMoveShouldSetPanResponder: (_, g) =>
-          Math.abs(g.dx) > 6 && Math.abs(g.dx) > Math.abs(g.dy) * 1.25,
-        onPanResponderTerminationRequest: () => false,
-        onPanResponderGrant: (e) => {
-          lastRef.current = null;
-          resolve(e.nativeEvent.locationX);
-        },
-        onPanResponderMove: (e) => {
-          resolve(e.nativeEvent.locationX);
-        },
-        onPanResponderRelease: () => {
-          lastRef.current = null;
-          paramsRef.current.onEnd?.();
-        },
-        onPanResponderTerminate: () => {
-          lastRef.current = null;
-          paramsRef.current.onEnd?.();
-        },
-      }),
-    [resolve],
-  );
+  // A native pan, not a JS responder: at Money's top level iOS 26's swipe-from-anywhere Back would otherwise take a
+  // rightward drag. This one starts after 6pt sideways, before the system Back does, and gives way to vertical scrolling.
+  const gesture = usePanGesture({
+    runOnJS: true,
+    activeOffsetX: [-6, 6],
+    failOffsetY: [-10, 10],
+    onActivate: (e) => {
+      lastRef.current = null;
+      resolve(e.x);
+    },
+    onUpdate: (e) => resolve(e.x),
+    onDeactivate: () => {
+      lastRef.current = null;
+      paramsRef.current.onEnd?.();
+    },
+  });
 
   const onPress = useCallback(
     (e: { nativeEvent: { locationX: number } }) => {
-      resolve(e.nativeEvent.locationX, true);
+      resolve(e.nativeEvent.locationX, true, true);
     },
     [resolve],
   );
 
-  return { panHandlers: responder.panHandlers, onPress };
+  return { gesture, onPress };
+}
+
+// The drag is a gesture on a View around the Pressable; the Pressable keeps taps and VoiceOver.
+function ScrubArea({ gesture, ...rest }: PressableProps & { gesture: PanGesture }) {
+  return (
+    <GestureDetector gesture={gesture}>
+      <View>
+        <Pressable {...rest} />
+      </View>
+    </GestureDetector>
+  );
+}
+
+// A tap pins a point and a second tap on it clears; a drag scrubs and the
+// reading stays where the finger lifts. VoiceOver swipes up and down to step.
+function pickIndex(onChange: (index: number | null) => void, active: number | null) {
+  return (index: number, tap?: boolean) =>
+    onChange(tap && index === active ? null : index);
+}
+
+function scrubProps(
+  label: string,
+  count: number,
+  active: number | null,
+  onChange: (index: number | null) => void,
+  describe: (index: number) => string,
+) {
+  // A shorter report can arrive with a later point still selected.
+  const current = active !== null && active < count ? active : count - 1;
+  return {
+    accessible: true,
+    accessibilityRole: "adjustable" as const,
+    accessibilityLabel: label,
+    accessibilityValue: { text: count > 0 ? describe(current) : "" },
+    accessibilityActions: [{ name: "increment" }, { name: "decrement" }],
+    onAccessibilityAction: (event: { nativeEvent: { actionName: string } }) => {
+      if (count <= 0) return;
+      if (event.nativeEvent.actionName === "increment") onChange(Math.min(count - 1, current + 1));
+      if (event.nativeEvent.actionName === "decrement") onChange(Math.max(0, current - 1));
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -162,10 +183,11 @@ export function SpendingPaceChart({
   const ink = useThemeInk();
   const [width, onLayout] = useMeasuredWidth();
 
-  const padLeft = 4;
-  const padRight = 56;
-  const padTop = 12;
-  const padBottom = 24;
+  // Full-bleed, no axes or gridlines: the figure above the chart carries the value.
+  const padLeft = 2;
+  const padRight = 2;
+  const padTop = 14;
+  const padBottom = 22;
   const plotW = Math.max(40, width - padLeft - padRight);
   const plotH = Math.max(40, height - padTop - padBottom);
   const baseY = padTop + plotH;
@@ -185,8 +207,8 @@ export function SpendingPaceChart({
       rawMin = Math.min(rawMin, v);
       rawMax = Math.max(rawMax, v);
     }
-    const minV = rawMin < 0 ? -niceMax(-rawMin) : 0;
-    const maxV = rawMax > 0 ? niceMax(rawMax) : rawMin < 0 ? 0 : 100;
+    const minV = rawMin < 0 ? rawMin * 1.08 : 0;
+    const maxV = rawMax > 0 ? rawMax * 1.04 : rawMin < 0 ? 0 : 100;
     const span = maxV - minV || 100;
     const xAt = (i: number) =>
       totalDays <= 1 ? padLeft : padLeft + (i / (totalDays - 1)) * plotW;
@@ -202,6 +224,8 @@ export function SpendingPaceChart({
     padLeft,
     plotWidth: plotW,
     onIndex: (idx) => onActiveDayChange(Math.min(maxScrubDay, idx + 1)),
+    // Like Stocks: lifting the finger returns the figure to today.
+    onEnd: () => onActiveDayChange(null),
   });
 
   const span = maxVal - minVal || 100;
@@ -219,72 +243,67 @@ export function SpendingPaceChart({
   const activePrevious = activeIdx !== null ? domain.previousDays[activeIdx] : undefined;
   const lastCurrentPt = currentPts[currentPts.length - 1] ?? null;
 
+  // The gap between this month and last, up to the day shown: red where this month is ahead, green where behind.
+  // Scrubbing fills it in day by day, so the comparison the sentence above states is drawn as you move.
+  const gapTo = Math.min(activeIdx ?? currentPts.length - 1, priorPts.length - 1);
+  const gap = useMemo(() => {
+    let over = "";
+    let under = "";
+    for (let i = 0; i < gapTo; i++) {
+      const c0 = currentPts[i], c1 = currentPts[i + 1], p0 = priorPts[i], p1 = priorPts[i + 1];
+      if (!c0 || !c1 || !p0 || !p1) break;
+      const quad = `M${c0.x},${c0.y}L${c1.x},${c1.y}L${p1.x},${p1.y}L${p0.x},${p0.y}Z`;
+      // Smaller y is more spending.
+      if (c0.y + c1.y < p0.y + p1.y - 0.5) over += quad;
+      else if (c0.y + c1.y > p0.y + p1.y + 0.5) under += quad;
+    }
+    return { over, under };
+  }, [currentPts, priorPts, gapTo]);
+
   const goalY =
     goalAmount && goalAmount > 0 && goalAmount <= maxVal
       ? yAt(goalAmount)
       : null;
 
   const firstLabel = formatDate(domain.startDate);
-  const midLabel = formatDate(domain.midDate);
   const lastLabel = formatDate(domain.endDate);
-  const yTicks = minVal < 0 ? [0, 0.5, 1] : [0.5, 1];
 
   return (
-    <Pressable
+    <ScrubArea
+      gesture={responder.gesture}
       onLayout={onLayout}
-      onPress={responder.onPress}
+      onPress={(e) => {
+        // A tap pins a day; a second tap returns to today.
+        if (activeDay !== null) onActiveDayChange(null);
+        else responder.onPress(e);
+      }}
+      accessibilityRole="adjustable"
+      accessibilityLabel="Spending by day"
+      accessibilityValue={{
+        text:
+          activeCurrent !== undefined && activeIdx !== null
+            ? `${formatDate(addDays(domain.startDate, activeIdx))}: ${formatMoney(activeCurrent, currency)}`
+            : lastCurrentPt
+              ? formatMoney(domain.currentDays[domain.currentDays.length - 1] ?? 0, currency)
+              : "",
+      }}
+      onAccessibilityAction={(event) => {
+        const current = activeDay ?? maxScrubDay;
+        if (event.nativeEvent.actionName === "increment") onActiveDayChange(Math.min(maxScrubDay, current + 1));
+        if (event.nativeEvent.actionName === "decrement") onActiveDayChange(Math.max(1, current - 1));
+      }}
+      accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
       style={[styles.chartBox, { height }]}
-      {...responder.panHandlers}
     >
       <Svg width={width} height={height} style={StyleSheet.absoluteFill} pointerEvents="none">
-        <Defs>
-          <LinearGradient id="paceFill" x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0%" stopColor={ink.accent} stopOpacity={ink.dark ? 0.16 : 0.1} />
-            <Stop offset="100%" stopColor={ink.accent} stopOpacity={0} />
-          </LinearGradient>
-        </Defs>
-
-        {[0, 0.5, 1].map((t) => {
-          const y = baseY - t * plotH;
-          return (
-            <Line
-              key={t}
-              x1={padLeft}
-              y1={y}
-              x2={padLeft + plotW}
-              y2={y}
-              stroke={ink.separator}
-              strokeWidth={t === 0 ? 1 : StyleSheet.hairlineWidth}
-            />
-          );
-        })}
-
-        {yTicks.map((t) => {
-          const y = baseY - t * plotH;
-          const val = Math.round(minVal + span * t);
-          return (
-            <SvgText
-              key={`y-${t}`}
-              x={padLeft + plotW + 6}
-              y={y + 4}
-              fontSize={11}
-              fill={ink.secondary}
-            >
-              {compactMoney(val, currency)}
-            </SvgText>
-          );
-        })}
-
-        {minVal < 0 && maxVal > 0 ? (
-          <Line
-            x1={padLeft}
-            y1={zeroY}
-            x2={padLeft + plotW}
-            y2={zeroY}
-            stroke={ink.tertiary}
-            strokeWidth={1}
-          />
-        ) : null}
+        <Line
+          x1={padLeft}
+          y1={zeroY}
+          x2={padLeft + plotW}
+          y2={zeroY}
+          stroke={ink.separator}
+          strokeWidth={1}
+        />
 
         {goalY !== null && goalAmount ? (
           <>
@@ -293,55 +312,71 @@ export function SpendingPaceChart({
               y1={goalY}
               x2={padLeft + plotW}
               y2={goalY}
-              stroke={ink.tint}
-              strokeWidth={1.25}
-              strokeDasharray="4 4"
-              opacity={0.75}
+              stroke={ink.secondary}
+              strokeWidth={1}
+              strokeDasharray="2 4"
             />
             <SvgText
-              x={padLeft + 4}
-              y={Math.max(padTop + 10, goalY - 5)}
-              fontSize={10}
-              fontWeight="600"
-              fill={ink.tint}
+              x={padLeft + plotW}
+              y={Math.max(padTop - 2, goalY - 5)}
+              fontSize={11}
+              fontWeight="500"
+              textAnchor="end"
+              fill={ink.secondary}
             >
               Goal {compactMoney(goalAmount, currency)}
             </SvgText>
           </>
         ) : null}
 
+        {gap.over ? <Path d={gap.over} fill={ink.red} fillOpacity={ink.dark ? 0.24 : 0.14} /> : null}
+        {gap.under ? <Path d={gap.under} fill={ink.green} fillOpacity={ink.dark ? 0.24 : 0.14} /> : null}
+
         {priorPts.length > 1 ? (
           <Path
-            d={polylinePath(priorPts)}
+            d={polylinePath(activeIdx !== null ? priorPts.slice(0, activeIdx + 1) : priorPts)}
             fill="none"
             stroke={ink.prior}
-            strokeWidth={1.5}
-            strokeDasharray="4 4"
+            strokeWidth={2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        ) : null}
+        {priorPts.length > 1 && activeIdx !== null && activeIdx < priorPts.length - 1 ? (
+          <Path
+            d={polylinePath(priorPts.slice(activeIdx))}
+            fill="none"
+            stroke={ink.prior}
+            strokeOpacity={0.3}
+            strokeWidth={2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
           />
         ) : null}
 
         {currentPts.length > 1 ? (
-          <Path d={areaPath(currentPts, zeroY)} fill="url(#paceFill)" />
-        ) : null}
-        {currentPts.length > 1 ? (
           <Path
-            d={polylinePath(currentPts)}
+            d={polylinePath(
+              activeIdx !== null ? currentPts.slice(0, activeIdx + 1) : currentPts,
+            )}
             fill="none"
             stroke={ink.accent}
-            strokeWidth={2.25}
+            strokeWidth={2.5}
             strokeLinecap="round"
             strokeLinejoin="round"
           />
         ) : currentPts.length === 1 ? (
           <Circle cx={currentPts[0].x} cy={currentPts[0].y} r={3.5} fill={ink.accent} />
         ) : null}
-
-        {lastCurrentPt && activeIdx === null ? (
-          <Circle
-            cx={lastCurrentPt.x}
-            cy={lastCurrentPt.y}
-            r={3.5}
-            fill={ink.accent}
+        {currentPts.length > 1 && activeIdx !== null ? (
+          <Path
+            d={polylinePath(currentPts.slice(activeIdx))}
+            fill="none"
+            stroke={ink.accent}
+            strokeOpacity={0.3}
+            strokeWidth={2.5}
+            strokeLinecap="round"
+            strokeLinejoin="round"
           />
         ) : null}
 
@@ -349,7 +384,7 @@ export function SpendingPaceChart({
           <>
             <Line
               x1={activeX}
-              y1={padTop}
+              y1={padTop - 8}
               x2={activeX}
               y2={baseY}
               stroke={ink.tertiary}
@@ -359,44 +394,29 @@ export function SpendingPaceChart({
               <Circle
                 cx={activeX}
                 cy={yAt(activePrevious)}
-                r={3.5}
-                fill={ink.surface}
-                stroke={ink.secondary}
-                strokeWidth={1.75}
+                r={4}
+                fill={ink.dark ? "#000000" : "#FFFFFF"}
+                stroke={ink.prior}
+                strokeWidth={2}
               />
             ) : null}
             {activeCurrent !== undefined ? (
-              <Circle
-                cx={activeX}
-                cy={yAt(activeCurrent)}
-                r={4.5}
-                fill={ink.accent}
-                stroke={ink.surface}
-                strokeWidth={2}
-              />
+              <>
+                <Circle cx={activeX} cy={yAt(activeCurrent)} r={10} fill={ink.accent} opacity={0.14} />
+                <Circle cx={activeX} cy={yAt(activeCurrent)} r={4.5} fill={ink.accent} />
+              </>
             ) : null}
           </>
         ) : null}
 
-        <SvgText x={padLeft} y={height - 4} fontSize={11} fill={ink.secondary}>
+        <SvgText x={padLeft} y={height - 4} fontSize={12} fill={ink.secondary}>
           {firstLabel}
         </SvgText>
-        {totalDays > 6 ? (
-          <SvgText
-            x={padLeft + plotW / 2}
-            y={height - 4}
-            fontSize={11}
-            textAnchor="middle"
-            fill={ink.secondary}
-          >
-            {midLabel}
-          </SvgText>
-        ) : null}
         {totalDays > 1 ? (
           <SvgText
             x={padLeft + plotW}
             y={height - 4}
-            fontSize={11}
+            fontSize={12}
             textAnchor="end"
             fill={ink.secondary}
           >
@@ -404,7 +424,7 @@ export function SpendingPaceChart({
           </SvgText>
         ) : null}
       </Svg>
-    </Pressable>
+    </ScrubArea>
   );
 }
 
@@ -425,8 +445,8 @@ export function NetWorthSparkline({
   const [width, onLayout] = useMeasuredWidth(160);
   const stroke = positive ? ink.green : ink.red;
 
-  const { line, area } = useMemo(() => {
-    if (points.length < 2) return { line: "", area: "" };
+  const { line } = useMemo(() => {
+    if (points.length < 2) return { line: "" };
     const values = points.map((p) => p.value);
     const min = Math.min(...values);
     const max = Math.max(...values);
@@ -437,29 +457,19 @@ export function NetWorthSparkline({
       x: (i / (points.length - 1)) * width,
       y: padY + plotH - ((p.value - min) / span) * plotH,
     }));
-    return {
-      line: polylinePath(coords),
-      area: areaPath(coords, height),
-    };
+    return { line: polylinePath(coords) };
   }, [points, width, height]);
 
   if (points.length < 2) return null;
 
   return (
-    <View onLayout={onLayout} style={[styles.chartBox, { height }]}>
+    <View onLayout={onLayout} style={[styles.chartBox, { height }]} accessible={false}>
       <Svg width={width} height={height} style={StyleSheet.absoluteFill}>
-        <Defs>
-          <LinearGradient id="nwSpark" x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0%" stopColor={stroke} stopOpacity={ink.dark ? 0.22 : 0.14} />
-            <Stop offset="100%" stopColor={stroke} stopOpacity={0} />
-          </LinearGradient>
-        </Defs>
-        <Path d={area} fill="url(#nwSpark)" />
         <Path
           d={line}
           fill="none"
           stroke={stroke}
-          strokeWidth={2}
+          strokeWidth={1.75}
           strokeLinecap="round"
           strokeLinejoin="round"
         />
@@ -477,7 +487,7 @@ export function NetWorthTrendChart({
   currency,
   activeIndex,
   onActiveIndexChange,
-  height = 196,
+  height = 180,
 }: {
   points: { date: string; value: number }[];
   currency: string;
@@ -488,92 +498,73 @@ export function NetWorthTrendChart({
   const ink = useThemeInk();
   const [width, onLayout] = useMeasuredWidth();
 
+  // Full-bleed line, no axes: the figure above carries the value.
   const padLeft = 4;
-  const padRight = 58;
-  const padTop = 14;
-  const padBottom = 24;
+  const padRight = 4;
+  const padTop = 10;
+  const padBottom = 22;
   const plotW = Math.max(40, width - padLeft - padRight);
   const plotH = Math.max(40, height - padTop - padBottom);
   const baseY = padTop + plotH;
 
-  const { minV, maxV, coords } = useMemo(() => {
-    if (!points.length) return { minV: 0, maxV: 100, coords: [] };
+  const coords = useMemo(() => {
+    if (!points.length) return [];
     const values = points.map((p) => p.value);
     const rawMin = Math.min(...values);
     const rawMax = Math.max(...values);
-    const pad = Math.max(Math.abs(rawMax - rawMin) * 0.12, Math.abs(rawMax) * 0.03, 100);
+    const pad = Math.max(Math.abs(rawMax - rawMin) * 0.08, 100);
     const lo = rawMin - pad;
-    const hi = rawMax + pad;
-    const span = hi - lo || 1;
-    const pts = points.map((p, i) => ({
+    const span = rawMax + pad - lo || 1;
+    return points.map((p, i) => ({
       x: points.length <= 1 ? padLeft : padLeft + (i / (points.length - 1)) * plotW,
       y: baseY - ((p.value - lo) / span) * plotH,
     }));
-    return { minV: lo, maxV: hi, coords: pts };
   }, [points, plotW, plotH, baseY]);
 
   const responder = useScrubResponder({
     count: points.length,
     padLeft,
     plotWidth: plotW,
-    onIndex: (i) => onActiveIndexChange(i),
+    onIndex: pickIndex(onActiveIndexChange, activeIndex),
   });
 
   const activePt = activeIndex !== null ? coords[activeIndex] : null;
   const first = points[0];
-  const mid = points[Math.floor(points.length / 2)];
   const last = points[points.length - 1];
 
   return (
-    <Pressable
+    <ScrubArea
+      gesture={responder.gesture}
       onLayout={onLayout}
       onPress={responder.onPress}
       style={[styles.chartBox, { height }]}
-      {...responder.panHandlers}
+      {...scrubProps("Net worth over time", points.length, activeIndex, onActiveIndexChange, (i) =>
+        `${formatDate(points[i].date)}: ${formatMoney(points[i].value, currency)}`,
+      )}
     >
       <Svg width={width} height={height} style={StyleSheet.absoluteFill} pointerEvents="none">
-        <Defs>
-          <LinearGradient id="nwTrend" x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0%" stopColor={ink.accent} stopOpacity={ink.dark ? 0.18 : 0.1} />
-            <Stop offset="100%" stopColor={ink.accent} stopOpacity={0} />
-          </LinearGradient>
-        </Defs>
-
-        {[0, 0.5, 1].map((t) => {
-          const y = baseY - t * plotH;
-          const val = Math.round(minV + (maxV - minV) * t);
-          return (
-            <Line
-              key={t}
-              x1={padLeft}
-              y1={y}
-              x2={padLeft + plotW}
-              y2={y}
-              stroke={ink.separator}
-              strokeWidth={t === 0 ? 1 : StyleSheet.hairlineWidth}
-            />
-          );
-        })}
-
-        {[0, 0.5, 1].map((t) => {
-          const y = baseY - t * plotH;
-          const val = Math.round(minV + (maxV - minV) * t);
-          return (
-            <SvgText
-              key={`lbl-${t}`}
-              x={padLeft + plotW + 6}
-              y={y + 4}
-              fontSize={11}
-              fill={ink.secondary}
-            >
-              {compactMoney(val, currency)}
-            </SvgText>
-          );
-        })}
-
         {coords.length > 1 ? (
-          <>
-            <Path d={areaPath(coords, baseY)} fill="url(#nwTrend)" />
+          activePt && activeIndex !== null ? (
+            <>
+              <Path
+                d={polylinePath(coords.slice(activeIndex))}
+                fill="none"
+                stroke={ink.accent}
+                strokeOpacity={0.25}
+                strokeWidth={2.25}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <Path
+                d={polylinePath(coords.slice(0, activeIndex + 1))}
+                fill="none"
+                stroke={ink.accent}
+                strokeWidth={2.25}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </>
+          ) : (
             <Path
               d={polylinePath(coords)}
               fill="none"
@@ -582,7 +573,7 @@ export function NetWorthTrendChart({
               strokeLinecap="round"
               strokeLinejoin="round"
             />
-          </>
+          )
         ) : coords.length === 1 ? (
           <Circle cx={coords[0].x} cy={coords[0].y} r={4} fill={ink.accent} />
         ) : null}
@@ -609,26 +600,15 @@ export function NetWorthTrendChart({
         ) : null}
 
         {first ? (
-          <SvgText x={padLeft} y={height - 4} fontSize={11} fill={ink.secondary}>
+          <SvgText x={padLeft} y={height - 4} fontSize={12} fill={ink.secondary}>
             {formatDate(first.date)}
-          </SvgText>
-        ) : null}
-        {mid && points.length > 4 ? (
-          <SvgText
-            x={padLeft + plotW / 2}
-            y={height - 4}
-            fontSize={11}
-            textAnchor="middle"
-            fill={ink.secondary}
-          >
-            {formatDate(mid.date)}
           </SvgText>
         ) : null}
         {last && points.length > 1 ? (
           <SvgText
             x={padLeft + plotW}
             y={height - 4}
-            fontSize={11}
+            fontSize={12}
             textAnchor="end"
             fill={ink.secondary}
           >
@@ -636,7 +616,7 @@ export function NetWorthTrendChart({
           </SvgText>
         ) : null}
       </Svg>
-    </Pressable>
+    </ScrubArea>
   );
 }
 
@@ -784,7 +764,7 @@ export function GroupedColumnsChart({
   currency,
   activeIndex,
   onActiveIndexChange,
-  height = 188,
+  height = 172,
 }: {
   months: { month: string; income: number; expenses: number }[];
   currency: string;
@@ -796,7 +776,7 @@ export function GroupedColumnsChart({
   const [width, onLayout] = useMeasuredWidth();
 
   const padLeft = 4;
-  const padRight = 56;
+  const padRight = 4;
   const padTop = 12;
   const padBottom = 24;
   const plotW = Math.max(40, width - padLeft - padRight);
@@ -813,7 +793,7 @@ export function GroupedColumnsChart({
     count: months.length,
     padLeft,
     plotWidth: plotW,
-    onIndex: (i) => onActiveIndexChange(i),
+    onIndex: pickIndex(onActiveIndexChange, activeIndex),
   });
 
   const slotW = months.length ? plotW / months.length : plotW;
@@ -822,41 +802,24 @@ export function GroupedColumnsChart({
   const step = Math.max(1, Math.ceil(months.length / 6));
 
   return (
-    <Pressable
+    <ScrubArea
+      gesture={responder.gesture}
       onLayout={onLayout}
       onPress={responder.onPress}
       style={[styles.chartBox, { height }]}
-      {...responder.panHandlers}
+      {...scrubProps("Income and expenses by month", months.length, activeIndex, onActiveIndexChange, (i) =>
+        `${formatMonthShort(months[i].month)}: income ${formatMoney(months[i].income, currency)}, expenses ${formatMoney(months[i].expenses, currency)}`,
+      )}
     >
       <Svg width={width} height={height} style={StyleSheet.absoluteFill} pointerEvents="none">
-        {[0, 0.5, 1].map((t) => {
-          const y = baseY - t * plotH;
-          return (
-            <Line
-              key={t}
-              x1={padLeft}
-              y1={y}
-              x2={padLeft + plotW}
-              y2={y}
-              stroke={ink.separator}
-              strokeWidth={t === 0 ? 1 : StyleSheet.hairlineWidth}
-            />
-          );
-        })}
-        {[0.5, 1].map((t) => {
-          const y = baseY - t * plotH;
-          return (
-            <SvgText
-              key={`y-${t}`}
-              x={padLeft + plotW + 6}
-              y={y + 4}
-              fontSize={11}
-              fill={ink.secondary}
-            >
-              {compactMoney(Math.round(maxV * t), currency)}
-            </SvgText>
-          );
-        })}
+        <Line
+          x1={padLeft}
+          y1={baseY}
+          x2={padLeft + plotW}
+          y2={baseY}
+          stroke={ink.separator}
+          strokeWidth={1}
+        />
 
         {months.map((m, i) => {
           const cx = padLeft + slotW * (i + 0.5);
@@ -897,7 +860,7 @@ export function GroupedColumnsChart({
                 <SvgText
                   x={cx}
                   y={height - 4}
-                  fontSize={10}
+                  fontSize={12}
                   textAnchor="middle"
                   fill={activeIndex === i ? ink.label : ink.secondary}
                 >
@@ -908,7 +871,7 @@ export function GroupedColumnsChart({
           );
         })}
       </Svg>
-    </Pressable>
+    </ScrubArea>
   );
 }
 
@@ -921,7 +884,7 @@ export function DivergingBarsChart({
   currency,
   activeIndex,
   onActiveIndexChange,
-  height = 188,
+  height = 172,
 }: {
   months: { month: string; net: number }[];
   currency: string;
@@ -933,7 +896,7 @@ export function DivergingBarsChart({
   const [width, onLayout] = useMeasuredWidth();
 
   const padLeft = 4;
-  const padRight = 56;
+  const padRight = 4;
   const padTop = 14;
   const padBottom = 24;
   const plotW = Math.max(40, width - padLeft - padRight);
@@ -962,7 +925,7 @@ export function DivergingBarsChart({
     count: months.length,
     padLeft,
     plotWidth: plotW,
-    onIndex: (i) => onActiveIndexChange(i),
+    onIndex: pickIndex(onActiveIndexChange, activeIndex),
   });
 
   const slotW = months.length ? plotW / months.length : plotW;
@@ -970,11 +933,14 @@ export function DivergingBarsChart({
   const step = Math.max(1, Math.ceil(months.length / 6));
 
   return (
-    <Pressable
+    <ScrubArea
+      gesture={responder.gesture}
       onLayout={onLayout}
       onPress={responder.onPress}
       style={[styles.chartBox, { height }]}
-      {...responder.panHandlers}
+      {...scrubProps("Net cash flow by month", months.length, activeIndex, onActiveIndexChange, (i) =>
+        `${formatMonthShort(months[i].month)}: ${formatMoney(months[i].net, currency, { signed: true })}`,
+      )}
     >
       <Svg width={width} height={height} style={StyleSheet.absoluteFill} pointerEvents="none">
         <Line
@@ -982,34 +948,9 @@ export function DivergingBarsChart({
           y1={zeroY}
           x2={padLeft + plotW}
           y2={zeroY}
-          stroke={ink.tertiary}
+          stroke={ink.separator}
           strokeWidth={1}
         />
-        <SvgText
-          x={padLeft + plotW + 6}
-          y={padTop + 6}
-          fontSize={11}
-          fill={ink.secondary}
-        >
-          +{compactMoney(maxAbs, currency)}
-        </SvgText>
-        <SvgText
-          x={padLeft + plotW + 6}
-          y={zeroY + 4}
-          fontSize={11}
-          fill={ink.secondary}
-        >
-          0
-        </SvgText>
-        <SvgText
-          x={padLeft + plotW + 6}
-          y={padTop + plotH}
-          fontSize={11}
-          fill={ink.secondary}
-        >
-          −{compactMoney(maxAbs, currency)}
-        </SvgText>
-
         {months.map((m, i) => {
           const cx = padLeft + slotW * (i + 0.5);
           const isPos = m.net >= 0;
@@ -1043,7 +984,7 @@ export function DivergingBarsChart({
                 <SvgText
                   x={cx}
                   y={height - 4}
-                  fontSize={10}
+                  fontSize={12}
                   textAnchor="middle"
                   fill={activeIndex === i ? ink.label : ink.secondary}
                 >
@@ -1054,7 +995,7 @@ export function DivergingBarsChart({
           );
         })}
       </Svg>
-    </Pressable>
+    </ScrubArea>
   );
 }
 
@@ -1067,7 +1008,7 @@ export function HistoryBarsChart({
   currency,
   selectedMonth,
   onSelectMonth,
-  height = 136,
+  height = 148,
 }: {
   history: { month: string; spent: number }[];
   currency: string;
@@ -1079,9 +1020,9 @@ export function HistoryBarsChart({
   const [width, onLayout] = useMeasuredWidth();
 
   const padLeft = 4;
-  const padRight = 52;
-  const padTop = 10;
-  const padBottom = 22;
+  const padRight = 4;
+  const padTop = 18;
+  const padBottom = 26;
   const plotW = Math.max(40, width - padLeft - padRight);
   const plotH = Math.max(36, height - padTop - padBottom);
 
@@ -1102,10 +1043,11 @@ export function HistoryBarsChart({
     };
   }, [history, plotH]);
 
+  const selectedIndex = history.findIndex((h) => h.month === selectedMonth);
   const posH = zeroY - padTop;
   const negH = padTop + plotH - zeroY;
   const slotW = history.length ? plotW / history.length : plotW;
-  const barW = Math.max(6, Math.min(20, slotW * 0.62));
+  const barW = Math.max(6, Math.min(18, slotW * 0.56));
 
   const responder = useScrubResponder({
     count: history.length,
@@ -1118,11 +1060,11 @@ export function HistoryBarsChart({
   });
 
   return (
-    <Pressable
+    <ScrubArea
+      gesture={responder.gesture}
       onLayout={onLayout}
       onPress={responder.onPress}
       style={[styles.chartBox, { height }]}
-      {...responder.panHandlers}
     >
       <Svg width={width} height={height} style={StyleSheet.absoluteFill} pointerEvents="none">
         <Line
@@ -1133,14 +1075,6 @@ export function HistoryBarsChart({
           stroke={ink.separator}
           strokeWidth={1}
         />
-        <SvgText
-          x={padLeft + plotW + 6}
-          y={padTop + 6}
-          fontSize={10}
-          fill={ink.secondary}
-        >
-          {compactMoney(maxPos, currency)}
-        </SvgText>
         {history.map((h, i) => {
           const cx = padLeft + slotW * (i + 0.5);
           const isSelected = h.month === selectedMonth;
@@ -1158,7 +1092,7 @@ export function HistoryBarsChart({
                 y={y}
                 width={barW}
                 height={Math.max(h.spent === 0 ? 1.5 : 2, barH)}
-                rx={2.5}
+                rx={Math.min(4, barW / 2)}
                 fill={
                   isCredit
                     ? ink.green
@@ -1167,11 +1101,12 @@ export function HistoryBarsChart({
                       : ink.prior
                 }
               />
-              {i === 0 || i === Math.floor(history.length / 2) || i === history.length - 1 ? (
+              {isSelected || ((i === 0 || i === history.length - 1) && Math.abs(i - selectedIndex) > 2) ? (
                 <SvgText
-                  x={cx}
-                  y={height - 4}
-                  fontSize={10}
+                  x={Math.min(Math.max(cx, padLeft + 14), padLeft + plotW - 14)}
+                  y={height - 6}
+                  fontSize={12}
+                  fontWeight={isSelected ? "600" : "400"}
                   textAnchor="middle"
                   fill={isSelected ? ink.label : ink.secondary}
                 >
@@ -1182,7 +1117,7 @@ export function HistoryBarsChart({
           );
         })}
       </Svg>
-    </Pressable>
+    </ScrubArea>
   );
 }
 
@@ -1213,7 +1148,7 @@ export function RenewalStripChart({
     if (!selectedDate) return;
     const idx = days.findIndex((d) => d.date === selectedDate);
     if (idx >= 0) {
-      const targetX = Math.max(0, idx * 36 - 72);
+      const targetX = Math.max(0, idx * 36 - 108);
       scrollRef.current?.scrollTo({ x: targetX, animated: true });
     }
   }, [selectedDate, days]);
@@ -1228,7 +1163,7 @@ export function RenewalStripChart({
       {days.map((day, idx) => {
         const w = weights[idx];
         const hasItems = day.items.length > 0;
-        const barH = hasItems ? Math.max(8, Math.round((w / maxWeight) * 34)) : 3;
+        const barH = hasItems ? Math.max(10, Math.round((w / maxWeight) * 60)) : 2;
         const isSelected = selectedDate === day.date;
         const dayNum = Number(day.date.slice(8, 10));
         const showMonthTag = idx === 0 || dayNum === 1;
@@ -1243,14 +1178,17 @@ export function RenewalStripChart({
               haptic.select();
               onSelectDate(isSelected ? null : day.date);
             }}
-            style={[
-              styles.stripDay,
-              isSelected && { backgroundColor: C.selected },
-            ]}
+            hitSlop={{ top: 8, bottom: 8 }}
+            style={styles.stripDay}
           >
-            <Text style={styles.stripMonthTag}>
-              {showMonthTag ? formatMonthShort(day.date) : " "}
-            </Text>
+            {/* the month starts where its first day's number does, so the first one lines up with the page margin */}
+            <View style={styles.stripMonthSlot}>
+              {showMonthTag ? (
+                <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={styles.stripMonthTag}>
+                  {formatMonthShort(day.date)}
+                </Text>
+              ) : null}
+            </View>
             <View style={styles.stripBarArea}>
               <View
                 style={[
@@ -1267,20 +1205,16 @@ export function RenewalStripChart({
               />
             </View>
             <Text
+              numberOfLines={1}
+              maxFontSizeMultiplier={1.3}
               style={[
                 styles.stripDayNum,
                 day.isToday && styles.stripTodayNum,
-                isSelected && { color: C.label, fontWeight: "700" },
+                isSelected && { color: ink.tint, fontWeight: "700" },
               ]}
             >
               {dayNum}
             </Text>
-            <View
-              style={[
-                styles.stripDot,
-                day.isToday && { backgroundColor: ink.tint },
-              ]}
-            />
           </Pressable>
         );
       })}
@@ -1296,8 +1230,8 @@ const styles = StyleSheet.create({
     position: "relative",
   },
   barRow: {
-    paddingHorizontal: 18,
-    paddingVertical: 12,
+    paddingHorizontal: 20,
+    paddingVertical: 11,
     gap: 8,
   },
   barTop: {
@@ -1307,32 +1241,32 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   barLabel: {
-    fontSize: 16,
-    fontWeight: "500",
+    fontSize: 17,
+    fontWeight: "400",
     color: C.label,
   },
   barSub: {
-    fontSize: 13,
-    color: C.secondary,
+    fontSize: 15,
+    color: support,
     marginTop: 1,
   },
   barAmount: {
-    fontSize: 16,
-    fontWeight: "600",
+    fontSize: 17,
+    fontWeight: "400",
     color: C.label,
     fontVariant: ["tabular-nums"],
   },
   barTrack: {
-    height: 7,
-    borderRadius: 3.5,
+    height: 4,
+    borderRadius: 2,
     position: "relative",
     overflow: "visible",
   },
   barFill: {
     position: "absolute",
     top: 0,
-    height: 7,
-    borderRadius: 3.5,
+    height: 4,
+    borderRadius: 2,
   },
   barZero: {
     position: "absolute",
@@ -1350,51 +1284,49 @@ const styles = StyleSheet.create({
   },
   rowDivider: {
     height: StyleSheet.hairlineWidth,
-    marginLeft: 18,
+    marginLeft: 20,
     backgroundColor: C.separator,
   },
   stripContent: {
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    gap: 2,
+    // the first day's number on the page margin (MARGIN 20, less the 10 between a day's edge and a two-digit number)
+    paddingHorizontal: 10,
+    paddingTop: 22,
+    paddingBottom: 8,
   },
   stripDay: {
-    width: 34,
+    width: 36,
     alignItems: "center",
-    paddingVertical: 6,
-    borderRadius: 10,
-    borderCurve: "continuous",
+  },
+  stripMonthSlot: {
+    alignSelf: "stretch",
+    height: 16,
   },
   stripMonthTag: {
-    fontSize: 10,
+    position: "absolute",
+    left: 10,
+    width: 64,
+    fontSize: 12,
     fontWeight: "600",
-    color: C.secondary,
-    height: 14,
+    color: C.label,
   },
   stripBarArea: {
-    height: 38,
+    height: 64,
     justifyContent: "flex-end",
     alignItems: "center",
-    marginVertical: 4,
+    marginTop: 4,
+    marginBottom: 8,
   },
   stripBar: {
     width: 8,
     borderRadius: 4,
   },
   stripDayNum: {
-    fontSize: 12,
-    color: C.secondary,
+    fontSize: 13,
+    color: support,
     fontVariant: ["tabular-nums"],
   },
   stripTodayNum: {
-    color: C.tint,
+    color: C.label,
     fontWeight: "700",
-  },
-  stripDot: {
-    width: 4,
-    height: 4,
-    borderRadius: 2,
-    marginTop: 3,
-    backgroundColor: "transparent",
   },
 });

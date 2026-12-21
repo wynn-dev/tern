@@ -14,7 +14,7 @@ import { externalPage, formatter } from "./data";
 import { shareExport } from "./export";
 import type { createFind } from "./find";
 import { Insights } from "./insights";
-import { discard, Load, MoneyContext } from "./native";
+import { discard, Load, MoneyContext, type Bar } from "./native";
 import type { Role } from "./operation";
 import { location, type Place, type Where } from "./sections";
 import { moneySession, refreshMoney } from "./session";
@@ -30,6 +30,7 @@ type Props = {
   onBack(handler: (() => void) | null): void;
   onFind(): void;
   onSections(sections: (Where & { go(to: Place): void; nested: boolean }) | null): void;
+  onBar(bar: Bar | null): void;
 };
 
 type Notice = { message: string; undo?: () => void | Promise<void> };
@@ -41,7 +42,7 @@ export function Surface(props: Props) {
   return <QueryClientProvider client={client}><Ledger {...props} client={client} /></QueryClientProvider>;
 }
 
-function Ledger({ find, context, role, open, onBack, onFind, onSections, client }: Props & { client: QueryClient }) {
+function Ledger({ find, context, role, open, onBack, onFind, onSections, onBar, client }: Props & { client: QueryClient }) {
   const refresh = useCallback(() => refreshMoney(client), [client]);
   const session = useMemo(() => moneySession(find, context, role, refresh), [find, context, role, refresh]);
   const { active, ready, signal } = session;
@@ -66,8 +67,8 @@ function Ledger({ find, context, role, open, onBack, onFind, onSections, client 
   useLayoutEffect(() => {
     const close = session.watch();
     mark(Symbol(), false);
-    return () => { close(); client.clear(); onBack(null); onSections(null); };
-  }, [session, client, mark, onBack, onSections]);
+    return () => { close(); client.clear(); onBack(null); onSections(null); onBar(null); };
+  }, [session, client, mark, onBack, onSections, onBar]);
   const go = useCallback((to: string, opts?: { replace?: boolean; discarded?: boolean }) => {
     if (!active()) return;
     Keyboard.dismiss();
@@ -181,7 +182,7 @@ function Ledger({ find, context, role, open, onBack, onFind, onSections, client 
         const section = location(route).section;
         const Screen = section === "/accounts" ? Accounts : section === "/transactions" ? Transactions : section === "/settings" ? Preferences : Insights;
         return <Activity key={key} mode={index === stack.length - 1 ? "visible" : "hidden"}>
-          <MoneyContext value={{ path: route, go, back, detailBack, find: onFind, owner, settings: settings.data!, api, refresh, share, format, notify, followBank, mark, active, suspended }}>
+          <MoneyContext value={{ path: route, go, back, detailBack, find: onFind, owner, settings: settings.data!, api, refresh, share, format, notify, followBank, mark, active, suspended, bar: onBar }}>
             <Screen />
           </MoneyContext>
         </Activity>;

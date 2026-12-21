@@ -6,6 +6,7 @@ import { Alert, FlatList, Pressable, StyleSheet, Text, TextInput, View } from "r
 import { C } from "@/components/theme";
 import { Toggle } from "@/components/Toggle";
 import { fromIsoDay, isoDay } from "@/lib/calendar";
+import { support } from "./design";
 import { Row, Sheet, useMoney } from "./native";
 
 export const SegmentedControl = Segments as unknown as ComponentType<SegmentedControlProps>;
@@ -39,7 +40,7 @@ export function useDebounce(value: string) {
 
 export function Search({ value, onChange, hint = "Search" }: { value: string; onChange(value: string): void; hint?: string }) {
   return <View style={styles.search}>
-    <SymbolView name="magnifyingglass" size={17} tintColor={C.secondary} />
+    <SymbolView name="magnifyingglass" size={17} tintColor={C.secondary} accessibilityElementsHidden importantForAccessibility="no" />
     <TextInput accessibilityLabel={hint} placeholder={hint} placeholderTextColor={C.secondary} style={styles.input}
       autoCorrect={false} autoCapitalize="none" clearButtonMode="while-editing" returnKeyType="search" value={value} onChangeText={onChange} />
   </View>;
@@ -55,7 +56,7 @@ export function SwitchRow({ title, value, set, disabled }: { title: string; valu
 }
 
 type Key = number | string | null;
-export type Choice<KeyType extends Key> = { id: KeyType; name: string; detail?: string };
+export type Choice<KeyType extends Key> = { id: KeyType; name: string; detail?: string; leading?: ReactNode };
 export function Picker<KeyType extends Key>({ title, subtitle, display, choices, value, set, fallback, disabled }: {
   subtitle?: string; display?: string;
   title: string; choices: Choice<KeyType>[]; value: KeyType; set(value: NoInfer<KeyType>): void; fallback?: string; disabled?: boolean;
@@ -68,26 +69,31 @@ export function Picker<KeyType extends Key>({ title, subtitle, display, choices,
   </>;
 }
 
-export function ChoiceSheet<KeyType extends Key>({ title, choices, selected, pick, onClose, onSave, header, search, footer, more }: {
+export function ChoiceSheet<KeyType extends Key>({ title, choices, selected, pick, onClose, onSave, lead, header, search, footer, more }: {
   title: string; choices: Choice<KeyType>[]; selected: KeyType[]; pick(value: KeyType): void; onClose(): void;
+  /** What the choice is for, above the search; it scrolls away with the list. */
+  lead?: ReactNode;
   onSave?(): void; header?: ReactNode; footer?: ReactNode; more?(): void; search?: { value: string; set(value: string): void };
 }) {
   const [text, setText] = useState("");
   const filtered = text.trim() ? choices.filter(item => `${item.name} ${item.detail ?? ""}`.toLowerCase().includes(text.trim().toLowerCase())) : choices;
+  const finder = (search || choices.length > 8) && <View style={{ paddingHorizontal: 20, paddingBottom: 8 }}>
+    <Search value={search?.value ?? text} onChange={search?.set ?? setText} />
+  </View>;
   return <Sheet title={title} onClose={onClose} onSave={onSave} list>
-    {(search || choices.length > 8) && <View style={{ paddingHorizontal: 16, paddingBottom: 10 }}>
-      <Search value={search?.value ?? text} onChange={search?.set ?? setText} />
-    </View>}
+    {!lead && finder}
     <FlatList data={filtered} keyExtractor={item => String(item.id)} contentContainerStyle={{ paddingBottom: 56 }}
       keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets
-      onEndReached={more} ListHeaderComponent={<>{header}</>} ListFooterComponent={<>{footer}</>}
-      ListEmptyComponent={header ? undefined : <Text style={{ color: C.secondary, textAlign: "center", margin: 20 }}>No Matches</Text>}
+      onEndReached={more} ListHeaderComponent={<>{lead}{lead && finder}{header}</>} ListFooterComponent={<>{footer}</>}
+      ListEmptyComponent={header || lead ? undefined : <Text style={{ color: C.secondary, textAlign: "center", margin: 20 }}>No Matches</Text>}
+      ItemSeparatorComponent={({ leadingItem }: { leadingItem?: Choice<KeyType> }) => <View style={[styles.line, leadingItem?.leading ? { marginLeft: 62 } : null]} />}
       renderItem={({ item }) => <Pressable onPress={() => pick(item.id)} accessibilityRole="button" accessibilityState={{ selected: selected.includes(item.id) }}
         style={({ pressed }) => [styles.choice, pressed && { backgroundColor: C.selected }]}>
-        <View style={{ flex: 1 }}><Text style={styles.name}>{item.name}</Text>
+        {item.leading}
+        <View style={{ flex: 1 }}><Text numberOfLines={2} style={styles.name}>{item.name}</Text>
           {item.detail && <Text style={styles.detail}>{item.detail}</Text>}
         </View>
-        {selected.includes(item.id) && <SymbolView name="checkmark" size={18} weight="semibold" tintColor={C.tint} />}
+        {selected.includes(item.id) && <SymbolView name="checkmark" size={18} weight="semibold" tintColor={C.tint} accessibilityElementsHidden importantForAccessibility="no" />}
       </Pressable>} />
   </Sheet>;
 }
@@ -95,7 +101,8 @@ export function ChoiceSheet<KeyType extends Key>({ title, choices, selected, pic
 const styles = StyleSheet.create({
   search: { backgroundColor: C.fill, paddingHorizontal: 12, borderRadius: 13, flexDirection: "row", alignItems: "center", gap: 7 },
   input: { flex: 1, minHeight: 40, fontSize: 17, color: C.label },
-  choice: { marginHorizontal: 16, paddingHorizontal: 12, minHeight: 48, paddingVertical: 8, flexDirection: "row", alignItems: "center", borderRadius: 12 },
+  choice: { paddingHorizontal: 20, minHeight: 50, paddingVertical: 8, flexDirection: "row", alignItems: "center", gap: 12 },
+  line: { height: StyleSheet.hairlineWidth, marginLeft: 20, backgroundColor: C.separator },
   name: { color: C.label, fontSize: 17 },
-  detail: { color: C.secondary, fontSize: 15 },
+  detail: { color: support, fontSize: 15 },
 });

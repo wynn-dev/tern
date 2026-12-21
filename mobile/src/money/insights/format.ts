@@ -135,7 +135,8 @@ export function formatMoney(cents: number, currency: string, options: MoneyOptio
 }
 
 export function formatLeft(available: number, currency: string): string {
-  return available < 0 ? `${formatMoney(-available, currency)} over` : formatMoney(available, currency);
+  // the word stays with its figure when a narrow row wraps
+  return available < 0 ? `${formatMoney(-available, currency)}\u00a0over` : `${formatMoney(available, currency)}\u00a0left`;
 }
 
 export function formatPercent(ratio: number, options: { signed?: boolean; digits?: number } = {}): string {

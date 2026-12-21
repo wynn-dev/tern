@@ -1,4 +1,5 @@
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import { DayHeader, List, MARGIN, support, TextAction, tone } from "../design";
 import { SymbolView, type SymbolViewProps } from "expo-symbols";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -10,7 +11,7 @@ import {
 } from "react-native";
 import { C } from "@/components/theme";
 import { haptic } from "@/lib/haptics";
-import { Group, Page, Row, useMoney, useRead } from "../native";
+import { Page, useBar, useMoney, useRead } from "../native";
 import {
   addDays,
   formatDate,
@@ -58,13 +59,10 @@ import {
 } from "./types";
 import {
   ChoiceSheet,
+  Column,
   DateRangeSheet,
   EmptyState,
-  FilterButton,
-  FilterStrip,
-  Hairline,
   InlineLoad,
-  Surface,
   TabularText,
 } from "./ui";
 
@@ -99,6 +97,14 @@ function inferDatePreset(search: ActivitySearch, now: string): ActivityDatePrese
   if (search.from === addDays(now, -29) && (!search.to || search.to === now)) return "30d";
   return "custom";
 }
+
+/** The log's own words carry ISO dates ("on 2026-12-19"); read them as the rest of the app writes dates. */
+function localiseDates(text: string): string {
+  return text.replace(/\b(\d{4}-\d{2}-\d{2})\b/g, (iso) => formatDate(iso));
+}
+
+// A row's text starts after its source icon; details and nested rows line up with it.
+const INDENT = MARGIN + 22 + 12;
 
 // ---------------------------------------------------------------------------
 // Expanded Transaction Row with Live Evidence
@@ -138,32 +144,24 @@ function ActivityTransactionRow({
         haptic.select();
         go(`/transactions/${tx.id}`);
       }}
-      style={({ pressed }) => [
-        styles.txRow,
-        pressed && { backgroundColor: C.selected },
-      ]}
+      style={({ pressed }) => [styles.txRow, pressed && { backgroundColor: C.selected }]}
     >
-      <View style={{ flex: 1, gap: 3 }}>
+      <View style={{ flex: 1, gap: 2 }}>
         <View style={styles.txTop}>
           <Text numberOfLines={1} style={styles.txPayee}>
             {payeeLabel(tx)}
           </Text>
-          <TabularText
-            style={[
-              styles.txAmount,
-              tx.amount > 0 ? { color: C.green } : null,
-            ]}
-          >
+          <TabularText style={[styles.amount, tx.amount > 0 ? { color: tone.positive } : null]}>
             {formatMoney(tx.amount, currency, { signed: tx.amount > 0 })}
           </TabularText>
         </View>
-        <Text numberOfLines={1} style={styles.txMeta}>
-          {`${formatDate(tx.date)}   ${tx.categoryName ?? "Uncategorized"}`}
+        <Text numberOfLines={2} style={styles.meta}>
+          {`${formatDate(tx.date)}, ${tx.categoryName ?? "Uncategorized"}`}
         </Text>
         {evidence?.did.length ? (
-          <View style={styles.changeWrap}>
+          <View style={styles.changes}>
             {evidence.did.map((p, idx) => (
-              <Text key={idx} style={styles.changeLine}>
+              <Text key={idx} style={styles.change}>
                 {p.was !== undefined
                   ? `${p.field ? `${p.field}: ` : ""}${p.was ?? "None"} → ${p.value ?? "None"}`
                   : localiseAmounts(p.text)}
@@ -172,17 +170,12 @@ function ActivityTransactionRow({
           </View>
         ) : null}
         {evidence?.later.length ? (
-          <Text style={styles.sinceLine}>
+          <Text style={styles.since}>
             {`Since: ${localiseAmounts(evidence.later.map((l) => l.text).join("; "))}`}
           </Text>
         ) : null}
       </View>
-      <SymbolView
-        name="chevron.right"
-        size={12}
-        weight="semibold"
-        tintColor={C.tertiary}
-      />
+      <SymbolView name="chevron.right" size={13} weight="semibold" tintColor={C.tertiary} />
     </Pressable>
   );
 }
@@ -225,35 +218,29 @@ function EntryExpandedDetail({
   const lines = entry.lines;
 
   return (
-    <View style={styles.expandedBox}>
-      {lines.length > 0 ? (
-        <View style={styles.detailLines}>
+    <View style={styles.detail}>
+      {lines.length > 0 || months.length > 0 ? (
+        <View style={styles.detailText}>
           {lines.map((line, i) => {
             const parts = changeParts(localiseAmounts(line));
             return (
-              <Text key={i} style={styles.detailText}>
-                {parts.length > 0
-                  ? parts.map((p) => p.text).join(", ")
-                  : localiseAmounts(line)}
+              <Text key={i} style={styles.change}>
+                {localiseDates(parts.length > 0 ? parts.map((p) => p.text).join(", ") : localiseAmounts(line))}
               </Text>
             );
           })}
-        </View>
-      ) : null}
-
-      {months.length > 0 ? (
-        <View style={styles.monthLinks}>
           {months.map((m) => (
             <Pressable
               key={m}
               accessibilityRole="button"
+              hitSlop={6}
               onPress={() => {
                 haptic.select();
                 go(budgetUrl(m));
               }}
-              style={({ pressed }) => [styles.monthBtn, pressed && styles.dim]}
+              style={({ pressed }) => pressed && styles.dim}
             >
-              <Text style={styles.monthBtnText}>Open {formatMonth(m)}</Text>
+              <Text style={styles.link}>{`Open ${formatMonth(m)}`}</Text>
             </Pressable>
           ))}
         </View>
@@ -265,36 +252,26 @@ function EntryExpandedDetail({
             <ActivityIndicator size="small" />
           </View>
         ) : txQ.data && txQ.data.items.length > 0 ? (
-          <View style={styles.txList}>
-            {txQ.data.items.map((tx, idx) => (
-              <View key={tx.id}>
-                {idx > 0 ? <Hairline inset={0} /> : null}
-                <ActivityTransactionRow
-                  tx={tx}
-                  currency={accountCurrency(tx.accountId)}
-                  batchId={entry.id}
-                  refreshToken={refreshToken}
-                />
-              </View>
+          <List inset={INDENT}>
+            {txQ.data.items.map((tx) => (
+              <ActivityTransactionRow
+                key={tx.id}
+                tx={tx}
+                currency={accountCurrency(tx.accountId)}
+                batchId={entry.id}
+                refreshToken={refreshToken}
+              />
             ))}
             {txQ.data.total > txQ.data.items.length ? (
-              <>
-                <Hairline inset={0} />
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => go(transactionsUrl({ change: entry.id }))}
-                  style={({ pressed }) => [
-                    styles.moreTxBtn,
-                    pressed && { backgroundColor: C.selected },
-                  ]}
-                >
-                  <Text style={styles.linkSm}>
-                    View all {txQ.data.total} transactions
-                  </Text>
-                </Pressable>
-              </>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => go(transactionsUrl({ change: entry.id }))}
+                style={({ pressed }) => [styles.more, pressed && { backgroundColor: C.selected }]}
+              >
+                <Text style={styles.link}>{`Show All ${txQ.data.total} Transactions`}</Text>
+              </Pressable>
             ) : null}
-          </View>
+          </List>
         ) : null
       ) : null}
     </View>
@@ -302,14 +279,73 @@ function EntryExpandedDetail({
 }
 
 // ---------------------------------------------------------------------------
-// Single Entry Row
+// One line of the log: who did it, what changed, when
 // ---------------------------------------------------------------------------
+
+function LogRow({
+  role,
+  title,
+  meta,
+  amount,
+  expandable,
+  expanded,
+  highlighted,
+  nested,
+  onToggle,
+}: {
+  role: SourceRole;
+  title: string;
+  meta: string;
+  amount?: string;
+  expandable: boolean;
+  expanded: boolean;
+  highlighted?: boolean;
+  nested?: boolean;
+  onToggle: () => void;
+}) {
+  const body = (
+    <>
+      <SymbolView name={ROLE_ICONS[role]} size={18} weight="regular" tintColor={support} style={styles.role} />
+      <View style={{ flex: 1, gap: 2 }}>
+        <Text numberOfLines={4} style={styles.title}>{title}</Text>
+        <Text numberOfLines={2} style={styles.meta}>{meta}</Text>
+      </View>
+      {amount ? <TabularText style={styles.amount}>{amount}</TabularText> : null}
+      {expandable ? (
+        <SymbolView
+          name="chevron.down"
+          size={13}
+          weight="semibold"
+          tintColor={C.tertiary}
+          style={expanded ? styles.open : undefined}
+        />
+      ) : null}
+    </>
+  );
+  const frame = [styles.row, nested && styles.nested, highlighted && { backgroundColor: C.selected }];
+  return expandable ? (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ expanded }}
+      onPress={() => {
+        haptic.select();
+        onToggle();
+      }}
+      style={({ pressed }) => [frame, pressed && { backgroundColor: C.selected }]}
+    >
+      {body}
+    </Pressable>
+  ) : (
+    <View accessible style={frame}>{body}</View>
+  );
+}
 
 function EntryRow({
   entry,
   accountCurrency,
   expanded,
   highlighted,
+  nested,
   onToggle,
   refreshToken,
 }: {
@@ -317,70 +353,27 @@ function EntryRow({
   accountCurrency: (accountId: number) => string;
   expanded: boolean;
   highlighted?: boolean;
+  nested?: boolean;
   onToggle: () => void;
   refreshToken: number;
 }) {
   const headline = activityHeadline(entry);
   const expandable = activityHasDetail(entry);
-  const role = sourceRole(entry.actor);
-  const actorLabel = sourceName(entry.actor);
-
-  const rowBody = (
-    <View style={[styles.entryRow, highlighted && { backgroundColor: C.selected }]}>
-      <SymbolView
-        name={ROLE_ICONS[role]}
-        size={17}
-        weight="medium"
-        tintColor={C.secondary}
-        style={{ width: 22 }}
-      />
-      <View style={{ flex: 1, gap: 2 }}>
-        <Text style={styles.entryTitle}>
-          {localiseAmounts(headline.text)}
-        </Text>
-        <Text numberOfLines={1} style={styles.entryMeta}>
-          {`${actorLabel}   ${formatTime(entry.at)}`}
-        </Text>
-      </View>
-      {headline.amount ? (
-        <TabularText style={styles.txAmount}>
-          {localiseAmounts(headline.amount)}
-        </TabularText>
-      ) : null}
-      {expandable ? (
-        <SymbolView
-          name={expanded ? "chevron.up" : "chevron.down"}
-          size={12}
-          weight="semibold"
-          tintColor={C.tertiary}
-        />
-      ) : null}
-    </View>
-  );
-
   return (
     <View>
-      {expandable ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ expanded }}
-          onPress={() => {
-            haptic.select();
-            onToggle();
-          }}
-          style={({ pressed }) => pressed && { backgroundColor: C.selected }}
-        >
-          {rowBody}
-        </Pressable>
-      ) : (
-        rowBody
-      )}
+      <LogRow
+        role={sourceRole(entry.actor)}
+        title={localiseDates(localiseAmounts(headline.text))}
+        meta={`${sourceName(entry.actor)}, ${formatTime(entry.at)}`}
+        amount={headline.amount ? localiseAmounts(headline.amount) : undefined}
+        expandable={expandable}
+        expanded={expanded}
+        highlighted={highlighted}
+        nested={nested}
+        onToggle={onToggle}
+      />
       {expandable && expanded ? (
-        <EntryExpandedDetail
-          entry={entry}
-          accountCurrency={accountCurrency}
-          refreshToken={refreshToken}
-        />
+        <EntryExpandedDetail entry={entry} accountCurrency={accountCurrency} refreshToken={refreshToken} />
       ) : null}
     </View>
   );
@@ -502,46 +495,49 @@ export function ActivityScreen({
     go(activityUrl(next), { replace: true });
   };
 
+  const scope = [
+    search.source ? activeSourceLabel : null,
+    search.kind ? activeKindLabel : null,
+    datePreset !== "all" ? activeDateLabel : null,
+  ].filter(Boolean).join(", ");
+
+  useBar({
+    title: "Activity",
+    items: [
+      "space",
+      {
+        key: "filter",
+        label: "Filter",
+        icon: "line.3.horizontal.decrease",
+        on: hasFilters,
+        items: [
+          { key: "source", label: "Source", icon: "person.2", onPress: () => setShowSourceSheet(true) },
+          { key: "kind", label: "Change Type", icon: "square.stack", onPress: () => setShowKindSheet(true) },
+          { key: "date", label: "Dates", icon: "calendar", onPress: () => setShowDateSheet(true) },
+          { key: "reset", label: "Show Everything", icon: "arrow.counterclockwise", hidden: !hasFilters, onPress: () => updateSearch({}) },
+        ],
+      },
+    ],
+  });
+
   return (
-    <Page title="Activity">
-      <FilterStrip>
-        <FilterButton
-          label="Source"
-          icon="person.2"
-          value={activeSourceLabel}
-          active={Boolean(search.source)}
-          onPress={() => setShowSourceSheet(true)}
-        />
-        <FilterButton
-          label="Type"
-          icon="line.3.horizontal.decrease"
-          value={activeKindLabel}
-          active={Boolean(search.kind)}
-          onPress={() => setShowKindSheet(true)}
-        />
-        <FilterButton
-          label="Date"
-          icon="calendar"
-          value={activeDateLabel}
-          active={datePreset !== "all"}
-          onPress={() => setShowDateSheet(true)}
-        />
-        {hasFilters ? (
+    <Page>
+      {hasFilters ? (
+        <View style={styles.scope}>
+          <Text numberOfLines={2} style={styles.scopeText}>{scope}</Text>
           <Pressable
             accessibilityRole="button"
+            accessibilityLabel="Show everything"
+            hitSlop={10}
             onPress={() => {
               haptic.select();
               updateSearch({});
             }}
-            style={({ pressed }) => [
-              styles.clearBtn,
-              pressed && styles.dim,
-            ]}
           >
-            <Text style={styles.linkSm}>Reset</Text>
+            <Text style={styles.link}>Reset</Text>
           </Pressable>
-        ) : null}
-      </FilterStrip>
+        </View>
+      ) : null}
 
       {pageQ.isLoading && entries.length === 0 ? (
         <InlineLoad />
@@ -560,101 +556,72 @@ export function ActivityScreen({
           onAction={hasFilters ? () => updateSearch({}) : undefined}
         />
       ) : (
-        <View style={{ gap: 20 }}>
+        <Column gap={0}>
           {daySections.map((section) => (
-            <Group key={section.day} title={section.heading}>
-              {section.items.map((item: ActivityLogItem) => {
-                if (item.type === "entry") {
+            <View key={section.day}>
+              <DayHeader title={section.heading} />
+              <List inset={INDENT}>
+                {section.items.map((item: ActivityLogItem) => {
+                  if (item.type === "entry") {
+                    return (
+                      <EntryRow
+                        key={item.entry.id}
+                        entry={item.entry}
+                        accountCurrency={accountCurrency}
+                        expanded={expandedEntries.has(item.entry.id)}
+                        highlighted={linkedEntryId === item.entry.id}
+                        onToggle={() => onToggleEntry(item.entry.id)}
+                        refreshToken={refreshToken}
+                      />
+                    );
+                  }
+                  const runId = item.id;
+                  const open = expandedRuns.has(runId);
+                  const summary = runSummary(item.entries);
                   return (
-                    <EntryRow
-                      key={item.entry.id}
-                      entry={item.entry}
-                      accountCurrency={accountCurrency}
-                      expanded={expandedEntries.has(item.entry.id)}
-                      highlighted={linkedEntryId === item.entry.id}
-                      onToggle={() => onToggleEntry(item.entry.id)}
-                      refreshToken={refreshToken}
-                    />
-                  );
-                }
-
-                const runId = item.id;
-                const open = expandedRuns.has(runId);
-                const role = sourceRole(item.entries[0].actor);
-                const actorLabel = sourceName(item.entries[0].actor);
-                return (
-                  <View key={`run-${runId}`}>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityState={{ expanded: open }}
-                      onPress={() => {
-                        haptic.select();
-                        onToggleRun(runId);
-                      }}
-                      style={({ pressed }) => [
-                        styles.entryRow,
-                        pressed && { backgroundColor: C.selected },
-                      ]}
-                    >
-                      <SymbolView
-                        name={ROLE_ICONS[role]}
-                        size={17}
-                        weight="medium"
-                        tintColor={C.secondary}
-                        style={{ width: 22 }}
+                    <View key={`run-${runId}`}>
+                      <LogRow
+                        role={sourceRole(item.entries[0].actor)}
+                        title={summary ? summary[0].toUpperCase() + summary.slice(1) : summary}
+                        meta={`${sourceName(item.entries[0].actor)}, ${formatTime(item.entries[0].at)}`}
+                        expandable
+                        expanded={open}
+                        onToggle={() => onToggleRun(runId)}
                       />
-                      <View style={{ flex: 1, gap: 2 }}>
-                        <Text style={styles.entryTitle}>
-                          {(() => {
-                            const s = runSummary(item.entries);
-                            return s ? s[0].toUpperCase() + s.slice(1) : s;
-                          })()}
-                        </Text>
-                        <Text numberOfLines={1} style={styles.entryMeta}>
-                          {`${actorLabel}   ${formatTime(item.entries[0].at)}`}
-                        </Text>
-                      </View>
-                      <SymbolView
-                        name={open ? "chevron.up" : "chevron.down"}
-                        size={12}
-                        weight="semibold"
-                        tintColor={C.tertiary}
-                      />
-                    </Pressable>
-                    {open ? (
-                      <View style={styles.runChildren}>
-                        {item.entries.map((child, idx) => (
-                          <View key={child.id}>
-                            {idx > 0 ? <Hairline inset={34} /> : <Hairline inset={18} />}
+                      {open ? (
+                        <List inset={INDENT + 34}>
+                          {item.entries.map((entry) => (
                             <EntryRow
-                              entry={child}
+                              key={entry.id}
+                              entry={entry}
                               accountCurrency={accountCurrency}
-                              expanded={expandedEntries.has(child.id)}
-                              highlighted={linkedEntryId === child.id}
-                              onToggle={() => onToggleEntry(child.id)}
+                              expanded={expandedEntries.has(entry.id)}
+                              highlighted={linkedEntryId === entry.id}
+                              nested
+                              onToggle={() => onToggleEntry(entry.id)}
                               refreshToken={refreshToken}
                             />
-                          </View>
-                        ))}
-                      </View>
-                    ) : null}
-                  </View>
-                );
-              })}
-            </Group>
+                          ))}
+                        </List>
+                      ) : null}
+                    </View>
+                  );
+                })}
+              </List>
+            </View>
           ))}
 
           {pageQ.hasNextPage ? (
-            <Surface>
-              <Row
-                title={pageQ.isFetchingNextPage ? "Loading…" : "Load earlier activity"}
-                color={C.tint}
+            <View style={styles.loadMore}>
+              <TextAction
+                title={pageQ.isFetchingNextPage ? "Loading…" : "Show Earlier Activity"}
+                align="center"
                 disabled={pageQ.isFetching || suspended}
                 onPress={() => void pageQ.fetchNextPage()}
               />
-            </Surface>
+            </View>
           ) : null}
-        </View>
+        </Column>
       )}
 
       {showSourceSheet ? (
@@ -719,122 +686,26 @@ export function ActivityScreen({
 }
 
 const styles = StyleSheet.create({
-  clearBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    justifyContent: "center",
-  },
-  linkSm: {
-    fontSize: 15,
-    fontWeight: "500",
-    color: C.tint,
-  },
-  entryRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    paddingHorizontal: 18,
-    paddingVertical: 11,
-    minHeight: 54,
-  },
-  entryTitle: {
-    fontSize: 16,
-    color: C.label,
-    lineHeight: 21,
-  },
-  entryMeta: {
-    fontSize: 13,
-    color: C.secondary,
-  },
-  expandedBox: {
-    paddingLeft: 50,
-    paddingRight: 18,
-    paddingBottom: 14,
-    gap: 10,
-  },
-  detailLines: {
-    gap: 4,
-  },
-  detailText: {
-    fontSize: 14,
-    lineHeight: 19,
-    color: C.secondary,
-  },
-  monthLinks: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-  },
-  monthBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 9,
-    borderCurve: "continuous",
-    backgroundColor: C.selected,
-  },
-  monthBtnText: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: C.tint,
-  },
-  txLoading: {
-    paddingVertical: 10,
-    alignItems: "flex-start",
-  },
-  txList: {
-    borderRadius: 12,
-    borderCurve: "continuous",
-    backgroundColor: C.groupedBg,
-    overflow: "hidden",
-  },
-  txRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-  },
-  txTop: {
-    flexDirection: "row",
-    alignItems: "baseline",
-    justifyContent: "space-between",
-    gap: 8,
-  },
-  txPayee: {
-    flex: 1,
-    fontSize: 15,
-    fontWeight: "500",
-    color: C.label,
-  },
-  txAmount: {
-    fontSize: 15,
-    fontWeight: "600",
-    color: C.label,
-  },
-  txMeta: {
-    fontSize: 13,
-    color: C.secondary,
-  },
-  changeWrap: {
-    gap: 2,
-    marginTop: 2,
-  },
-  changeLine: {
-    fontSize: 13,
-    color: C.label,
-  },
-  sinceLine: {
-    fontSize: 12,
-    color: C.tint,
-    marginTop: 1,
-  },
-  moreTxBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    alignItems: "center",
-  },
-  runChildren: {
-    paddingLeft: 12,
-  },
+  scope: { flexDirection: "row", alignItems: "baseline", gap: 12, paddingHorizontal: MARGIN, paddingBottom: 6 },
+  scopeText: { flex: 1, fontSize: 15, color: support },
+  link: { fontSize: 15, color: C.tint },
+  row: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 56, paddingVertical: 10, paddingHorizontal: MARGIN },
+  nested: { paddingLeft: INDENT },
+  role: { width: 22, height: 22, alignSelf: "flex-start", marginTop: 1 },
+  title: { fontSize: 17, letterSpacing: -0.4, color: C.label },
+  meta: { fontSize: 15, letterSpacing: -0.2, color: support },
+  amount: { fontSize: 17, fontWeight: "500", letterSpacing: -0.4, color: C.label },
+  open: { transform: [{ rotate: "180deg" }] },
+  detail: { paddingBottom: 6 },
+  detailText: { gap: 6, paddingLeft: INDENT, paddingRight: MARGIN, paddingBottom: 10 },
+  change: { fontSize: 15, lineHeight: 20, color: C.label },
+  since: { fontSize: 13, color: support },
+  changes: { gap: 2, marginTop: 4 },
+  txLoading: { paddingVertical: 14, paddingLeft: INDENT, alignItems: "flex-start" },
+  txRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 10, paddingLeft: INDENT, paddingRight: MARGIN },
+  txTop: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 12 },
+  txPayee: { flex: 1, fontSize: 17, letterSpacing: -0.4, color: C.label },
+  more: { paddingVertical: 12, paddingLeft: INDENT },
+  loadMore: { paddingTop: 20 },
   dim: { opacity: 0.5 },
 });

@@ -1,7 +1,7 @@
 import { fetch } from "expo/fetch";
 import { router, Stack, useIsFocused } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, AppState, View } from "react-native";
+import { Alert, AppState, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useStore } from "zustand";
 import { Empty } from "@/components/EmptyState";
@@ -18,6 +18,7 @@ import { Results } from "./Results";
 import { pagesOf, SECTIONS, sectionLabel, stays, type Place, type Where } from "./sections";
 import { Sidebar } from "./Sidebar";
 import { clearPhoneExports as clearExports } from "./share";
+import type { Bar, BarItem } from "./native";
 import { Surface } from "./Surface";
 import { transport, unlinkContext } from "./transport";
 
@@ -41,6 +42,7 @@ export function Workspace({ start }: { start: "money" | "find" }) {
   const [active, setActive] = useState(AppState.currentState === "active");
   const { left, right, bottom } = useSafeAreaInsets();
   const regular = useSizeClass().sizeClass === "regular";
+  const { fontScale } = useWindowDimensions();
   // Money's places, once the Money open here says where it is: Tern draws them, Money draws none of its own
   const [sections, setSections] = useState<(Where & { go: (to: Place) => void; nested: boolean }) | null>(null);
   useEffect(() => {
@@ -88,6 +90,8 @@ export function Workspace({ start }: { start: "money" | "find" }) {
     } },
   ]);
   const [inside, setInside] = useState<(() => void) | null>(null);
+  // the open page's title and bottom-bar actions, put up by the page itself (useBar) and taken down as it goes
+  const [bar, setBar] = useState<Bar | null>(null);
   const onBack = useCallback((handler: (() => void) | null) => setInside(() => handler), []);
   const detail = start === "find" && screen.kind !== "find";
   const guard = screen.kind === "money" && access?.state === "linked" && editor?.dirty !== false;
@@ -108,10 +112,18 @@ export function Workspace({ start }: { start: "money" | "find" }) {
   };
   const owner = access?.state === "linked" && access.role === "owner";
   const pages = places ? pagesOf(places.section, owner) : [];
+  // unfolded, a page with its own "…" menu takes Unlink Money as its last item, so the rail shows one "…", not two
+  const pageMenu = !!places && regular && !!bar?.items?.some(item => item !== "space" && item.icon === "ellipsis" && !!item.items && !item.hidden);
+  const unlinkItem: BarItem = { key: "unlink", label: "", items: [{ key: "unlink-money", label: "Unlink Money", icon: "minus.circle", destructive: true, onPress: unlink }] };
+  const pageItems = (places && !suspended && bar?.items ? bar.items : []).map(item =>
+    pageMenu && context && item !== "space" && item.icon === "ellipsis" && item.items && !item.hidden ? { ...item, items: [...item.items, unlinkItem] } : item);
   return (
     <>
-      <Stack.Screen options={{ title: screen.kind === "money" ? "Money" : screen.kind === "find" ? "Find" : "Mail",
+      <Stack.Screen options={{ title: screen.kind === "money" ? (places && bar?.title != null ? bar.title : "Money") : screen.kind === "find" ? "Find" : "Mail",
         headerStyle: screen.kind === "find" ? { backgroundColor: C.groupedBg } : undefined,
+        // the page's name in Mail's own title style (its Inbox unfolded), so Money has one title, not a bar's and a page's
+        headerTitleStyle: screen.kind === "money" ? { fontSize: Math.round(22 * Math.min(fontScale, 1.5)), fontWeight: "700" } : undefined,
+        // Money keeps iOS 26's swipe from anywhere for Back; its charts take a sideways drag with a native pan first
         headerTransparent: screen.kind === "mail", headerBackVisible: !customBack && !straight, gestureEnabled: !customBack }} />
       <Stack.Toolbar placement="left">
         <Stack.Toolbar.Button hidden={!showBack} icon="chevron.left" accessibilityLabel={inside ? "Back in Money" : detail ? "Back to Find" : "Back"} onPress={back}>{inside || !detail ? "Back" : "Find"}</Stack.Toolbar.Button>
@@ -132,15 +144,25 @@ export function Workspace({ start }: { start: "money" | "find" }) {
               ))}
             </Stack.Toolbar.Menu>
           ) : null}
+          {/* folded, Unlink sits at the end of this menu, so the rail keeps room for the page's own actions */}
+          {context && !suspended ? (
+            <Stack.Toolbar.Menu inline>
+              <Stack.Toolbar.MenuAction destructive icon="minus.circle" onPress={unlink}>Unlink Money</Stack.Toolbar.MenuAction>
+            </Stack.Toolbar.Menu>
+          ) : null}
         </Stack.Toolbar.Menu>
       </Stack.Toolbar>
       <Stack.Toolbar placement="right">
-        <Stack.Toolbar.Menu hidden={screen.kind !== "money" || !context || !!suspended} icon="ellipsis" accessibilityLabel="Money options">
+        <Stack.Toolbar.Menu hidden={screen.kind !== "money" || !context || !!suspended || (!!places && (!regular || pageMenu))} icon="ellipsis" accessibilityLabel="Money options">
           <Stack.Toolbar.MenuAction destructive icon="minus.circle" onPress={unlink}>Unlink Money</Stack.Toolbar.MenuAction>
         </Stack.Toolbar.Menu>
         {/* Find, across Mail, Calendar and Money, as from Calendar: it asks first about unsaved changes */}
         <Stack.Toolbar.Button hidden={start !== "money" || !!suspended} icon="magnifyingglass" accessibilityLabel="Find" accessibilityHint="Searches Mail, Calendar and Money" onPress={openFind} />
         <Stack.Toolbar.Button hidden={start !== "find" || detail} icon="creditcard" accessibilityLabel="Money" onPress={() => router.push("/money")} />
+      </Stack.Toolbar>
+      {/* the page's own actions along the bottom, as Calendar keeps Today and New Event there */}
+      <Stack.Toolbar>
+        {pageItems.map((item, index) => barItem(item, index))}
       </Stack.Toolbar>
       <View style={{ flex: 1, flexDirection: "row", backgroundColor: C.bg, paddingLeft: left, paddingRight: right, opacity: suspended ? 0 : 1 }}
         pointerEvents={suspended ? "none" : "auto"} accessibilityElementsHidden={suspended} onAccessibilityEscape={back}>
@@ -150,10 +172,22 @@ export function Workspace({ start }: { start: "money" | "find" }) {
         {!server ? <Empty icon="lock" title="Pair with Tern First" line={PAIR_FIRST} /> : !active && !suspended ? null :
           screen.kind === "mail" ? <Reader standalone account={screen.account} thread={screen.thread} /> :
           screen.kind === "find" ? <Results find={find} /> :
-          access?.state === "linked" ? <Surface key={`${access.role}:${access.context}`} context={access.context} role={access.role} find={find} open={screen.id} onBack={onBack} onFind={openFind} onSections={setSections} /> :
+          access?.state === "linked" ? <Surface key={`${access.role}:${access.context}`} context={access.context} role={access.role} find={find} open={screen.id} onBack={onBack} onFind={openFind} onSections={setSections} onBar={setBar} /> :
           <Closed access={access} retry={find.refresh} server={server} />}
         </View>
       </View>
     </>
   );
+}
+
+function barItem(item: BarItem, index: number, menu = false): React.ReactNode {
+  if (item === "space") return menu ? null : <Stack.Toolbar.Spacer key={`space-${index}`} />;
+  if (item.items) {
+    const children = item.items.map((inner, at) => barItem(inner, at, true));
+    return menu ? <Stack.Toolbar.Menu key={item.key} inline title={item.title}>{children}</Stack.Toolbar.Menu> :
+      <Stack.Toolbar.Menu key={item.key} hidden={item.hidden} disabled={item.disabled} icon={item.icon} accessibilityLabel={item.label} title={item.title}>{children}</Stack.Toolbar.Menu>;
+  }
+  if (menu) return <Stack.Toolbar.MenuAction key={item.key} hidden={item.hidden} icon={item.icon} isOn={item.on} destructive={item.destructive} disabled={item.disabled} onPress={item.onPress}>{item.title ?? item.label}</Stack.Toolbar.MenuAction>;
+  return <Stack.Toolbar.Button key={item.key} hidden={item.hidden} icon={item.icon} disabled={item.disabled} selected={item.on} variant={item.prominent ? "prominent" : undefined}
+    accessibilityLabel={item.label} onPress={item.onPress}>{item.icon ? undefined : item.title ?? item.label}</Stack.Toolbar.Button>;
 }

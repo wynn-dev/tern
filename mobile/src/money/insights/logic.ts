@@ -9,6 +9,7 @@ import {
   firstDay,
   formatDate,
   formatDateTime,
+  formatMoney,
   formatMonth,
   formatMonthShort,
   formatQuantity,
@@ -192,6 +193,28 @@ export function homePaceSummary(
     currentMonthShort,
     previousMonthShort,
   };
+}
+
+/**
+ * Home's one plain sentence under the spending figure: how spending so far compares
+ * with the same days last month ("€15.02 above 1–20 Nov").
+ */
+export function paceSentence(
+  pace: HomePaceSummary,
+  previousMonth: string,
+  currency: string,
+): { text: string; tone?: "good" | "warn" } {
+  if (!pace.comparable || pace.previous === null || pace.delta === null) {
+    return { text: `No ${pace.previousMonthShort} spending to compare yet` };
+  }
+  void previousMonth;
+  // "1–21 Nov" stays on one line when the sentence wraps.
+  const period = pace.priorPeriodLabel.replace(/ /g, "\u00A0").replace("–", "\u2060–\u2060");
+  if (pace.delta === 0) return { text: `Same as ${period}` };
+  const amount = formatMoney(Math.abs(pace.delta), currency);
+  return pace.delta < 0
+    ? { text: `${amount} below ${period}`, tone: "good" }
+    : { text: `${amount} above ${period}`, tone: "warn" };
 }
 
 export type HomePlanSummary = {
@@ -809,6 +832,29 @@ export function renewalDayWeight(data: Subscriptions, renewals: Renewal[]): numb
     (sum, { subscription: s }) => sum + (comparable ? s.amount * subscriptionScaleOf(data, s.currency) : 1),
     0,
   );
+}
+
+/**
+ * A day's renewals as one amount. One currency sums as it is; several convert into the page's currency when every
+ * rate is known; otherwise the page's (or the first) currency leads and the rest stay apart in `others`.
+ */
+export function renewalDayTotal(data: Subscriptions, renewals: Renewal[]): {
+  amount: number; currency: string; converted: boolean; others: { currency: string; amount: number }[];
+} {
+  const sums = new Map<string, number>();
+  for (const { subscription: s } of renewals) sums.set(s.currency, (sums.get(s.currency) ?? 0) + s.amount);
+  if (sums.size > 1 && combinedSubscriptionTotal(data)) {
+    let amount = 0;
+    for (const [currency, sum] of sums) amount += sum * subscriptionScaleOf(data, currency);
+    return { amount: Math.round(amount), currency: data.currency, converted: true, others: [] };
+  }
+  const currency = sums.has(data.currency) || sums.size === 0 ? data.currency : [...sums.keys()][0];
+  return {
+    amount: sums.get(currency) ?? 0,
+    currency,
+    converted: false,
+    others: [...sums].filter(([code]) => code !== currency).map(([code, amount]) => ({ currency: code, amount })),
+  };
 }
 
 export function currencyChoices(current: string, budget: string, accounts: readonly string[]): string[] {

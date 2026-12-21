@@ -1,8 +1,9 @@
 import { getDocumentAsync } from "expo-document-picker";
 import { File } from "expo-file-system";
 import { useState } from "react";
-import { Text } from "react-native";
+import { StyleSheet, Text } from "react-native";
 import { C } from "@/components/theme";
+import { Hero, Note, TextAction, tone } from "./design";
 import type { CsvPreview } from "../../../money/src/shared/import";
 import type { SchwabFiles, SchwabImportResult } from "../../../money/src/shared/schwab";
 import type { Account, CsvMapping, ImportResult } from "../../../money/src/shared/types";
@@ -67,16 +68,20 @@ export function Import({ accounts, accountId, close, schwab }: { accounts: Accou
   const account = accounts.find(item => item.id === id);
   return <Sheet title={result ? "Import Complete" : schwab ? "Schwab Files" : "Import CSV"} onClose={close} dirty={!result && !!(file || bank)}
     onSave={result ? undefined : save} saveLabel="Import" disabled={busy || !(ready || bank)}>
-    {result ? <Group>
-      <Row title="Added" value={result.added} />
-      <Row title="Already recorded" value={result.skipped} />
-      {"holdings" in result && result.holdings != null && <Row title="Holdings" value={result.holdings} />}
-      {"value" in result && result.value && <Row title="Account value" value={format(result.value.value, account?.currency)} />}
-      {!!result.change && <Row title="Review Import" onPress={() => { close(); go(`/activity?entry=${result.change}`); }} />}
-      {!schwab && !!result.change && <Button title="Undo Import" disabled={busy} onPress={() => confirm("Undo Import?",
+    {result ? <>
+      <Hero align="center" caption={account ? `Added to ${account.name}` : "Added"} style={styles.lead}
+        line={[result.skipped ? `${result.skipped} already recorded, left out` : "",
+          "holdings" in result && result.holdings != null ? `${result.holdings} holdings` : ""].filter(Boolean).join(", ") || undefined}>
+        <Text style={styles.count} accessibilityLabel={`${result.added} transactions added`}>{result.added}</Text>
+      </Hero>
+      <Group>
+        {"value" in result && result.value && <Row title="Account value" value={format(result.value.value, account?.currency)} />}
+        {!!result.change && <Row title="Review Import" icon="list.bullet.rectangle" onPress={() => { close(); go(`/activity?entry=${result.change}`); }} />}
+      </Group>
+      {!schwab && !!result.change && <TextAction title="Undo Import" icon="arrow.uturn.backward" destructive disabled={busy} onPress={() => confirm("Undo Import?",
         "Delete the transactions added by this file, including edits and any generated transfer entries. Separately recorded entries stay, unlinked.",
         "Undo Import", () => run(async () => { await undoImport(api, result.change!); close(); notify("Import undone"); }))} />}
-    </Group> : <>
+    </> : <>
       <Group footer={schwab ? "Export Positions, Transactions or both from Schwab as CSV." : undefined}>
         <Picker title="Account" value={id} choices={available} disabled={busy || schwab} set={value => { setId(value); setFile(undefined); show(undefined); map(undefined); }} />
         {bank?.fileNames.map(name => <Row key={name} title={name} />)}
@@ -84,6 +89,10 @@ export function Import({ accounts, accountId, close, schwab }: { accounts: Accou
         <Button title={busy ? "Reading…" : schwab ? "Choose Files" : "Choose File"} icon="folder" onPress={choose} disabled={busy || !id} />
       </Group>
       {preview && mapping && <>
+        {mapping === preview.mapping && (preview.error ? <Note style={{ color: tone.negative }}>{preview.error}</Note> :
+          <Hero align="center" caption="Ready to import" style={styles.lead} line={preview.skipped ? `${preview.skipped} already recorded, left out` : undefined}>
+            <Text style={styles.count} accessibilityLabel={`${preview.added} new transactions`}>{preview.added}</Text>
+          </Hero>)}
         <Group title="Columns">
           <SwitchRow title="Separate money in and out" value={split} disabled={busy} set={value => map({ ...mapping,
             inflow: value ? preview.headers[0] : undefined, outflow: value ? preview.headers[1] : undefined, amount: value ? undefined : preview.headers[0] })} />
@@ -97,11 +106,13 @@ export function Import({ accounts, accountId, close, schwab }: { accounts: Accou
             set={value => map({ ...mapping, decimal: value === "," ? "," : "." })} />
         </Group>
         <Group title={`Sample of ${preview.rows} rows`}>{preview.sample.map((cells, index) => <Row key={index} title={cells.join("  /  ")} />)}</Group>
-        {mapping === preview.mapping && <Text style={{ fontSize: 17, color: preview.error ? C.red : C.label }}>
-          {preview.error ?? `${preview.added} new, ${preview.skipped} already recorded`}
-        </Text>}
       </>}
       {file && (!preview || preview.mapping !== mapping || preview.error) && <Button title="Check Preview" disabled={busy} onPress={() => run(() => check(file.text, mapping))} />}
     </>}
   </Sheet>;
 }
+
+const styles = StyleSheet.create({
+  lead: { paddingTop: 20, paddingBottom: 8 },
+  count: { fontSize: 56, fontWeight: "600", color: C.label, letterSpacing: -1.6, fontVariant: ["tabular-nums"] },
+});

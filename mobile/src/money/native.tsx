@@ -1,10 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { SymbolView, type SymbolViewProps } from "expo-symbols";
-import { Children, createContext, Fragment, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Alert, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View,
+import { Children, createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { ActivityIndicator, Alert, Keyboard, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
   type ColorValue, type ScrollViewInstance, type StyleProp, type TextInputProps, type TextStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BAR_TEXT_MAX, C, GROUP_RADIUS } from "@/components/theme";
+import { support } from "./design";
 import { haptic } from "@/lib/haptics";
 import { useSheetInsets } from "@/lib/useSheetInsets";
 import type { Settings } from "../../../money/src/shared/types";
@@ -28,9 +29,48 @@ type Money = {
   format: ReturnType<typeof formatter>;
   active(): boolean;
   suspended: boolean;
+  bar(bar: Bar | null): void;
 };
 
+/**
+ * What a page puts in Tern's own bars: its title, and its actions along the bottom bar, as Mail and Calendar keep theirs
+ * (filter, add, a menu of the rest), never as buttons inside the page. A "space" pushes what follows to the far end.
+ */
+export type BarItem = "space" | {
+  key: string; label: string; icon?: Extract<SymbolViewProps["name"], string>; title?: string; onPress?(): void; prominent?: boolean; disabled?: boolean;
+  on?: boolean; destructive?: boolean; items?: BarItem[]; hidden?: boolean;
+};
+export type Bar = { title?: string; items?: BarItem[] };
+
+function find(items: BarItem[] | undefined, key: string): Exclude<BarItem, "space"> | undefined {
+  for (const item of items ?? []) {
+    if (item === "space") continue;
+    if (item.key === key) return item;
+    const inner = find(item.items, key);
+    if (inner) return inner;
+  }
+}
+
+/** Puts this page's title and actions in the bars while it's the page shown; its taps always reach the latest handlers. */
+export function useBar(spec: Bar | null) {
+  const { bar } = useMoney();
+  const latest = useRef(spec);
+  latest.current = spec;
+  const shape = JSON.stringify(spec, (_, value) => typeof value === "function" ? 1 : value);
+  useLayoutEffect(() => {
+    const current = latest.current;
+    if (!current) return;
+    const bind = (items?: BarItem[]): BarItem[] | undefined => items?.map(item => item === "space" ? item : {
+      ...item, items: bind(item.items), onPress: item.onPress && (() => find(latest.current?.items, item.key)?.onPress?.()),
+    });
+    bar({ title: current.title, items: bind(current.items) });
+    return () => bar(null);
+  }, [shape, bar]);
+}
+
 export const MoneyContext = createContext<Money | null>(null);
+/** Rows inside a plain group sit at the page's margin, straight on the page, as design.tsx's lists do. */
+const Plain = createContext(false);
 export function useMoney() {
   const money = useContext(MoneyContext);
   if (!money) throw new Error("Money isn’t open.");
@@ -70,20 +110,35 @@ export function Heading({ title, action }: HeadingProps) {
   </View>;
 }
 
-export function Page({ title, action, children }: HeadingProps & Content) {
+/**
+ * A Money page: the plain system ground, its large title at the side margin, then what the page holds edge to edge
+ * (design.tsx's lists and sections bring their own margin). Pull to refresh; the keyboard never hides a field.
+ */
+export function Page({ title, bar, children, bare }: Content & { title?: string; bar?: BarItem[]; bare?: boolean }) {
   const { refresh } = useMoney();
+  useBar(title && !bare ? { title, items: bar } : null);
   const [busy, setBusy] = useState(false);
   const { bottom } = useSafeAreaInsets();
-  return <ScrollView style={styles.screen} keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled"
+  return <ScrollView style={styles.plain} keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled"
     refreshControl={<RefreshControl refreshing={busy} onRefresh={() => { setBusy(true); void refresh().finally(() => setBusy(false)); }} />}
-    contentContainerStyle={[styles.page, { paddingBottom: bottom + 32 }]}>
-    <Heading title={title} action={action} />
-    {children}
+    contentContainerStyle={{ paddingBottom: bottom + 40 }}>
+    <Plain value>{children}</Plain>
   </ScrollView>;
 }
 
-export function Group({ title, footer, children }: Content & { title?: string; footer?: string }) {
-  return <View style={{ gap: 7 }}>
+
+export function Group({ title, footer, children, plain: own }: Content & { title?: string; footer?: string; plain?: boolean }) {
+  const inherited = useContext(Plain);
+  const plain = own ?? inherited;
+  if (plain) return <Plain value>
+    {title ? <Text accessibilityRole="header" style={[styles.caption, { marginHorizontal: 20, marginTop: 28, marginBottom: 4 }]}>{title}</Text> : null}
+    {Children.toArray(children).map((child, index) => <Fragment key={typeof child === "object" && "key" in child ? child.key : index}>
+      {index > 0 && <View style={[styles.line, { marginLeft: 20 }]} />}
+      {child}
+    </Fragment>)}
+    {footer ? <Text style={[styles.foot, { marginHorizontal: 20, marginTop: 8 }]}>{footer}</Text> : null}
+  </Plain>;
+  return <Plain value={false}><View style={{ gap: 7 }}>
     {title ? <Text accessibilityRole="header" style={styles.caption}>{title}</Text> : null}
     <View style={styles.group}>
       {Children.toArray(children).map((child, index) => <Fragment key={typeof child === "object" && "key" in child ? child.key : index}>
@@ -92,30 +147,50 @@ export function Group({ title, footer, children }: Content & { title?: string; f
       </Fragment>)}
     </View>
     {footer ? <Text style={styles.foot}>{footer}</Text> : null}
-  </View>;
+  </View></Plain>;
 }
 
 type Action = { title: string; icon?: Icon; onPress?: () => void; disabled?: boolean };
 export function Row({ title, subtitle, icon, color, value, children, onPress, disabled }: Content & Action & {
   subtitle?: string; color?: ColorValue; value?: ReactNode;
 }) {
+  const plain = useContext(Plain);
+  const frame = plain ? [styles.row, styles.plainRow] : styles.row;
+  // at accessibility text sizes a value goes under the title, so neither is squeezed to nothing
+  const big = useWindowDimensions().fontScale >= 1.35 && value != null;
+  const shown = typeof value === "string" || typeof value === "number" ?
+    <Text numberOfLines={big ? 2 : 1} style={[styles.value, big && styles.under]}>{value}</Text> : value;
   const body = <>
-    {icon && <SymbolView name={icon} tintColor={color ?? C.label} size={20} style={{ width: 25 }} />}
+    {icon && <SymbolView name={icon} tintColor={color ?? C.label} size={20} style={{ width: 25 }} accessibilityElementsHidden importantForAccessibility="no" />}
     <View style={{ flex: 1, gap: 2 }}>
       <Text style={[styles.text, color != null && { color }]}>{title}</Text>
       {subtitle ? <Text style={styles.secondary}>{subtitle}</Text> : null}
+      {big ? shown : null}
     </View>
-    {typeof value === "string" || typeof value === "number" ? <Text style={styles.value}>{value}</Text> : value}
+    {big ? null : shown}
     {children}
     {onPress && <SymbolView name="chevron.right" size={13} weight="semibold" tintColor={C.tertiary} />}
   </>;
-  return onPress ? <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress}
-    style={({ pressed }) => [styles.row, pressed && { backgroundColor: C.selected }, disabled && styles.dim]}>{body}</Pressable> :
-    <View style={styles.row}>{body}</View>;
+  const label = [title, subtitle, typeof value === "string" || typeof value === "number" ? String(value) : undefined].filter(Boolean).join(", ");
+  return onPress ? <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} onPress={() => { Keyboard.dismiss(); onPress(); }}
+    style={({ pressed }) => [frame, pressed && { backgroundColor: C.selected }, disabled && styles.dim]}>{body}</Pressable> :
+    <View style={frame}>{body}</View>;
+}
+
+/** Whether the keyboard is up, so a sheet can offer to put away keypads that have no return key. */
+function useKeyboardUp() {
+  const [up, set] = useState(false);
+  useEffect(() => {
+    const show = Keyboard.addListener("keyboardWillShow", () => set(true));
+    const hide = Keyboard.addListener("keyboardWillHide", () => set(false));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
+  return up;
 }
 
 export function Field({ label, style, ...input }: TextInputProps & { label: string }) {
-  return <View style={[styles.row, input.multiline && { flexDirection: "column", alignItems: "stretch" }]}>
+  const plain = useContext(Plain);
+  return <View style={[styles.row, plain && styles.plainRow, input.multiline && { flexDirection: "column", alignItems: "stretch" }]}>
     {label && <Text style={styles.text}>{label}</Text>}
     <TextInput accessibilityLabel={label} placeholderTextColor={C.tertiary} clearButtonMode="while-editing" {...input}
       style={[styles.text, { flex: 1, minHeight: 34, textAlign: input.multiline || !label ? "left" : "right" }, input.multiline && { minHeight: 80 }, style]} />
@@ -151,8 +226,8 @@ export function discard(leave: () => void) {
   ]);
 }
 
-export function Sheet({ title, onClose, onSave, onNext, saveLabel, dirty, disabled, children, list, visible = true, onDismiss }: Content & {
-  visible?: boolean; onDismiss?: () => void;
+export function Sheet({ title, onClose, onSave, onNext, saveLabel, dirty, disabled, children, list, plain = true, visible = true, onDismiss }: Content & {
+  visible?: boolean; onDismiss?: () => void; plain?: boolean;
   title: string; onClose(): void; onSave?: () => void | Promise<void>; onNext?: () => Promise<void>; saveLabel?: string; dirty?: boolean; disabled?: boolean; list?: boolean;
 }) {
   const { suspended } = useMoney();
@@ -161,6 +236,12 @@ export function Sheet({ title, onClose, onSave, onNext, saveLabel, dirty, disabl
   const saving = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const keyboard = useKeyboardUp();
+  // the title centres on the sheet when the buttons either side leave it room, as a navigation bar's does;
+  // otherwise it centres in the room between them, so a long title or a big text size never runs into them
+  const [edges, setEdges] = useState({ bar: 0, left: 58, right: 58 });
+  const balanced = Math.max(edges.left, edges.right) + 8;
+  const centred = !edges.bar || edges.bar - 2 * balanced >= 150;
   useDirty(!!dirty || busy);
   const close = () => { if (!saving.current && !suspended) dirty ? discard(onClose) : onClose(); };
   const save = async (submit: () => void | Promise<void>) => {
@@ -173,17 +254,25 @@ export function Sheet({ title, onClose, onSave, onNext, saveLabel, dirty, disabl
     finally { saving.current = false; setBusy(false); }
   };
   return <Modal visible={visible} onDismiss={onDismiss} presentationStyle="pageSheet" animationType="slide" allowSwipeDismissal={!dirty && !busy && !suspended} onRequestClose={close}>
-    <View style={styles.screen}>
+    <View style={plain ? styles.plain : styles.screen}>
       <View onAccessibilityEscape={close} pointerEvents={suspended ? "none" : "auto"} accessibilityElementsHidden={suspended}
         style={{ flex: 1, paddingLeft: left, paddingRight: right, opacity: suspended ? 0 : 1 }}>
-        <View style={styles.bar}>
-          <IconButton title={onSave ? "Cancel" : "Close"} icon="xmark" onPress={close} disabled={busy} />
-          <Text accessibilityRole="header" numberOfLines={1} maxFontSizeMultiplier={BAR_TEXT_MAX} style={styles.barTitle}>{title}</Text>
-          {busy ? <ActivityIndicator style={styles.icon} /> : onSave ? <Pressable accessibilityRole="button" accessibilityLabel={saveLabel ?? "Save"}
-            onPress={() => save(onSave)} disabled={disabled} style={({ pressed }) => [styles.save, (disabled || pressed) && styles.dim]}>
-            {saveLabel ? <Text style={styles.saveLabel} maxFontSizeMultiplier={BAR_TEXT_MAX}>{saveLabel}</Text> :
-              <SymbolView name="checkmark" size={20} weight="semibold" tintColor={C.bg} />}
-          </Pressable> : <View style={styles.icon} />}
+        <View style={styles.bar} onLayout={event => { const bar = event.nativeEvent.layout.width; setEdges(now => now.bar === bar ? now : { ...now, bar }); }}>
+          <View style={styles.edge} onLayout={event => { const left = event.nativeEvent.layout.x + event.nativeEvent.layout.width; setEdges(now => now.left === left ? now : { ...now, left }); }}>
+            <IconButton title={onSave ? "Cancel" : "Close"} icon="xmark" onPress={close} disabled={busy} />
+          </View>
+          <View pointerEvents="none" style={[styles.barCentre, centred ? { left: balanced, right: balanced } : { left: edges.left + 8, right: edges.right + 8 }]}>
+            <Text accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} maxFontSizeMultiplier={BAR_TEXT_MAX} style={styles.barTitle}>{title}</Text>
+          </View>
+          <View style={styles.fill} />
+          <View style={styles.edge} onLayout={event => { const right = event.nativeEvent.layout.width + 14; setEdges(now => now.right === right ? now : { ...now, right }); }}>
+            {keyboard && <IconButton title="Hide Keyboard" icon="keyboard.chevron.compact.down" onPress={Keyboard.dismiss} />}
+            {busy ? <ActivityIndicator style={styles.icon} /> : onSave ? <Pressable accessibilityRole="button" accessibilityLabel={saveLabel ?? "Save"}
+              onPress={() => save(onSave)} disabled={disabled} style={({ pressed }) => [styles.save, (disabled || pressed) && styles.dim]}>
+              {saveLabel ? <Text style={styles.saveLabel} numberOfLines={1} maxFontSizeMultiplier={BAR_TEXT_MAX}>{saveLabel}</Text> :
+                <SymbolView name="checkmark" size={20} weight="semibold" tintColor={C.bg} />}
+            </Pressable> : <View style={styles.icon} />}
+          </View>
         </View>
         {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
         {list ? children : <ScrollView ref={form} automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled"
@@ -191,7 +280,7 @@ export function Sheet({ title, onClose, onSave, onNext, saveLabel, dirty, disabl
             const field = TextInput.State.currentlyFocusedInput();
             if (field) form.current?.scrollResponderScrollNativeHandleToKeyboard(field, event.nativeEvent.layout.y + 20, true);
           }}
-          contentContainerStyle={[styles.page, { paddingBottom: 52 }]}>{children}
+          contentContainerStyle={[styles.page, plain && { paddingHorizontal: 0, gap: 0, paddingTop: 0 }, { paddingBottom: 52 }]}><Plain value={!!plain}>{children}</Plain>
           {onNext && <Button title="Save and Next" disabled={disabled || busy} onPress={() => save(onNext)} />}
         </ScrollView>}
       </View>
@@ -202,21 +291,27 @@ export function Sheet({ title, onClose, onSave, onNext, saveLabel, dirty, disabl
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: C.groupedBg },
   page: { paddingHorizontal: 16, paddingTop: 10, gap: 20 },
-  heading: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44 },
+  plain: { flex: 1, backgroundColor: C.bg },
+  heading: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, paddingHorizontal: 20, paddingTop: 6, paddingBottom: 4 },
   title: { color: C.label, fontWeight: "700", fontSize: 34, letterSpacing: -0.8, flex: 1 },
-  caption: { fontSize: 15, fontWeight: "600", color: C.secondary, marginHorizontal: 16 },
-  foot: { fontSize: 13, color: C.secondary, marginHorizontal: 16 },
+  caption: { fontSize: 15, fontWeight: "600", color: support, marginHorizontal: 16 },
+  foot: { fontSize: 13, color: support, marginHorizontal: 16 },
   group: { backgroundColor: C.cell, borderRadius: GROUP_RADIUS, borderCurve: "continuous", overflow: "hidden" },
   line: { height: StyleSheet.hairlineWidth, marginLeft: 18, backgroundColor: C.separator },
+  plainRow: { paddingHorizontal: 20, minHeight: 48 },
   row: { paddingHorizontal: 18, paddingVertical: 8, minHeight: 50, flexDirection: "row", gap: 10, alignItems: "center" },
   text: { fontSize: 17, color: C.label },
   amount: { fontSize: 17, color: C.label, fontVariant: ["tabular-nums"], flexShrink: 1 },
   value: { fontSize: 17, color: C.label, opacity: 0.75, textAlign: "right", maxWidth: "60%" },
-  secondary: { fontSize: 15, color: C.label, opacity: 0.72 },
+  secondary: { fontSize: 15, color: support },
   dim: { opacity: 0.4 },
   icon: { width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: 22 },
   bar: { paddingHorizontal: 14, paddingVertical: 12, flexDirection: "row", alignItems: "center", gap: 8 },
-  barTitle: { flex: 1, textAlign: "center", color: C.label, fontSize: 17, fontWeight: "600" },
+  under: { textAlign: "left", maxWidth: "100%" },
+  edge: { flexDirection: "row", alignItems: "center", gap: 8 },
+  barCentre: { position: "absolute", top: 0, bottom: 0, alignItems: "center", justifyContent: "center" },
+  barTitle: { textAlign: "center", color: C.label, fontSize: 17, fontWeight: "600" },
+  fill: { flex: 1 },
   save: { paddingHorizontal: 12, alignItems: "center", justifyContent: "center", minHeight: 44, borderRadius: 22, backgroundColor: C.label },
   saveLabel: { color: C.bg, fontWeight: "600", fontSize: 16 },
   error: { marginHorizontal: 24, marginBottom: 8, fontSize: 15, color: C.red },
