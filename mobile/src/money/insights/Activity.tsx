@@ -155,7 +155,7 @@ function ActivityTransactionRow({
             {formatMoney(tx.amount, currency, { signed: tx.amount > 0 })}
           </TabularText>
         </View>
-        <Text numberOfLines={1} style={styles.meta}>
+        <Text numberOfLines={2} style={styles.meta}>
           {`${formatDate(tx.date)}, ${tx.categoryName ?? "Uncategorized"}`}
         </Text>
         {evidence?.did.length ? (
@@ -308,7 +308,7 @@ function LogRow({
       <SymbolView name={ROLE_ICONS[role]} size={18} weight="regular" tintColor={support} style={styles.role} />
       <View style={{ flex: 1, gap: 2 }}>
         <Text numberOfLines={4} style={styles.title}>{title}</Text>
-        <Text numberOfLines={1} style={styles.meta}>{meta}</Text>
+        <Text numberOfLines={2} style={styles.meta}>{meta}</Text>
       </View>
       {amount ? <TabularText style={styles.amount}>{amount}</TabularText> : null}
       {expandable ? (
