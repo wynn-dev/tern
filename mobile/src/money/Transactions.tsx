@@ -7,6 +7,7 @@ import Animated, { useAnimatedReaction, useSharedValue, type SharedValue } from 
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { C } from "@/components/theme";
 import { fromIsoDay, isoDay } from "@/lib/calendar";
+import { haptic } from "@/lib/haptics";
 import type { Account, Transaction, TransactionFilter, TransactionPage } from "../../../money/src/shared/types";
 import { ChoiceSheet, DateRow, Picker, Search, SwitchRow, useAction, useDebounce } from "./Controls";
 import { search, today } from "./data";
@@ -14,7 +15,7 @@ import { Entry, EntryEditor, PayeePicker, useCategories, useDeleteEntries } from
 import { transactionDay } from "./format";
 import { Import } from "./Import";
 import { checkEntries, filters, takesCategory, transactionTitle } from "./ledger";
-import { ContextMenu, DayHeader, EntryMark, Item, MARGIN, TextAction, tone, type, type MenuAction } from "./design";
+import { ContextMenu, DayHeader, EntryMark, Figure, Item, MARGIN, Note, TextAction, tone, type, type MenuAction } from "./design";
 import { Button, Group, Load, Row, Sheet, useBar, useMoney, useRead } from "./native";
 
 const scopes = { cash: "Net cash flow", income: "Income", goal: "Goal spending", spending: "Spending", budget: "Budget activity" };
@@ -157,7 +158,7 @@ export function Register({ accounts, account }: { accounts: Account[]; account?:
     items: [
       { key: "more", label: "Ledger Options", icon: "ellipsis", items: [
         { key: "select", label: "Select Entries", icon: "checkmark.circle", onPress: () => select([]) },
-        { key: "review", label: "Review Uncategorized", icon: "tag", onPress: review },
+        { key: "review", label: "Categorize Entries", icon: "tag", onPress: review },
         { key: "csv", label: "Import CSV", icon: "square.and.arrow.down", hidden: !owner, onPress: () => show("csv") },
       ] },
       "space",
@@ -262,6 +263,9 @@ export function Register({ accounts, account }: { accounts: Account[]; account?:
   </View>;
 }
 
+const periods = [{ id: "any", name: "Any Time" }, { id: "month", name: "This Month" }, { id: "last", name: "Last Month" },
+  { id: "quarter", name: "Last 3 Months" }, { id: "year", name: "This Year" }, { id: "custom", name: "Custom Dates" }];
+
 function Filters({ value, fixed, accounts, apply, close }: {
   value: TransactionFilter; fixed: boolean; accounts: Account[]; apply(value: TransactionFilter): void; close(): void;
 }) {
@@ -275,12 +279,13 @@ function Filters({ value, fixed, accounts, apply, close }: {
   const ids = draft.accountId ? [draft.accountId] : draft.accountIds ?? [];
   const categoryIds = draft.categoryIds ?? [];
   const selected = pick === "accounts" ? ids : categoryIds;
-  const range = (delta: number) => {
+  const span = (delta: number) => {
     const current = new Date(fromIsoDay(date));
-    const from = isoDay(new Date(current.getFullYear(), current.getMonth() + delta, 1).getTime());
-    const to = isoDay(new Date(current.getFullYear(), current.getMonth() + (delta === -2 ? 0 : delta) + 1, 0).getTime());
-    patch({ from, to });
+    return [isoDay(new Date(current.getFullYear(), current.getMonth() + delta, 1).getTime()),
+      isoDay(new Date(current.getFullYear(), current.getMonth() + (delta === -2 ? 0 : delta) + 1, 0).getTime())];
   };
+  const spans: Record<string, string[]> = { month: span(0), last: span(-1), quarter: span(-2), year: [`${date.slice(0, 4)}-01-01`, `${date.slice(0, 4)}-12-31`] };
+  const period = !draft.from && !draft.to ? "any" : Object.keys(spans).find(key => spans[key][0] === draft.from && spans[key][1] === draft.to) ?? "custom";
   return <Sheet title="Filters" onClose={close} onSave={() => apply(draft)} saveLabel="Apply">
     <Group>
       {draft.scope && <Button title={`Remove ${scopes[draft.scope]} Filter`} onPress={() => patch({ scope: undefined })} />}
@@ -293,11 +298,10 @@ function Filters({ value, fixed, accounts, apply, close }: {
       <Row title="Payee" value={draft.payeeId ? payee || "Selected" : "All"} onPress={() => choose("payee")} />
     </Group>
     <Group title="Dates">
-      <View style={styles.actions}><Button title="This Month" onPress={() => range(0)} /><Button title="Last Month" onPress={() => range(-1)} /></View>
-      <View style={styles.actions}><Button title="Last 3 Months" onPress={() => range(-2)} /><Button title="This Year" onPress={() => patch({ from: `${date.slice(0, 4)}-01-01`, to: `${date.slice(0, 4)}-12-31` })} /></View>
-      {(["from", "to"] as const).map(key => draft[key] ? <DateRow key={key} title={key === "from" ? "From" : "Through"} value={draft[key]} set={day => patch({ [key]: day })} /> :
+      <Picker title="Period" value={period} choices={periods} set={key => key === "any" ? patch({ from: undefined, to: undefined }) :
+        key === "custom" ? patch({ from: draft.from ?? date, to: draft.to }) : patch({ from: spans[key][0], to: spans[key][1] })} />
+      {period === "custom" && (["from", "to"] as const).map(key => draft[key] ? <DateRow key={key} title={key === "from" ? "From" : "Through"} value={draft[key]} set={day => patch({ [key]: day })} /> :
         <Row key={key} title={key === "from" ? "From" : "Through"} value="Any Date" onPress={() => patch({ [key]: date })} />)}
-      {(draft.from || draft.to) && <Button title="All Dates" onPress={() => patch({ from: undefined, to: undefined })} />}
     </Group>
     <Button title="Clear Filters" onPress={() => apply({})} />
     {pick === "payee" ? <PayeePicker onClose={() => choose(undefined)} pick={item => { name(item.name); patch({ payeeId: item.id ?? undefined }); }} /> : pick &&
@@ -315,7 +319,7 @@ function BatchCategory({ rows: selection, accounts, reload, close, done }: { row
   const categories = useCategories();
   const { run } = useAction();
   if (rows.some(row => !takesCategory(accounts, row.accountId, row.transferAccountId))) {
-    return <Sheet title="Category" onClose={close}><Text style={styles.primary}>Select only on-budget entries that take a category.</Text></Sheet>;
+    return <Sheet title="Category" onClose={close}><Note>Select only on-budget entries that take a category.</Note></Sheet>;
   }
   return <ChoiceSheet title="Category" onClose={close} choices={[{ id: null, name: "Uncategorized", leading: <EntryMark category="" uncategorized size={30} /> }, ...categories.items.filter(item => !item.hidden)]}
     selected={[]} pick={categoryId => run(async () => {
@@ -335,32 +339,40 @@ function Review({ rows, accounts, busy, error, retry, more, close }: {
   const [last, remember] = useState<Transaction>();
   const row = rows.find(item => !item.categoryId && !skip.includes(item.id) && takesCategory(accounts, item.accountId, item.transferAccountId));
   useEffect(() => { if (!row && !error && !busy) more(); }, [row, error, busy, more]);
-  return <ChoiceSheet title="Review" choices={row ? categories.items.filter(item => !item.hidden) : []} selected={[]} onClose={close}
-    header={<View style={{ margin: 16, gap: 8 }}>
-      {error ? <Load error={error} retry={retry} /> : row ? <Group><Row title={transactionTitle(row)} subtitle={`${transactionDay(row.date)}, ${row.accountName}`} value={format(row.amount, accounts.find(item => item.id === row.accountId)?.currency)} /></Group> :
-        busy ? <Load /> : <Text style={styles.primary}>Review complete</Text>}
+  const currency = row && accounts.find(item => item.id === row.accountId)?.currency;
+  return <ChoiceSheet title="Categorize" choices={row ? categories.items.filter(item => !item.hidden) : []} selected={[]} onClose={close}
+    lead={<View style={styles.review}>
+      {error ? <Load error={error} retry={retry} /> : row ? <View accessible style={styles.reviewLead}>
+        <EntryMark category="" uncategorized size={52} />
+        <Text numberOfLines={2} style={styles.reviewName}>{transactionTitle(row)}</Text>
+        <Figure text={format(row.amount, currency, true)} currency={currency ?? ""} size={40} color={row.amount > 0 ? tone.positive : C.label} />
+        <Text style={type.subhead}>{`${transactionDay(row.date)}, ${row.accountName}`}</Text>
+      </View> : busy ? <Load /> : <View accessible style={styles.reviewLead}>
+        <SymbolView name="checkmark.circle.fill" size={52} tintColor={tone.positive} />
+        <Text style={styles.reviewName}>Everything has a category</Text>
+      </View>}
       {categories.error && <Load error={categories.error} retry={categories.refetch} />}
-      <View style={styles.actions}>
-        {row && <Button title="Skip" disabled={action.busy} onPress={() => setSkip([...skip, row.id])} />}
-        {last && <Button title="Undo" disabled={action.busy} onPress={() => action.run(async () => {
+      <View style={styles.reviewActions}>
+        {last && <TextAction title="Undo" icon="arrow.uturn.backward" disabled={action.busy} onPress={() => action.run(async () => {
           checkEntries([last], [await api<Transaction>(`/transactions/${last.id}`)]);
           await api(`/transactions/${last.id}`, { method: "PATCH", body: { categoryId: null } });
           setSkip(skip.filter(id => id !== last.id)); remember(undefined);
         })} />}
+        {row && <TextAction title="Skip" icon="forward" disabled={action.busy} onPress={() => setSkip([...skip, row.id])} />}
       </View>
     </View>}
     pick={categoryId => action.run(async () => {
       if (!row) return;
       checkEntries([row], [await api<Transaction>(`/transactions/${row.id}`)]);
       const saved = await api<Transaction>(`/transactions/${row.id}`, { method: "PATCH", body: { categoryId } });
-      setSkip([...skip, row.id]); remember(saved);
+      haptic.light(); setSkip([...skip, row.id]); remember(saved);
     })} />;
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1, flexDirection: "row" }, register: { flex: 1, backgroundColor: C.bg },
   top: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingTop: 4, paddingBottom: 4 },
-  filter: { width: 38, height: 38, borderRadius: 19, alignItems: "center", justifyContent: "center", backgroundColor: C.fill }, actions: { flexDirection: "row", alignItems: "center", flexWrap: "wrap" },
+  filter: { width: 38, height: 38, borderRadius: 19, alignItems: "center", justifyContent: "center", backgroundColor: C.fill },
   summary: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: MARGIN, paddingTop: 4, minHeight: 24 },
   statement: { paddingHorizontal: MARGIN, paddingTop: 10, paddingBottom: 4, gap: 2 },
   empty: { margin: 32, gap: 8, alignItems: "center" },
@@ -373,7 +385,10 @@ const styles = StyleSheet.create({
   rule: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
   label: { flex: 1, flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 10, paddingRight: MARGIN },
   payee: { fontSize: 17, fontWeight: "500", letterSpacing: -0.4, color: C.label },
-  primary: { fontSize: 17, fontWeight: "500", color: C.label },
+  review: { paddingTop: 12, paddingBottom: 4 },
+  reviewLead: { alignItems: "center", gap: 4, paddingHorizontal: MARGIN },
+  reviewName: { color: C.label, fontWeight: "600", fontSize: 20, textAlign: "center", marginTop: 6 },
+  reviewActions: { flexDirection: "row", justifyContent: "center", marginTop: 4, marginBottom: 4 },
   subtitle: { flexDirection: "row", alignItems: "center", gap: 5 },
   numbers: { maxWidth: "48%", alignItems: "flex-end", gap: 2 },
   swipe: { flexDirection: "row", alignItems: "center", gap: 9, paddingHorizontal: 12 },

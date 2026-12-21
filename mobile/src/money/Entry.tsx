@@ -1,7 +1,7 @@
 import { SymbolView } from "expo-symbols";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import { haptic } from "@/lib/haptics";
 import { C } from "@/components/theme";
 import type { HistoryLine } from "../../../money/src/shared/activity";
@@ -11,7 +11,7 @@ import { decimal, minor, search, today } from "./data";
 import { transactionDay } from "./format";
 import { sourceName } from "./insights/logic";
 import { changes, checkEntries, deletion, takesCategory, transactionTitle } from "./ledger";
-import { EntryMark, Figure, Hero, Item, List, positiveFill, SectionTitle, support, TextAction, tone, type } from "./design";
+import { AmountField, EntryMark, Figure, Hero, Item, List, SectionTitle, support, TextAction, tone, type } from "./design";
 import { Button, Field, Group, Load, Page, Row, Sheet, useBar, useMoney, useRead } from "./native";
 
 export function usePayees(text: string) {
@@ -109,24 +109,14 @@ export function EntryEditor({ row: original, accounts, accountId, close, next }:
     after();
   };
   const canCategorize = account && takesCategory(accounts, account.id, draft.transferId);
-  const flip = () => { haptic.select(); change({ incoming: !draft.incoming }); };
-  const ink = draft.incoming ? tone.positive : C.label;
   const category = categories.items.find(item => item.id === draft.categoryId)?.name ?? (draft.categoryId != null ? row?.categoryName : undefined);
   return <Sheet plain title={row ? "Edit Transaction" : "New Transaction"} dirty={JSON.stringify(initial) !== JSON.stringify(draft)}
     onClose={close} onSave={() => save(close)} onNext={next && (() => save(next))}>
     <View style={styles.lead}>
       <EntryMark category={other ? "" : category ?? ""} transfer={!!other} uncategorized={!other && !category} size={52} />
       <Text numberOfLines={2} style={[styles.name, !draft.payee.name && !other && { color: support }]}>{other ? `${draft.incoming ? "From" : "To"} ${other.name}` : draft.payee.name || "No payee"}</Text>
-      <View style={styles.amount}>
-        <Pressable accessibilityRole="button" accessibilityLabel={draft.incoming ? "Money in" : "Money out"} accessibilityHint={`Switches to money ${draft.incoming ? "out" : "in"}`}
-          onPress={flip} hitSlop={10} style={({ pressed }) => [styles.sign, { backgroundColor: draft.incoming ? positiveFill : C.fill }, pressed && { opacity: 0.5 }]}>
-          <SymbolView name={draft.incoming ? "plus" : "minus"} size={20} weight="bold" tintColor={ink} />
-        </Pressable>
-        <TextInput accessibilityLabel={`Amount in ${account?.currency ?? ""}`} keyboardType="decimal-pad" autoFocus={!row}
-          value={draft.value} placeholder="0" placeholderTextColor={C.tertiary} onChangeText={value => change({ value })} selectionColor={C.tint}
-          style={[styles.figure, { color: ink, fontSize: Math.max(28, Math.min(52, Math.round(52 * 8 / Math.max(8, draft.value.length + 1)))) }]} maxFontSizeMultiplier={1.3} />
-        <Text style={[type.title, { color: support, fontWeight: "500" }]}>{account?.currency}</Text>
-      </View>
+      <AmountField value={draft.value} set={value => change({ value })} currency={account?.currency} incoming={draft.incoming}
+        flip={() => change({ incoming: !draft.incoming })} autoFocus={!row} />
       <Text accessibilityElementsHidden style={type.subhead}>{draft.incoming ? `Money in to ${account?.name ?? "the account"}` : `Money out of ${account?.name ?? "the account"}`}</Text>
     </View>
     <Group plain>
@@ -220,8 +210,5 @@ const styles = StyleSheet.create({
   pending: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 6, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, backgroundColor: C.fill },
   name: { color: C.label, fontWeight: "600", fontSize: 20, textAlign: "center" },
   day: { color: C.label, opacity: 0.72, fontSize: 15 },
-  figure: { fontSize: 52, letterSpacing: -1.2, fontWeight: "600", fontVariant: ["tabular-nums"], minWidth: 40, flexShrink: 1, padding: 0 },
   lead: { alignItems: "center", gap: 6, paddingHorizontal: 20, paddingTop: 8, paddingBottom: 10 },
-  amount: { flexDirection: "row", alignItems: "center", gap: 10, paddingTop: 2 },
-  sign: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
 });

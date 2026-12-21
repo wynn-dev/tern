@@ -69,21 +69,24 @@ export function Picker<KeyType extends Key>({ title, subtitle, display, choices,
   </>;
 }
 
-export function ChoiceSheet<KeyType extends Key>({ title, choices, selected, pick, onClose, onSave, header, search, footer, more }: {
+export function ChoiceSheet<KeyType extends Key>({ title, choices, selected, pick, onClose, onSave, lead, header, search, footer, more }: {
   title: string; choices: Choice<KeyType>[]; selected: KeyType[]; pick(value: KeyType): void; onClose(): void;
+  /** What the choice is for, above the search; it scrolls away with the list. */
+  lead?: ReactNode;
   onSave?(): void; header?: ReactNode; footer?: ReactNode; more?(): void; search?: { value: string; set(value: string): void };
 }) {
   const [text, setText] = useState("");
   const filtered = text.trim() ? choices.filter(item => `${item.name} ${item.detail ?? ""}`.toLowerCase().includes(text.trim().toLowerCase())) : choices;
+  const finder = (search || choices.length > 8) && <View style={{ paddingHorizontal: 20, paddingBottom: 8 }}>
+    <Search value={search?.value ?? text} onChange={search?.set ?? setText} />
+  </View>;
   return <Sheet title={title} onClose={onClose} onSave={onSave} list>
-    {(search || choices.length > 8) && <View style={{ paddingHorizontal: 20, paddingBottom: 8 }}>
-      <Search value={search?.value ?? text} onChange={search?.set ?? setText} />
-    </View>}
+    {!lead && finder}
     <FlatList data={filtered} keyExtractor={item => String(item.id)} contentContainerStyle={{ paddingBottom: 56 }}
       keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets
-      onEndReached={more} ListHeaderComponent={<>{header}</>} ListFooterComponent={<>{footer}</>}
-      ListEmptyComponent={header ? undefined : <Text style={{ color: C.secondary, textAlign: "center", margin: 20 }}>No Matches</Text>}
-      ItemSeparatorComponent={() => <View style={styles.line} />}
+      onEndReached={more} ListHeaderComponent={<>{lead}{lead && finder}{header}</>} ListFooterComponent={<>{footer}</>}
+      ListEmptyComponent={header || lead ? undefined : <Text style={{ color: C.secondary, textAlign: "center", margin: 20 }}>No Matches</Text>}
+      ItemSeparatorComponent={({ leadingItem }: { leadingItem?: Choice<KeyType> }) => <View style={[styles.line, leadingItem?.leading ? { marginLeft: 62 } : null]} />}
       renderItem={({ item }) => <Pressable onPress={() => pick(item.id)} accessibilityRole="button" accessibilityState={{ selected: selected.includes(item.id) }}
         style={({ pressed }) => [styles.choice, pressed && { backgroundColor: C.selected }]}>
         {item.leading}

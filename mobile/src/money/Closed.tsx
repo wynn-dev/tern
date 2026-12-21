@@ -2,6 +2,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Empty } from "@/components/EmptyState";
 import { C } from "@/components/theme";
+import { support } from "./design";
 import { moneyNotice } from "./Results";
 import { protectedServer, type Access } from "./transport";
 
@@ -40,7 +41,7 @@ export function Closed({ access, retry, server }: { access?: Access; retry: () =
 const styles = StyleSheet.create({
   center: { flexGrow: 1, justifyContent: "center", alignItems: "center", paddingVertical: 24 },
   notice: { maxWidth: 430, alignItems: "center", gap: 16 },
-  label: { color: C.secondary, textAlign: "center", fontSize: 15 },
+  label: { color: support, textAlign: "center", fontSize: 15 },
   retry: { backgroundColor: C.fill, borderRadius: 26, minHeight: 46, justifyContent: "center", paddingHorizontal: 22 },
   button: { color: C.tint, fontWeight: "600", fontSize: 17 },
 });

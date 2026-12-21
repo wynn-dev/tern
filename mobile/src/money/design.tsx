@@ -1,8 +1,8 @@
 import { SymbolView, type SymbolViewProps } from "expo-symbols";
 // UIKit's own context menu, the one Mail's rows use: the row lifts under a finger held on it and its actions open beside it
 import { NativeLinkPreview, NativeLinkPreviewAction } from "expo-router/build/link/preview/native";
-import { Children, Fragment, isValidElement, useState, type ReactNode } from "react";
-import { DynamicColorIOS, Pressable, StyleSheet, Text, View, type ColorValue, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
+import { Children, Fragment, isValidElement, useState, type ReactNode, type Ref } from "react";
+import { DynamicColorIOS, Pressable, StyleSheet, Text, TextInput, View, type TextInputInstance, type ColorValue, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
 import { C } from "@/components/theme";
 import { haptic } from "@/lib/haptics";
 import { digits } from "./data";
@@ -151,6 +151,29 @@ export function Note({ children, style }: { children: ReactNode; style?: StylePr
   return <Text style={[type.footnote, { paddingHorizontal: MARGIN, paddingTop: 8 }, style]}>{children}</Text>;
 }
 
+/**
+ * The amount a sheet is about, typed straight into a large figure: a sign you tap to flip (money in turns green), the
+ * digits growing smaller as they lengthen so they never clip, the currency beside them. No form field around it.
+ */
+export function AmountField({ value, set, currency, incoming, flip, autoFocus, label, balance, keyboardType = "decimal-pad", inputRef }: {
+  value: string; set(value: string): void; currency?: string; incoming?: boolean; flip?: () => void; autoFocus?: boolean; label?: string;
+  /** A balance, not a movement: the sign reads positive or negative and the figure keeps the label's ink. */
+  balance?: boolean; keyboardType?: "decimal-pad" | "numbers-and-punctuation"; inputRef?: Ref<TextInputInstance>;
+}) {
+  const ink = incoming && !balance ? tone.positive : C.label;
+  const signs = balance ? ["Positive balance", "Negative balance"] : ["Money in", "Money out"];
+  return <View style={styles.amount}>
+    {flip ? <Pressable accessibilityRole="button" accessibilityLabel={incoming ? signs[0] : signs[1]} accessibilityHint={`Switches to ${(incoming ? signs[1] : signs[0]).toLowerCase()}`}
+      onPress={() => { haptic.select(); flip(); }} hitSlop={10} style={({ pressed }) => [styles.sign, { backgroundColor: incoming && !balance ? positiveFill : C.fill }, pressed && { opacity: 0.5 }]}>
+      <SymbolView name={incoming ? "plus" : "minus"} size={20} weight="bold" tintColor={ink} />
+    </Pressable> : null}
+    <TextInput ref={inputRef} accessibilityLabel={label ?? `Amount in ${currency ?? ""}`} keyboardType={keyboardType} autoFocus={autoFocus}
+      value={value} placeholder="0" placeholderTextColor={C.tertiary} onChangeText={set} selectionColor={C.tint} maxFontSizeMultiplier={1.3}
+      style={[styles.figure, { color: ink, fontSize: Math.max(28, Math.min(52, Math.round(52 * 8 / Math.max(8, value.length + 1)))) }]} />
+    {currency ? <Text style={[type.title, { color: support, fontWeight: "500" }]}>{currency}</Text> : null}
+  </View>;
+}
+
 /** A plain-text action in the tint, for the one thing a page or empty state asks you to do. */
 export function TextAction({ title, onPress, destructive, disabled, align = "left", icon }: {
   title: string; onPress(): void; destructive?: boolean; disabled?: boolean; align?: "left" | "center"; icon?: Symbol;
@@ -211,7 +234,7 @@ export function symbolOf(category: string) {
 export function Mark({ text, hue, icon, size = 38 }: { text: string; hue: string; icon?: Symbol; size?: number }) {
   const { ground, ink } = hueOf(hue);
   const letter = Array.from(text.trim().replace(/^[^\p{L}\p{N}]+/u, ""))[0]?.toLocaleUpperCase() ?? "·";
-  return <View accessible={false} style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: ground, alignItems: "center", justifyContent: "center" }}>
+  return <View accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: ground, alignItems: "center", justifyContent: "center" }}>
     {icon ? <SymbolView name={icon} size={size * 0.46} weight="medium" tintColor={ink} /> :
       <Text allowFontScaling={false} style={{ color: ink, fontSize: size * 0.44, fontWeight: "600" }}>{letter}</Text>}
   </View>;
@@ -221,7 +244,7 @@ export function Mark({ text, hue, icon, size = 38 }: { text: string; hue: string
 export function EntryMark({ category, transfer, uncategorized, size }: { category: string; transfer?: boolean; uncategorized?: boolean; size?: number }) {
   if (transfer) return <Mark text="" hue="Transfer" icon="arrow.left.arrow.right" size={size} />;
   // not sorted yet: a plain grey tray, quiet rather than a placeholder waiting for artwork
-  if (uncategorized || !category) return <View style={{ width: size ?? 38, height: size ?? 38, borderRadius: (size ?? 38) / 2, backgroundColor: C.fill, alignItems: "center", justifyContent: "center" }}>
+  if (uncategorized || !category) return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: size ?? 38, height: size ?? 38, borderRadius: (size ?? 38) / 2, backgroundColor: C.fill, alignItems: "center", justifyContent: "center" }}>
     <SymbolView name="tray" size={(size ?? 38) * 0.42} weight="medium" tintColor={C.secondary} />
   </View>;
   return <Mark text={category} hue={category} icon={symbolOf(category)} size={size} />;
@@ -255,6 +278,9 @@ export function ContextMenu({ id, actions, children, enabled = true }: { id: str
 }
 
 const styles = StyleSheet.create({
+  amount: { flexDirection: "row", alignItems: "center", gap: 10, paddingTop: 2 },
+  sign: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
+  figure: { fontSize: 52, letterSpacing: -1.2, fontWeight: "600", fontVariant: ["tabular-nums"], minWidth: 40, flexShrink: 1, padding: 0 },
   contents: { display: "contents" },
   day: { flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between", gap: 12, paddingHorizontal: MARGIN, paddingTop: 22, paddingBottom: 6 },
   sectionTitle: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: MARGIN, paddingTop: 28, paddingBottom: 6, minHeight: 44 },

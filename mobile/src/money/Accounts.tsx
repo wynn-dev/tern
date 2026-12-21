@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { FlatList, Pressable, StyleSheet, Text, View } from "react-native";
+import { useRef, useState } from "react";
+import { FlatList, Pressable, StyleSheet, Text, TextInput, View, type TextInputInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Circle, Line, Polyline } from "react-native-svg";
 import { C } from "@/components/theme";
@@ -12,7 +12,7 @@ import { decimal, digits, minor, today } from "./data";
 import { transactionDay } from "./format";
 import { Import } from "./Import";
 import { accountGroups, grouping, holdingSummary, subtotal, timeAxis } from "./ledger";
-import { Figure, Hero, Item, List, MARGIN, SectionTitle, support, TextAction, tone, type } from "./design";
+import { AmountField, Figure, Hero, Item, List, MARGIN, SectionTitle, support, TextAction, tone, type } from "./design";
 import { Button, Field, Group, Load, Page, Row, Sheet, useBar, useMoney, useRead, type BarItem } from "./native";
 import { Register } from "./Transactions";
 
@@ -154,6 +154,7 @@ function AddAccount({ step, set, close }: { step: string; set(value: string): vo
   const [initialDate] = useState(() => today(settings));
   const [date, choose] = useState(initialDate);
   const [budget, include] = useState(true);
+  const amount = useRef<TextInputInstance>(null);
   const connect = (provider: string) => { close(); go(`/settings?section=connections#${provider}`); };
   if (step === "choose" || step === "bank") return <Sheet title="Add Account" onClose={close}>
     <Group>
@@ -175,18 +176,20 @@ function AddAccount({ step, set, close }: { step: string; set(value: string): vo
     close(); go(`/accounts/${created.id}${schwab ? "?import=schwab" : ""}`);
   };
   return <Sheet title={schwab ? "Schwab Account" : "New Account"} onClose={close} dirty={!!name || !!balance || type !== "checking" || currency !== settings.currency || !budget || negative || date !== initialDate} onSave={save} disabled={!name.trim()}>
+    {!schwab && <View style={styles.lead}>
+      <TextInput accessibilityLabel="Account name" autoFocus placeholder="Account Name" placeholderTextColor={C.tertiary} value={name} onChangeText={rename}
+        returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => amount.current?.focus()} selectionColor={C.tint} maxFontSizeMultiplier={1.3} style={styles.naming} />
+      <AmountField inputRef={amount} value={balance} set={enter} currency={currency} incoming={!negative} flip={() => negate(!negative)} balance label={`Opening balance in ${currency}`} />
+      <Text accessibilityElementsHidden style={styles.hint}>{negative ? "Owed when you start, like a card or loan" : "Opening balance"}</Text>
+    </View>}
     <Group footer={schwab ? "A USD investment account for your exported files." : undefined}>
-      <Field label="Name" autoFocus placeholder="Account name" value={name} onChangeText={rename} />
+      {schwab && <Field label="Name" autoFocus placeholder="Account name" value={name} onChangeText={rename} />}
       {!schwab && <Picker title="Type" value={type} choices={(Object.keys(types) as AccountType[]).map(id => ({ id, name: types[id] }))}
         set={value => { select(value); include(!["investment", "loan"].includes(value)); }} />}
       {!schwab && <Picker title="Currency" value={currency} choices={currencies} set={setCurrency} />}
       {!schwab && currency === settings.currency && <SwitchRow title="On budget" value={budget} set={include} />}
+      {!schwab && <DateRow title="Opening date" value={date} set={choose} />}
     </Group>
-    {!schwab && <Group title="Opening balance">
-      <Field label={currency} value={balance} onChangeText={enter} keyboardType="decimal-pad" placeholder="0" />
-      <SwitchRow title="Negative balance" value={negative} set={negate} />
-      <DateRow title="Date" value={date} set={choose} />
-    </Group>}
   </Sheet>;
 }
 
@@ -254,7 +257,14 @@ function RecordValue({ account, close }: { account: Account; close(): void }) {
     const value = minor(text, account.currency);
     if (value == null) throw new Error("Enter an account value.");
     await api(`/accounts/${account.id}/values`, { method: "PUT", body: { date, value } }); close();
-  }}><Group><DateRow title="Date" value={date} set={set} /><Field label={account.currency} keyboardType="numbers-and-punctuation" value={text} onChangeText={enter} /></Group></Sheet>;
+  }}>
+    <View style={styles.lead}>
+      <Text numberOfLines={2} style={styles.naming}>{account.name}</Text>
+      <AmountField value={text} set={enter} currency={account.currency} autoFocus keyboardType="numbers-and-punctuation" label={`Value in ${account.currency}`} />
+      <Text accessibilityElementsHidden style={styles.hint}>What the account is worth on this date</Text>
+    </View>
+    <Group><DateRow title="Date" value={date} set={set} /></Group>
+  </Sheet>;
 }
 
 function History({ points, account, snapshots }: { points: AccountValue[]; account: Account; snapshots: boolean }) {
@@ -352,6 +362,9 @@ function Holdings({ account }: { account: Account }) {
 }
 
 const styles = StyleSheet.create({
+  lead: { alignItems: "center", gap: 6, paddingHorizontal: MARGIN, paddingTop: 12, paddingBottom: 10 },
+  hint: { fontSize: 15, color: support, textAlign: "center" },
+  naming: { color: C.label, fontWeight: "600", fontSize: 20, textAlign: "center", alignSelf: "stretch", padding: 0 },
   root: { flex: 1, flexDirection: "row" }, head: { gap: 6, paddingHorizontal: 4 },
   account: { paddingHorizontal: MARGIN, paddingVertical: 10, minHeight: 60, flexDirection: "row", alignItems: "center", gap: 12 },
   block: { paddingHorizontal: MARGIN, paddingVertical: 14, flexDirection: "row", alignItems: "center", gap: 12 },
