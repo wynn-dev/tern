@@ -82,7 +82,7 @@ export function AccessPanel({ access, suspended, kept, retry }: {
             access.state === "unavailable" && access.reason === "adoption" ? <Adoption /> :
             <p>{access.state === "unavailable" && access.reason === "transport" ?
               "Open Tern on its computer, through Tailscale, or at your configured HTTPS address." :
-              "Tern couldn’t reach Money just now. Check that Tern is up to date and running, then try again."} Mail and Calendar are still available.{kept && " Money opens where you left it, unsaved changes included, once it’s back."}</p>}
+              "Tern couldn’t reach Money just now. Check that Tern is up to date and running, then try again."} {kept ? "Money reopens where you left it, with any unsaved changes." : "Mail and Calendar are still available."}</p>}
           <Button onClick={retry}>{approval ? "Check again" : "Try again"}</Button>
         </>)}
       </div>
