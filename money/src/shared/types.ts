@@ -358,6 +358,21 @@ export type TransactionPatch = Partial<
   }
 >
 
+/** An entry's editable values as they were when an edit began, for a checked save. */
+export type ExpectedTransaction = Pick<
+  Transaction,
+  | "accountId"
+  | "date"
+  | "amount"
+  | "notes"
+  | "status"
+  | "categoryId"
+  | "payeeId"
+  | "transferId"
+  | "transferAccountId"
+  | "transferAmount"
+>
+
 /** One incoming row from a bank sync or a CSV file. */
 export type ImportRow = {
   date: string
