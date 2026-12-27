@@ -54,6 +54,30 @@ const editedFields = ({ values, initial }: Draft, currency: Currency) =>
 const TRANSFER: (keyof Values)[] = ["category", "budgetCategoryId", "received"]
 
 /**
+ * A budget category picked for a transfer that was taken off elsewhere is the
+ * category of what is now an expense.
+ */
+function refiled(draft: Draft, now: Values): Draft {
+  const { initial, values } = draft
+  if (
+    initial.category?.type !== "transfer" ||
+    now.category?.type === "transfer" ||
+    !same(values.category, initial.category) ||
+    values.budgetCategoryId === initial.budgetCategoryId
+  )
+    return draft
+  const filed = (v: Values): Values => ({
+    ...v,
+    category:
+      v.budgetCategoryId === null
+        ? null
+        : { type: "category", id: v.budgetCategoryId },
+    budgetCategoryId: null,
+  })
+  return { ...draft, initial: filed(initial), values: filed(values) }
+}
+
+/**
  * What the entry has `now` that saving this edit can clear, whatever the edit
  * holds for it, each with the edits that do it. A new transfer has no payee.
  * A moved transfer may lose its budget category: that depends on which accounts
@@ -120,6 +144,7 @@ export function clashes(
   // An amount is in its account's currency, so an account changed elsewhere to
   // one in another currency clashes with an amount typed here.
   const moved = currencies(draft.initial, currency) !== currencies(now, currency)
+  draft = refiled(draft, now)
   const edited = editedFields(draft, currency)
   const cleared = clears(draft, now)
   const pair = joined(draft, now)
@@ -143,19 +168,20 @@ function givenUp(
   both: (keyof Values)[],
   currency: Currency
 ) {
+  draft = refiled(draft, now)
   const { values } = draft
+  const to = now.category?.type === "transfer" ? now.category.accountId : null
   const edited = editedFields(draft, currency)
   const cleared = clears(draft, now)
   const transferred =
     edited.includes("category") && !sameField("category", values, now)
   const up = new Set(
     both.flatMap((key) =>
-      key === "category" || (key === "received" && transferred)
+      key === "category" || (key === "received" && transferred && to !== null)
         ? TRANSFER
         : [key, ...(cleared[key] ?? [])]
     )
   )
-  const to = now.category?.type === "transfer" ? now.category.accountId : null
   const foreign =
     edited.includes("accountId") &&
     currency(values.accountId) !== currency(now.accountId)
@@ -209,14 +235,15 @@ export function rebase(
   if (both.length && !keep) return { ...draft, theirs: fresh }
   const initial = initialValues(fresh, undefined, currency)
   const values = { ...initial }
-  const edited = editedFields(draft, currency)
+  const mine = refiled(draft, initial)
+  const edited = editedFields(mine, currency)
   const dropped =
     keep === "saved"
       ? givenUp(draft, initial, both, currency)
       : new Set<keyof Values>()
   for (const key of edited)
     if (!dropped.has(key))
-      Object.assign(values, { [key]: draft.values[key] })
+      Object.assign(values, { [key]: mine.values[key] })
   // Keeping mine keeps the pair of accounts the edit shows, not the joined one.
   if (keep === "mine" && joined(draft, initial))
     for (const key of ["accountId", ...TRANSFER] as const)

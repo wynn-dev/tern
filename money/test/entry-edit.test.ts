@@ -607,3 +607,59 @@ test("giving up an account keeps the amount received that was typed with it", ()
     transferAmount: 1400,
   })
 })
+
+test("a budget category picked for a transfer taken off elsewhere is the expense's own", () => {
+  const [a, b, c] = categories
+  const make = (from: number | null, picked: number | null, there: object) => {
+    const row = entry({ transferAccountId: ids.loan, categoryId: from })
+    const draft = edit(row, { budgetCategoryId: picked })
+    const fresh = data.updateTransaction("person", row.id, {
+      transferAccountId: null,
+      ...there,
+    })
+    return { draft, fresh }
+  }
+  // its category unchanged there, the pick stands; none is a pick as well
+  for (const [from, picked] of [
+    [null, c],
+    [a, c],
+    [a, null],
+  ] as const) {
+    const { draft, fresh } = make(from, picked, {})
+    expect(clashes(draft, fresh, currency)).toEqual([])
+    expect(save(rebase(draft, fresh, currency)!)).toMatchObject({
+      transferId: null,
+      categoryId: picked,
+    })
+  }
+  // the same one there already
+  const same = make(a, c, { categoryId: c })
+  expect(rebase(same.draft, same.fresh, currency)).toBeNull()
+
+  // another one there is asked about
+  for (const picked of [c, null]) {
+    const { draft, fresh } = make(a, picked, { categoryId: b })
+    expect(clashes(draft, fresh, currency)).toEqual(["category"])
+    expect(putBack(draft, fresh, currency)).toEqual([])
+    expect(rebase(draft, fresh, currency, "saved")).toBeNull()
+    const mine = rebase(draft, fresh, currency, "mine")!
+    expect(rebase(mine, fresh, currency)!.theirs).toBeUndefined()
+    expect(save(mine)).toMatchObject({ transferId: null, categoryId: picked })
+  }
+
+  // Use current on what was received leaves the pick alone
+  const row = entry({
+    transferAccountId: ids.travel,
+    transferAmount: 1300,
+    categoryId: a,
+  })
+  const draft = edit(row, { budgetCategoryId: c, received: "14.00" })
+  const fresh = data.updateTransaction("person", row.id, {
+    transferAccountId: null,
+  })
+  expect(clashes(draft, fresh, currency)).toEqual(["received"])
+  expect(save(rebase(draft, fresh, currency, "saved")!)).toMatchObject({
+    transferId: null,
+    categoryId: c,
+  })
+})
