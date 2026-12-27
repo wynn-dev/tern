@@ -305,28 +305,31 @@ export function Sheet({ title, onClose, onSave, onNext, saveLabel, dirty, disabl
  * A sheet of its own on Tern's stack: the system's bar with Cancel and Save, as compose's, and the form under it. Swiped
  * down it closes as it is, so what it holds is kept by whoever shows it.
  */
-export function Form({ title, onClose, onSave, onNext, disabled, busy, error, children }: Content & {
-  title: string; onClose(): void; onSave(): void; onNext?(): void; disabled?: boolean; busy?: boolean; error?: string;
+export function Form({ title, onClose, onSave, onNext, onFind, disabled, busy, error, children }: Content & {
+  title: string; onClose(): void; onSave(): void; onNext?(): void; onFind?(): void; disabled?: boolean; busy?: boolean; error?: string;
 }) {
   const { left, right } = useSheetInsets();
   return <>
-    <Stack.Screen options={{ title, headerLargeTitle: false }} />
+    <Stack.Screen options={{ title, headerLargeTitle: false, headerStyle: { backgroundColor: C.groupedBg } }} />
     <Stack.Toolbar placement="left">
       <Stack.Toolbar.Button icon="xmark" accessibilityLabel="Cancel" disabled={busy} onPress={onClose} />
     </Stack.Toolbar>
     <Stack.Toolbar placement="right">
       <Stack.Toolbar.Button icon="checkmark" variant="prominent" accessibilityLabel="Save" disabled={disabled || busy} onPress={onSave} />
+      {/* in the bar, not the form: it's wanted with the keyboard up, halfway through a note */}
+      <Stack.Toolbar.Button hidden={!onFind} separateBackground icon="envelope" accessibilityLabel="Find Receipt" accessibilityHint="Searches Mail; your changes stay here" onPress={() => onFind?.()} />
     </Stack.Toolbar>
-    <ScrollView style={styles.plain} contentInsetAdjustmentBehavior="automatic" automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive"
-      keyboardShouldPersistTaps="handled" onAccessibilityEscape={onClose} contentContainerStyle={{ paddingLeft: left, paddingRight: right, paddingBottom: 52 }}>
+    <ScrollView style={styles.form} contentInsetAdjustmentBehavior="automatic" automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive"
+      keyboardShouldPersistTaps="handled" onAccessibilityEscape={onClose} contentContainerStyle={{ paddingTop: 10, paddingLeft: 16 + left, paddingRight: 16 + right, paddingBottom: 52, gap: 20 }}>
       {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
-      <Plain value>{children}</Plain>
+      <Plain value={false}>{children}</Plain>
       {onNext && <Button title="Save and Next" disabled={disabled || busy} onPress={onNext} />}
     </ScrollView>
   </>;
 }
 
 const styles = StyleSheet.create({
+  form: { flex: 1, backgroundColor: C.groupedBg },
   screen: { flex: 1, backgroundColor: C.groupedBg },
   page: { paddingHorizontal: 16, paddingTop: 10, gap: 20 },
   plain: { flex: 1, backgroundColor: C.bg },

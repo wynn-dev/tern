@@ -59,7 +59,7 @@ export function useDeleteEntries(reload?: () => Promise<Transaction[]>) {
 
 export function EntryEditor({ id, accounts, close }: { id: number | null; accounts: Account[]; close(): void }) {
   const { settings, notify, api, saveEntry, find, editEntry, suspended } = useMoney();
-  const { row, next, initial, draft, change, dirty, saving, save: end, rebase, field, discard } = useEntryDraft(id, (row, accountId) => row ? entryForm(row, accounts) : {
+  const { row, next, initial, draft, change, dirty, saving, save: end, rebase, field, leave, discard } = useEntryDraft(id, (row, accountId) => row ? entryForm(row, accounts) : {
     date: today(settings), accountId: (accounts.find(item => item.id === accountId) ?? accounts.find(item => !item.closed))?.id, incoming: false,
     value: "", notes: "", categoryId: null, pending: false, transferId: null, received: "", payee: { id: null, name: "" },
   });
@@ -135,7 +135,7 @@ export function EntryEditor({ id, accounts, close }: { id: number | null; accoun
   const categoryName = (key: number) => categories.items.find(item => item.id === key)?.name ?? [now.data, row].find(item => item?.categoryId === key)?.categoryName ?? undefined;
   return <Form title={row ? "Edit Transaction" : "New Transaction"} busy={saving} disabled={!!conflict || deleted}
     error={deleted ? "This entry was deleted elsewhere, so there’s nothing to save to." : conflict ? "" : error}
-    onClose={cancel} onSave={() => void save(close)} onNext={next?.length ? () => void save(() => editEntry({ row: next[0], next: next.slice(1) })) : undefined}>
+    onFind={() => { leave(); find(draft.payee.name || (row && transactionTitle(row))); }} onClose={cancel} onSave={() => void save(close)} onNext={next?.length ? () => void save(() => editEntry({ row: next[0], next: next.slice(1) })) : undefined}>
     {conflict && <EntryConflict parts={conflict.conflicts} current={conflict.form} draft={draft} accounts={accounts} category={categoryName}
       keep={() => { haptic.select(); rebase(conflict.row, conflict.draft); }}
       give={() => { haptic.select(); rebase(conflict.row, mergeEntry(initial, conflict.form, draft, accounts, true).draft); }} />}
@@ -178,7 +178,6 @@ export function EntryEditor({ id, accounts, close }: { id: number | null; accoun
     </Group>
     <Group>
       <Field label="" accessibilityLabel="Notes" placeholder="Notes" multiline scrollEnabled={false} {...field("notes", draft.notes, notes => change({ notes }))} />
-      {row && <Row icon="envelope" title="Find Receipt" onPress={() => find(draft.payee.name || transactionTitle(row))} />}
     </Group>
     {picking && <PayeePicker create onClose={() => show(false)} pick={payee => change({ payee: { id: payee.id, name: payee.name } })} />}
   </Form>;

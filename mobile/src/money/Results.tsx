@@ -83,14 +83,14 @@ export function Results() {
         contentContainerStyle={[styles.list, { paddingBottom: bottom + 18 }]}>
         {!q ? <Text style={styles.hint}>{scope === "all" ? "Search all mail and calendars, plus Money when linked." : `Only ${labels[index]} will be searched.`} Find doesn’t save searches.</Text> : null}
         {q && (scope === "all" || scope === "mail") ? <Section name="Mail" icon="envelope.fill" rows={results.mail === null ? null : results.mail?.map(t => (
-          <Hit key={threadKey(t)} name={subjectOf(t.subject)} line={participantsLine(t)} end={listDate(t.last_date)} onPress={() => router.push({ pathname: "/found", params: { account: t.account_id, thread: t.thread_id } })} />
+          <Hit key={threadKey(t)} name={subjectOf(t.subject)} line={participantsLine(t)} end={listDate(t.last_date)} onPress={() => router.push({ pathname: "/find/message", params: { account: t.account_id, thread: t.thread_id } })} />
         ))} /> : null}
         {q && (scope === "all" || scope === "calendar") ? <Section name="Calendar" icon="calendar" rows={results.calendar === null ? null : results.calendar?.map(e => (
           <Hit key={eventKey(e)} name={title(e)} line={whenText(e, true)} onPress={() => openEvents([e])} />
         ))} /> : null}
         {(q || (scope === "money" && moneyNotice(access))) && (scope === "all" || scope === "money") ? <Section name="Money" icon="creditcard.fill"
           empty={moneyNotice(access)} retry={access?.state === "unavailable" ? held.refresh : undefined} rows={suspended ? undefined : results.money?.map(t => (
-            <Hit key={t.id} name={t.title} line={transactionDay(t.date)} end={amountText(t)} onPress={async () => { if (await find.open(t.id)) router.push({ pathname: "/money-page", params: { path: `/transactions/${t.id}` } }); }} />
+            <Hit key={t.id} name={t.title} line={transactionDay(t.date)} end={amountText(t)} onPress={async () => { if (await find.open(t.id)) router.push({ pathname: "/find/money", params: { path: `/transactions/${t.id}` } }); }} />
           ))} /> : null}
         {q && (scope === "all" || scope === "calendar") ? <Text style={styles.hint}>Nearest 10 events, from 30 days ago to a year ahead</Text> : null}
         {q && (scope === "all" || scope === "mail") ? <Text style={styles.hint}>Latest 10 emails, excluding Spam and Trash</Text> : null}

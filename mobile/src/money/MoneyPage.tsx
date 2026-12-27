@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useStore } from "zustand";
 import { Empty } from "@/components/EmptyState";
 import { placeButtons } from "@/components/PlaceButtons";
+import { closeFindButton } from "@/components/CloseFind";
 import { UndoPill } from "@/components/UndoPill";
 import { C } from "@/components/theme";
 import { useSession } from "@/lib/session";
@@ -21,7 +22,7 @@ import { Transactions } from "./Transactions";
 
 export const goSection = (to: Place) => showSection(to, path => path === to || (stays(to, location(path)) && !path.includes("#")));
 
-/** One page of Money on a screen of its own, in Money's stack (`params.path`), or over Find (`standalone`). */
+/** One page of Money on a screen of its own, in Money's stack (`params.path`), or in Find's (`standalone`). */
 export function MoneyPage({ standalone }: { standalone?: boolean }) {
   const route = useRoute();
   const path = (route.params as { path?: string } | undefined)?.path ?? "/";
@@ -81,7 +82,7 @@ export function MoneyPage({ standalone }: { standalone?: boolean }) {
   const pages = pagesOf(where.section, grant?.role === "owner");
   return (
     <>
-      <Stack.Screen options={{ title: (grant && bar?.title) ?? "Money", headerTitleStyle: { fontSize: Math.round(22 * Math.min(fontScale, 1.5)), fontWeight: "700" } }} />
+      <Stack.Screen options={{ title: (grant && bar?.title) ?? "Money", headerBackVisible: true, headerTitleStyle: { fontSize: Math.round(22 * Math.min(fontScale, 1.5)), fontWeight: "700" } }} />
       <Stack.Toolbar placement="left">
         {placeButtons("money", standalone)}
         {/* folded, Money's sections are a menu in the bar, as Mail's mailboxes; unfolded, the sidebar beside it */}
@@ -106,7 +107,8 @@ export function MoneyPage({ standalone }: { standalone?: boolean }) {
         <Stack.Toolbar.Menu hidden={!linked || (!!grant && !trouble)} icon="ellipsis" accessibilityLabel="Money options">
           <Stack.Toolbar.MenuAction destructive icon="minus.circle" onPress={unlink}>Unlink Money</Stack.Toolbar.MenuAction>
         </Stack.Toolbar.Menu>
-        <Stack.Toolbar.Button icon="magnifyingglass" accessibilityLabel="Find" accessibilityHint="Searches Mail, Calendar and Money" onPress={() => find()} />
+        <Stack.Toolbar.Button hidden={standalone} icon="magnifyingglass" accessibilityLabel="Find" accessibilityHint="Searches Mail, Calendar and Money" onPress={() => find()} />
+        {closeFindButton(!standalone)}
       </Stack.Toolbar>
       <View style={{ flex: 1, backgroundColor: C.bg, paddingLeft: standalone || !regular ? left : 0, paddingRight: right }}>
         {!server ? <Empty icon="lock" title="Pair with Tern First" line={PAIR_FIRST} /> : grant ? (
