@@ -17,7 +17,7 @@ import { transactionDay, wordSize } from "./format";
 import { Import } from "./Import";
 import { checkEntries, dayTotals, filterPeriod, filters, takesCategory, transactionTitle } from "./ledger";
 import { AccountName, ContextMenu, DayHeader, EntryMark, Figure, Item, MARGIN, Note, support, TextAction, tone, type, type MenuAction } from "./design";
-import { Button, Group, Load, Row, Sheet, useBar, useMoney, useRead, type BarItem } from "./native";
+import { Button, Group, Load, Row, Sheet, useBar, useMoney, usePull, useRead, type BarItem } from "./native";
 import { useDraftIds } from "./MoneyHost";
 import { useSplit } from "./useSplit";
 
@@ -61,6 +61,7 @@ export function Transactions() {
 /** With an account, its own entries: `lead` is what stands above them, `options` what its menu adds. */
 export function Register({ accounts, account, lead, options = [] }: { accounts: Account[]; account?: Account; lead?: ReactNode; options?: BarItem[] }) {
   const { path, api, go, editEntry, owner, format, settings, notify, suspended, active: isActive, refresh, wide } = useMoney();
+  const pull = usePull(refresh);
   const count = useMemo(() => new Intl.NumberFormat(settings.locale || "en-GB"), [settings.locale]);
   const { bottom } = useSafeAreaInsets();
   const [filter, setFilter] = useState(() => filters(path));
@@ -166,7 +167,7 @@ export function Register({ accounts, account, lead, options = [] }: { accounts: 
     <View style={[styles.register, !!detail && wide && { flex: 1.35 }]} onLayout={event => setListWidth(event.nativeEvent.layout.width)}>
       <FlatList ref={list} data={rows} keyExtractor={row => String(row.id)} initialNumToRender={13} windowSize={7}
         contentContainerStyle={{ paddingBottom: bottom + 32 }} automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled"
-        onEndReached={more} onEndReachedThreshold={0.75} refreshing={page.isRefetching} onRefresh={refresh}
+        onEndReached={more} onEndReachedThreshold={0.75} {...pull}
         ListHeaderComponent={<>
           {!selection && !text && lead}
           {!selection && <View style={styles.top}>

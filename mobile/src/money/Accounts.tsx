@@ -16,7 +16,7 @@ import { transactionDay, valuedDay } from "./format";
 import { Import } from "./Import";
 import { accountGroups, grouping, holdingSummary, subtotal, timeAxis } from "./ledger";
 import { accountColor, AmountField, DayHeader, Figure, Hero, Item, List, MARGIN, support, TextAction, tone, type } from "./design";
-import { Button, Field, Group, Load, Page, Row, Sheet, useBar, useMoney, useRead, type BarItem } from "./native";
+import { Button, Field, Group, Load, Page, Row, Sheet, useBar, useMoney, usePull, useRead, type BarItem } from "./native";
 import { Register } from "./Transactions";
 
 export const currencies = "EUR USD GBP CHF SEK NOK DKK ISK PLN CZK HUF RON BGN TRY JPY CNY HKD SGD KRW INR IDR MYR PHP THB AUD NZD CAD MXN BRL ILS ZAR".split(" ").map(name => ({ name, id: name }));
@@ -360,6 +360,7 @@ function History({ points, account, snapshots }: { points: AccountValue[]; accou
 
 function Holdings({ account }: { account: Account }) {
   const { format, refresh } = useMoney();
+  const pull = usePull(refresh);
   const holdings = useRead<Holding[]>(`/accounts/${account.id}/holdings`);
   const values = useRead<AccountValue[]>(`/accounts/${account.id}/values`);
   const { bottom } = useSafeAreaInsets();
@@ -373,7 +374,7 @@ function Holdings({ account }: { account: Account }) {
   const amount = (value: number) => format(value, account.currency);
   return <View style={{ flex: 1, backgroundColor: C.bg }}>
     <FlatList data={filtered} contentContainerStyle={{ paddingBottom: bottom + 24 }}
-      refreshing={holdings.isRefetching} onRefresh={refresh} ListHeaderComponent={<View style={{ paddingBottom: 6 }}>
+      {...pull} ListHeaderComponent={<View style={{ paddingBottom: 6 }}>
         {all.length > 0 && !summary && <Text style={[type.subhead, { marginHorizontal: MARGIN, paddingTop: 8 }]}>Holdings from different dates</Text>}
         {summary && <><Hero caption={`${account.name}, valued ${valuedDay(summary.date)}`} style={{ paddingTop: 8 }}
           line={summary.difference ? `Account value less holdings: ${amount(summary.difference)}. Weights use holdings only.` : undefined}>

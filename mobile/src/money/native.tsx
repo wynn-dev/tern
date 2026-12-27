@@ -123,6 +123,12 @@ export function Heading({ title, action }: HeadingProps) {
   </View>;
 }
 
+/** Pull to refresh. The spinner is only for a pull: shown for a read in the background, it would push the page down and back. */
+export function usePull(refresh: () => Promise<unknown>) {
+  const [refreshing, set] = useState(false);
+  return { refreshing, onRefresh: () => { set(true); void refresh().finally(() => set(false)); } };
+}
+
 /**
  * A Money page: the plain system ground, its large title at the side margin, then what the page holds edge to edge
  * (design.tsx's lists and sections bring their own margin). Pull to refresh; the keyboard never hides a field.
@@ -130,10 +136,10 @@ export function Heading({ title, action }: HeadingProps) {
 export function Page({ title, bar, children, bare }: Content & { title?: string; bar?: BarItem[]; bare?: boolean }) {
   const { refresh } = useMoney();
   useBar(title && !bare ? { title, items: bar } : null);
-  const [busy, setBusy] = useState(false);
+  const pull = usePull(refresh);
   const { bottom } = useSafeAreaInsets();
   return <ScrollView style={styles.plain} keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled"
-    refreshControl={<RefreshControl refreshing={busy} onRefresh={() => { setBusy(true); void refresh().finally(() => setBusy(false)); }} />}
+    refreshControl={<RefreshControl {...pull} />}
     contentContainerStyle={{ paddingBottom: bottom + 40 }}>
     <Plain value>{children}</Plain>
   </ScrollView>;
