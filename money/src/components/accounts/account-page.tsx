@@ -64,13 +64,12 @@ function AccountRegister({ account }: { account: Account }) {
       void update({ register, open }, push),
     [update]
   )
-  const balance = <Money cents={account.balance} currency={currency} />
   return (
     <>
       <Register
         title={account.name}
         back={{ label: "Accounts", to: "/accounts" }}
-        note={<>Balance {balance}</>}
+        balance={<Money cents={account.balance} currency={currency} />}
         accountId={id}
         runningBalance={values?.length === 0 && !holds}
         search={{ ...search.register, open: search.open }}

@@ -1,8 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router"
-import { Page } from "@/components/page"
-import { hostShell } from "@/lib/platform"
-import { ActivityLog } from "@/components/activity/activity-feed"
-import { ActivityFilters } from "@/components/activity/activity-filters"
+import { ActivityPage } from "@/components/activity/activity-page"
 import { ACTIVITY_KINDS } from "@/shared/activity"
 import type { ActivitySearch } from "@/components/activity/queries"
 import type { ActivityKind } from "@/shared/activity"
@@ -33,19 +30,10 @@ export const Route = createFileRoute("/_app/activity")({
 function Activity() {
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
-  const set = (next: ActivitySearch) =>
-    void navigate({ search: next, replace: true })
-  // In Tern's sidebar Activity is a place of its own; on the masthead it sits
-  // under Home, so the way back is named there.
   return (
-    <Page
-      title="Activity"
-      parent={hostShell() ? undefined : { label: "Home", to: "/" }}
-    >
-      <div className="flex flex-col gap-2">
-        <ActivityFilters search={search} onChange={set} />
-        <ActivityLog search={search} onClear={() => set({})} />
-      </div>
-    </Page>
+    <ActivityPage
+      search={search}
+      onSearch={(next) => void navigate({ search: next, replace: true })}
+    />
   )
 }

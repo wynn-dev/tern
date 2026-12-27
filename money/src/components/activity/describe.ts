@@ -48,20 +48,17 @@ export type LogItem =
  * Folds runs of small entries one source made in quick succession (an agent
  * categorising one transaction per call, a sync writing row by row) into one
  * item. Entries stay in order; a run needs `min` entries from the same
- * source, on the same local day, each within `gapMinutes` of the next, and
- * never swallows `keep` (the entry a link opened).
+ * source, on the same local day, each within `gapMinutes` of the next.
  */
 export function foldRuns(
   entries: ActivityEntry[],
   {
     min = 3,
     gapMinutes = 15,
-    keep,
     day = (iso: string) => iso.slice(0, 10),
   }: {
     min?: number
     gapMinutes?: number
-    keep?: number
     day?: (iso: string) => string
   } = {}
 ): LogItem[] {
@@ -77,14 +74,12 @@ export function foldRuns(
     const last = run.at(-1)
     const joins =
       last !== undefined &&
-      entry.id !== keep &&
       last.actor === entry.actor &&
       day(last.at) === day(entry.at) &&
       Math.abs(Date.parse(last.at) - Date.parse(entry.at)) <=
         gapMinutes * 60_000
     if (!joins) flush()
-    if (entry.id === keep) items.push({ type: "entry", entry })
-    else run.push(entry)
+    run.push(entry)
   }
   flush()
   return items

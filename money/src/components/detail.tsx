@@ -81,11 +81,13 @@ export function DatePicker({
   value,
   min,
   onChange,
+  className,
 }: {
   id: string
   value: string
   min?: string
   onChange: (value: string) => void
+  className?: string
 }) {
   const [open, setOpen] = useState(false)
   return (
@@ -95,7 +97,7 @@ export function DatePicker({
           id={id}
           variant="ghost"
           aria-label={`Date: ${formatDate(value)}. Change`}
-          className={cn(QUIET, "text-[14px] tabular-nums")}
+          className={cn(QUIET, "tabular-nums", className)}
         >
           {formatDayHeading(value)}
           <ChevronDownIcon className="text-muted-foreground" />
