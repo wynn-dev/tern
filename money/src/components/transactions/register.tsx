@@ -33,11 +33,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Kbd } from "@/components/ui/kbd"
-import {
-  Popover,
-  PopoverAnchor,
-  PopoverContent,
-} from "@/components/ui/popover"
+import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
   Tooltip,
@@ -150,9 +146,11 @@ export function Register({
   }).data
 
   // The list keeps its width with an entry open where both fit, as in Mail.
-  const { frame, width, split, index } = useSplit()
+  const { frame, split, index } = useSplit()
   const beside = open !== undefined || !!aside
-  const wide = !beside && width >= 840
+  const wide = split && !beside ? index : undefined
+  // the overview beside the list says an account's balance large
+  const told = split && open === undefined && !!aside
   const covers = !split && (open !== undefined || (!!aside && covered))
 
   const [picks, setPicks] = usePlaceState<{ key: string; ids: number[] }>(
@@ -254,7 +252,9 @@ export function Register({
     const target = e.target as HTMLElement
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return
     if (
-      target.closest?.("[role=dialog],[role=alertdialog],[role=menu],[role=listbox]") ||
+      target.closest?.(
+        "[role=dialog],[role=alertdialog],[role=menu],[role=listbox]"
+      ) ||
       document.querySelector(
         "[role=dialog][data-state=open],[role=alertdialog][data-state=open]"
       )
@@ -294,8 +294,9 @@ export function Register({
         open === undefined
           ? undefined
           : () => {
-              const memo = document.getElementById("t-notes") as
-                HTMLTextAreaElement | null
+              const memo = document.getElementById(
+                "t-notes"
+              ) as HTMLTextAreaElement | null
               memo?.focus()
               memo?.setSelectionRange(memo.value.length, memo.value.length)
             },
@@ -368,7 +369,9 @@ export function Register({
         {accountId === undefined && (
           <Button variant="outline" asChild>
             <Link to="/accounts">
-              {accounts.size && canManage() ? "Connect a bank" : "Add an account"}
+              {accounts.size && canManage()
+                ? "Connect a bank"
+                : "Add an account"}
             </Link>
           </Button>
         )}
@@ -392,16 +395,19 @@ export function Register({
     </>
   )
   const parked = drafts.get("new")
-  const pane = open === undefined ? aside?.(!split) : (
-    <EntryPane
-      id={open}
-      row={openRow}
-      defaultAccountId={scopedTo}
-      onClose={close}
-      onSaved={(id) => onSearch({ ...search, open: id })}
-      onDelete={(t) => askDelete([t])}
-    />
-  )
+  const pane =
+    open === undefined ? (
+      aside?.(!split)
+    ) : (
+      <EntryPane
+        id={open}
+        row={openRow}
+        defaultAccountId={scopedTo}
+        onClose={close}
+        onSaved={(id) => onSearch({ ...search, open: id })}
+        onDelete={(t) => askDelete([t])}
+      />
+    )
   return (
     <div ref={frame} className="relative min-h-0 flex-1">
       <div className="absolute inset-0 flex">
@@ -438,7 +444,7 @@ export function Register({
                 {balance ? (
                   // under the search where the name needs the room
                   <span className="hidden @[400px]:inline">
-                    Balance {balance}
+                    {(open !== undefined || !split) && <>Balance {balance}</>}
                   </span>
                 ) : (
                   ready && formatQuantity(count)
@@ -499,14 +505,23 @@ export function Register({
             onToggle={toggle}
             onFile={(t, at) => setFiling({ t, at })}
             onEnd={() => {
-              if (list.hasNextPage && !list.isFetching && !list.isError && !busy && !queue)
+              if (
+                list.hasNextPage &&
+                !list.isFetching &&
+                !list.isError &&
+                !busy &&
+                !queue
+              )
                 void list.fetchNextPage()
             }}
             lead={
               <>
                 {!split && lead}
                 {ready && (
-                  <div className="flex min-h-9 flex-wrap content-center items-center justify-between gap-x-3 px-5 text-[12px] leading-5 text-muted-foreground tabular-nums">
+                  <div
+                    className="flex min-h-9 flex-wrap content-center items-center justify-between gap-x-3 px-5 text-[12px] leading-5 text-muted-foreground tabular-nums"
+                    style={{ maxWidth: wide && wide - 1 }}
+                  >
                     {search.uncategorized ? (
                       pending.length > 0 && (
                         <Button
@@ -534,34 +549,37 @@ export function Register({
                         {formatQuantity(uncategorised)} uncategorised
                       </button>
                     ) : null}
-                    {balance && !filtered && (
+                    {balance && !filtered && !told && (
                       <span className="@[400px]:hidden">Balance {balance}</span>
                     )}
-                    {accountId !== undefined && (filtered || !runningBalance) && (
+                    {accountId !== undefined && (
                       <span>
                         {formatQuantity(count)}{" "}
                         {count === 1 ? "entry" : "entries"}
                       </span>
                     )}
                     {/* With no filter, an account's net is its balance again. */}
-                    {sums.length > 0 && (accountId === undefined || filtered || !runningBalance) && (
-                      <span className="flex flex-wrap gap-x-2">
-                        {search.scope ? scopes[search.scope] : "Net"}
-                        {sums.map((s) => (
-                          <Money
-                            key={s.currency}
-                            cents={
-                              search.scope
-                                ? scopeAmount(search.scope, s.amount)
-                                : s.amount
-                            }
-                            currency={s.currency}
-                            signed={!search.scope}
-                            className="font-medium text-foreground"
-                          />
-                        ))}
-                      </span>
-                    )}
+                    {sums.length > 0 &&
+                      (accountId === undefined ||
+                        filtered ||
+                        !runningBalance) && (
+                        <span className="flex flex-wrap gap-x-2">
+                          {search.scope ? scopes[search.scope] : "Net"}
+                          {sums.map((s) => (
+                            <Money
+                              key={s.currency}
+                              cents={
+                                search.scope
+                                  ? scopeAmount(search.scope, s.amount)
+                                  : s.amount
+                              }
+                              currency={s.currency}
+                              signed={!search.scope}
+                              className="font-medium text-foreground"
+                            />
+                          ))}
+                        </span>
+                      )}
                   </div>
                 )}
                 {parked && open !== "new" && (
@@ -793,63 +811,63 @@ function Entries({
 
   return (
     <>
-    <div
-      ref={scroller}
-      className="scroll-thin relative min-h-0 flex-1 overflow-y-auto overscroll-contain"
-      onScroll={(e) => {
-        if (restored.current === filterKey)
-          memory.set("scroll", {
-            key: filterKey,
-            top: e.currentTarget.scrollTop,
-          })
-      }}
-    >
-      <div ref={top} className="flow-root">
-        {lead}
-      </div>
       <div
-        role="list"
-        aria-busy={waiting}
-        className={cn("relative transition-opacity", waiting && "opacity-60")}
-        style={{ height: virtualizer.getTotalSize() }}
+        ref={scroller}
+        className="scroll-thin relative min-h-0 flex-1 overflow-y-auto overscroll-contain"
+        onScroll={(e) => {
+          if (restored.current === filterKey)
+            memory.set("scroll", {
+              key: filterKey,
+              top: e.currentTarget.scrollTop,
+            })
+        }}
       >
-        {shown.map((v) => {
-          const item = items[v.index]
-          return (
-            <div
-              key={v.key}
-              role={"day" in item ? "presentation" : "listitem"}
-              className="absolute inset-x-0 top-0"
-              style={{
-                height: v.size,
-                transform: `translateY(${v.start - offset}px)`,
-              }}
-            >
-              {"day" in item ? (
-                <h2 className="flex h-full items-end pb-1.5 pl-8 text-[12px] font-medium text-muted-foreground">
-                  {formatDayHeading(item.day)}
-                </h2>
-              ) : (
-                <Row t={item.t} current={item.t.id === open} {...row} />
-              )}
-            </div>
-          )
-        })}
+        <div ref={top} className="flow-root">
+          {lead}
+        </div>
+        <div
+          role="list"
+          aria-busy={waiting}
+          className={cn("relative transition-opacity", waiting && "opacity-60")}
+          style={{ height: virtualizer.getTotalSize() }}
+        >
+          {shown.map((v) => {
+            const item = items[v.index]
+            return (
+              <div
+                key={v.key}
+                role={"day" in item ? "presentation" : "listitem"}
+                className="absolute inset-x-0 top-0"
+                style={{
+                  height: v.size,
+                  transform: `translateY(${v.start - offset}px)`,
+                }}
+              >
+                {"day" in item ? (
+                  <h2 className="flex h-full items-end pb-1.5 pl-8 text-[12px] font-medium text-muted-foreground">
+                    {formatDayHeading(item.day)}
+                  </h2>
+                ) : (
+                  <Row t={item.t} current={item.t.id === open} {...row} />
+                )}
+              </div>
+            )
+          })}
+        </div>
+        {tail}
       </div>
-      {tail}
-    </div>
-    {openEntry && openEntry.id === open && offset > 0 && !inView && (
-      <OpenElsewhere
-        t={openEntry}
-        draft={row.drafts.has(openEntry.id)}
-        currency={row.accounts.get(openEntry.accountId)?.currency}
-        onShow={
-          at >= 0
-            ? () => virtualizer.scrollToIndex(at, { align: "center" })
-            : undefined
-        }
-      />
-    )}
+      {openEntry && openEntry.id === open && offset > 0 && !inView && (
+        <OpenElsewhere
+          t={openEntry}
+          draft={row.drafts.has(openEntry.id)}
+          currency={row.accounts.get(openEntry.accountId)?.currency}
+          onShow={
+            at >= 0
+              ? () => virtualizer.scrollToIndex(at, { align: "center" })
+              : undefined
+          }
+        />
+      )}
     </>
   )
 }
@@ -892,9 +910,7 @@ function OpenElsewhere({
           )}
         </span>
         <span className="flex gap-2.5 text-[12px] leading-[18px] text-muted-foreground">
-          <span className="flex-1">
-            {draft ? <DraftMark /> : "Open entry"}
-          </span>
+          <span className="flex-1">{draft ? <DraftMark /> : "Open entry"}</span>
           {formatDayHeading(t.date)}
         </span>
       </Box>
@@ -903,7 +919,8 @@ function OpenElsewhere({
 }
 
 type RowOptions = {
-  wide: boolean
+  /** With the page to itself: how much of a row its payee and amount take. */
+  wide?: number
   accounts: Map<number, Account>
   showAccount: boolean
   showBalance: boolean
@@ -980,6 +997,9 @@ function Row({
     />
   )
   const draft = drafts.has(t.id) && <DraftMark />
+  // The bank's own words where the person has written none and they say more.
+  const about =
+    t.notes || (t.importedPayee !== name ? t.importedPayee : undefined)
   const pending = t.status === "pending" && (
     <span className="shrink-0 text-[12px] text-muted-foreground">Pending</span>
   )
@@ -1027,24 +1047,28 @@ function Row({
         )}
       />
       {wide ? (
-        <div className="pointer-events-none relative grid h-full grid-cols-[minmax(0,4fr)_minmax(0,3fr)_auto] items-center gap-4">
-          <span className="flex min-w-0 items-baseline gap-2">
-            <span className="shrink-0 max-w-[65%] truncate text-[14px] font-[525]">
+        // Payee and amount stand where they do with an entry open beside the
+        // list, so neither moves; what would be under them has the rest.
+        <div className="pointer-events-none relative flex h-full items-center gap-10">
+          <span
+            className="flex shrink-0 items-baseline gap-2.5"
+            style={{ width: wide - 53 }}
+          >
+            <span className="min-w-0 truncate text-[14px] font-[525]">
               {name}
             </span>
             {draft}
-            <span className="min-w-0 truncate text-[13px] text-muted-foreground">
-              {t.notes}
-            </span>
+            <span className="flex-1" />
+            {pending}
+            {amount}
           </span>
-          <span className="min-w-0 text-[13px]">{what}</span>
-          <span className="flex items-center gap-4">
+          <span className="flex min-w-0 flex-1 items-center gap-4">
+            <span className="w-44 min-w-0 text-[13px]">{what}</span>
             {showAccount && <span className="flex w-40">{account}</span>}
-            <span className="flex w-32 items-center justify-end gap-2">
-              {pending}
-              {amount}
-            </span>
             {showBalance && <span className="w-28 text-right">{balance}</span>}
+            <span className="min-w-0 flex-1 truncate text-[13px] text-muted-foreground">
+              {about}
+            </span>
           </span>
         </div>
       ) : (
@@ -1060,9 +1084,7 @@ function Row({
               {draft}
               {what}
               {t.notes && (
-                <span className="min-w-0 flex-1 truncate">
-                  {t.notes}
-                </span>
+                <span className="min-w-0 flex-1 truncate">{t.notes}</span>
               )}
             </span>
             {pending}
@@ -1144,7 +1166,8 @@ function PickedBar({
   onDelete: () => void
   onClear: () => void
 }) {
-  const files = picked.length > 0 && picked.every((t) => takesCategory(t, accounts))
+  const files =
+    picked.length > 0 && picked.every((t) => takesCategory(t, accounts))
   const why = whyNotLink(picked, accounts)
   return (
     <div
@@ -1152,8 +1175,13 @@ function PickedBar({
       aria-label="Picked entries"
       className="flex h-12 shrink-0 items-center gap-0.5 border-t pr-2 pl-5 text-[13px]"
     >
-      <span className="flex-1 truncate font-medium tabular-nums" aria-live="polite">
-        {picked.length ? `${formatQuantity(picked.length)} selected` : "Select entries"}
+      <span
+        className="flex-1 truncate font-medium tabular-nums"
+        aria-live="polite"
+      >
+        {picked.length
+          ? `${formatQuantity(picked.length)} selected`
+          : "Select entries"}
       </span>
       <Tooltip>
         <TooltipTrigger asChild>

@@ -15,12 +15,15 @@ export function AccountHistory({
   points,
   currency,
   snapshots,
+  listed,
   onEntries,
 }: {
   points: AccountValue[]
   currency: string
   snapshots: boolean
-  onEntries: (dates: { from: string; to: string }) => void
+  /** The dates the list beside this is held to; null when no list is in sight. */
+  listed: { from?: string; to?: string } | null
+  onEntries: (dates: { from?: string; to?: string }) => void
 }) {
   const { search, update } = useAccountSearch()
   const { historyRange, opening: start, closing: end } = search
@@ -33,6 +36,10 @@ export function AccountHistory({
     shown.find((p) => p.date === start && last && p.date < last.date) ??
     shown.at(0)
   const change = first && last && movement(first, last)
+  const held =
+    !!change &&
+    listed?.from === change.entries.from &&
+    listed.to === change.entries.to
   const label = snapshots ? "Value" : "Balance"
   const delta = (point: AccountValue) => {
     const diff = first && movement(first, point)
@@ -126,9 +133,19 @@ export function AccountHistory({
             <Button
               className="justify-self-end sm:ml-auto"
               variant="outline"
-              onClick={() => onEntries(change.entries)}
+              onClick={() =>
+                onEntries(
+                  held ? { from: undefined, to: undefined } : change.entries
+                )
+              }
             >
-              {snapshots ? "See activity" : "See entries"}
+              {held
+                ? "List all dates"
+                : listed
+                  ? "List only these dates"
+                  : snapshots
+                    ? "See activity"
+                    : "See entries"}
             </Button>
           </div>
         </>

@@ -7,7 +7,13 @@ import {
   useState,
 } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { ArrowLeftIcon, MailSearchIcon, Trash2Icon, XIcon } from "lucide-react"
+import {
+  ArrowLeftIcon,
+  MailSearchIcon,
+  PencilIcon,
+  Trash2Icon,
+  XIcon,
+} from "lucide-react"
 import { onResume } from "@/embedded/navigation"
 import { AccountDot } from "@/components/account-dot"
 import { AmountInput } from "@/components/amount-input"
@@ -498,7 +504,7 @@ function Fields({
           <button
             type="button"
             aria-label={`Amount: ${formatMoney(v.amount, from, { signed: true })}. Change`}
-            className="-ml-2 rounded-md px-2 py-0.5 text-[20px] leading-7 font-medium tracking-tight tabular-nums outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-brand"
+            className="group/amount -ml-2 flex items-center rounded-md px-2 py-0.5 text-[20px] leading-7 font-medium tracking-tight tabular-nums outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-brand"
             onClick={() => setTypingAmount(true)}
           >
             <Money cents={v.amount} currency={from} signed />
@@ -507,6 +513,10 @@ function Fields({
                 Pending
               </span>
             )}
+            <PencilIcon
+              aria-hidden
+              className="ml-1.5 size-3.5 text-muted-foreground opacity-60 group-hover/amount:opacity-100 group-focus-visible/amount:opacity-100"
+            />
           </button>
         )}
         {/* Who, how much and when are what tell two entries apart. */}
@@ -626,7 +636,7 @@ function Fields({
               e.preventDefault()
               if (!e.metaKey && !e.ctrlKey) onSubmit()
             }}
-            className="-ml-2 field-sizing-content min-h-8 w-[calc(100%+0.5rem)] resize-none rounded-md px-2 py-1.5 text-[13px] leading-5 outline-none placeholder:text-muted-foreground hover:bg-accent focus:bg-transparent focus:ring-2 focus:ring-brand max-md:min-h-10 max-md:py-2.5 max-md:text-[16px]"
+            className="-ml-2 field-sizing-content min-h-8 w-[calc(100%+0.5rem)] resize-none rounded-md px-2 py-1.5 text-[13px] leading-5 outline-none placeholder:text-muted-foreground hover:bg-accent focus:bg-transparent focus:ring-2 focus:ring-brand pointer-coarse:not-focus:bg-accent/60 max-md:min-h-10 max-md:py-2.5 max-md:text-[16px]"
           />
         </Line>
       </div>

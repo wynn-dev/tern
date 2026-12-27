@@ -116,11 +116,20 @@ function AccountRegister({ account }: { account: Account }) {
             onImport={() => setImporting(true)}
             onEntries={(dates, push = covering) =>
               void update(
-                { accountView: "activity", ...(dates && { register: dates }) },
+                {
+                  accountView: "activity",
+                  // over the list, a fresh one; beside it, the same one held to them
+                  ...(dates && {
+                    register: covering
+                      ? dates
+                      : { ...search.register, ...dates },
+                  }),
+                },
                 push
               )
             }
             covering={covering}
+            listed={{ from: search.register?.from, to: search.register?.to }}
           />
         )}
       />
@@ -159,6 +168,7 @@ function Overview({
   account,
   holds,
   covering,
+  listed,
   onEntries,
   onImport,
 }: {
@@ -167,7 +177,9 @@ function Overview({
   holds: boolean
   /** It has the page to itself, over the list. */
   covering: boolean
-  onEntries: (dates?: { from: string; to: string }, push?: boolean) => void
+  /** The dates the list is held to. */
+  listed: { from?: string; to?: string }
+  onEntries: (dates?: { from?: string; to?: string }, push?: boolean) => void
   onImport: () => void
 }) {
   const { id, currency, provider } = account
@@ -296,6 +308,7 @@ function Overview({
                 points={points}
                 snapshots={!!latest}
                 currency={currency}
+                listed={covering ? null : listed}
                 onEntries={(dates) => onEntries(dates, true)}
               />
             )

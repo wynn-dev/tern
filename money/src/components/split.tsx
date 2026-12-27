@@ -39,6 +39,7 @@ export function Split({
   list,
   pane,
   stack,
+  stackHead,
   covered = false,
   table = false,
 }: {
@@ -53,6 +54,8 @@ export function Split({
   pane: ReactNode
   /** One column's content; without it, the list or, `covered`, the pane has the page. */
   stack?: ReactNode
+  /** That column's header, where it isn't the list's. */
+  stackHead?: ReactNode
   covered?: boolean
   /** The list is a table: it gets the room, and the pane a side of it. */
   table?: boolean
@@ -87,7 +90,7 @@ export function Split({
   else if (width && stack !== undefined)
     content = (
       <Scroller name="page">
-        {header}
+        {stackHead ?? header}
         {stack}
       </Scroller>
     )
@@ -322,7 +325,7 @@ export function Group({
 }) {
   return (
     <section className={cn("pb-2", className)}>
-      <div className="flex h-8 items-end justify-between gap-3 pr-5 pb-1.5 pl-8 text-[12px] text-muted-foreground tabular-nums">
+      <div className="flex h-8 items-end justify-between gap-3 pr-5 pb-1.5 pl-8 text-[12px] text-muted-foreground tabular-nums max-md:[&>a]:-mb-2">
         <h2 className="truncate font-medium">{title}</h2>
         {action}
       </div>
