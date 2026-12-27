@@ -307,11 +307,21 @@ export function Sheet({ title, onClose, onSave, onNext, saveLabel, dirty, disabl
  * A sheet of its own on Tern's stack: the system's bar with Cancel and Save, as compose's, and the form under it. Swiped
  * down it closes as it is, so what it holds is kept by whoever shows it.
  */
-export function Form({ title, onClose, onSave, onNext, onFind, disabled, busy, error, children }: Content & {
+export function Form({ title, onClose, onSave, onNext, onFind, disabled, busy, error, stopped, children }: Content & {
   title: string; onClose(): void; onSave(): void; onNext?(): void; onFind?(): void; disabled?: boolean; busy?: boolean; error?: string;
+  /** Something at the top needs an answer before Save can work. */
+  stopped?: boolean;
 }) {
   const { left, right } = useSheetInsets();
   const { suspended } = useMoney();
+  // what stops a save is said at the top: brought into view from under the keyboard, not left above the note
+  const page = useRef<ScrollViewInstance>(null);
+  const told = !!error || !!stopped;
+  useEffect(() => {
+    if (!told) return;
+    Keyboard.dismiss();
+    page.current?.scrollTo({ y: 0 });
+  }, [told]);
   return <>
     <Stack.Screen options={{ title, headerLargeTitle: false, headerStyle: { backgroundColor: C.groupedBg } }} />
     <Stack.Toolbar placement="left">
@@ -322,7 +332,7 @@ export function Form({ title, onClose, onSave, onNext, onFind, disabled, busy, e
       {/* in the bar, not the form: it's wanted with the keyboard up, halfway through a note */}
       <Stack.Toolbar.Button hidden={!onFind} separateBackground icon="envelope" accessibilityLabel="Find Receipt" accessibilityHint="Searches Mail; your changes stay here" onPress={() => onFind?.()} />
     </Stack.Toolbar>
-    <ScrollView style={styles.form} contentInsetAdjustmentBehavior="automatic" automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive"
+    <ScrollView ref={page} style={styles.form} contentInsetAdjustmentBehavior="automatic" automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive"
       keyboardShouldPersistTaps="handled" onAccessibilityEscape={onClose} contentContainerStyle={{ paddingTop: 10, paddingLeft: 16 + left, paddingRight: 16 + right, paddingBottom: 52, gap: 20 }}>
       {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
       <Plain value={false}>{children}</Plain>

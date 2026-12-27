@@ -133,7 +133,7 @@ export function EntryEditor({ id, accounts, close }: { id: number | null; accoun
   ]) : close();
   const canCategorize = account && takesCategory(accounts, account.id, draft.transferId);
   const categoryName = (key: number) => categories.items.find(item => item.id === key)?.name ?? [now.data, row].find(item => item?.categoryId === key)?.categoryName ?? undefined;
-  return <Form title={row ? "Edit Transaction" : "New Transaction"} busy={saving} disabled={!!conflict || deleted}
+  return <Form title={row ? "Edit Transaction" : "New Transaction"} busy={saving} disabled={!!conflict || deleted} stopped={!!conflict}
     error={deleted ? "This entry was deleted elsewhere, so there’s nothing to save to." : conflict ? "" : error}
     onFind={() => { leave(); find(draft.payee.name || (row && transactionTitle(row))); }} onClose={cancel} onSave={() => void save(close)} onNext={next?.length ? () => void save(() => editEntry({ row: next[0], next: next.slice(1) })) : undefined}>
     {conflict && <EntryConflict parts={conflict.conflicts} current={conflict.form} draft={draft} accounts={accounts} category={categoryName}
