@@ -62,48 +62,41 @@ export function DayStepper({
   )
 }
 
-export function SpendingThisMonth({
+/** Both months have the days that the chart and the figures set side by side. */
+const comparable = ({ previous }: SpendingByDay, history?: string | null) =>
+  !!history && history <= firstDay(previous.month)
+
+/** What has gone out of the budget accounts by `day`, against last month. */
+export function Spent({
   data,
   currency,
   day,
-  preview,
-  setPreview,
-  report,
-  onSelect,
+  history,
 }: {
   data: SpendingByDay
   currency: string
   day: number
-  preview: number | null
-  setPreview: (day: number | null) => void
-  report: UseQueryResult<SpendingReport>
-  onSelect: (day: number) => void
+  /** The first entry's date; undefined until it is known. */
+  history?: string | null
 }) {
   const { current, previous } = data
   const from = firstDay(current.month)
   const to = addDays(from, day - 1)
   const spent = current.days[day - 1]
-  const daily = spent - (current.days[day - 2] ?? 0)
   const prior = previous.days[day - 1]
-  const history = report.data?.dataFrom
-  const compare = !!history && history <= firstDay(previous.month)
+  const compare = comparable(data, history)
   const delta = spent - prior
   const money = (v: number) => formatMoney(v, currency)
   const headline = money(spent)
   return (
-    <div className="min-w-0 pt-5 text-sm">
-      <div className="flex items-baseline justify-between gap-3">
-        <h3 className="text-kicker">
-          {spent < 0 ? "Net spending" : "Spent so far"}
-        </h3>
-        <QuietLink to="/transactions" search={entries(from, to)}>
-          Entries
-        </QuietLink>
-      </div>
+    <div className="@container min-w-0">
+      <h3 className="text-kicker">
+        {spent < 0 ? "Net spending" : "Spent so far"}
+      </h3>
       <Link
         to="/transactions"
         search={entries(from, to)}
-        className="mt-1.5 block w-fit max-w-full drill text-display"
+        className="mt-1.5 block w-fit max-w-full drill text-display @max-[15rem]:text-[22px]"
         style={{
           fontSize:
             headline.length > 10
@@ -113,49 +106,126 @@ export function SpendingThisMonth({
       >
         <Money cents={spent} currency={currency} />
       </Link>
-      <div className="mt-1.5 flex min-h-6 flex-wrap items-center justify-between gap-x-4">
-        {compare && prior !== undefined ? (
-          <>
-            <Link
-              to="/reports/$report"
-              params={{ report: "spending" }}
-              search={{ range: "custom", from, to }}
-              className="drill max-md:py-2"
-            >
-              <span className="font-medium tabular-nums">
-                {delta === 0
-                  ? "Same"
-                  : `${money(Math.abs(delta))} ${delta > 0 ? "more" : "less"}`}
-              </span>{" "}
-              <span className="text-muted-foreground">
-                {delta === 0 ? "as" : "than"} this time last month
-              </span>
-            </Link>
-            <Link
-              to="/transactions"
-              search={entries(
-                firstDay(previous.month),
-                addDays(firstDay(previous.month), day - 1)
-              )}
-              className="inline-flex drill items-center gap-1.5 text-[13px] text-muted-foreground tabular-nums hover:text-foreground max-md:py-2"
-            >
-              <span className="w-4 border-t-2 border-dashed border-chart-muted" />
-              {formatMonthShort(previous.month)}{" "}
-              <Money cents={prior} currency={currency} />
-            </Link>
-          </>
-        ) : (
-          report.data && (
-            <p className="text-muted-foreground">
-              {!history
-                ? "No entries in your budget accounts yet."
-                : compare
-                  ? `Only ${previous.days.length} days last month.`
-                  : `History starts ${formatDate(history)}. No full comparison yet.`}
-            </p>
-          )
-        )}
-      </div>
+      {compare && prior !== undefined ? (
+        <Link
+          to="/reports/$report"
+          params={{ report: "spending" }}
+          search={{ range: "custom", from, to }}
+          className="mt-1.5 block w-fit drill @max-[15rem]:text-[13px]"
+        >
+          <span className="font-medium tabular-nums">
+            {delta === 0
+              ? "Same"
+              : `${money(Math.abs(delta))} ${delta > 0 ? "more" : "less"}`}
+          </span>{" "}
+          <span className="text-muted-foreground">
+            {delta === 0 ? "as" : "than"}{" "}
+            <span className="@max-[15rem]:hidden">this time last month</span>
+            <span className="hidden @max-[15rem]:inline">
+              {formatMonthShort(previous.month)}
+            </span>
+          </span>
+        </Link>
+      ) : (
+        history !== undefined && (
+          <p className="mt-1.5 text-muted-foreground @max-[15rem]:text-[13px]">
+            {!history
+              ? "No entries in your budget accounts yet."
+              : compare
+                ? `Only ${previous.days.length} days last month.`
+                : `History starts ${formatDate(history)}. No full comparison yet.`}
+          </p>
+        )
+      )}
+    </div>
+  )
+}
+
+/** The month day by day, and what makes it differ from the last. */
+export function SpendingThisMonth({
+  data,
+  currency,
+  day,
+  preview,
+  setPreview,
+  report,
+  onSelect,
+  stacked = false,
+}: {
+  data: SpendingByDay
+  currency: string
+  day: number
+  preview: number | null
+  setPreview: (day: number | null) => void
+  report: UseQueryResult<SpendingReport>
+  onSelect: (day: number) => void
+  /** The page's head already says what is spent so far. */
+  stacked?: boolean
+}) {
+  const { current, previous } = data
+  const from = firstDay(current.month)
+  const to = addDays(from, day - 1)
+  const last = day === current.days.length
+  const daily = current.days[day - 1] - (current.days[day - 2] ?? 0)
+  const prior = previous.days[day - 1]
+  const history = report.data?.dataFrom
+  const compare = comparable(data, history)
+  const before = compare && prior !== undefined && (
+    <Link
+      to="/transactions"
+      search={entries(
+        firstDay(previous.month),
+        addDays(firstDay(previous.month), day - 1)
+      )}
+      className="inline-flex shrink-0 drill items-center gap-1.5 text-[13px] text-muted-foreground tabular-nums hover:text-foreground max-md:py-2"
+    >
+      <span className="w-4 border-t-2 border-dashed border-chart-muted" />
+      {formatMonthShort(previous.month)}{" "}
+      <Money cents={prior} currency={currency} />
+    </Link>
+  )
+  return (
+    <div className="min-w-0 pt-5 text-sm">
+      {stacked ? (
+        <>
+          <div className="flex items-center justify-between gap-3">
+            <h3 className="text-title">Day by day</h3>
+            <DayStepper data={data} day={day} onSelect={onSelect} />
+          </div>
+          <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-4">
+            {before}
+            {!last && (
+              <Link
+                to="/transactions"
+                search={entries(from, to)}
+                className="inline-flex drill items-center gap-1.5 text-[13px] tabular-nums max-md:py-2"
+              >
+                <span className="w-4 border-t-2 border-chart-ink" />
+                {formatMonthShort(current.month)}{" "}
+                <Money
+                  cents={current.days[day - 1]}
+                  currency={currency}
+                  className="font-medium"
+                />
+              </Link>
+            )}
+          </div>
+        </>
+      ) : (
+        <div className="relative">
+          <Spent data={data} currency={currency} day={day} history={history} />
+          <QuietLink
+            to="/transactions"
+            search={entries(from, to)}
+            className="absolute top-0 right-0"
+          >
+            Entries
+          </QuietLink>
+          <div className="absolute right-0 bottom-0 max-w-full bg-background pl-4 @max-md:static @max-md:mt-1 @max-md:pl-0">
+            {before}
+          </div>
+        </div>
+      )}
       <MonthChart
         data={data}
         day={day}
@@ -164,12 +234,12 @@ export function SpendingThisMonth({
         onPreview={setPreview}
         onSelect={onSelect}
       />
-      {current.days.length > 1 && (history || day !== current.days.length) && (
+      {current.days.length > 1 && (history || !last) && (
         <Link
           to="/transactions"
           search={entries(to, to)}
           className="-mt-1 flex w-fit drill items-center gap-1.5 tabular-nums max-md:py-2"
-          aria-label={`Net spending on ${formatDate(to)}: ${money(daily)}. Open entries`}
+          aria-label={`Net spending on ${formatDate(to)}: ${formatMoney(daily, currency)}. Open entries`}
         >
           <Money cents={daily} currency={currency} className="font-medium" />
           <span className="text-muted-foreground">on {formatDate(to)}</span>

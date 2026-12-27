@@ -22,6 +22,7 @@ import { Money } from "@/components/money"
 import { sourceName, sourceRole } from "@/components/source-label"
 import {
   Group,
+  OpenName,
   Pane,
   QuietLink,
   RowLink,
@@ -322,9 +323,9 @@ function ItemPane({
       : `${formatTime(first.at)} to `
   return (
     <Pane label={`Change: ${text}`} onClose={onClose}>
-      <h2 className="text-[25px] leading-tight font-semibold tracking-tight max-md:text-[21px]">
+      <OpenName className="text-[25px] leading-tight font-semibold tracking-tight max-md:text-[21px]">
         {text}
-      </h2>
+      </OpenName>
       <p className="mt-1.5 mb-5 flex items-baseline justify-between gap-4 text-[14px] text-muted-foreground tabular-nums">
         <span>
           <span className="font-[525] text-foreground">

@@ -8,6 +8,7 @@ import { AccountHistory } from "./history"
 import { Holdings } from "./investment"
 import { TYPE_LABELS, accountQueries } from "./queries"
 import { useAccountSearch } from "./search"
+import { Action } from "@/components/detail"
 import { Money } from "@/components/money"
 import {
   QueryState,
@@ -18,7 +19,6 @@ import {
 } from "@/components/states"
 import { ImportCsvDialog } from "@/components/transactions/import-csv-dialog"
 import { Register } from "@/components/transactions/register"
-import { Button } from "@/components/ui/button"
 import { queries } from "@/lib/api"
 import { formatDate } from "@/lib/format"
 import { canManage } from "@/lib/platform"
@@ -116,11 +116,20 @@ function AccountRegister({ account }: { account: Account }) {
             onImport={() => setImporting(true)}
             onEntries={(dates, push = covering) =>
               void update(
-                { accountView: "activity", ...(dates && { register: dates }) },
+                {
+                  accountView: "activity",
+                  // over the list, a fresh one; beside it, the same one held to them
+                  ...(dates && {
+                    register: covering
+                      ? dates
+                      : { ...search.register, ...dates },
+                  }),
+                },
                 push
               )
             }
             covering={covering}
+            listed={{ from: search.register?.from, to: search.register?.to }}
           />
         )}
       />
@@ -159,6 +168,7 @@ function Overview({
   account,
   holds,
   covering,
+  listed,
   onEntries,
   onImport,
 }: {
@@ -167,7 +177,9 @@ function Overview({
   holds: boolean
   /** It has the page to itself, over the list. */
   covering: boolean
-  onEntries: (dates?: { from: string; to: string }, push?: boolean) => void
+  /** The dates the list is held to. */
+  listed: { from?: string; to?: string }
+  onEntries: (dates?: { from?: string; to?: string }, push?: boolean) => void
   onImport: () => void
 }) {
   const { id, currency, provider } = account
@@ -197,14 +209,11 @@ function Overview({
       className="scroll-thin min-w-0 flex-1 overflow-y-auto bg-background"
     >
       {covering && (
-        <header className="flex h-14 items-center gap-2 px-2">
-          <Button
-            variant="ghost"
-            className="h-10 text-[14px]"
-            onClick={() => onEntries()}
-          >
-            <ArrowLeftIcon /> Entries
-          </Button>
+        <header className="flex h-14 items-center gap-1 pr-5 pl-2">
+          <Action label="Entries" onClick={() => onEntries()}>
+            <ArrowLeftIcon />
+          </Action>
+          <h1 className="truncate text-headline">{account.name}</h1>
         </header>
       )}
       <div className="@container mx-auto flex w-full max-w-[860px] flex-col gap-8 px-8 pt-5 pb-12 max-md:px-5 max-md:pt-1">
@@ -296,6 +305,7 @@ function Overview({
                 points={points}
                 snapshots={!!latest}
                 currency={currency}
+                listed={covering ? null : listed}
                 onEntries={(dates) => onEntries(dates, true)}
               />
             )

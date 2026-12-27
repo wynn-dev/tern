@@ -1,7 +1,15 @@
 // The one page shape Money shares with Mail: a list of its own scroll at the
 // left, and beside it what the list leads to. Where both don't fit, the page
 // is one column, or the open side has it to itself.
-import { forwardRef, useEffect, useLayoutEffect, useRef, useState } from "react"
+import {
+  createContext,
+  forwardRef,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react"
 import { createLink } from "@tanstack/react-router"
 import { ArrowLeftIcon } from "lucide-react"
 import type { ComponentPropsWithoutRef, ReactNode, UIEvent } from "react"
@@ -31,6 +39,15 @@ export function useSplit(min = 720) {
   }
 }
 
+/** The open side stands where the list was, so its name is the page's heading. */
+export const Covering = createContext(false)
+
+/** The name of what is open: a heading under the list's, or in its place. */
+export function OpenName(props: ComponentPropsWithoutRef<"h2">) {
+  const Tag = useContext(Covering) ? "h1" : "h2"
+  return <Tag {...props} />
+}
+
 export function Split({
   title,
   beside,
@@ -39,6 +56,7 @@ export function Split({
   list,
   pane,
   stack,
+  stackHead,
   covered = false,
   table = false,
 }: {
@@ -53,6 +71,8 @@ export function Split({
   pane: ReactNode
   /** One column's content; without it, the list or, `covered`, the pane has the page. */
   stack?: ReactNode
+  /** That column's header, where it isn't the list's. */
+  stackHead?: ReactNode
   covered?: boolean
   /** The list is a table: it gets the room, and the pane a side of it. */
   table?: boolean
@@ -87,7 +107,7 @@ export function Split({
   else if (width && stack !== undefined)
     content = (
       <Scroller name="page">
-        {header}
+        {stackHead ?? header}
         {stack}
       </Scroller>
     )
@@ -101,7 +121,11 @@ export function Split({
           {header}
           <Scroller name="list">{list}</Scroller>
         </div>
-        {covered && <div className="absolute inset-0 flex">{pane}</div>}
+        {covered && (
+          <div className="absolute inset-0 flex">
+            <Covering.Provider value>{pane}</Covering.Provider>
+          </div>
+        )}
       </>
     )
   return (
@@ -322,7 +346,7 @@ export function Group({
 }) {
   return (
     <section className={cn("pb-2", className)}>
-      <div className="flex h-8 items-end justify-between gap-3 pr-5 pb-1.5 pl-8 text-[12px] text-muted-foreground tabular-nums">
+      <div className="flex h-8 items-end justify-between gap-3 pr-5 pb-1.5 pl-8 text-[12px] text-muted-foreground tabular-nums max-md:[&>a]:-mb-2">
         <h2 className="truncate font-medium">{title}</h2>
         {action}
       </div>

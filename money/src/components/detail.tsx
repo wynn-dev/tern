@@ -19,9 +19,9 @@ import {
 import { formatDate, formatDayHeading, today } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
-/** A value that reads as text and shows it can be changed when pointed at. */
+/** A value that reads as text, with a quiet mark that it can be changed. */
 export const QUIET =
-  "-ml-2 h-8 w-fit max-w-full justify-start gap-1 border-transparent bg-transparent! px-2 text-[13px] font-normal text-foreground shadow-none hover:bg-accent! aria-expanded:bg-accent! max-md:h-10 [&>svg]:opacity-0 [&>svg]:transition-opacity hover:[&>svg]:opacity-100 focus-visible:[&>svg]:opacity-100 aria-expanded:[&>svg]:opacity-100"
+  "-ml-2 h-8 w-fit max-w-full justify-start gap-1 border-transparent bg-transparent! px-2 text-[13px] font-normal text-foreground shadow-none hover:bg-accent! aria-expanded:bg-accent! max-md:h-10 [&>svg]:size-3.5! [&>svg]:opacity-60 [&>svg]:transition-opacity hover:[&>svg]:opacity-100 focus-visible:[&>svg]:opacity-100 aria-expanded:[&>svg]:opacity-100"
 
 export function Action({
   label,

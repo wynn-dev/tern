@@ -21,7 +21,7 @@ import {
 import { Part } from "@/components/detail"
 import { Money } from "@/components/money"
 import { sourceName } from "@/components/source-label"
-import { Pane, QuietLink } from "@/components/split"
+import { OpenName, Pane, QuietLink } from "@/components/split"
 import { QueryState, SkeletonChart } from "@/components/states"
 import { Button } from "@/components/ui/button"
 
@@ -122,7 +122,7 @@ export function CategoryPane({
             onCancel={() => setRenaming(false)}
           />
         ) : (
-          <h2 className="min-w-0 wrap-anywhere">{category.name}</h2>
+          <OpenName className="min-w-0 wrap-anywhere">{category.name}</OpenName>
         )}
         <span className={cn(category.available < 0 && "text-negative")}>
           {money(category.available)}

@@ -6,9 +6,10 @@ import { ComingUp, Latest } from "@/components/overview/latest"
 import { live } from "@/components/overview/live"
 import { period, dateline } from "@/components/overview/month-review"
 import { NeedsAttention } from "@/components/overview/needs-attention"
-import { NetWorth } from "@/components/overview/net-worth"
+import { NetWorth, WorthNow } from "@/components/overview/net-worth"
 import {
   DayStepper,
+  Spent,
   SpendingThisMonth,
 } from "@/components/overview/spending-this-month"
 import { ThisMonth } from "@/components/overview/this-month"
@@ -90,22 +91,25 @@ function Overview() {
   const needs = currency && (
     <NeedsAttention currency={currency} budget={budget.data} />
   )
+  const name = formatMonth(month).replace(/\s*\d{4}$/, "")
+  const history = report.data?.dataFrom
+  const today = daily.data?.current.days.length
   const pane = (stacked: boolean) => (
     <Pane
       stacked={stacked}
       label="This month"
       bar={
-        <>
-          <h2 className="truncate text-headline">
-            {formatMonth(month).replace(/\s*\d{4}$/, "")}
-          </h2>
-          <span className="fit-or-drop min-w-0 text-[12px] text-muted-foreground tabular-nums">
-            {daily.data && dateline(daily.data, day, report.data?.dataFrom)}
-          </span>
-          {daily.data && (
-            <DayStepper data={daily.data} day={day} onSelect={select} />
-          )}
-        </>
+        !stacked && (
+          <>
+            <h2 className="truncate text-headline">{name}</h2>
+            <span className="fit-or-drop min-w-0 text-[12px] text-muted-foreground tabular-nums">
+              {daily.data && dateline(daily.data, day, history)}
+            </span>
+            {daily.data && (
+              <DayStepper data={daily.data} day={day} onSelect={select} />
+            )}
+          </>
+        )
       }
     >
       {failed ? (
@@ -135,16 +139,17 @@ function Overview() {
                 }
                 report={report}
                 onSelect={select}
+                stacked={stacked}
               />
             )}
           </QueryState>
           <div className="mt-7 grid gap-x-10 gap-y-7 border-t pt-5 @xl:grid-cols-2">
-            <ThisMonth
+            <ThisMonth currency={currency} month={month} elapsed={today} />
+            <NetWorth
               currency={currency}
-              month={month}
-              elapsed={daily.data?.current.days.length}
+              accounts={accounts.data}
+              stacked={stacked}
             />
-            <NetWorth currency={currency} accounts={accounts.data} />
           </div>
         </>
       )}
@@ -162,8 +167,33 @@ function Overview() {
           </>
         }
         pane={pane(false)}
+        // One column: the month and what it comes to, then what to do about it.
+        stackHead={
+          <ListHeader
+            title={name}
+            note={daily.data && dateline(daily.data, today!, history)}
+          />
+        }
         stack={
           <>
+            {currency && !failed && (
+              <section
+                aria-label="At a glance"
+                className="grid min-h-24 grid-cols-2 gap-x-5 px-5 pt-1 pb-4 text-sm"
+              >
+                <div className="min-w-0">
+                  {daily.data && (
+                    <Spent
+                      data={daily.data}
+                      currency={currency}
+                      day={today!}
+                      history={history}
+                    />
+                  )}
+                </div>
+                <WorthNow currency={currency} />
+              </section>
+            )}
             {needs}
             {pane(true)}
             <ComingUp />
