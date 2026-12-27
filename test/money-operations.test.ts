@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { parseOperation } from "../src/server/money-operations";
+import { operationResult, parseOperation } from "../src/server/money-operations";
 
 test("only documented query fields reach each ledger operation, including category transfers", () => {
   const parse = (path: string, method = "GET") => parseOperation({ context: "fixture", method, path });
@@ -40,6 +40,37 @@ test("transaction editor accepts only its changed fields, never imported metadat
   for (const body of [undefined, {}, { importedId: "bank" }, { importedPayee: "untrusted" }, { bookedDate: "2026-03-16" },
     { notes: 12 }, { notes: null }, { payeeName: 5 }, { notes: "ok", unknown: true }, { date: "2026-02-31" }, { status: "posted" }, { accountId: null },
     { categoryId: 0 }, { transferAmount: 12.5 }, { amount: Number.MAX_SAFE_INTEGER + 1 }]) expect(patch(body)).toBeNull();
+});
+
+test("a checked save carries all ten values the entry had, and only for one entry's edit", () => {
+  const parse = (body: unknown, method = "PATCH", path = "/transactions/4") => parseOperation({ context: "fixture", method, path, body });
+  const expected = { accountId: 2, date: "2026-03-16", amount: -4250, notes: "", status: "cleared", categoryId: 3, payeeId: null,
+    transferId: null, transferAccountId: null, transferAmount: null };
+  for (const seen of [expected, { ...expected, categoryId: null, transferId: 9, transferAccountId: 1, transferAmount: 0, status: "pending" }]) {
+    const body = { notes: "Lunch", expected: seen };
+    expect(parse(body)?.operation.body).toEqual(body);
+  }
+  expect(parse({ expected })).toBeNull();
+  for (const key of Object.keys(expected)) {
+    const { [key as keyof typeof expected]: _, ...rest } = expected;
+    expect(parse({ notes: "Lunch", expected: rest })).toBeNull();
+    expect(parse({ notes: "Lunch", expected: { ...rest, other: 1 } })).toBeNull();
+    expect(parse({ notes: "Lunch", expected: { ...expected, [key]: true } })).toBeNull();
+  }
+  for (const seen of [null, undefined, [], "row", { ...expected, id: 4 }, { ...expected, date: "2026-02-31" }, { ...expected, amount: 1.5 }]) {
+    expect(parse({ notes: "Lunch", expected: seen })).toBeNull();
+  }
+});
+
+test("only a refused checked save says what the entry is now", () => {
+  const parse = (method: string, path: string, body?: unknown) => parseOperation({ context: "fixture", method, path, body })!.operation;
+  const edit = parse("PATCH", "/transactions/4", { notes: "Lunch" });
+  const data = { error: "This entry changed since you opened it.", current: { id: 4 } };
+  expect(operationResult(edit, 409, data, "ledger")).toEqual({ status: 409, data });
+  for (const [operation, reply] of [[edit, { error: "private" }], [edit, null], [parse("PATCH", "/accounts/4", { name: "A" }), data],
+    [parse("DELETE", "/transactions/4"), data]] as const) {
+    expect(operationResult(operation, 409, reply, "owner")).toEqual({ status: 409, data: { error: "Operation refused" } });
+  }
 });
 
 test("a path names one operation with its ID and month, and only the owner's are marked so", () => {

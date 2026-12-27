@@ -216,6 +216,30 @@ test("paired iPhone edits survive concurrent finance-only reads, Find and export
   }
 });
 
+test("of two edits from the same entry, the later checked save is refused with what the first left", async () => {
+  const account = await owner("POST", "/accounts", { name: "Current", type: "checking" });
+  const entry: Transaction = await owner("POST", "/transactions", { accountId: account.id, date: "2026-04-04", amount: -600, notes: "Tickets" });
+  const { accountId, date, amount, notes, status, categoryId, payeeId, transferId, transferAccountId, transferAmount } = entry;
+  const expected = { accountId, date, amount, notes, status, categoryId, payeeId, transferId, transferAccountId, transferAmount };
+  const token = devices.get("original")!;
+  const access = await (await call(token, "money/status")).json();
+  expect(access).toMatchObject({ state: "linked", role: "owner", checkedSave: true });
+  const save = (body: unknown) => call(token, "money/operation", { context: access.context, method: "PATCH", path: `/transactions/${entry.id}`, body });
+  const history = () => listActivity({ limit: 200 }).total;
+  const before = history();
+  const replies = await Promise.all(["First", "Second"].map(notes => save({ notes, expected })));
+  expect(replies.map(reply => reply.status).sort()).toEqual([200, 409]);
+  const refusal = await replies.find(reply => reply.status === 409)!.json();
+  const saved = await replies.find(reply => reply.status === 200)!.json();
+  expect(refusal).toEqual({ error: "This entry changed since you opened it.", current: saved });
+  expect((await owner("GET", "/transactions")).items).toMatchObject([{ id: entry.id, notes: saved.notes }]);
+  expect(history()).toBe(before + 1);
+  // Access is unchanged by the refusal, and a save against the new values goes through.
+  expect(await (await call(token, "money/status")).json()).toEqual(access);
+  expect((await save({ notes: "Both", expected: { ...expected, notes: saved.notes } })).status).toBe(200);
+  expect((await save({ notes: "Neither", expected: { notes: "Both" } })).status).toBe(400);
+});
+
 test("bank callback only stages the code; the initiating owner can finish once and sync the adopted mapping", async () => {
   process.env.FLORIN_PORT = String(await availablePort());
   listener = startMoneyCompatibility();
