@@ -3,7 +3,7 @@ import type { Account, Transaction } from "../../../money/src/shared/types";
 import { deletionCheck } from "../../../money/src/shared/deletion";
 import { wordSize } from "./format";
 import { decimal, minor, type Api, type RequestOptions } from "./data";
-import { accountGroups, changes, checkEntries, dayTotals, deletion, entryForm, filterPeriod, filters, grouping, holdingSummary, mergeEntry, subtotal, timeAxis, undoImport } from "./ledger";
+import { accountGroups, categorySides, changes, checkEntries, dayTotals, deletion, entryForm, filterPeriod, filters, grouping, holdingSummary, mergeEntry, subtotal, timeAxis, undoImport, type EntryForm } from "./ledger";
 
 test("the account chart spaces irregular valuations by date, not by sample count", () => {
   const history = ["2026-03-01", "2026-03-03", "2026-03-31"].map(date => ({ date, value: 100 }));
@@ -291,6 +291,59 @@ test("what a transfer would clear is asked about even when the edit holds the sa
   // moved there to the same account: saving moves nothing, so the category stays
   const same = entryForm({ ...entry, categoryId: 3, transferAccountId: 3, transferAmount: 1250, transferId: 77, payeeId: null, payeeName: null }, accounts);
   expect(mergeEntry(base, same, { ...base, transferId: 3, received: "12.50", notes: "Rent" }, accounts)).toEqual({ draft: { ...same, notes: "Rent" }, conflicts: [] });
+});
+
+test("the category a transfer's picker emptied never clears the entry's own once that transfer is there, or is given up", () => {
+  const accounts = [{ id: 1, currency: "GBP", onBudget: true }, { id: 2, currency: "GBP", onBudget: false }, { id: 3, currency: "GBP", onBudget: false }] as Account[];
+  const spent = { ...row, accountId: 1, transferAccountId: null, transferAmount: null, transferId: null, amount: -1200, categoryId: 3 };
+  const lent = { ...spent, payeeId: null, payeeName: null, transferAccountId: 2, transferAmount: 1200, transferId: 77 };
+  const moved = { ...lent, transferAccountId: 3 };
+  const form = (entry: typeof lent | typeof spent) => entryForm(entry as Transaction, accounts);
+  // both made it the same transfer, moved it to the same account, or took the transfer off
+  for (const [was, is] of [[spent, lent], [lent, moved], [lent, spent]] as const) {
+    const picked = { ...form(was), transferId: is.transferAccountId, received: "", categoryId: null, notes: "Memo" };
+    for (const give of [false, true]) expect(mergeEntry(form(was), form(is), picked, accounts, give).draft.categoryId).toBe(3);
+    // with nothing to ask about either: it's followed, and so is one corrected there
+    const quiet = { ...picked, received: form(is).received };
+    expect(mergeEntry(form(was), form({ ...is, categoryId: 8 }), quiet, accounts)).toEqual({ draft: { ...form({ ...is, categoryId: 8 }), notes: "Memo" }, conflicts: [] });
+    // a category picked after it is a choice
+    expect(mergeEntry(form(was), form(is), { ...quiet, categoryId: 5 }, accounts).draft.categoryId).toBe(5);
+    expect(mergeEntry(form(was), form({ ...is, categoryId: 8 }), { ...quiet, categoryId: 5 }, accounts).conflicts).toEqual(["category"]);
+  }
+  // taking the transfer off, given up for an amount changed there
+  const unlinked = { ...form(lent), transferId: null, received: "", categoryId: null };
+  const amount = form({ ...lent, amount: -1300, transferAmount: 1300 });
+  expect(mergeEntry(form(lent), amount, unlinked, accounts)).toMatchObject({ conflicts: ["money"], draft: { transferId: null, categoryId: null } });
+  expect(mergeEntry(form(lent), amount, unlinked, accounts, true).draft).toEqual(amount);
+  // taken off there and sorted, while an amount was typed here: keeping that makes the transfer again, so all it clears is asked about
+  const sorted = form({ ...spent, categoryId: 8, payeeId: 5, payeeName: "Corrected" });
+  const typed = { ...form(lent), value: "13" };
+  expect(mergeEntry(form(lent), sorted, typed, accounts).conflicts).toEqual(["money", "payee", "category"]);
+  expect(mergeEntry(form(lent), sorted, typed, accounts, true).draft).toEqual(sorted);
+  // None picked by itself stays the edit's own
+  expect(mergeEntry(form(spent), form({ ...spent, notes: "Theirs" }), { ...form(spent), categoryId: null }, accounts)).toMatchObject({ conflicts: [], draft: { categoryId: null } });
+});
+
+test("a category conflict says what the entry has now and what keeping the edit leaves it with", () => {
+  const accounts = [{ id: 1, currency: "GBP", onBudget: true }, { id: 2, currency: "GBP", onBudget: true }, { id: 3, currency: "GBP", onBudget: true }, { id: 4, currency: "GBP", onBudget: false }] as Account[];
+  const names: Record<number, string> = { 5: "Food", 8: "Rent" };
+  const sides = (base: EntryForm, current: EntryForm, draft: EntryForm) => {
+    const { conflicts, draft: kept } = mergeEntry(base, current, draft, accounts);
+    expect(conflicts).toContain("category");
+    return categorySides(current, draft, kept, accounts, id => names[id]);
+  };
+  const plain = entryForm({ ...row, accountId: 1, transferAccountId: null, transferAmount: null, transferId: null, amount: -1200, categoryId: null }, accounts);
+  const linked = { ...plain, payee: { id: null, name: "" }, transferId: 2, received: "12.00" };
+  // Rent stored on a transfer within the budget, where a new one would have none: moving it clears that
+  expect(sides(linked, { ...linked, categoryId: 8 }, { ...linked, transferId: 3 })).toEqual({ now: "Rent", own: "None" });
+  expect(sides(linked, { ...linked, categoryId: 8 }, { ...linked, transferId: 3, categoryId: 8 })).toEqual({ now: "Rent", own: "None" });
+  // to an account read as off the budget it may stay
+  expect(sides(linked, { ...linked, categoryId: 8 }, { ...linked, transferId: 4, categoryId: 8 })).toEqual({ now: "Rent", own: "Rent, if this transfer takes one" });
+  expect(sides(linked, { ...linked, categoryId: 8 }, { ...linked, transferId: 4, categoryId: 5 })).toEqual({ now: "Rent", own: "Food" });
+  // picked for an entry that became a transfer meanwhile: keeping the edit can't put it there
+  expect(sides(plain, linked, { ...plain, categoryId: 5 })).toEqual({ now: "None", own: "Food, but this transfer can’t take it" });
+  expect(sides(plain, { ...linked, categoryId: 8 }, { ...plain, categoryId: 5 })).toEqual({ now: "Rent", own: "Food, but this transfer can’t take it" });
+  expect(sides(plain, { ...plain, categoryId: 8 }, { ...plain, categoryId: 5 })).toEqual({ now: "Rent", own: "Food" });
 });
 
 test("an entry's name shrinks only as far as its longest word needs, at larger text too", () => {

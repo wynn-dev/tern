@@ -371,6 +371,31 @@ test("a transfer moved on the iPhone asks about a category corrected elsewhere, 
   }
 });
 
+test("a transfer picked on the iPhone that the entry already got elsewhere never clears its category, whichever side is chosen", async () => {
+  const add = async (name: string, onBudget: boolean): Promise<number> => (await owner("POST", "/accounts", { name, type: "checking", onBudget })).id;
+  const [current, loan, fund] = [await add("Current", true), await add("Loan", false), await add("Fund", false)];
+  const { id: groupId } = await owner("POST", "/category-groups", { name: "Everyday" });
+  const { id: categoryId } = await owner("POST", "/categories", { name: "Food", groupId });
+  const accounts: Account[] = await owner("GET", "/accounts");
+  const api = (path: string, options?: { method?: string; body?: unknown }) => owner(options?.method ?? "GET", path, options?.body);
+  // what each side picks: the same transfer, the same other account, no transfer; and none, over an amount changed there
+  for (const [was, picked, elsewhere] of [
+    [null, loan, { transferAccountId: loan }], [loan, fund, { transferAccountId: fund }], [loan, null, { transferAccountId: null }], [loan, null, { amount: -700 }],
+  ] as const) for (const give of [false, true]) {
+    const row: Transaction = await owner("POST", "/transactions", { accountId: current, transferAccountId: was ?? undefined, date: "2026-04-04", amount: -600, categoryId });
+    const now: Transaction = await owner("PATCH", `/transactions/${row.id}`, elsewhere);
+    expect(now.categoryId).toBe(categoryId);
+    const [before, after] = [entryForm(row, accounts), entryForm(now, accounts)];
+    // as the picker leaves it
+    const chosen = mergeEntry(before, after, { ...before, transferId: picked, received: "", categoryId: null, notes: "Memo" }, accounts, give).draft;
+    await saveEntry(api as never, true, now, changes(now, { accountId: chosen.accountId!, date: chosen.date, amount: now.amount, notes: chosen.notes,
+      categoryId: chosen.categoryId, status: now.status, ...(chosen.transferId ? { transferAccountId: chosen.transferId } : { payeeId: chosen.payee.id }) }));
+    // only the transfer taken off here, and kept, goes with its category, as the form showed
+    const own = "amount" in elsewhere && !give;
+    expect(await owner("GET", `/transactions/${row.id}`)).toMatchObject({ categoryId: own ? null : categoryId, transferAccountId: own ? null : now.transferAccountId, notes: "Memo" });
+  }
+});
+
 test("a delete confirmed on what an edit replaces at the same moment never takes the edit with it", async () => {
   const account = await owner("POST", "/accounts", { name: "Current", type: "checking" });
   const savings = await owner("POST", "/accounts", { name: "Savings", type: "savings" });

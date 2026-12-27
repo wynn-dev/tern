@@ -4,11 +4,11 @@ import { C, GROUP_RADIUS } from "@/components/theme";
 import type { Account } from "../../../money/src/shared/types";
 import { MARGIN, support, TextAction, tone, type } from "./design";
 import { transactionDay } from "./format";
-import { takesCategory, type EntryForm, type EntryPart } from "./ledger";
+import { categorySides, type EntryForm, type EntryPart } from "./ledger";
 
 const names: Record<EntryPart, string> = { money: "Amount and account", payee: "Payee", category: "Category", date: "Date", status: "Status", notes: "Note" };
 
-function describe(part: EntryPart, form: EntryForm, accounts: Account[], category: (id: number) => string | undefined) {
+function describe(part: Exclude<EntryPart, "category">, form: EntryForm, accounts: Account[]) {
   if (part === "money") {
     const account = accounts.find(item => item.id === form.accountId);
     const other = accounts.find(item => item.id === form.transferId);
@@ -17,7 +17,6 @@ function describe(part: EntryPart, form: EntryForm, accounts: Account[], categor
     return `${amount}, ${account?.name ?? "No account"}${other ? `, ${form.incoming ? "from" : "to"} ${other.name}${received}` : ""}`;
   }
   if (part === "payee") return form.transferId ? "None, as a transfer" : form.payee.name || "None";
-  if (part === "category") return form.categoryId == null || (form.transferId && !takesCategory(accounts, form.accountId!, form.transferId)) ? "None" : category(form.categoryId) ?? "Another category";
   if (part === "date") return transactionDay(form.date);
   if (part === "status") return form.pending ? "Pending" : "Cleared";
   return form.notes || "Empty";
@@ -27,8 +26,10 @@ function describe(part: EntryPart, form: EntryForm, accounts: Account[], categor
  * The entry was changed elsewhere while this edit was open, in the same places. What it says now stands beside what was
  * typed; choosing one brings the edit up to date and saves nothing.
  */
-export function EntryConflict({ parts, current, draft, accounts, category, keep, give }: {
-  parts: EntryPart[]; current: EntryForm; draft: EntryForm; accounts: Account[]; category(id: number): string | undefined; keep(): void; give(): void;
+export function EntryConflict({ parts, current, draft, kept, accounts, category, keep, give }: {
+  parts: EntryPart[]; current: EntryForm; draft: EntryForm;
+  /** The edit as Keep Mine leaves it. */
+  kept: EntryForm; accounts: Account[]; category(id: number): string | undefined; keep(): void; give(): void;
 }) {
   // at accessibility text sizes each side's name goes above its value
   const big = useWindowDimensions().fontScale >= 1.35;
@@ -42,14 +43,12 @@ export function EntryConflict({ parts, current, draft, accounts, category, keep,
       <Text style={[type.headline, { flex: 1 }]}>Changed since you started</Text>
     </View>
     {parts.map(part => {
-      const now = describe(part, current, accounts, category);
-      const own = describe(part, draft, accounts, category);
-      // the same category both here and there, on a transfer moved to where it may be cleared
-      const mine = part === "category" && own === now && now !== "None" ? `${own}, if this transfer takes one` : own;
-      return <View key={part} accessible accessibilityLabel={`${names[part]}. Now ${now}. Yours ${mine}.`} style={styles.part}>
+      const { now, own } = part === "category" ? categorySides(current, draft, kept, accounts, category) :
+        { now: describe(part, current, accounts), own: describe(part, draft, accounts) };
+      return <View key={part} accessible accessibilityLabel={`${names[part]}. Now ${now}. Yours ${own}.`} style={styles.part}>
         <Text style={styles.name}>{names[part]}</Text>
         {side("Now", now)}
-        {side("Yours", mine, true)}
+        {side("Yours", own, true)}
       </View>;
     })}
     <View style={styles.actions}>
