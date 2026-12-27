@@ -167,7 +167,10 @@ export function EntryPane({
 
   const pane = useRef<HTMLElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => scroller.current?.scrollTo(0, 0), [id])
+  // braces: Chrome's scrollTo returns a promise, which an effect may not
+  useLayoutEffect(() => {
+    scroller.current?.scrollTo(0, 0)
+  }, [id])
 
   const initial = () => ({
     base: t,
