@@ -32,12 +32,17 @@ mock.module(`${root}/components/theme.ts`, () => ({ C: {} }));
 mock.module(`${root}/lib/haptics.ts`, () => ({ haptic: { select() {}, error() {} } }));
 mock.module(`${root}/money/category.tsx`, () => ({ CategorySheet: "CategorySheet", useCategories: () => ({ items: [], data: [] }), useCategorize: () => ({}), useLastCategory() {}, useWaitingEdit() {} }));
 mock.module(`${root}/money/Conflict.tsx`, () => ({ EntryConflict: "EntryConflict" }));
-mock.module(`${root}/money/Controls.tsx`, () => ({ ChoiceSheet: "ChoiceSheet", confirm() {}, DateRow: "DateRow", Picker: "Picker", SwitchRow: "SwitchRow", useAction: () => ({}), useDebounce: (text: string) => text }));
+let asked: { title: string; message: string; proceed(): void } | undefined;
+const problems: string[] = [];
+mock.module(`${root}/money/Controls.tsx`, () => ({ ChoiceSheet: "ChoiceSheet", confirm: (title: string, message: string, _action: string, proceed: () => void) => { asked = { title, message, proceed }; }, DateRow: "DateRow", Picker: "Picker", SwitchRow: "SwitchRow", useAction: () => ({ run: (action: () => Promise<void>) => action().catch(error => { problems.push(error.message); }) }), useDebounce: (text: string) => text }));
 mock.module(`${root}/money/design.tsx`, () => ({ AccountName: "AccountName", AmountField: "AmountField", EntryMark: "EntryMark", Figure: "Figure", InlineAction: "InlineAction", Item: "Item", List: "List", TextAction: "TextAction", tone: {}, type: {}, MARGIN: 20, support: "" }));
 const saveEntry = mock(async (_row: unknown, _patch: unknown): Promise<unknown> => ({}));
+const api = mock(async (_path: string, _init?: unknown): Promise<unknown> => undefined);
+const refresh = mock(async () => {});
+const checkedDelete = true;
 const notes: string[] = [];
 mock.module(`${root}/money/native.tsx`, () => ({
-  useMoney: () => ({ settings: { currency: "GBP" }, notify: (text: string) => notes.push(text), saveEntry, api() {}, find() {}, editEntry() {}, suspended: false }),
+  useMoney: () => ({ settings: { currency: "GBP" }, notify: (text: string) => notes.push(text), saveEntry, api, refresh, owner: false, checkedDelete, find() {}, editEntry() {}, suspended: false }),
   useRead: () => ({}), useBar() {}, Button: "Button", Field: "Field", Form: "Form", Group: "Group", IconButton: "IconButton", Load: "Load", Page: "Page", Row: "Row",
 }));
 const { createDrafts, isDirty } = await import(`${root}/money/drafts.ts`);
@@ -50,7 +55,7 @@ mock.module(`${root}/money/useEntryDraft.ts`, () => ({ useEntryDraft: (id: numbe
     field: (_name: string, value: string, set: (text: string) => void) => ({ value, onChangeText: set }), discard: () => drafts.remove(id) };
 } }));
 const { Refused } = await import(`${root}/money/session.ts`);
-const { EntryEditor } = await import(`${root}/money/Entry.tsx`);
+const { EntryEditor, useDeleteEntries } = await import(`${root}/money/Entry.tsx`);
 
 const accounts = [{ id: 1, currency: "GBP", name: "Current", onBudget: true }];
 const row = { id: 9, accountId: 1, accountName: "Current", date: "2026-12-01", amount: -1250, notes: "", status: "cleared", categoryId: 3, categoryName: "Travel", payeeId: 4,
@@ -146,4 +151,28 @@ test("an unanswered save keeps the edit, and a deleted entry can't be saved to",
   live = { error: new Refused("Not found", 404) };
   expect(editor().form).toMatchObject({ disabled: true });
   expect(editor().form.error).toContain("deleted");
+});
+
+test("a confirmed delete is sent once; refused, it says nothing was deleted and shows the entries as they are", async () => {
+  const check = expect.stringMatching(/^[0-9a-f]{14}$/);
+  const refused = "An entry changed, so nothing was deleted. Check the latest details before trying again.";
+  const lost = "Couldn’t confirm the change. Check the entry before trying again.";
+  for (const [answer, said, reads] of [
+    [undefined, [], 0], [new Refused("Check the details and try again.", 409), [refused], 1], [new Refused("Not found", 404), [refused], 1],
+    // it may have been deleted: nobody can say it wasn't, and it's never sent again
+    [new Error(lost), [lost], 0],
+  ] as const) {
+    api.mockClear(); refresh.mockClear(); close.mockClear(); problems.length = notes.length = 0; asked = undefined;
+    if (answer) api.mockImplementationOnce(async () => { throw answer; });
+    await useDeleteEntries()([row] as never, close);
+    expect(asked).toMatchObject({ title: "Delete Transaction?" });
+    expect(api).not.toHaveBeenCalled();
+    asked!.proceed();
+    await settle();
+    expect(api.mock.calls).toEqual([["/transactions", { method: "DELETE", body: { ids: [9], expected: check } }]] as never);
+    expect(problems).toEqual([...said]);
+    expect(refresh).toHaveBeenCalledTimes(reads);
+    expect(close).toHaveBeenCalledTimes(answer ? 0 : 1);
+    expect(notes).toEqual(answer ? [] : ["Transaction deleted"]);
+  }
 });

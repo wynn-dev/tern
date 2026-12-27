@@ -194,7 +194,7 @@ test("paired iPhone edits survive concurrent finance-only reads, Find and export
     await undoImport(api, resultImport.change!);
     const { items } = await api<TransactionPage>("/transactions");
     expect(items).toMatchObject([{ id: entry.id, notes: "Tickets" }]);
-    const plan = await deletion(api, items, grant.role);
+    const plan = await deletion(api, items, grant.role, !!grant.checkedDelete);
     expect(() => checkEntries([entry], items)).toThrow("entry changed");
     await plan.commit();
     await plan.undo!();
@@ -203,7 +203,7 @@ test("paired iPhone edits survive concurrent finance-only reads, Find and export
     const transfer = await api<Transaction>("/transactions", { method: "POST", body: {
       accountId: account.id, transferAccountId: other.id, date: "2026-04-04", amount: -500, transferAmount: 579, status: "pending",
     } });
-    const pair = await deletion(api, [transfer], grant.role);
+    const pair = await deletion(api, [transfer], grant.role, !!grant.checkedDelete);
     await pair.commit();
     await pair.undo!();
     const restored = (await api<TransactionPage>("/transactions")).items.filter(row => row.transferId);
@@ -214,6 +214,68 @@ test("paired iPhone edits survive concurrent finance-only reads, Find and export
     stop();
     await client.close();
   }
+});
+
+test("the iPhone deletes what it confirmed on, and nothing once any of it changed or went elsewhere", async () => {
+  const account = await owner("POST", "/accounts", { name: "Current", type: "checking" });
+  const savings = await owner("POST", "/accounts", { name: "Savings", type: "savings" });
+  const sent: string[] = [];
+  const phone = transport("http://localhost", (url, init) => {
+    if (typeof init.body === "string") sent.push(`${JSON.parse(init.body).method}`);
+    return app.request(url, { ...init, headers: { ...init.headers, host: "localhost" } }, { requestIP: () => ({ address: "127.0.0.1" }) });
+  }, () => access.exit(), devices.get("original")!);
+  const access = createAccess(phone);
+  await access.resume();
+  const grant = access.store.getState().access;
+  if (grant?.state !== "linked") throw new Error("Phone not linked");
+  expect(grant.checkedDelete).toBe(true);
+  const session = moneySession(access, grant.context, grant.role, () => {});
+  const stop = session.watch();
+  const { api } = session;
+  const spent = { accountId: account.id, date: "2026-04-04", amount: -600 };
+  const moved = { accountId: account.id, transferAccountId: savings.id, date: "2026-04-04", amount: -500 };
+  const list = async () => (await api<TransactionPage>("/transactions")).items;
+  const ledger = async () => ({ rows: await list(), history: listActivity({ limit: 200 }).total });
+  const clear = async () => {
+    const ids = (await list()).map(row => row.id);
+    if (ids.length) await owner("DELETE", "/transactions", { ids });
+  };
+  try {
+    for (const [selection, elsewhere, status] of [
+      [["entry"], undefined, 0], [["entry", "other"], undefined, 0], [["transfer"], undefined, 0], [["entry", "transfer"], undefined, 0],
+      // what's deleted, or the side of a transfer that goes with it
+      [["entry"], (ids: Record<string, number>) => owner("PATCH", `/transactions/${ids.entry}`, { notes: "Rent" }), 409],
+      [["entry", "other"], (ids: Record<string, number>) => owner("PATCH", `/transactions/${ids.other}`, { amount: -601 }), 409],
+      [["entry", "transfer"], (ids: Record<string, number>) => owner("PATCH", `/transactions/${ids.leg}`, { notes: "Rent" }), 409],
+      [["transfer"], (ids: Record<string, number>) => owner("PATCH", `/transactions/${ids.leg}`, { status: "pending" }), 409],
+      [["entry", "other"], (ids: Record<string, number>) => owner("DELETE", `/transactions/${ids.other}`), 404],
+      [["entry"], (ids: Record<string, number>) => owner("DELETE", `/transactions/${ids.entry}`), 404],
+    ] as [string[], ((ids: Record<string, number>) => Promise<unknown>) | undefined, number][]) {
+      await clear();
+      const entry: Transaction = await owner("POST", "/transactions", { ...spent, payeeName: "Museum", notes: "旅 “ticket”" });
+      const other: Transaction = await owner("POST", "/transactions", spent);
+      const transfer: Transaction = await owner("POST", "/transactions", moved);
+      const ids: Record<string, number> = { entry: entry.id, other: other.id, transfer: transfer.id, leg: transfer.transferId! };
+      const shown = await list();
+      const rows = selection.map(name => shown.find(row => row.id === ids[name])!);
+      const plan = await deletion(api, rows, grant.role, true);
+      await elsewhere?.(ids);
+      const before = await ledger();
+      sent.length = 0;
+      const refusal = await plan.commit().then(() => undefined, reason => reason);
+      expect(sent).toEqual(["DELETE"]);
+      if (status) {
+        expect(refusal).toMatchObject({ status });
+        expect(await ledger()).toEqual(before);
+        continue;
+      }
+      expect(refusal).toBeUndefined();
+      const taken = selection.flatMap(name => name === "transfer" ? [ids.transfer, ids.leg] : [ids[name]]);
+      expect((await list()).map(row => row.id)).toEqual(shown.map(row => row.id).filter(id => !taken.includes(id)));
+      await plan.undo!();
+      expect(await list()).toHaveLength(shown.length);
+    }
+  } finally { stop(); }
 });
 
 test("of two edits from the same entry, the later checked save is refused with what the first left", async () => {

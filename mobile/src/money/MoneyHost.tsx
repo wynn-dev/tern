@@ -82,6 +82,7 @@ function useSharedMoney(host: Host) {
     toast.current = null;
   }, [session]);
   const checked = access?.state === "linked" && !!access.checkedSave;
+  const checkedDelete = access?.state === "linked" && !!access.checkedDelete;
   const saveEntry = useCallback((row: Transaction, patch: TransactionPatch) => save(api, checked, row, patch), [api, checked]);
   const editEntry = useCallback((target: EditTarget) => {
     if (!session?.active()) return;
@@ -148,8 +149,8 @@ function useSharedMoney(host: Host) {
   ]), [context, host]);
   const common = useMemo(() => session && settings?.data && format ? {
     owner, settings: settings.data, format, api, refresh, share, notify, followBank, editEntry, saveEntry, find, unlink,
-    checkedSave: checked, active: session.active, suspended,
-  } : null, [session, settings?.data, format, owner, api, refresh, share, notify, followBank, editEntry, saveEntry, find, unlink, checked, suspended]);
+    checkedSave: checked, checkedDelete, active: session.active, suspended,
+  } : null, [session, settings?.data, format, owner, api, refresh, share, notify, followBank, editEntry, saveEntry, find, unlink, checked, checkedDelete, suspended]);
   return { grant, access, suspended, trouble, common, front, linked: !!context, unlink, find, error: settings?.error, retry: settings?.refetch };
 }
 

@@ -45,12 +45,17 @@ export function PayeePicker({ onClose, pick, create, exclude }: {
 }
 
 export function useDeleteEntries(reload?: () => Promise<Transaction[]>) {
-  const { api, notify, owner } = useMoney();
+  const { api, notify, owner, refresh, checkedDelete } = useMoney();
   const { run } = useAction();
   return (rows: Transaction[], done: () => void) => run(async () => {
-    const { commit, count, message, undo } = await deletion(api, rows, owner ? "owner" : "ledger");
+    const { commit, count, message, undo } = await deletion(api, rows, owner ? "owner" : "ledger", checkedDelete);
     confirm(`Delete ${count === 1 ? "Transaction" : `${count} Transactions`}?`, message, "Delete", () => run(async () => {
-      await commit(reload);
+      try { await commit(reload); }
+      catch (reason) {
+        if (!(reason instanceof Refused) || (reason.status !== 409 && reason.status !== 404)) throw reason;
+        void refresh();
+        throw new Error("An entry changed, so nothing was deleted. Check the latest details before trying again.");
+      }
       done();
       notify(count === 1 ? "Transaction deleted" : `${count} transactions deleted`, undo);
     }));

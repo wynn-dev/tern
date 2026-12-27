@@ -74,6 +74,12 @@ test("only an explicit true says the server checks a save", () => {
   for (const checkedSave of [undefined, false, 1, "true"]) expect(access({ ...linked, checkedSave })).toEqual(grant as never);
 });
 
+test("only an explicit true says the server checks a delete, whatever it says of a save", () => {
+  expect(access({ ...linked, checkedSave: true, checkedDelete: true })).toEqual({ ...grant, checkedSave: true, checkedDelete: true } as never);
+  expect(access({ ...linked, checkedSave: true })).not.toHaveProperty("checkedDelete");
+  for (const checkedDelete of [undefined, false, 1, "true"]) expect(access({ ...linked, checkedDelete })).toEqual(grant as never);
+});
+
 test("a delayed initial access check preserves early typing and mail results", async () => {
   for (const status of [linked, { state: "unlinked" }, { state: "revoked" }, { state: "unavailable" }]) {
     const pending = Promise.withResolvers<ReturnType<typeof response>>();

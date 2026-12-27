@@ -25,6 +25,8 @@ type Money = {
   editEntry(target: EditTarget): void;
   /** Saves a change to one entry only if it's still as `row` was read; else throws `Refused` with the entry as it is now. */
   saveEntry(row: Transaction, patch: TransactionPatch): Promise<Transaction>;
+  /** Tern deletes only what is still as it was confirmed (`deletion`). */
+  checkedDelete: boolean;
   /** Asks, then ends this iPhone's access to Money. */
   unlink(): void;
   owner: boolean;
