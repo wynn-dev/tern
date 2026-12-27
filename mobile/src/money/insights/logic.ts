@@ -977,14 +977,19 @@ export function readableActivity(summary: string): string {
     .replace(/\b(\d{4}-\d{2})\b/g, (_, m: string) => formatMonth(m));
 }
 
+/** The server's own verb, spelled as the rest of the app spells it; nothing further in, which may be the person's words. */
+function spelled(summary: string): string {
+  return summary.replace(/^((?:un)?categori)s(?=ed\b)/i, "$1z");
+}
+
 const MONEY_VERB =
-  /^(Added|Edited|Categorised|Uncategorised|Deleted) (.+?) (at|in|from) (.+ on \d{4}-\d{2}-\d{2}(?:\b.*)?)$/s;
+  /^(Added|Edited|Categorized|Uncategorized|Deleted) (.+?) (at|in|from) (.+ on \d{4}-\d{2}-\d{2}(?:\b.*)?)$/s;
 
 export function activityHeadline(entry: Pick<ActivityEntry, "summary" | "kind" | "count">): {
   text: string;
   amount?: string;
 } {
-  const text = capitalise(entry.summary);
+  const text = capitalise(spelled(entry.summary));
   if (entry.kind !== "transactions" || entry.count !== 1) return { text };
   const match = MONEY_VERB.exec(text);
   if (!match || !/\d/.test(match[2]) || match[2].includes(" at ")) return { text };
@@ -1035,8 +1040,9 @@ const COUNTED = /^(\w+) (\d+) transactions?$/;
 export function runSummary(entries: ActivityEntry[]): string {
   const verbs = new Map<string, number>();
   for (const e of entries) {
-    const counted = COUNTED.exec(e.summary);
-    const single = e.kind === "transactions" && e.count === 1 ? /^(\w+) /.exec(e.summary) : null;
+    const summary = spelled(e.summary);
+    const counted = COUNTED.exec(summary);
+    const single = e.kind === "transactions" && e.count === 1 ? /^(\w+) /.exec(summary) : null;
     const verb = counted?.[1] ?? single?.[1];
     if (!verb) {
       const changes = entries.reduce((n, x) => n + x.count, 0);
