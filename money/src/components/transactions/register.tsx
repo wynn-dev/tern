@@ -225,7 +225,7 @@ export function Register({
   const deleteAll = (
     targets: Transaction[],
     again: NewTransaction[] | null,
-    legs: Transaction[]
+    legs?: Transaction[]
   ) => {
     const gone = new Set(targets.map((t) => t.id))
     remove.mutate({ rows: targets, legs, again })
