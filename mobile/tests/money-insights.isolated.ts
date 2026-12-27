@@ -39,9 +39,10 @@ mock.module(`${insights}/charts.tsx`, () => ({
 }));
 const go = mock(() => {});
 const discard = mock(() => {});
+const editEntry = mock(() => {});
 const api = mock(async (path: string) => ({ total: path.includes("categoryId=2") ? 1 : 0 }));
 let bar: { title?: string; items?: (string | { key: string; onPress?: () => void })[] } = {};
-const money = { settings: { currency: "GBP" }, owner: true, go, api, notify() {}, active: () => true };
+const money = { settings: { currency: "GBP" }, owner: true, go, editEntry, api, notify() {}, active: () => true };
 const data = new Map<string, unknown>();
 mock.module(`${root}/money/native.tsx`, () => ({
   useMoney: () => money, useRead: (path: string) => ({ data: data.get(path) }), useDirty() {}, discard,
@@ -109,7 +110,7 @@ test("Home add requires an open account and restricted attention has no live ret
   data.set("/accounts", [{ closed: false }]);
   home();
   barAction("add").onPress!();
-  expect(go).toHaveBeenLastCalledWith("/transactions/new");
+  expect(editEntry).toHaveBeenLastCalledWith({});
   money.owner = false;
   data.set("/attention", { items: [{ id: "ibkr", text: "Failed", who: "person", action: { label: "Retry", post: "/api/connections/ibkr/pull" } }] });
   const brief = child(find(home(), "FinancialBrief"));

@@ -10,15 +10,16 @@ import { fromIsoDay, isoDay } from "@/lib/calendar";
 import { haptic } from "@/lib/haptics";
 import { useSizeClass } from "@/lib/useSizeClass";
 import type { Account, Transaction, TransactionFilter, TransactionPage } from "../../../money/src/shared/types";
-import { CategorySheet, useCategories } from "./category";
+import { CategorySheet, useCategories, usePickCategory } from "./category";
 import { ChoiceSheet, DateRow, Picker, Search, SwitchRow, useAction, useDebounce } from "./Controls";
 import { search, today } from "./data";
 import { Entry, PayeePicker, useDeleteEntries } from "./Entry";
 import { transactionDay } from "./format";
 import { Import } from "./Import";
-import { categorize, checkEntries, dayTotals, filterPeriod, filters, takesCategory, transactionTitle } from "./ledger";
+import { checkEntries, dayTotals, filterPeriod, filters, takesCategory, transactionTitle } from "./ledger";
 import { AccountName, ContextMenu, DayHeader, EntryMark, Figure, Item, MARGIN, Note, support, TextAction, tone, type, type MenuAction } from "./design";
 import { Button, Group, Load, Row, Sheet, useBar, useMoney, useRead, type BarItem } from "./native";
+import { useDraftIds } from "./MoneyHost";
 import { useSplit } from "./useSplit";
 
 const scopes = { cash: "Net cash flow", income: "Income", goal: "Goal spending", spending: "Spending", budget: "Budget activity" };
@@ -72,6 +73,7 @@ export function Register({ accounts, account, lead, options = [] }: { accounts: 
   const [selection, select] = useState<number[] | null>(null);
   const { selected: detail, open, close: shut } = useSplit(wide);
   const [pinned, pin] = useState(Number(new URLSearchParams(path.split("?")[1]).get("open")) || undefined);
+  const waiting = useDraftIds();
   const list = useRef<FlatList<Transaction>>(null);
   const action = useAction();
   const scoped = account?.id ?? filter.accountId;
@@ -200,7 +202,7 @@ export function Register({ accounts, account, lead, options = [] }: { accounts: 
           const when = new Date(fromIsoDay(item.date));
           const monthChange = statement && rows[index - 1]?.date.slice(0, 7) !== item.date.slice(0, 7);
           const line = <Pressable accessibilityRole="button" accessibilityState={{ selected: selectedRow }} onLongPress={selection ? () => toggle(item.id) : undefined} onPress={() => view(item)}
-            accessibilityLabel={[name, format(item.amount, unit, true), pending && "Pending", label, item.accountName,
+            accessibilityLabel={[waiting.has(item.id) && "Unsaved edit", name, format(item.amount, unit, true), pending && "Pending", label, item.accountName,
               item.balance != null && `Balance ${format(item.balance, unit)}`].filter(Boolean).join(", ")}
             accessibilityActions={selection ? [] : [...(category ? [{ name: "category", label: "Change Category" }] : []), { name: "edit", label: "Edit" }, { name: "select", label: "Select" }, { name: "delete", label: "Delete" }]}
             onAccessibilityAction={({ nativeEvent: { actionName } }) => {
@@ -222,6 +224,7 @@ export function Register({ accounts, account, lead, options = [] }: { accounts: 
               <View style={{ flex: 1, gap: 2 }}>
                 <Text style={styles.payee} numberOfLines={1}>{name}</Text>
                 <View style={styles.subtitle}>
+                  {waiting.has(item.id) && <Text style={[type.subhead, styles.draft]}>Draft</Text>}
                   {pending && <SymbolView name="clock" tintColor={support} size={13} accessibilityElementsHidden importantForAccessibility="no" />}
                   {!!label && <Text style={[type.subhead, styles.kind, label === "Uncategorized" && { color: tone.warning }]} numberOfLines={1}>{label}</Text>}
                   {!account && <AccountName id={item.accountId} name={item.accountName} size={7} style={styles.whose} />}
@@ -328,11 +331,12 @@ function BatchCategory({ rows: selection, accounts, reload, close, done }: { row
 function Review({ rows, accounts, busy, error, retry, more, close }: {
   rows: Transaction[]; accounts: Account[]; busy: boolean; error: Error | null; retry(): void; more(): void; close(): void;
 }) {
-  const { api, format } = useMoney();
+  const { format } = useMoney();
+  const pick = usePickCategory();
   const [skip, setSkip] = useState<number[]>([]);
   const categories = useCategories();
   const action = useAction();
-  const [last, remember] = useState<Transaction>();
+  const [last, remember] = useState<{ id: number; undo(): Promise<void> }>();
   const row = rows.find(item => !item.categoryId && !skip.includes(item.id) && takesCategory(accounts, item.accountId, item.transferAccountId));
   useEffect(() => { if (!row && !error && !busy) more(); }, [row, error, busy, more]);
   const currency = row && accounts.find(item => item.id === row.accountId)?.currency;
@@ -355,7 +359,7 @@ function Review({ rows, accounts, busy, error, retry, more, close }: {
       {categories.error && <Load error={categories.error} retry={categories.refetch} />}
       <View style={styles.reviewActions}>
         {last && <TextAction title="Undo" icon="arrow.uturn.backward" disabled={action.busy} onPress={() => action.run(async () => {
-          await categorize(api, last, null);
+          await last.undo();
           setSkip(skip.filter(id => id !== last.id)); remember(undefined);
         })} />}
         {row && <TextAction title="Skip" icon="forward" disabled={action.busy} onPress={() => setSkip([...skip, row.id])} />}
@@ -364,8 +368,8 @@ function Review({ rows, accounts, busy, error, retry, more, close }: {
     </View>}
     pick={categoryId => action.run(async () => {
       if (!row) return;
-      const saved = await categorize(api, row, categoryId);
-      haptic.select(); setSkip([...skip, row.id]); remember(saved);
+      const { undo } = await pick(row, categoryId);
+      haptic.select(); setSkip([...skip, row.id]); remember({ id: row.id, undo });
     })} />;
 }
 
@@ -390,6 +394,8 @@ const styles = StyleSheet.create({
   reviewName: { color: C.label, fontWeight: "600", fontSize: 20, textAlign: "center", marginTop: 6 },
   reviewActions: { flexDirection: "row", justifyContent: "center", marginTop: 4, marginBottom: 4 },
   subtitle: { flexDirection: "row", alignItems: "center", gap: 6 },
+  // as Mail marks a conversation with a draft in it
+  draft: { color: C.red, fontWeight: "600" },
   kind: { flexShrink: 1 }, whose: { fontSize: 14, color: C.secondary },
   numbers: { maxWidth: "48%", alignItems: "flex-end", gap: 2 },
   swipe: { flexDirection: "row", alignItems: "center", gap: 9, paddingHorizontal: 12 },

@@ -594,7 +594,7 @@ function FinancialBrief({ data }: { data: HomeData }) {
 // ---------------------------------------------------------------------------
 
 export function HomeScreen({ through }: { through?: string }) {
-  const { go, owner, settings, api, followBank, notify, suspended } =
+  const { go, editEntry, owner, settings, api, followBank, notify, suspended } =
     useMoney();
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
@@ -733,7 +733,7 @@ export function HomeScreen({ through }: { through?: string }) {
         disabled: !accountsQ.data,
         onPress: () => {
           haptic.select();
-          go(canAddTransaction ? "/transactions/new" : "/accounts?add=choose");
+          canAddTransaction ? editEntry({}) : go("/accounts?add=choose");
         },
       },
     ],

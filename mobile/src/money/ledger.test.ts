@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Account, Transaction } from "../../../money/src/shared/types";
 import { decimal, minor, type Api, type RequestOptions } from "./data";
-import { accountGroups, categorize, changes, checkEntries, dayTotals, deletion, entryForm, filterPeriod, filters, grouping, holdingSummary, mergeEntry, subtotal, timeAxis, undoImport } from "./ledger";
+import { accountGroups, changes, checkEntries, dayTotals, deletion, entryForm, filterPeriod, filters, grouping, holdingSummary, mergeEntry, subtotal, timeAxis, undoImport } from "./ledger";
 
 test("the account chart spaces irregular valuations by date, not by sample count", () => {
   const history = ["2026-03-01", "2026-03-03", "2026-03-31"].map(date => ({ date, value: 100 }));
@@ -173,24 +173,6 @@ test("Custom Dates stays chosen on a range that matches a preset, so From and Th
   expect(filterPeriod(drilled, spans, true)).toBe("custom");
   expect(filterPeriod({}, spans, false)).toBe("any");
   expect(filterPeriod({ from: "2026-11-03" }, spans, false)).toBe("custom");
-});
-
-test("picking a category re-reads the entry, then patches nothing but the category", async () => {
-  const sent: RequestOptions[] = [];
-  const api = (async (_path: string, options?: RequestOptions) => {
-    if (options) sent.push(options);
-    return options ? { ...row, categoryId: 5 } : row;
-  }) as Api;
-  expect((await categorize(api, row, 5)).categoryId).toBe(5);
-  expect(sent).toHaveLength(1);
-  expect(sent[0]).toMatchObject({ method: "PATCH", body: { categoryId: 5 } });
-  expect(Object.keys(sent[0].body as object)).toEqual(["categoryId"]);
-  const moved = (async (_path: string, options?: RequestOptions) => {
-    if (options) sent.push(options);
-    return { ...row, amount: -301 };
-  }) as Api;
-  await expect(categorize(moved, row, 5)).rejects.toThrow("entry changed");
-  expect(sent).toHaveLength(1);
 });
 
 test("an edit resumed over a changed entry keeps what was typed, follows the rest, and names only real conflicts", () => {

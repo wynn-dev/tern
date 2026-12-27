@@ -2,7 +2,7 @@ import { SymbolView, type SymbolViewProps } from "expo-symbols";
 // UIKit's own context menu, the one Mail's rows use: the row lifts under a finger held on it and its actions open beside it
 import { NativeLinkPreview, NativeLinkPreviewAction } from "expo-router/build/link/preview/native";
 import { Children, Fragment, isValidElement, useState, type ReactNode, type Ref } from "react";
-import { DynamicColorIOS, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions, type TextInputInstance, type ColorValue, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
+import { DynamicColorIOS, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions, type TextInputInstance, type TextInputProps, type ColorValue, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
 import { AccountDot } from "@/components/AccountDot";
 import { C } from "@/components/theme";
 import { shapeAt } from "@/lib/accountMark";
@@ -160,12 +160,14 @@ export function Note({ children, style }: { children: ReactNode; style?: StylePr
  * The amount a sheet is about, typed straight into a figure at the start of the line, as an event's title is: a sign you tap to flip (money in turns green), the
  * digits growing smaller as they lengthen so they never clip, the currency beside them. No form field around it.
  */
-export function AmountField({ value, set, currency, incoming, flip, autoFocus, label, balance, keyboardType = "decimal-pad", inputRef, onCurrencyPress }: {
+export function AmountField({ value, set, currency, incoming, flip, autoFocus, label, balance, keyboardType = "decimal-pad", inputRef, onCurrencyPress, input }: {
   value: string; set(value: string): void; currency?: string; incoming?: boolean; flip?: () => void; autoFocus?: boolean; label?: string;
   /** A balance, not a movement: the sign reads positive or negative and the figure keeps the label's ink. */
   balance?: boolean; keyboardType?: "decimal-pad" | "numbers-and-punctuation"; inputRef?: Ref<TextInputInstance>;
   /** The currency is a choice: its code becomes a button that opens the picker. */
   onCurrencyPress?: () => void;
+  /** What keeps an unsaved edit's place in this field. */
+  input?: TextInputProps & { ref?: Ref<TextInputInstance> };
 }) {
   const ink = incoming && !balance ? tone.positive : C.label;
   const signs = balance ? ["Positive balance", "Negative balance"] : ["Money in", "Money out"];
@@ -177,9 +179,9 @@ export function AmountField({ value, set, currency, incoming, flip, autoFocus, l
     <TextInput ref={inputRef} accessibilityLabel={label ?? `Amount in ${currency ?? ""}`}
       accessibilityValue={flip ? { text: `${value || "0"}, ${(incoming ? signs[0] : signs[1]).toLowerCase()}` } : undefined}
       accessibilityActions={flip ? [{ name: "flip", label: `Switch to ${(incoming ? signs[1] : signs[0]).toLowerCase()}` }] : undefined}
-      onAccessibilityAction={event => { if (flip && event.nativeEvent.actionName === "flip") { haptic.select(); flip(); } }} keyboardType={keyboardType} autoFocus={autoFocus}
+      onAccessibilityAction={event => { if (flip && event.nativeEvent.actionName === "flip") { haptic.select(); flip(); } }} keyboardType={keyboardType}
       value={value} placeholder="0" placeholderTextColor={C.tertiary} onChangeText={set} selectionColor={C.tint} maxFontSizeMultiplier={1.3}
-      style={[styles.figure, { color: ink, fontSize: Math.max(22, Math.min(30, Math.round(30 * 12 / Math.max(12, value.length + 1)))) }]} />
+      style={[styles.figure, { color: ink, fontSize: Math.max(22, Math.min(30, Math.round(30 * 12 / Math.max(12, value.length + 1)))) }]} {...input} autoFocus={autoFocus || input?.autoFocus} />
     {currency && onCurrencyPress ? <Pressable accessibilityRole="button" accessibilityLabel={`Currency, ${currency}`} accessibilityHint="Choose the currency" hitSlop={10}
       onPress={onCurrencyPress} style={({ pressed }) => [styles.currency, pressed && { opacity: 0.5 }]}>
       <Text style={[type.body, { color: support }]} maxFontSizeMultiplier={1.3}>{currency}</Text>

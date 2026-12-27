@@ -26,7 +26,7 @@ const regions: Record<string, string> = {
 const zoneName = (zone: string) => zone.split("/").at(-1)!.replaceAll("_", " ");
 
 export function Preferences() {
-  const { path, owner, settings, go, share } = useMoney();
+  const { path, owner, settings, go, share, unlink } = useMoney();
   const [editing, show] = useState<"format" | "starter" | "rates">();
   const page = location(path).page;
   const setup = useRead<SetupStatus>(owner && page === "/settings?section=general" ? "/setup" : null);
@@ -57,6 +57,7 @@ export function Preferences() {
       <Row title="Transactions" value="CSV" icon="square.and.arrow.up" onPress={() => share("transactions")} />
       <Row title="Entire Ledger" value="SQLite" icon="square.and.arrow.up" onPress={() => share("database")} />
     </Group>}
+    <Group title="This iPhone" footer="Mail and Calendar stay paired."><Button title="Unlink Money" destructive onPress={unlink} /></Group>
     {editing === "format" && <Format fixed={setup.data?.currencyFixed !== false} close={close} />}
     {editing === "starter" && <Starter close={close} />}
     {editing === "rates" && <Rates close={close} />}

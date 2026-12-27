@@ -60,22 +60,19 @@ export function takesCategory(accounts: Account[], source: number, target?: numb
   return !!accounts.find(account => account.id === source)?.onBudget && (!target || accounts.find(account => account.id === target)?.onBudget === false);
 }
 
+/** Whether an entry still says what it did, whichever list it was read in. */
+export function sameEntry(original: Transaction, now: Transaction) {
+  return (Object.keys(original) as (keyof Transaction)[]).every(field => field === "balance" || field === "createdInChange" || now[field] === original[field]);
+}
+
 export function checkEntries(originals: Transaction[], current: Transaction[]) {
   const entries = new Map(current.map(entry => [entry.id, entry]));
   for (const original of originals) {
     const entry = entries.get(original.id);
-    const fields = Object.keys(original) as (keyof Transaction)[];
-    if (!entry || fields.some(field => field !== "balance" && field !== "createdInChange" && entry[field] !== original[field])) {
+    if (!entry || !sameEntry(original, entry)) {
       throw new Error("An entry changed. Check the latest details before trying again.");
     }
   }
-}
-
-/** Gives one entry another category and nothing else, only if it is still as it was read. */
-export async function categorize(api: Api, row: Transaction, categoryId: number | null) {
-  const path = `/transactions/${row.id}`;
-  checkEntries([row], [await api<Transaction>(path)]);
-  return api<Transaction>(path, { method: "PATCH", body: { categoryId } });
 }
 
 export function changes(row: Transaction, input: NewTransaction): TransactionPatch {
