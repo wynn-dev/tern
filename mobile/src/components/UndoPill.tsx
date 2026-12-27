@@ -14,6 +14,7 @@ import { keyboardLift, pillBottom } from "@/lib/layout";
 import { dockedReply, minimisedTitle, useMinimised } from "@/lib/minimised";
 import { takeBack, useOutbox } from "@/lib/outbox";
 import { useSession } from "@/lib/session";
+import { useSheetInsets } from "@/lib/useSheetInsets";
 import { draftTitle } from "@/money/drafts";
 import { useParkedEdit } from "@/money/MoneyHost";
 import { C } from "./theme";
@@ -31,15 +32,19 @@ import { C } from "./theme";
  * "Archived" no longer fits beside Undo and breaks in the middle. VoiceOver reads the whole of it either way. */
 const PILL_SCALE = 2;
 
-export function UndoPill({ bottom: at, column, reader, onDraftHeight, hideDraft }: {
+export function UndoPill({ bottom: at, column, reader, onDraftHeight, hideDraft, sheet }: {
   bottom?: number;
   column?: { left: number; width: number };
   reader?: { account: string; thread: string } | null;
   onDraftHeight?: (height: number) => void;
   hideDraft?: boolean;
+  /** On a modal sheet's page, which only reaches the rail where the sheet fills the screen. */
+  sheet?: boolean;
 }) {
   const { text, undo, id, hide } = useToast();
   const insets = useSafeAreaInsets();
+  const sheetSides = useSheetInsets();
+  const sides = sheet ? sheetSides : { left: insets.left, right: insets.right };
   const bottom = at ?? pillBottom(insets);
   useEffect(() => {
     if (!text) return;
@@ -83,7 +88,7 @@ export function UndoPill({ bottom: at, column, reader, onDraftHeight, hideDraft 
   const Body = glass ? GlassView : View;
   const glassy = glass ? { glassEffectStyle: "regular" as const, isInteractive: true } : {};
   return (
-    <Animated.View style={[styles.wrap, column ? { left: column.left, width: column.width } : { left: insets.left, right: insets.right }, { bottom: insets.bottom + bottom }, overKeyboard]} pointerEvents="box-none">
+    <Animated.View style={[styles.wrap, column ? { left: column.left, width: column.width } : sides, { bottom: insets.bottom + bottom }, overKeyboard]} pointerEvents="box-none">
       {/* a draft swiped down, as Mail keeps it: over the toolbar, a tap away, under any Undo */}
       {waiting ? (
       <View style={styles.drafts} pointerEvents="box-none" onLayout={onDraftHeight ? (e) => setHeight(e.nativeEvent.layout.height) : undefined}>

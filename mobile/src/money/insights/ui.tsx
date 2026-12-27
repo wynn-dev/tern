@@ -31,7 +31,6 @@ import {
 } from "react-native";
 import { BAR_TEXT_MAX, C, GROUP_RADIUS } from "@/components/theme";
 import { haptic } from "@/lib/haptics";
-import { useSizeClass } from "@/lib/useSizeClass";
 import { AmountField, Figure, tone as tone_, MARGIN, support } from "../design";
 import { Button, Group, Row, Sheet, useMoney } from "../native";
 import { formatDate, fromPickerDate, pickerDate } from "./format";
@@ -101,7 +100,7 @@ export const SegmentedControl =
   Segments as unknown as ComponentType<SegmentedControlProps>;
 
 export function useWideLayout(): boolean {
-  return useSizeClass().sizeClass === "regular";
+  return useMoney().wide;
 }
 
 export function SectionHeader({

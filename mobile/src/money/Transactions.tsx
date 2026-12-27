@@ -8,7 +8,6 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { C } from "@/components/theme";
 import { fromIsoDay, isoDay } from "@/lib/calendar";
 import { haptic } from "@/lib/haptics";
-import { useSizeClass } from "@/lib/useSizeClass";
 import type { Account, Transaction, TransactionFilter, TransactionPage } from "../../../money/src/shared/types";
 import { CategorySheet, useCategories, usePickCategory } from "./category";
 import { ChoiceSheet, DateRow, Picker, Search, SwitchRow, useAction, useDebounce } from "./Controls";
@@ -61,7 +60,7 @@ export function Transactions() {
 
 /** With an account, its own entries: `lead` is what stands above them, `options` what its menu adds. */
 export function Register({ accounts, account, lead, options = [] }: { accounts: Account[]; account?: Account; lead?: ReactNode; options?: BarItem[] }) {
-  const { path, api, go, editEntry, owner, format, settings, notify, suspended, active: isActive, refresh } = useMoney();
+  const { path, api, go, editEntry, owner, format, settings, notify, suspended, active: isActive, refresh, wide } = useMoney();
   const count = useMemo(() => new Intl.NumberFormat(settings.locale || "en-GB"), [settings.locale]);
   const { bottom } = useSafeAreaInsets();
   const [filter, setFilter] = useState(() => filters(path));
@@ -69,7 +68,6 @@ export function Register({ accounts, account, lead, options = [] }: { accounts: 
   const term = useDebounce(text);
   const [panel, show] = useState<"filter" | "csv" | "category" | "review">();
   const [sorting, sort] = useState<Transaction>();
-  const wide = useSizeClass().sizeClass === "regular";
   const [selection, select] = useState<number[] | null>(null);
   const { selected: detail, open, close: shut } = useSplit(wide);
   const [pinned, pin] = useState(Number(new URLSearchParams(path.split("?")[1]).get("open")) || undefined);

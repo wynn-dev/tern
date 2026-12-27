@@ -3,7 +3,7 @@ import { fetch } from "expo/fetch";
 import { router } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Alert, AppState } from "react-native";
+import { Alert, AppState, Keyboard } from "react-native";
 import { useStore } from "zustand";
 import { beforeSignOut, signOut, useToast } from "@/lib/client";
 import { backToEditor, backToFind, dispatch, placeStates, rootState } from "@/lib/nav";
@@ -90,6 +90,7 @@ function useSharedMoney(host: Host) {
   }, [host, session]);
   const find = useCallback((text?: unknown) => {
     if (typeof text === "string" && text.trim()) host.find.start(text.trim());
+    Keyboard.dismiss();
     if (!backToFind()) router.push("/find");
   }, [host]);
   const share = useCallback((kind: ExportKind) => {
@@ -168,6 +169,7 @@ export function useParkedEdit() {
 /** An entry's editor, once: reached again from Find opened over it, it's the same one. */
 function showEditor(id: number | null) {
   const name = String(id ?? "new");
+  Keyboard.dismiss();
   if (!backToEditor(name)) router.push({ pathname: "/edit-entry", params: { id: name } });
 }
 

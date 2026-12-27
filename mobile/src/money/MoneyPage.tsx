@@ -10,6 +10,7 @@ import { closeFindButton } from "@/components/CloseFind";
 import { UndoPill } from "@/components/UndoPill";
 import { C } from "@/components/theme";
 import { useSession } from "@/lib/session";
+import { useSheetInsets } from "@/lib/useSheetInsets";
 import { useSizeClass } from "@/lib/useSizeClass";
 import { Accounts } from "./Accounts";
 import { Closed, PAIR_FIRST } from "./Closed";
@@ -31,7 +32,9 @@ export function MoneyPage({ standalone }: { standalone?: boolean }) {
   const { grant, access, suspended, trouble, common, front, linked, unlink, find, error, retry } = useShared();
   const server = useSession(s => s.pairing?.token && s.pairing.deviceId ? s.pairing.server : "");
   const focused = useIsFocused();
-  const { left, right } = useSafeAreaInsets();
+  const screen = useSafeAreaInsets();
+  const sheet = useSheetInsets();
+  const { left, right } = standalone ? sheet : screen;
   const { fontScale } = useWindowDimensions();
   const regular = useSizeClass().sizeClass === "regular";
   const [bar, setBar] = useState<Bar | null>(null);
@@ -76,7 +79,7 @@ export function MoneyPage({ standalone }: { standalone?: boolean }) {
     if (grant && path === "/" && !standalone) grant.session.prefetchHome(grant.client);
   }, [grant, path, standalone]);
 
-  const value = useMemo(() => common && { ...common, path, go, back, mark, bar: setBar }, [common, path, go, back, mark]);
+  const value = useMemo(() => common && { ...common, path, go, back, mark, bar: setBar, wide: regular && !standalone }, [common, path, go, back, mark, regular, standalone]);
   const where = location(path);
   const Screen = where.section === "/accounts" ? Accounts : where.section === "/transactions" ? Transactions : where.section === "/settings" ? Preferences : Insights;
   const pages = pagesOf(where.section, grant?.role === "owner");
@@ -126,7 +129,7 @@ export function MoneyPage({ standalone }: { standalone?: boolean }) {
       </View>
       {/* the page's own actions along the bottom, as Calendar keeps Today and New Event there */}
       <Stack.Toolbar>{(grant && !suspended && bar?.items ? bar.items : []).map((item, index) => barItem(item, index))}</Stack.Toolbar>
-      <UndoPill />
+      <UndoPill sheet={standalone} />
     </>
   );
 }

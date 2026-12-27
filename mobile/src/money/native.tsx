@@ -39,6 +39,8 @@ type Money = {
   active(): boolean;
   suspended: boolean;
   bar(bar: Bar | null): void;
+  /** Room for a detail beside its list: the Duo unfolded, but not in a sheet over it. */
+  wide: boolean;
 };
 
 /**

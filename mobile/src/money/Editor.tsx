@@ -29,7 +29,7 @@ export function Editor({ id }: { id: number | null }) {
   }, [gone, focused, navigation]);
   const value = useMemo(() => {
     const back = () => navigation.goBack();
-    return common && { ...common, path: "/", go: back, back, mark: () => {}, bar: () => {},
+    return common && { ...common, path: "/", go: back, back, mark: () => {}, bar: () => {}, wide: false,
       // Save and Next: the next entry in this sheet, not one more over it
       editEntry: (target: EditTarget) => { const next = host.drafts.open(target); navigation.setParams({ id: String(next ?? "new") } as never); } };
   }, [common, navigation, host]);
