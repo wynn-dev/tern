@@ -23,7 +23,6 @@ export type Draft = {
   error?: string
 }
 type Currency = (accountId: number | null) => string
-type OnBudget = (accountId: number | null) => boolean
 
 const same = (a: unknown, b: unknown) =>
   JSON.stringify(a) === JSON.stringify(b)
@@ -49,24 +48,21 @@ export const editedFields = (draft: Draft) =>
 const TRANSFER: (keyof Values)[] = ["category", "budgetCategoryId", "received"]
 
 /**
- * What the entry has `now` that saving this edit clears, whatever the edit
+ * What the entry has `now` that saving this edit can clear, whatever the edit
  * holds for it, each with the edits that do it. A new transfer has no payee.
- * A transfer moved to where it takes no budget category loses that one, and
- * one that no longer is a transfer gets the category picked for it instead.
+ * A moved transfer may lose its budget category: that depends on which accounts
+ * are on budget when it is saved, which this frame can't be sure of. One that no
+ * longer is a transfer gets the category picked for it instead.
  */
 function clears(
   { initial, values }: Draft,
-  now: Values,
-  onBudget: OnBudget
+  now: Values
 ): { [key in keyof Values]?: (keyof Values)[] } {
   const was = initial.category?.type === "transfer"
   const to = values.category
   const moved =
     !same(to, initial.category) || values.accountId !== initial.accountId
-  const keeps =
-    to?.type === "transfer"
-      ? onBudget(values.accountId) && !onBudget(to.accountId)
-      : to?.type === "category" && to.id === now.budgetCategoryId
+  const keeps = to?.type === "category" && to.id === now.budgetCategoryId
   return {
     ...(to?.type === "transfer" && !was && now.payee && { payee: TRANSFER }),
     ...(was &&
@@ -78,21 +74,19 @@ function clears(
 
 /**
  * The fields this edit and the saved entry both changed, each its own way, and
- * those changed there that saving this edit would clear. An account nothing is
- * known of counts as on budget, which asks rather than clears.
+ * those changed there that saving this edit could clear.
  */
 export function clashes(
   draft: Draft,
   fresh: Transaction,
-  currency: Currency,
-  onBudget: OnBudget = () => true
+  currency: Currency
 ) {
   const now = initialValues(fresh, undefined, currency)
   // An amount is in its account's currency, so an account changed elsewhere to
   // one in another currency clashes with an amount typed here.
   const moved = currencies(draft.initial, currency) !== currencies(now, currency)
   const edited = editedFields(draft)
-  const cleared = clears(draft, now, onBudget)
+  const cleared = clears(draft, now)
   return FIELDS.filter(
     (key) =>
       (!sameField(key, draft.initial, now) &&
@@ -112,15 +106,14 @@ export function rebase(
   draft: Draft,
   fresh: Transaction,
   currency: Currency,
-  keep?: "mine" | "saved",
-  onBudget: OnBudget = () => true
+  keep?: "mine" | "saved"
 ): Draft | null {
-  const both = clashes(draft, fresh, currency, onBudget)
+  const both = clashes(draft, fresh, currency)
   if (both.length && !keep) return { ...draft, theirs: fresh }
   const initial = initialValues(fresh, undefined, currency)
   const values = { ...initial }
   const edited = editedFields(draft)
-  const cleared = clears(draft, initial, onBudget)
+  const cleared = clears(draft, initial)
   // Keeping a field the edit would clear means leaving out what clears it.
   const dropped =
     keep === "saved"
@@ -131,6 +124,10 @@ export function rebase(
   for (const key of edited)
     if (!dropped.includes(key))
       Object.assign(values, { [key]: draft.values[key] })
+  // A move can be asked about a budget category nobody edited here: keeping
+  // mine then keeps the one the edit shows, not the one just turned down.
+  if (keep === "mine" && both.includes("budgetCategoryId"))
+    values.budgetCategoryId = draft.values.budgetCategoryId
   if (
     values.amount !== initial.amount &&
     currency(values.accountId) !== currency(draft.values.accountId)

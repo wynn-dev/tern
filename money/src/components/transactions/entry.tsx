@@ -120,11 +120,6 @@ export function EntryPane({
       (account !== null && accounts.get(account)?.currency) || budgetCurrency,
     [accounts, budgetCurrency]
   )
-  const onBudget = useCallback(
-    (account: number | null) =>
-      account === null || (accounts.get(account)?.onBudget ?? true),
-    [accounts]
-  )
   const adding = id === "new"
   const entry = useQuery({
     ...transactionQueries.entry(adding ? 0 : id),
@@ -152,8 +147,8 @@ export function EntryPane({
     const kept = getDraft(id)
     if (!fresh || !kept || kept.saving || !accountList) return
     if (kept.base === fresh || kept.theirs === fresh) return
-    putDraft(id, rebase(kept, fresh, currency, undefined, onBudget))
-  }, [id, fresh, currency, onBudget, accountList])
+    putDraft(id, rebase(kept, fresh, currency))
+  }, [id, fresh, currency, accountList])
 
   const pane = useRef<HTMLElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
@@ -186,7 +181,7 @@ export function EntryPane({
       // Changed under the edit: nothing was written, and nothing is sent again
       // until the person has seen it and says so.
       const now = entryNow(e)
-      const moved = now ? rebase(mine, now, currency, undefined, onBudget) : mine
+      const moved = now ? rebase(mine, now, currency) : mine
       putDraft(
         id,
         moved && {
@@ -290,14 +285,13 @@ export function EntryPane({
           draft={draft}
           adding={adding}
           currency={currency}
-          onBudget={onBudget}
           onDiscard={() => {
             dropDraft(id)
             if (adding) onClose()
           }}
           onSave={() => void submit()}
           onKeep={(keep) =>
-            putDraft(id, rebase(draft, draft.theirs!, currency, keep, onBudget))
+            putDraft(id, rebase(draft, draft.theirs!, currency, keep))
           }
         />
       )}
@@ -310,7 +304,6 @@ function Unsaved({
   draft,
   adding,
   currency,
-  onBudget,
   onDiscard,
   onSave,
   onKeep,
@@ -318,7 +311,6 @@ function Unsaved({
   draft: Draft
   adding: boolean
   currency: (id: number | null) => string
-  onBudget: (id: number | null) => boolean
   onDiscard: () => void
   onSave: () => void
   onKeep: (keep: "mine" | "saved") => void
@@ -330,7 +322,7 @@ function Unsaved({
         {theirs ? (
           <>
             <p className="font-medium">Changed since you started</p>
-            {clashes(draft, theirs, currency, onBudget).map((key) => (
+            {clashes(draft, theirs, currency).map((key) => (
               <p key={key} className="truncate text-muted-foreground">
                 {LABELS[key]} is now {savedText(key, theirs, currency)}
               </p>

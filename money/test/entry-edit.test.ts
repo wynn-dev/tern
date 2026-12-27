@@ -14,7 +14,7 @@ import type { Transaction } from "@/shared/types"
 
 useTempHome()
 
-const ids = { main: 0, savings: 0, travel: 0, loan: 0, card: 0 }
+const ids = { main: 0, savings: 0, travel: 0, loan: 0 }
 let categories: number[] = []
 
 beforeAll(() => {
@@ -25,7 +25,6 @@ beforeAll(() => {
   ids.savings = account("Savings")
   ids.travel = account("Travel", "USD", false)
   ids.loan = account("Loan", "EUR", false)
-  ids.card = account("Card", "EUR", false)
   categories = data
     .listCategoryGroups()
     .flatMap((g) => g.categories)
@@ -199,9 +198,7 @@ test("a transfer asks before clearing a payee both picked", () => {
   })
 })
 
-test("a budget category is kept or asked about in the same way, where a move clears it", () => {
-  const onBudget = (id: number | null) =>
-    id === ids.main || id === ids.savings
+test("a budget category both changed is asked about once, where a move clears it", () => {
   const [a, b, c] = categories
   for (const picked of [b, c]) {
     const row = entry({ transferAccountId: ids.loan, categoryId: a })
@@ -211,17 +208,11 @@ test("a budget category is kept or asked about in the same way, where a move cle
       notes: "mine",
     })
     const fresh = data.updateTransaction("person", row.id, { categoryId: b })
-    expect(clashes(draft, fresh, currency, onBudget)).toEqual([
-      "budgetCategoryId",
-    ])
-    const mine = rebase(draft, fresh, currency, "mine", onBudget)!
-    expect(
-      rebase(mine, fresh, currency, undefined, onBudget)!.theirs
-    ).toBeUndefined()
+    expect(clashes(draft, fresh, currency)).toEqual(["budgetCategoryId"])
+    const mine = rebase(draft, fresh, currency, "mine")!
+    expect(rebase(mine, fresh, currency)!.theirs).toBeUndefined()
     expect(mine.values.category).toEqual(transferTo(ids.savings))
-    expect(
-      save(rebase(draft, fresh, currency, "saved", onBudget)!)
-    ).toMatchObject({
+    expect(save(rebase(draft, fresh, currency, "saved")!)).toMatchObject({
       categoryId: b,
       transferAccountId: ids.loan,
       notes: "mine",
@@ -229,23 +220,56 @@ test("a budget category is kept or asked about in the same way, where a move cle
   }
 })
 
-test("a move that keeps the budget category doesn't ask about the one both picked", () => {
-  const onBudget = (id: number | null) =>
-    id === ids.main || id === ids.savings
+test("a moved transfer asks about a corrected category, though its new account seems to keep it", () => {
   const [a, b] = categories
-  const change = (to: Values["category"]) => {
+  const fund = data.createAccount("person", {
+    name: "Fund",
+    type: "checking",
+    currency: "EUR",
+    onBudget: false,
+  }).id
+  const moved = () => {
     const row = entry({ transferAccountId: ids.loan, categoryId: a })
-    const draft = edit(row, { budgetCategoryId: b, category: to })
+    const draft = edit(row, { category: transferTo(fund), notes: "mine" })
     const fresh = data.updateTransaction("person", row.id, { categoryId: b })
-    expect(clashes(draft, fresh, currency, onBudget)).toEqual([])
-    return save(rebase(draft, fresh, currency, undefined, onBudget)!)
+    expect(clashes(draft, fresh, currency)).toEqual(["budgetCategoryId"])
+    expect(rebase(draft, fresh, currency)!.theirs).toBe(fresh)
+    return { draft, fresh }
   }
-  expect(change(transferTo(ids.card))).toMatchObject({
-    transferAccountId: ids.card,
+
+  // Use current: the entry stays where it was, with the corrected category
+  const one = moved()
+  expect(save(rebase(one.draft, one.fresh, currency, "saved")!)).toMatchObject({
+    transferAccountId: ids.loan,
     categoryId: b,
+    notes: "mine",
   })
-  // no longer a transfer, and filed under that very category
-  expect(change({ type: "category", id: b })).toMatchObject({
+
+  // Keep mine: the category the edit showed, asked about once
+  const two = moved()
+  const mine = rebase(two.draft, two.fresh, currency, "mine")!
+  expect(mine.values.budgetCategoryId).toBe(a)
+  expect(rebase(mine, two.fresh, currency)).toEqual(mine)
+  expect(save(mine)).toMatchObject({ transferAccountId: fund, categoryId: a })
+
+  // the account joined the budget meanwhile, which the frame hasn't read yet
+  const three = moved()
+  data.updateAccount("person", fund, { onBudget: true })
+  expect(
+    save(rebase(three.draft, three.fresh, currency, "mine")!)
+  ).toMatchObject({ transferAccountId: fund, categoryId: null })
+})
+
+test("a transfer refiled under the very category it was given elsewhere raises no question", () => {
+  const [a, b] = categories
+  const row = entry({ transferAccountId: ids.loan, categoryId: a })
+  const draft = edit(row, {
+    budgetCategoryId: b,
+    category: { type: "category", id: b },
+  })
+  const fresh = data.updateTransaction("person", row.id, { categoryId: b })
+  expect(clashes(draft, fresh, currency)).toEqual([])
+  expect(save(rebase(draft, fresh, currency)!)).toMatchObject({
     transferId: null,
     categoryId: b,
   })
