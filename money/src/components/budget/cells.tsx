@@ -1,5 +1,4 @@
-// The editable pieces of a budget row, shared by the desktop table, the
-// category details and the compact layout.
+// The editable pieces of a budget row, shared by the table and the open category.
 import { useEffect, useRef, useState } from "react"
 import { Link } from "@tanstack/react-router"
 import { useQuery } from "@tanstack/react-query"
@@ -125,7 +124,7 @@ export function AssignedCell({
           aria-keyshortcuts="ArrowDown ArrowUp"
           aria-label={`Planned for ${category.name}: ${formatMoney(category.budgeted, currency)}. Edit`}
           className={cn(
-            "min-h-11 w-full scroll-mt-12 scroll-mb-20 rounded-sm text-right tabular-nums underline decoration-border underline-offset-4 hover:bg-muted hover:decoration-current focus-visible:ring-2 focus-visible:ring-ring @lg:min-h-9",
+            "relative -mr-1.5 min-h-8 w-[calc(100%+0.375rem)] scroll-mt-12 scroll-mb-20 rounded-md pr-1.5 text-right tabular-nums underline decoration-border underline-offset-4 outline-none hover:bg-accent hover:decoration-current focus-visible:ring-2 focus-visible:ring-brand max-md:min-h-11",
             category.budgeted === 0 && "text-muted-foreground"
           )}
         >
@@ -196,7 +195,7 @@ function EditPlan({
       }}
     >
       <label className="grid gap-2 font-medium wrap-anywhere">
-        {category.name} · {formatMonthShort(month.month)} plan
+        {category.name} in {formatMonthShort(month.month)}
         <PlanInput
           aria-label={`Planned for ${category.name}`}
           currency={currency}
@@ -257,7 +256,7 @@ export function SpentLink({ month, category, currency }: CellProps) {
       search={entries(month.month, category.id)}
       aria-label={`${category.name} entries: ${formatMoney(spent, currency)} net used`}
       className={cn(
-        "inline-flex min-h-9 drill items-center text-right",
+        "relative inline-flex min-h-8 drill items-center text-right",
         spent === 0 && "text-muted-foreground"
       )}
     >

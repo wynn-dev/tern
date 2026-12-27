@@ -9,8 +9,8 @@ import { Action } from "@/components/detail"
 import { usePlaceMemory } from "@/embedded/place"
 import { cn } from "@/lib/utils"
 
-/** The room a page has, and whether a list and its detail fit beside each other. */
-export function useSplit() {
+/** The room a page has, and whether a list and its detail (at least `min` of it) fit beside each other. */
+export function useSplit(min = 720) {
   const frame = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
   useLayoutEffect(() => {
@@ -25,7 +25,7 @@ export function useSplit() {
   return {
     frame,
     width,
-    split: width >= 720,
+    split: width >= min,
     /** The list's width beside a detail, as Mail's. */
     index: width < 900 ? 320 : Math.min(540, Math.max(360, width * 0.35)),
   }
@@ -33,14 +33,18 @@ export function useSplit() {
 
 export function Split({
   title,
+  beside,
   note,
   actions,
   list,
   pane,
   stack,
   covered = false,
+  table = false,
 }: {
   title: ReactNode
+  /** A control that belongs to the title, such as which month. */
+  beside?: ReactNode
   /** Quiet words beside the title, as Mail's "10 unread". */
   note?: ReactNode
   actions?: ReactNode
@@ -50,21 +54,34 @@ export function Split({
   /** One column's content; without it, the list or, `covered`, the pane has the page. */
   stack?: ReactNode
   covered?: boolean
+  /** The list is a table: it gets the room, and the pane a side of it. */
+  table?: boolean
 }) {
-  const { frame, width, split, index } = useSplit()
-  const header = <ListHeader title={title} note={note} actions={actions} />
+  // a table with nothing open needs its width more than what stands beside it
+  const { frame, width, split, index } = useSplit(
+    table && stack !== undefined ? 980 : 720
+  )
+  const side = Math.min(420, Math.max(340, width * 0.34))
+  const header = <ListHeader {...{ title, beside, note, actions }} />
   let content: ReactNode = null
   if (split)
     content = (
       <>
         <div
           className="flex min-w-0 shrink-0 flex-col border-r"
-          style={{ width: index }}
+          style={{ width: table ? width - side : index }}
         >
           {header}
           <Scroller name="list">{list}</Scroller>
         </div>
-        {pane}
+        <div
+          className={cn(
+            "flex min-w-0 flex-1",
+            table && "[--gutter:--spacing(6)]"
+          )}
+        >
+          {pane}
+        </div>
       </>
     )
   else if (width && stack !== undefined)
@@ -88,7 +105,10 @@ export function Split({
       </>
     )
   return (
-    <div ref={frame} className="relative min-h-0 flex-1">
+    <div
+      ref={frame}
+      className="relative min-h-0 flex-1 [--gutter:--spacing(8)]"
+    >
       <div className="absolute inset-0 flex">{content}</div>
     </div>
   )
@@ -97,16 +117,19 @@ export function Split({
 /** Mail's list header: 56px, the view's name, a quiet count and what it can do. */
 export function ListHeader({
   title,
+  beside,
   note,
   actions,
 }: {
   title: ReactNode
+  beside?: ReactNode
   note?: ReactNode
   actions?: ReactNode
 }) {
   return (
-    <header className="flex h-14 shrink-0 items-center gap-2 pr-3 pl-5">
+    <header className="@container/header flex h-14 shrink-0 items-center gap-2 pr-3 pl-5">
       <h1 className="truncate text-headline">{title}</h1>
+      {beside}
       {note && (
         <span className="min-w-0 truncate text-[12px] text-muted-foreground tabular-nums">
           {note}
@@ -192,7 +215,7 @@ export function Pane({
   const body = (
     <div
       className={cn(
-        "@container mx-auto w-full px-8 max-md:px-5",
+        "@container mx-auto w-full px-(--gutter) max-md:px-5",
         row ? "max-w-[640px] pt-6 max-md:pt-2" : "max-w-[860px]"
       )}
     >
@@ -203,7 +226,9 @@ export function Pane({
     <header
       className={cn(
         "flex h-14 shrink-0 items-center",
-        row ? "gap-0.5 px-5 max-md:px-2" : "gap-2 px-8 max-md:px-5"
+        row
+          ? "gap-0.5 px-[calc(var(--gutter)-0.75rem)] max-md:px-2"
+          : "gap-2 px-(--gutter) max-md:px-5"
       )}
     >
       {onClose && (
