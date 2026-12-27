@@ -109,6 +109,7 @@ export function AmountInput({
       <InputGroupInput
         id={id}
         name={name}
+        aria-label="Amount"
         inputMode="decimal"
         autoComplete="off"
         placeholder={formatAmountInput(0, currency)}

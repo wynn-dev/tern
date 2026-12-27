@@ -348,6 +348,7 @@ function DeleteDialog({
                 : "Move its money to"}
             </span>
             <CategoryPicker
+              inlineLabel="Move to"
               value={target}
               onChange={setTarget}
               exclude={ids}

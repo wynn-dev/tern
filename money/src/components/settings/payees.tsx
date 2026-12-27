@@ -135,6 +135,7 @@ export function PayeesSettings() {
           <SearchIcon />
         </InputGroupAddon>
         <InputGroupInput
+          aria-label="Search payees"
           placeholder="Search payees"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
@@ -269,6 +270,7 @@ function PayeeRow({
         <div className="flex items-center gap-0.5">
           <CategoryPicker
             variant="inline"
+            inlineLabel={`Default category for ${payee.name}`}
             placeholder="None"
             value={
               payee.defaultCategoryId === null
@@ -278,7 +280,7 @@ function PayeeRow({
             onChange={(choice) => {
               if (choice.type === "category") onCategory(choice.id)
             }}
-            className="max-w-28 @max-xs:max-w-20 md:max-w-40"
+            className="max-w-28 text-[13px] @max-xs:max-w-20 md:max-w-40"
           />
           {payee.defaultCategoryId !== null && (
             <Button
