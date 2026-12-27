@@ -52,7 +52,8 @@ const TRANSFER: (keyof Values)[] = ["category", "budgetCategoryId", "received"]
  * holds for it, each with the edits that do it. A new transfer has no payee.
  * A moved transfer may lose its budget category: that depends on which accounts
  * are on budget when it is saved, which this frame can't be sure of. One that no
- * longer is a transfer gets the category picked for it instead.
+ * longer is a transfer gets the category picked for it instead. A move the
+ * entry has already made clears nothing.
  */
 function clears(
   { initial, values }: Draft,
@@ -60,11 +61,16 @@ function clears(
 ): { [key in keyof Values]?: (keyof Values)[] } {
   const was = initial.category?.type === "transfer"
   const to = values.category
-  const moved =
-    !same(to, initial.category) || values.accountId !== initial.accountId
+  const moved = (["category", "accountId"] as const).some(
+    (key) =>
+      !same(values[key], initial[key]) && !same(values[key], now[key])
+  )
   const keeps = to?.type === "category" && to.id === now.budgetCategoryId
   return {
-    ...(to?.type === "transfer" && !was && now.payee && { payee: TRANSFER }),
+    ...(to?.type === "transfer" &&
+      !same(to, initial.category) &&
+      now.category?.type !== "transfer" &&
+      now.payee && { payee: TRANSFER }),
     ...(was &&
       moved &&
       now.budgetCategoryId !== null &&
@@ -114,11 +120,16 @@ export function rebase(
   const values = { ...initial }
   const edited = editedFields(draft)
   const cleared = clears(draft, initial)
-  // Keeping a field the edit would clear means leaving out what clears it.
+  // Keeping a field the edit would clear means leaving out what clears it: for
+  // what was received, a transfer taken off or moved here and not there.
+  const transferred =
+    edited.includes("category") && !sameField("category", draft.values, initial)
   const dropped =
     keep === "saved"
       ? both.flatMap((key) =>
-          key === "category" ? TRANSFER : [key, ...(cleared[key] ?? [])]
+          key === "category" || (key === "received" && transferred)
+            ? TRANSFER
+            : [key, ...(cleared[key] ?? [])]
         )
       : []
   for (const key of edited)
