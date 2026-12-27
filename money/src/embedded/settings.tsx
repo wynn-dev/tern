@@ -55,7 +55,7 @@ export function LedgerRulesSettings() {
                         `Transfer to ${rule.transferAccountName}`,
                     ]
                       .filter(Boolean)
-                      .join(" · ")}
+                      .join(", ")}
                   </p>
                 </li>
               ))}
