@@ -464,7 +464,9 @@ function MapStep({
   // page never reloads) doesn't have it yet.
   const status = useQuery({ ...ebQueries.status(), refetchOnMount: "always" })
   const accounts = useQuery(queries.accounts())
-  const link = status.isError ? undefined : status.data?.links.find((l) => l.id === linkId)
+  const link = status.isError
+    ? undefined
+    : status.data?.links.find((l) => l.id === linkId)
   const rows = useMemo(
     () => link?.accounts.filter((a) => a.accountId === null) ?? [],
     [link]
@@ -570,7 +572,7 @@ function MapStep({
             <ItemContent className="min-w-0">
               <ItemTitle className="truncate">{row.name}</ItemTitle>
               <ItemDescription className="tabular-nums">
-                {[row.identifier, row.currency].filter(Boolean).join(" · ")}
+                {[row.identifier, row.currency].filter(Boolean).join(", ")}
               </ItemDescription>
             </ItemContent>
             <ItemActions>

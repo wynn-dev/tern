@@ -499,7 +499,7 @@ function ChangeChip({ id, onRemove }: { id: number; onRemove: () => void }) {
   return (
     <Chip onRemove={onRemove}>
       {entry
-        ? `Changed by ${sourceName(entry.actor)} · ${formatDayTime(entry.at)}`
+        ? `Changed by ${sourceName(entry.actor)}, ${formatDayTime(entry.at)}`
         : "Changed in one Activity entry"}
     </Chip>
   )

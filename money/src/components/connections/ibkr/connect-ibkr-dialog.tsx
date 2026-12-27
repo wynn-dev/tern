@@ -194,7 +194,7 @@ function AccountList({
             </Link>
             <div className="text-muted-foreground">
               {a.maskedId}
-              {a.asOf && ` · as of ${formatDate(a.asOf)}`}
+              {a.asOf && `, as of ${formatDate(a.asOf)}`}
             </div>
           </div>
           {a.value !== null && <Money cents={a.value} currency={a.currency} />}

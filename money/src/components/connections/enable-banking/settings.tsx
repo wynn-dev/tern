@@ -113,7 +113,7 @@ function Banks({ status: s }: { status: EnableBankingStatus }) {
         INTERVALS.find((i) => i.hours === s.syncHours)?.label.toLowerCase(),
       ]
         .filter(Boolean)
-        .join(" · ")}
+        .join(", ")}
       action={
         <>
           <Button
@@ -154,7 +154,7 @@ function Banks({ status: s }: { status: EnableBankingStatus }) {
             {s.privateKey.setAt && (
               <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
                 Key added {formatDate(s.privateKey.setAt.slice(0, 10))}
-                {app && ` · ${app.name}`}
+                {app && `, ${app.name}`}
               </DropdownMenuLabel>
             )}
           </RowMenu>
@@ -221,13 +221,13 @@ function Banks({ status: s }: { status: EnableBankingStatus }) {
       )}
       {app && !app.redirectRegistered && (
         <SettingsRow title="Register this URL" htmlFor="eb-redirect">
-          <span className="hidden shrink-0 text-sm text-warning sm:inline">
+          <span className="shrink-0 text-[13px] text-warning max-sm:hidden @max-xs:inline">
             Not registered
           </span>
           <CopyField
             id="eb-redirect"
             value={s.redirectUrl}
-            className="w-[24rem] min-w-0 shrink"
+            className="w-[24rem] min-w-0 shrink @max-xs:w-full"
           />
         </SettingsRow>
       )}
@@ -389,12 +389,12 @@ function LinkRow({ link }: { link: BankLink }) {
               : "No accounts chosen"}
             {unlinked.length > 0 &&
               linked.length > 0 &&
-              ` · ${
+              `, ${
                 unlinked.length <= 2
                   ? unlinked.map((a) => a.name).join(", ")
                   : `${unlinked.length} others`
               } not synced`}
-            {" · "}
+            {", "}
             {syncing ? "syncing…" : <Synced at={link.lastSyncAt} />}
           </>
         }

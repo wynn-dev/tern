@@ -591,7 +591,10 @@ function Fields({
           >
             <SelectTrigger
               id="t-account"
-              className={cn(QUIET, "data-[size=default]:h-8")}
+              className={cn(
+                QUIET,
+                "data-[size=default]:h-8 *:data-[slot=select-value]:block *:data-[slot=select-value]:truncate"
+              )}
               aria-invalid={!!draft?.error && v.accountId === null}
             >
               <SelectValue placeholder="Pick an account" />

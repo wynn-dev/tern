@@ -398,7 +398,7 @@ function AccountForm({
                     {currency !== budgetCurrency ||
                     type === "investment" ||
                     type === "loan"
-                      ? "Tracking only · not part of the budget"
+                      ? "Tracking only, not part of the budget"
                       : "Included in your budget"}
                   </p>
                   {schwab && (

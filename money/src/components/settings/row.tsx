@@ -5,8 +5,8 @@ import { Section } from "@/components/page"
 
 /**
  * A settings row: the title at the left, its control at the right, a
- * separator under it. No description: a row that needs explaining has the
- * wrong title.
+ * separator under it, or the control under the title where there's no room
+ * for both. No description: a row that needs explaining has the wrong title.
  */
 export function SettingsRow({
   title,
@@ -24,7 +24,7 @@ export function SettingsRow({
     <Field
       orientation="horizontal"
       className={cn(
-        "min-h-12 justify-between gap-4 border-b border-rule py-2 text-[13px] last:border-b-0 sm:gap-6",
+        "min-h-12 justify-between gap-4 border-b border-rule py-2 text-[13px] last:border-b-0 sm:gap-6 @max-xs:flex-col @max-xs:items-stretch @max-xs:gap-1.5 @max-xs:py-3",
         className
       )}
     >
@@ -40,7 +40,7 @@ export function SettingsRow({
           {title}
         </FieldTitle>
       )}
-      <div className="flex min-w-0 items-center justify-end gap-2">
+      <div className="flex min-w-0 items-center justify-end gap-2 @max-xs:flex-wrap @max-xs:justify-start">
         {children}
       </div>
     </Field>
@@ -82,6 +82,8 @@ export function SettingsSection({
 /** Muted text beside a control: a fixed value's reason, a disabled button's wait. */
 export function Aside({ children }: { children: ReactNode }) {
   return (
-    <span className="truncate text-[13px] text-muted-foreground">{children}</span>
+    <span className="truncate text-[13px] text-muted-foreground">
+      {children}
+    </span>
   )
 }

@@ -1,5 +1,5 @@
 import { ChevronDownIcon } from "lucide-react"
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { RANGES } from "./search"
 import type { RangeId, ReportSearch } from "./search"
 import type { Account } from "@/shared/types"
@@ -45,6 +45,9 @@ export function ReportFilters({
   accounts: Account[]
 }) {
   const [customOpen, setCustomOpen] = useState(false)
+  // The select takes focus back as it closes, which would shut the calendar
+  // again, so the calendar opens after that.
+  const pickDates = useRef(false)
   const range = search.range ?? "12m"
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-1">
@@ -53,14 +56,21 @@ export function ReportFilters({
         onValueChange={(value: RangeId) => {
           if (value === "custom") {
             onChange({ range: "custom", from: search.from, to: search.to })
-            setCustomOpen(true)
+            pickDates.current = true
           } else onChange({ range: value, from: undefined, to: undefined })
         }}
       >
         <SelectTrigger className={FILTER} aria-label="Range">
           <SelectValue />
         </SelectTrigger>
-        <SelectContent>
+        <SelectContent
+          onCloseAutoFocus={(event) => {
+            if (!pickDates.current) return
+            pickDates.current = false
+            event.preventDefault()
+            setCustomOpen(true)
+          }}
+        >
           {RANGES.filter((r) => r.id !== "custom").map((r) => (
             <SelectItem key={r.id} value={r.id}>
               {r.label}
@@ -122,6 +132,7 @@ function CustomRange({
       <PopoverContent className="w-auto p-0" align="start">
         <Calendar
           mode="range"
+          weekStartsOn={1}
           numberOfMonths={mobile ? 1 : 2}
           defaultMonth={
             draft?.from ?? asDate(`${addMonths(currentMonth(), -1)}-01`)

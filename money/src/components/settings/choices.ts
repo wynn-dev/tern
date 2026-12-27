@@ -90,5 +90,5 @@ export function localeSample(tag: string): string {
     month: "short",
     timeZone: "UTC",
   }).format(new Date(Date.UTC(2026, 10, 12)))
-  return `${number} · ${date}`
+  return `${number}, ${date}`
 }

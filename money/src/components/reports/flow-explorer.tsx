@@ -122,7 +122,7 @@ export function FlowExplorer<T extends Flow>({
         />
       )}
       {label}
-      <ArrowUpRightIcon className="size-3.5" />
+      <ArrowUpRightIcon className="size-3.5 @max-[15rem]:hidden" />
     </Link>
   )
   const line = (
@@ -132,11 +132,11 @@ export function FlowExplorer<T extends Flow>({
     signed = false,
     shown: React.ReactNode = money(value, signed)
   ) => (
-    <div className="[grid-column:1/-1] grid min-h-8 grid-cols-subgrid items-center gap-x-3 last:border-t last:font-medium max-md:min-h-10">
+    <div className="[grid-column:1/-1] grid min-h-8 grid-cols-subgrid items-center gap-x-2.5 @max-[15rem]:gap-x-1.5 last:border-t last:font-medium max-md:min-h-10">
       <span>{label}</span>
-      <span className="text-right">{shown}</span>
+      <span className="text-right whitespace-nowrap">{shown}</span>
       {before && (
-        <span className="text-right text-muted-foreground">
+        <span className="text-right whitespace-nowrap text-muted-foreground">
           {old === undefined ? "—" : money(value - old, true)}
         </span>
       )}

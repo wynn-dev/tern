@@ -38,7 +38,7 @@ export function DeleteDialog({
           </AlertDialogTitle>
           <AlertDialogDescription>
             {rows.length === 1
-              ? `${payeeText(rows[0]) || "Transaction"} · ${rows[0].accountName}`
+              ? `${payeeText(rows[0]) || "Transaction"}, ${rows[0].accountName}`
               : `${rows.length} selected`}
             {extra > 0 &&
               ` plus ${extra} matching transfer ${extra === 1 ? "entry" : "entries"} in other accounts.`}

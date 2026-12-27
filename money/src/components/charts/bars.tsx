@@ -10,6 +10,8 @@ import {
   YAxis,
 } from "recharts"
 import type { Series, TooltipRow, XFormat } from "./common"
+import { roundTicks } from "./ticks"
+import { useIsMobile } from "@/hooks/use-mobile"
 import { cn } from "@/lib/utils"
 import { formatMoney } from "@/lib/format"
 import { ChartContainer, ChartTooltip } from "@/components/ui/chart"
@@ -89,6 +91,7 @@ export function Bars<T extends Row>({
   selectionLabel?: string
   className?: string
 }) {
+  const mobile = useIsMobile()
   const selecting = selectedIndex !== undefined && onBarClick !== undefined
   const ranked = variant === "ranked"
   const format: XFormat =
@@ -113,20 +116,13 @@ export function Bars<T extends Row>({
     return seriesColor(series, index)
   }
 
-  // Three labels: the low, zero and the high when values cross zero, so the
-  // middle label is always the baseline and never an odd in-between amount.
-  const values = data.flatMap((row) =>
-    series.flatMap((s) =>
-      typeof row[s.key] === "number" ? [row[s.key] as number] : []
+  const ticks = roundTicks(
+    data.flatMap((row) =>
+      series.flatMap((s) =>
+        typeof row[s.key] === "number" ? [row[s.key] as number] : []
+      )
     )
   )
-  const low = Math.min(0, ...values)
-  const high = Math.max(0, ...values)
-  const ticks = values.every((v) => !v)
-    ? [0]
-    : low < 0 && high > 0
-      ? [low, 0, high]
-      : undefined
 
   const categoryKey: string = category
   return (
@@ -180,14 +176,10 @@ export function Bars<T extends Row>({
               />
               <YAxis
                 {...yAxisProps}
-                tickCount={3}
                 fontSize={11}
                 allowDecimals={false}
                 ticks={ticks}
-                domain={[
-                  (min: number) => Math.min(0, min),
-                  (max: number) => Math.max(0, max),
-                ]}
+                domain={[ticks[0], ticks[ticks.length - 1]]}
                 tickFormatter={moneyTick(currency)}
               />
             </>
@@ -224,6 +216,10 @@ export function Bars<T extends Row>({
               key={s.key}
               dataKey={key(s)}
               fill={seriesColor(series, i)}
+              // A fixed size keeps a group's bars together when few share the width.
+              barSize={
+                !ranked && data.length <= (mobile ? 3 : 6) ? 18 : undefined
+              }
               maxBarSize={ranked ? 14 : 18}
               radius={ranked ? [0, 2, 2, 0] : [2, 2, 0, 0]}
               isAnimationActive={false}

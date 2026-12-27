@@ -199,7 +199,7 @@ function Connected({ status }: { status: IbkrStatus }) {
           }
           detail={
             <>
-              {a.maskedId} ·{" "}
+              {a.maskedId},{" "}
               {running ? (
                 "pulling…"
               ) : (

@@ -177,12 +177,12 @@ export function Explorer({
   return (
     <>
       {length > 1 && plot}
-      <div className="grid min-w-0 gap-y-7 @3xl:grid-cols-[14rem_minmax(0,1fr)] @3xl:gap-x-6 @4xl:grid-cols-[19rem_minmax(0,1fr)] @4xl:gap-x-10">
+      <div className="grid min-w-0 gap-y-7 @3xl:grid-cols-[fit-content(17rem)_minmax(0,1fr)] @3xl:gap-x-6 @4xl:grid-cols-[19rem_minmax(0,1fr)] @4xl:gap-x-10">
         <section
           id="report-detail"
           tabIndex={-1}
           aria-label="Selected period"
-          className="min-w-0 scroll-mt-4 border-t pt-3 outline-none @3xl:sticky @3xl:top-0 @3xl:self-start"
+          className="min-w-0 scroll-mt-4 border-t pt-3 outline-none @3xl:sticky @3xl:top-0 @3xl:min-w-56 @4xl:min-w-0 @3xl:self-start"
         >
           <div className="flex min-h-8 items-center justify-between gap-1">
             <h3 className="text-title" aria-live="polite">
