@@ -71,6 +71,13 @@ export function checkEntries(originals: Transaction[], current: Transaction[]) {
   }
 }
 
+/** Gives one entry another category and nothing else, only if it is still as it was read. */
+export async function categorize(api: Api, row: Transaction, categoryId: number | null) {
+  const path = `/transactions/${row.id}`;
+  checkEntries([row], [await api<Transaction>(path)]);
+  return api<Transaction>(path, { method: "PATCH", body: { categoryId } });
+}
+
 export function changes(row: Transaction, input: NewTransaction): TransactionPatch {
   const patch: TransactionPatch = {};
   if (input.accountId !== row.accountId) patch.accountId = input.accountId;

@@ -3,7 +3,9 @@ import { SymbolView, type SymbolViewProps } from "expo-symbols";
 import { NativeLinkPreview, NativeLinkPreviewAction } from "expo-router/build/link/preview/native";
 import { Children, Fragment, isValidElement, useState, type ReactNode, type Ref } from "react";
 import { DynamicColorIOS, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions, type TextInputInstance, type ColorValue, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
+import { AccountDot } from "@/components/AccountDot";
 import { C } from "@/components/theme";
+import { shapeAt } from "@/lib/accountMark";
 import { haptic } from "@/lib/haptics";
 import { digits } from "./data";
 
@@ -262,6 +264,28 @@ export function EntryMark({ category, transfer, uncategorized, size }: { categor
   return <Mark text={category} hue={category} icon={symbolOf(category)} size={size} />;
 }
 
+/** Tern's own account colours, in Mail's order: an account keeps its dot wherever it is listed, on the web too. */
+const ACCOUNTS = ["#6366f1", "#10b981", "#f59e0b", "#ec4899", "#06b6d4", "#8b5cf6", "#ef4444", "#84cc16"];
+export const accountColor = (id: number) => ACCOUNTS[(Math.max(1, id) - 1) % ACCOUNTS.length];
+
+/** Whose an entry is, as a mail row says it: the account's dot, then its name. */
+export function AccountName({ id, name, size = 8, style }: { id: number; name: string; size?: number; style?: StyleProp<TextStyle> }) {
+  return <View style={styles.accountName}>
+    <AccountDot color={accountColor(id)} shape={shapeAt(id - 1)} size={size} />
+    <Text numberOfLines={1} style={[type.subhead, { flexShrink: 1 }, style]}>{name}</Text>
+  </View>;
+}
+
+/** An action within what you're reading, as Mail's Reply and Find Time are: its symbol, then a word. */
+export function InlineAction({ title, icon, onPress, disabled, destructive }: { title: string; icon: Symbol; onPress(): void; disabled?: boolean; destructive?: boolean }) {
+  const color = destructive ? tone.negative : C.label;
+  return <Pressable accessibilityRole="button" accessibilityLabel={title} disabled={disabled} onPress={onPress}
+    style={({ pressed }) => [styles.inline, (pressed || disabled) && { opacity: 0.5 }]}>
+    <SymbolView name={icon} size={17} tintColor={color} accessibilityElementsHidden importantForAccessibility="no" />
+    <Text numberOfLines={1} maxFontSizeMultiplier={1.6} style={[styles.inlineText, { color }]}>{title}</Text>
+  </Pressable>;
+}
+
 /** A list's day or group heading: its name, and a quiet figure at the far end (the day's net, a group's total). */
 export function DayHeader({ title, detail }: { title: string; detail?: string }) {
   return <View accessibilityRole="header" accessible style={styles.day}>
@@ -301,5 +325,8 @@ const styles = StyleSheet.create({
   item: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 52, paddingVertical: 10, paddingHorizontal: MARGIN },
   icon: { width: 26, height: 22 },
   textAction: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 48, paddingHorizontal: MARGIN },
+  accountName: { flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 1 },
+  inline: { flexDirection: "row", alignItems: "center", minHeight: 44, gap: 7, flexShrink: 1 },
+  inlineText: { fontSize: 15, fontWeight: "600", flexShrink: 1 },
   track: { height: 3, borderRadius: 2, backgroundColor: C.fill, overflow: "hidden" },
 });

@@ -9,7 +9,8 @@ import type { Account, ApplyRulesResult, Payee, Rule, RuleInput, RuleTest } from
 import { currencies } from "./Accounts";
 import { Connections } from "./Connections";
 import { confirm, Picker, Search, useAction } from "./Controls";
-import { useCategories, usePayees } from "./Entry";
+import { useCategories } from "./category";
+import { usePayees } from "./Entry";
 import { EntryMark, Hero, Item, Note, TextAction, tone, type } from "./design";
 import { transactionDay } from "./format";
 import { Button, Field, Group, Load, Page, Row, Sheet, useBar, useMoney, useRead } from "./native";
