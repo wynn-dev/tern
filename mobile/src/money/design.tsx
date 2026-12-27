@@ -274,9 +274,10 @@ export const accountColor = (id: number) => ACCOUNTS[(Math.max(1, id) - 1) % ACC
 
 /** Whose an entry is, as a mail row says it: the account's dot, then its name. */
 export function AccountName({ id, name, size = 8, style }: { id: number; name: string; size?: number; style?: StyleProp<TextStyle> }) {
+  const big = useWindowDimensions().fontScale >= 1.35;
   return <View style={styles.accountName}>
     <AccountDot color={accountColor(id)} shape={shapeAt(id - 1)} size={size} />
-    <Text numberOfLines={1} style={[type.subhead, { flexShrink: 1 }, style]}>{name}</Text>
+    <Text numberOfLines={big ? 2 : 1} style={[type.subhead, { flexShrink: 1 }, style]}>{name}</Text>
   </View>;
 }
 

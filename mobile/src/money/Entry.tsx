@@ -187,14 +187,18 @@ export function EntryEditor({ id, accounts, close }: { id: number | null; accoun
  * One line of an entry that opens something: its mark where a message has its sender's, what it is, and a quieter line.
  * Category and a transfer's other side are both this.
  */
-function Lead({ mark, title, line, warn, value, icon, label, hint, onPress }: {
-  mark: ReactNode; title: string; line?: string; warn?: boolean; value?: string; icon: "chevron.right" | "chevron.up.chevron.down"; label: string; hint: string; onPress?(): void;
+function Lead({ mark, title, line, warn, value, icon, label, hint, tight, onPress }: {
+  mark: ReactNode; title: string; line?: string; warn?: boolean; value?: string; icon: "chevron.right" | "chevron.up.chevron.down"; label: string; hint: string;
+  /** Larger text in the pane beside the list: the words need the mark's room. */
+  tight?: boolean; onPress?(): void;
 }) {
+  const { fontScale } = useWindowDimensions();
+  const [width, setWidth] = useState<number>();
   const body = <>
-    {mark}
-    <View style={{ flex: 1, gap: 1 }}>
-      <Text numberOfLines={2} style={[type.headline, warn && { color: tone.warning }]}>{title}</Text>
-      {line ? <Text numberOfLines={2} style={type.subhead}>{line}</Text> : null}
+    {tight ? null : mark}
+    <View style={{ flex: 1, gap: 1 }} onLayout={event => setWidth(event.nativeEvent.layout.width)}>
+      <Text numberOfLines={2} style={[type.headline, { fontSize: wordSize(title, 17, width, fontScale, 11) }, warn && { color: tone.warning }]}>{title}</Text>
+      {line ? <Text numberOfLines={fontScale >= 1.35 ? 4 : 2} style={type.subhead}>{line}</Text> : null}
     </View>
     {value ? <Text numberOfLines={1} style={type.figure}>{value}</Text> : null}
     {onPress ? <SymbolView name={icon} size={13} weight="semibold" tintColor={C.tertiary} accessibilityElementsHidden importantForAccessibility="no" /> : null}
@@ -236,6 +240,7 @@ export function Entry({ id, close, split }: { id: number; close?: () => void; sp
   if (!unit) return <Load error={new Error("This transaction’s account no longer exists.")} retry={() => { void entry.refetch(); void accounts.refetch(); }} />;
   const name = transactionTitle(row);
   const size = wordSize(name, 26, width, Math.min(fontScale, 1.8));
+  const tight = split && fontScale >= 1.35;
   const transfer = !!row.transferId;
   // with an edit of it waiting, a category picked here is part of that edit
   const picked = edit?.form && edit.form.categoryId !== row.categoryId;
@@ -276,10 +281,10 @@ export function Entry({ id, close, split }: { id: number; close?: () => void; sp
       </View>
       <SymbolView name="chevron.right" size={13} weight="semibold" tintColor={C.tertiary} accessibilityElementsHidden importantForAccessibility="no" />
     </Pressable>}
-    {transfer && <Lead mark={<EntryMark category="" transfer size={40} />} title={row.transferAccountName ?? "Transfer"} line="Other side of the transfer" icon="chevron.right"
+    {transfer && <Lead tight={tight} mark={<EntryMark category="" transfer size={40} />} title={row.transferAccountName ?? "Transfer"} line="Other side of the transfer" icon="chevron.right"
       value={row.transferAmount != null ? format(row.transferAmount, currency(row.transferAccountId!)) : undefined}
       label={`Transfer, ${row.transferAccountName ?? "other account"}`} hint="Opens the other side" onPress={() => go(`/transactions/${row.transferId}`)} />}
-    {(takes || row.categoryName) && <Lead mark={<EntryMark category={categoryName ?? ""} uncategorized={!categoryName} size={40} />}
+    {(takes || row.categoryName) && <Lead tight={tight} mark={<EntryMark category={categoryName ?? ""} uncategorized={!categoryName} size={40} />}
       title={categoryName ?? "Uncategorized"} warn={!categoryName} line={picked ? "Not saved yet" : categoryName ? category?.detail ?? "Category" : "Choose a category"} icon="chevron.up.chevron.down"
       label={`Category, ${categoryName ?? "none"}${picked ? ", not saved yet" : ""}`} hint="Changes the category" onPress={takes && !busy ? () => pick(true) : undefined} />}
     {last && <View style={styles.suggest}><Pressable accessibilityRole="button" accessibilityLabel={`Use ${last.name}, as last time`} disabled={busy} onPress={() => void assign(row, last)}

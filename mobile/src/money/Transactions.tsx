@@ -225,7 +225,7 @@ export function Register({ accounts, account, lead, options = [] }: { accounts: 
             {/* two lines, each with its own end, as a mail row's: a long name only ever gives way to the figure beside it */}
             <View style={[styles.label, !lastOfDay && styles.rule]}>
               <View style={[styles.sides, big && styles.stacked]}>
-                <Text style={[styles.payee, big ? { flexGrow: 1 } : { flex: 1 }]} numberOfLines={big ? 2 : 1}>{name}</Text>
+                <Text style={[styles.payee, { flexGrow: 1, flexShrink: big ? 0 : 1, flexBasis: big ? "auto" : 0 }]} numberOfLines={big ? 2 : 1}>{name}</Text>
                 {/* a row swiped open to Edit and Delete is narrower: the figures get smaller rather than cut off */}
                 <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} style={[type.figure, styles.number, income && { color: tone.positive }]}>{format(item.amount, unit, true)}</Text>
               </View>
