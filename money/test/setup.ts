@@ -4,6 +4,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, beforeAll } from "bun:test"
 import { closeDatabase } from "@/server/db"
+import { runLedger } from "@/server/tern/ledger"
+import { matchOperation } from "@/server/tern/operations"
 
 /** Points florin at a fresh data folder for the calling test file. */
 export function useTempHome(): { dir: string } {
@@ -24,4 +26,12 @@ export function useTempHome(): { dir: string } {
     rmSync(state.dir, { recursive: true, force: true })
   })
   return state
+}
+
+/** Runs a ledger operation by its Money page path, as Tern does. */
+export function ledgerRequest(method: string, path: string, body: unknown) {
+  const operation = matchOperation(method, path.replace(/^\/api/, ""))
+  if (!operation || operation.ownerOnly)
+    throw new Error(`no ledger operation ${method} ${path}`)
+  return runLedger({ ...operation, body })
 }

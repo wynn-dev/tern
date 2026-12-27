@@ -101,7 +101,7 @@ export function registerSearch(app: Hono, demo: boolean, subject: (c: Context) =
       const value = c.req.header(key);
       if (value) headers.set(key, value);
     }
-    const request = input.operation.path.startsWith("/api/connections/enable-banking") ? new Request(c.req.url, { headers }) : undefined;
+    const request = input.operation.key.includes(" /connections/enable-banking") ? new Request(c.req.url, { headers }) : undefined;
     const result = await money(subject(c), c.req.raw.signal, { op: "request", ...input.operation, request }, input.context);
     if (!("reply" in result) || !result.reply) return c.json(result, result.state === "unavailable" ? 503 : 403);
     if (result.reply.status === 204) return c.body(null, 204);
