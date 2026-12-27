@@ -12,7 +12,13 @@ import type { BudgetSearch } from "./planning"
 import { queries } from "@/lib/api"
 import { formatMonth } from "@/lib/format"
 import { useAfterClose } from "@/hooks/use-after-close"
-import { ListHeader, Pane, Split, useRowKeys } from "@/components/split"
+import {
+  ListHeader,
+  OpenName,
+  Pane,
+  Split,
+  useRowKeys,
+} from "@/components/split"
 import {
   EmptyState,
   SectionError,
@@ -227,9 +233,9 @@ export function BudgetPage({
     currency &&
     (moving ? (
       <Pane label="Move budget" onClose={stopMoving}>
-        <h2 className="text-[22px] leading-tight font-semibold tracking-[-0.02em]">
+        <OpenName className="text-[22px] leading-tight font-semibold tracking-[-0.02em]">
           Move budget
-        </h2>
+        </OpenName>
         <p className="mt-1 mb-6 text-[13px] text-muted-foreground">
           In {formatMonth(month)}. Only the plan changes, no money moves between
           accounts.

@@ -50,6 +50,9 @@ export function NeedsAttention({
       .flatMap((g) => g.categories)
       .filter((c) => c.available < 0)
       .sort((a, b) => a.available - b.available) ?? []
+  // "And one more" would take the row that the one itself fits in.
+  const shown = over.length > 4 ? 3 : 4
+  const rest = over.slice(shown)
   if (
     person?.length === 0 &&
     !problems.length &&
@@ -112,7 +115,7 @@ export function NeedsAttention({
       </QueryState>
       {budget &&
         over
-          .slice(0, 3)
+          .slice(0, shown)
           .map((c) => (
             <RowLink
               key={c.id}
@@ -131,23 +134,20 @@ export function NeedsAttention({
               meta="Cover"
             />
           ))}
-      {budget && over.length > 3 && (
+      {budget && rest.length > 0 && (
         <RowLink
           to="/budget/$month"
           params={{ month: budget.month }}
           search={{ over: true }}
-          name={`${over.length - 3} more over plan`}
+          name={`${rest.length} more over plan`}
           value={
             <Money
-              cents={-over.slice(3).reduce((sum, c) => sum + c.available, 0)}
+              cents={-rest.reduce((sum, c) => sum + c.available, 0)}
               currency={currency}
               className="text-negative"
             />
           }
-          sub={over
-            .slice(3)
-            .map((c) => c.name)
-            .join(", ")}
+          sub={rest.map((c) => c.name).join(", ")}
           meta="Show"
         />
       )}

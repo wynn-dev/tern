@@ -17,7 +17,7 @@ import type {
 } from "@/shared/subscriptions"
 import { DatePicker, Line, Part, QUIET } from "@/components/detail"
 import { Money } from "@/components/money"
-import { Pane } from "@/components/split"
+import { OpenName, Pane } from "@/components/split"
 import { Button } from "@/components/ui/button"
 import {
   Select,
@@ -229,7 +229,7 @@ export function SubscriptionPane({
           void submit()
         }}
       >
-        <h2>
+        <OpenName>
           <input
             aria-label="Name"
             autoComplete="off"
@@ -243,7 +243,7 @@ export function SubscriptionPane({
               "h-10 w-[calc(100%+0.5rem)] truncate text-[25px] font-semibold tracking-tight max-md:text-[21px]"
             )}
           />
-        </h2>
+        </OpenName>
         <p className="mt-1.5 mb-5 min-h-7 text-[20px] leading-7 font-medium tracking-tight tabular-nums">
           {amount ? (
             <>
