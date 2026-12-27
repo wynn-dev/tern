@@ -12,7 +12,7 @@ import type { Account, AccountType, AccountValue, Holding, NewAccount } from "..
 import { AccountConnection } from "./Connections";
 import { confirm, DateRow, Picker, SegmentedControl, SwitchRow, useAction } from "./Controls";
 import { decimal, digits, minor, today } from "./data";
-import { transactionDay } from "./format";
+import { transactionDay, valuedDay } from "./format";
 import { Import } from "./Import";
 import { accountGroups, grouping, holdingSummary, subtotal, timeAxis } from "./ledger";
 import { accountColor, AmountField, DayHeader, Figure, Hero, Item, List, MARGIN, support, TextAction, tone, type } from "./design";
@@ -82,7 +82,7 @@ function useTrend(item: Account) {
   const change = points.length > 1 ? points[points.length - 1].value - points[0].value : null;
   const valued = values.data?.at(-1);
   return { points, error: history.error, change: change == null ? undefined : `${format(change, item.currency, true)} in 3 months`,
-    valued: valued ? `Valued ${transactionDay(valued.date).toLowerCase()}` : investment && values.data ? "No valuation" : undefined };
+    valued: valued ? `Valued ${valuedDay(valued.date)}` : investment && values.data ? "No valuation" : undefined };
 }
 
 /** Where a balance has been, as a line with no axes: its figure stands beside it. */
@@ -190,7 +190,7 @@ function Balance({ account }: { account: Account }) {
   const balances = useRead<AccountValue[]>(!values.data?.length ? `${route}/balances` : null);
   const latest = values.data?.at(-1);
   const series = !values.data || latest ? values : balances;
-  const standing = useStanding(account, latest && `Valued ${transactionDay(latest.date).toLowerCase()}`);
+  const standing = useStanding(account, latest && `Valued ${valuedDay(latest.date)}`);
   return <Page title={account.name}>
     <Hero line={standing || undefined} style={{ paddingTop: 8 }}>
       <Figure text={format(account.balance, account.currency)} currency={account.currency} size={30} />
@@ -375,7 +375,7 @@ function Holdings({ account }: { account: Account }) {
     <FlatList data={filtered} contentContainerStyle={{ paddingBottom: bottom + 24 }}
       refreshing={holdings.isRefetching} onRefresh={refresh} ListHeaderComponent={<View style={{ paddingBottom: 6 }}>
         {all.length > 0 && !summary && <Text style={[type.subhead, { marginHorizontal: MARGIN, paddingTop: 8 }]}>Holdings from different dates</Text>}
-        {summary && <><Hero caption={`${account.name}, valued ${transactionDay(summary.date).toLowerCase()}`} style={{ paddingTop: 8 }}
+        {summary && <><Hero caption={`${account.name}, valued ${valuedDay(summary.date)}`} style={{ paddingTop: 8 }}
           line={summary.difference ? `Account value less holdings: ${amount(summary.difference)}. Weights use holdings only.` : undefined}>
           <Figure text={amount(summary.total)} currency={account.currency} />
         </Hero>

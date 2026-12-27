@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { SymbolView } from "expo-symbols";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -9,6 +9,7 @@ import {
   Switch,
   Text,
   TextInput,
+  type TextInputInstance,
   useWindowDimensions,
   View,
 } from "react-native";
@@ -787,6 +788,12 @@ function CategoryInspectorBody({
   const parsedPlan = readPlan(planInput, currency);
   const spent = -category.activity;
   const carry = budgetCarry(category);
+  // the plan is typed as a bare number: its currency stands where the figures around it have theirs
+  const planField = useRef<TextInputInstance>(null);
+  const zero = formatMoney(0, currency);
+  const symbol = zero.replace(/[\d.,\s]/g, "");
+  const symbolFirst = zero.startsWith(symbol);
+  const planSymbol = <Text accessibilityElementsHidden importantForAccessibility="no" style={[styles.planSymbol, planDirty && { color: C.tint }]}>{symbol}</Text>;
 
   const commitPlan = async (next: number) => {
     setSavingPlan(true);
@@ -832,9 +839,11 @@ function CategoryInspectorBody({
             value={formatMoney(carry, currency)}
           />
         ) : null}
-        <View style={styles.planRow}>
+        <Pressable accessible={false} style={styles.planRow} onPress={() => planField.current?.focus()}>
           <Text style={styles.planLabel}>Planned</Text>
+          {symbolFirst ? planSymbol : null}
           <TextInput
+            ref={planField}
             accessibilityLabel={`Planned for ${category.name}, ${currency}`}
             value={planInput}
             onChangeText={onPlanInputChange}
@@ -848,7 +857,8 @@ function CategoryInspectorBody({
             }}
             style={[styles.planInput, planDirty && { color: C.tint }]}
           />
-        </View>
+          {!symbolFirst ? planSymbol : null}
+        </Pressable>
         {planDirty && parsedPlan !== null ? (
           <TextAction
             icon="checkmark.circle.fill"
@@ -1988,16 +1998,21 @@ const styles = StyleSheet.create({
   planRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
     minHeight: 52,
     paddingHorizontal: MARGIN,
   },
   planLabel: {
+    flex: 1,
+    marginRight: 12,
     fontSize: 17,
     color: C.label,
   },
+  planSymbol: {
+    fontSize: 17,
+    fontWeight: "600",
+    color: C.label,
+  },
   planInput: {
-    flex: 1,
     fontSize: 17,
     fontWeight: "600",
     textAlign: "right",

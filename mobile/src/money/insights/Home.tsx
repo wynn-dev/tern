@@ -147,7 +147,7 @@ function EmptyHome() {
 // Sections under the focal figure: plain titled lists, no boxes
 // ---------------------------------------------------------------------------
 
-function NeedsYouBlock({ data }: { data: HomeData }) {
+function NeedsYouBlock({ data, narrow }: { data: HomeData; narrow?: boolean }) {
   const { go, owner } = useMoney();
   const overspentTotal = useMemo(
     () => data.overspent.reduce((sum, c) => sum + Math.abs(c.available), 0),
@@ -235,7 +235,8 @@ function NeedsYouBlock({ data }: { data: HomeData }) {
               subtitle={
                 <View style={styles.entryLine}>
                   <Text style={typeScale.subhead}>{formatDate(entry.date)}</Text>
-                  <AccountName id={entry.accountId} name={entry.accountName} size={7} style={styles.entryAccount} />
+                  {/* in half a page there is no room for its account: the date says enough */}
+                  {narrow ? null : <AccountName id={entry.accountId} name={entry.accountName} size={7} style={styles.entryAccount} />}
                 </View>
               }
               value={formatMoney(entry.amount, unit, { signed: true })}
@@ -410,7 +411,7 @@ function PlanSection({ data }: { data: HomeData }) {
           />
         ) : null}
         <View style={styles.planFoot}>
-          <Text numberOfLines={1} style={[styles.footNote, { flex: 1 }]}>
+          <Text numberOfLines={2} style={[styles.footNote, { flex: 1 }]}>
             {scope}
           </Text>
           {when ? (
@@ -539,12 +540,12 @@ function FinancialBrief({ data }: { data: HomeData }) {
   ) : null;
 
   const figures = (
-    <View style={[styles.figures, big && styles.stacked]}>
+    <View style={[styles.figures, wide && styles.halves, big && styles.stacked]}>
       <Pressable
         accessibilityRole="button"
         accessibilityHint="Opens the spending report"
         onPress={openSpending}
-        style={({ pressed }) => [styles.figure, big && styles.whole, pressed && styles.dim]}
+        style={({ pressed }) => [styles.figure, wide && styles.inHalf, big && styles.whole, pressed && styles.dim]}
       >
         <Text numberOfLines={2} style={styles.figureLabel}>{spentLabel}</Text>
         <Figure text={pace ? formatMoney(pace.current, data.currency) : "—"} currency={data.currency} size={24} />
@@ -557,7 +558,7 @@ function FinancialBrief({ data }: { data: HomeData }) {
           haptic.select();
           go(reportUrl("net-worth"));
         }}
-        style={({ pressed }) => [styles.figure, big && styles.whole, pressed && styles.dim]}
+        style={({ pressed }) => [styles.figure, wide && styles.inHalf, big && styles.whole, pressed && styles.dim]}
       >
         <Text numberOfLines={2} style={styles.figureLabel}>{nwLabel}</Text>
         <Figure text={nwLatest === null ? "—" : formatMoney(nwLatest, data.currency)} currency={data.currency} size={24} />
@@ -580,13 +581,13 @@ function FinancialBrief({ data }: { data: HomeData }) {
         {figures}
         <View style={styles.wide}>
           <View style={styles.half}>
-            <NeedsYouBlock data={data} />
+            <NeedsYouBlock data={data} narrow />
             <UpcomingBlock data={data} />
-            <DriversSection data={data} />
           </View>
           <View style={[styles.half, styles.beside]}>
             {spending}
             <PlanSection data={data} />
+            <DriversSection data={data} />
           </View>
         </View>
       </View>
@@ -779,6 +780,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: MARGIN,
     paddingTop: 4,
   },
+  // over the two halves of the page, each figure starts where its half does
+  halves: {
+    gap: 0,
+    paddingHorizontal: 0,
+  },
+  inHalf: {
+    paddingHorizontal: MARGIN,
+  },
   stacked: {
     flexDirection: "column",
   },
@@ -867,11 +876,13 @@ const styles = StyleSheet.create({
   },
   planTop: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "baseline",
-    gap: 12,
+    columnGap: 12,
   },
+  // where the two don't fit side by side, what's left goes under it
   planUsed: {
-    flex: 1,
+    flexGrow: 1,
     fontSize: 17,
     color: support,
     fontVariant: ["tabular-nums"],

@@ -243,7 +243,11 @@ export function Entry({ id, close, split }: { id: number; close?: () => void; sp
     <View style={styles.head}>
       <View style={styles.title}>
         <Text accessibilityRole="header" style={styles.payee} maxFontSizeMultiplier={1.8}>{name}</Text>
-        {split && <View style={styles.close}><IconButton title="Close" icon="xmark" onPress={close!} /></View>}
+        {/* on its own page Edit is in the bar; beside the register the bar is the register's */}
+        {split && <View style={styles.close}>
+          <IconButton title="Edit" icon="pencil" onPress={() => editEntry({ row })} />
+          <IconButton title="Close" icon="xmark" onPress={close!} />
+        </View>}
       </View>
       <View style={styles.amount}>
         <Figure text={format(row.amount, unit, true)} currency={unit} size={28} color={row.amount > 0 && !transfer ? tone.positive : C.label} style={{ flexShrink: 1 }} />
@@ -291,8 +295,6 @@ export function Entry({ id, close, split }: { id: number; close?: () => void; sp
       </View>)}
     </View>}
     <View style={styles.actions}>
-      {/* on its own page Edit is in the bar; beside the register the bar is the register's */}
-      {split && <InlineAction title="Edit" icon="pencil" onPress={() => editEntry({ row })} />}
       <InlineAction title="Find Receipt" icon="envelope" onPress={() => find(name)} />
       <View style={{ flex: 1 }} />
       {split && <View style={{ marginRight: -12 }}><IconButton title="Delete Transaction" icon="trash" onPress={() => remove([row], close ?? back)} /></View>}
@@ -309,7 +311,7 @@ export function Entry({ id, close, split }: { id: number; close?: () => void; sp
 const styles = StyleSheet.create({
   head: { paddingHorizontal: MARGIN, paddingTop: 8, paddingBottom: 10, gap: 4 },
   title: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
-  close: { marginTop: -7, marginRight: -12 },
+  close: { flexDirection: "row", marginTop: -7, marginRight: -12 },
   // the reader's subject line
   payee: { flex: 1, fontSize: 26, lineHeight: 31, fontWeight: "700", letterSpacing: -0.5, color: C.label },
   amount: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 10, rowGap: 4 },
