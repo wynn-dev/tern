@@ -68,7 +68,7 @@ import {
 import { Review } from "./review"
 import { hasFilters, scopes, toFilter } from "./search"
 import type { ReactNode } from "react"
-import type { Account, Transaction } from "@/shared/types"
+import type { Account, NewTransaction, Transaction } from "@/shared/types"
 import type { TransactionSearch } from "./search"
 
 const DAY = 32
@@ -222,9 +222,12 @@ export function Register({
   const add = () => show("new")
   const askDelete = (targets: Transaction[]) =>
     targets.length && setDeleting(targets)
-  const deleteAll = (targets: Transaction[]) => {
+  const deleteAll = (
+    targets: Transaction[],
+    again: NewTransaction[] | null
+  ) => {
     const gone = new Set(targets.map((t) => t.id))
-    remove.mutate(targets)
+    remove.mutate({ rows: targets, again })
     if (typeof open === "number" && gone.has(open)) {
       const at = rows.findIndex((t) => t.id === open)
       const next =
@@ -676,9 +679,9 @@ export function Register({
         <DeleteDialog
           rows={deleting}
           onCancel={() => setDeleting(null)}
-          onDelete={() => {
+          onDelete={(again) => {
             setDeleting(null)
-            deleteAll(deleting)
+            deleteAll(deleting, again)
           }}
         />
       )}

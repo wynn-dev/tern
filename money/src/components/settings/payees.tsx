@@ -158,44 +158,40 @@ export function PayeesSettings() {
             )
           ) : (
             <>
-              {/* The checkboxes sit in the margin, so names line up with the title. */}
-              <div className="md:-ml-7">
-                <Table className="text-[13px] @max-xs:[&_td]:px-1 @max-xs:[&_th]:px-1 @max-xs:[&_th]:whitespace-normal">
-                  <TableHeader>
-                    <TableRow className="hover:bg-transparent [&>th]:h-9 [&>th]:text-xs [&>th]:font-medium [&>th]:text-muted-foreground">
-                      <TableHead className="hidden w-7 pr-0 pl-2 md:table-cell">
-                        <span className="sr-only">Select</span>
-                      </TableHead>
-                      <TableHead className="pl-0">Name</TableHead>
-                      <TableHead className="w-32 @max-xs:w-20 md:w-48">
-                        Default category
-                      </TableHead>
-                      <TableHead className="w-24 text-right @max-xs:w-20 @max-[15rem]:hidden md:w-28">
-                        Transactions
-                      </TableHead>
-                      <TableHead className="hidden w-9 md:table-cell">
-                        <span className="sr-only">Delete</span>
-                      </TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {page.items.map((p) => (
-                      <PayeeRow
-                        key={p.id}
-                        payee={p}
-                        selected={selected.has(p.id)}
-                        anySelected={selected.size > 0}
-                        onSelect={(on) => toggle(p.id, on)}
-                        onRename={(name) => patch.mutate({ id: p.id, name })}
-                        onCategory={(defaultCategoryId) =>
-                          patch.mutate({ id: p.id, defaultCategoryId })
-                        }
-                        onDelete={() => remove.mutate(p)}
-                      />
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
+              <Table className="text-[13px] @max-xs:[&_td]:px-1 @max-xs:[&_th]:px-1 @max-xs:[&_th]:whitespace-normal">
+                <TableHeader>
+                  <TableRow className="hover:bg-transparent [&>th]:h-9 [&>th]:text-xs [&>th]:font-medium [&>th]:text-muted-foreground">
+                    <TableHead className="hidden w-7 px-0 md:table-cell">
+                      <span className="sr-only">Select</span>
+                    </TableHead>
+                    <TableHead className="pl-0">Name</TableHead>
+                    <TableHead className="w-32 @max-xs:w-20 md:w-48">
+                      Default category
+                    </TableHead>
+                    <TableHead className="w-24 text-right @max-xs:w-20 @max-[15rem]:hidden md:w-28">
+                      Transactions
+                    </TableHead>
+                    <TableHead className="hidden w-9 md:table-cell">
+                      <span className="sr-only">Delete</span>
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {page.items.map((p) => (
+                    <PayeeRow
+                      key={p.id}
+                      payee={p}
+                      selected={selected.has(p.id)}
+                      onSelect={(on) => toggle(p.id, on)}
+                      onRename={(name) => patch.mutate({ id: p.id, name })}
+                      onCategory={(defaultCategoryId) =>
+                        patch.mutate({ id: p.id, defaultCategoryId })
+                      }
+                      onDelete={() => remove.mutate(p)}
+                    />
+                  ))}
+                </TableBody>
+              </Table>
               {page.total > page.items.length && (
                 <p className="text-sm text-muted-foreground">
                   Showing {page.items.length} of {page.total}. Search to find
@@ -242,7 +238,6 @@ export function PayeesSettings() {
 function PayeeRow({
   payee,
   selected,
-  anySelected,
   onSelect,
   onRename,
   onCategory,
@@ -250,7 +245,6 @@ function PayeeRow({
 }: {
   payee: Payee
   selected: boolean
-  anySelected: boolean
   onSelect: (on: boolean) => void
   onRename: (name: string) => void
   onCategory: (id: number | null) => void
@@ -261,16 +255,11 @@ function PayeeRow({
       data-state={selected ? "selected" : undefined}
       className="group h-10"
     >
-      <TableCell className="hidden pr-0 pl-2 md:table-cell">
+      <TableCell className="hidden px-0 md:table-cell">
         <Checkbox
           checked={selected}
           onCheckedChange={(v) => onSelect(v === true)}
           aria-label={`Select ${payee.name}`}
-          className={cn(
-            "transition-opacity",
-            !anySelected &&
-              "focus-visible:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100"
-          )}
         />
       </TableCell>
       <TableCell className="max-w-0 py-0 pl-0">

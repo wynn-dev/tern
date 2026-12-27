@@ -233,10 +233,12 @@ export function useUpdateTransactions() {
       /** One entry, as it was when its change was picked. */
       from?: Transaction
     }) =>
-      input.from ? patchFrom(input.from, input.patch).then((t) => [t]) : api<Transaction[]>("/transactions", {
-        method: "PATCH",
-        body: { ids: input.ids, patch: input.patch },
-      }),
+      input.from
+        ? patchFrom(input.from, input.patch).then((t) => [t])
+        : api<Transaction[]>("/transactions", {
+            method: "PATCH",
+            body: { ids: input.ids, patch: input.patch },
+          }),
     onMutate: () =>
       client.cancelQueries({ queryKey: ["transactions", "list"] }),
     onSuccess: (updated) => {
@@ -343,47 +345,6 @@ export function useCategorise() {
 }
 
 /**
- * What re-creates a deleted transaction, bank fields included so a later sync
- * still skips it. A transfer whose other leg stayed comes back as a plain row,
- * linked again afterwards; one florin made comes back with its other leg.
- */
-function recreate(t: Transaction): NewTransaction {
-  const made = t.transferId !== null && !t.transferKept
-  return {
-    accountId: t.accountId,
-    date: t.date,
-    amount: t.amount,
-    payeeId: t.transferId ? undefined : t.payeeId,
-    categoryId: t.categoryId,
-    notes: t.notes,
-    status: t.status,
-    transferAccountId: made ? (t.transferAccountId ?? undefined) : undefined,
-    transferAmount: made ? (t.transferAmount ?? undefined) : undefined,
-    importedId: t.importedId,
-    importedPayee: t.importedPayee,
-    bookedDate: t.bookedDate,
-  }
-}
-
-/** Re-creates deleted transactions, linking again the transfers whose other leg stayed (or came back too). */
-async function restoreRows(rows: Transaction[]): Promise<void> {
-  const created = await api<Transaction[]>("/transactions", {
-    method: "POST",
-    body: rows.map(recreate),
-  })
-  const now = new Map(rows.map((t, i) => [t.id, created[i].id]))
-  const pairs: [number, number][] = []
-  const linked = new Set<number>()
-  rows.forEach((t, i) => {
-    if (!t.transferId || !t.transferKept || linked.has(t.id)) return
-    linked.add(t.transferId)
-    pairs.push([created[i].id, now.get(t.transferId) ?? t.transferId])
-  })
-  if (pairs.length)
-    await api("/transactions/link", { method: "POST", body: { pairs } })
-}
-
-/**
  * Links two transactions as one transfer, with "Linked as a transfer · Undo".
  * Linking clears their payees (and categories, as transfers have none); Undo
  * unlinks them and puts back what each row had. Every step of it can run
@@ -421,21 +382,26 @@ export function useLinkTransfer() {
   return mutation
 }
 
-/** Deletes at once, with "Deleted 3 transactions · Undo" re-creating them. */
+/**
+ * Deletes at once. `again`, what `restorable` made of the rows, puts them back
+ * from the toast's Undo; without it the dialog has said there is none.
+ */
 export function useDeleteTransactions() {
   const client = useQueryClient()
   const restore = useMutation({
-    mutationFn: restoreRows,
-    onError: (error, rows) => errorToast(error, () => restore.mutate(rows)),
+    mutationFn: (again: NewTransaction[]) =>
+      api<Transaction[]>("/transactions", { method: "POST", body: again }),
+    onError: (error, again) => errorToast(error, () => restore.mutate(again)),
     onSettled: () => invalidateAfterEdit(client),
   })
+  type Deletion = { rows: Transaction[]; again: NewTransaction[] | null }
   const mutation = useMutation({
-    mutationFn: (rows: Transaction[]) =>
+    mutationFn: ({ rows }: Deletion) =>
       api<void>("/transactions", {
         method: "DELETE",
         body: { ids: rows.map((t) => t.id) },
       }),
-    onMutate: async (rows) => {
+    onMutate: async ({ rows }) => {
       await client.cancelQueries({ queryKey: ["transactions", "list"] })
       // A transfer florin made goes as a whole; a leg of its own stays.
       const gone = new Set(
@@ -447,26 +413,18 @@ export function useDeleteTransactions() {
         rollback: patchLists(client, (t) => (gone.has(t.id) ? null : t)),
       }
     },
-    onError: (error, rows, context) => {
+    onError: (error, input, context) => {
       context?.rollback()
-      errorToast(error, () => mutation.mutate(rows))
+      errorToast(error, () => mutation.mutate(input))
     },
-    onSuccess: (_data, rows) => {
+    onSuccess: (_data, { rows, again }) => {
       for (const t of rows) dropDraft(t.id)
-      // Deleting a leg of a transfer florin made deletes both; re-create each such transfer once.
-      const seen = new Set<number>()
-      const again = rows.filter((t) => {
-        if (seen.has(t.id)) return false
-        seen.add(t.id)
-        if (t.transferId && !t.transferKept) seen.add(t.transferId)
-        return true
-      })
-      offerUndo(
-        again.length === 1
+      const said =
+        rows.length === 1
           ? "Deleted 1 transaction"
-          : `Deleted ${again.length} transactions`,
-        () => restore.mutate(again)
-      )
+          : `Deleted ${rows.length} transactions`
+      if (again) offerUndo(said, () => restore.mutate(again))
+      else toast(said)
     },
     onSettled: () => invalidateAfterEdit(client),
   })
