@@ -297,7 +297,12 @@ export function Register({
       e:
         open === undefined
           ? undefined
-          : () => document.getElementById("t-notes")?.focus(),
+          : () => {
+              const memo = document.getElementById("t-notes") as
+                HTMLTextAreaElement | null
+              memo?.focus()
+              memo?.setSelectionRange(memo.value.length, memo.value.length)
+            },
       l: picked.length
         ? () => document.getElementById("t-file-picked")?.click()
         : open === undefined
@@ -935,7 +940,7 @@ function Row({
         )}
       />
       {wide ? (
-        <div className="pointer-events-none relative grid h-full grid-cols-[minmax(0,1fr)_minmax(0,11rem)_auto] items-center gap-4">
+        <div className="pointer-events-none relative grid h-full grid-cols-[minmax(0,4fr)_minmax(0,3fr)_auto] items-center gap-4">
           <span className="flex min-w-0 items-baseline gap-2">
             <span className="shrink-0 max-w-[65%] truncate text-[14px] font-[525]">
               {name}
