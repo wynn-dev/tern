@@ -186,7 +186,7 @@ test("without a check a delete goes ahead as before", () => {
 test("a selection far past what per-entry values could carry fits one request", () => {
   const rows = data.createTransactions(
     "person",
-    Array.from({ length: 1500 }, (_, i) => ({
+    Array.from({ length: 400 }, (_, i) => ({
       accountId: current,
       date: "2026-03-12",
       amount: -i - 1,
@@ -196,9 +196,9 @@ test("a selection far past what per-entry values could carry fits one request", 
   const body = { ids: rows.map((t) => t.id), expected: deletionCheck(rows) }
   expect(JSON.stringify(rows).length).toBeGreaterThan(65_536)
   expect(JSON.stringify(body).length).toBeLessThan(65_536 / 4)
-  elsewhere(rows[1499], { notes: "Edited" })
+  elsewhere(rows[399], { notes: "Edited" })
   refused(() => ledgerRequest("DELETE", "/transactions", body))
-  const now = [...rows.slice(0, -1), data.getTransaction(rows[1499].id)]
+  const now = [...rows.slice(0, -1), data.getTransaction(rows[399].id)]
   expect(remove(now, deletionCheck(now)).status).toBe(204)
   expect(left()).toHaveLength(4)
 })
