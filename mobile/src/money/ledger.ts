@@ -123,10 +123,11 @@ export function mergeEntry(base: EntryForm, current: EntryForm, draft: EntryForm
   const differs = (one: EntryForm, other: EntryForm, part: EntryPart) =>
     entryParts[part].some(key => JSON.stringify(one[key]) !== JSON.stringify(other[key]));
   const parts = Object.keys(entryParts) as EntryPart[];
-  // as the server saves it: a new transfer has no payee, and one within the budget no category
-  const moved = draft.transferId != null && (draft.transferId !== base.transferId || draft.accountId !== base.accountId);
+  // as the server saves it: a new transfer has no payee, and one within the budget no category. An account may have joined
+  // the budget since `accounts` were read, so any moved transfer counts as clearing its category
+  const moved = draft.transferId != null && [base, current].every(from => draft.transferId !== from.transferId || draft.accountId !== from.accountId);
   const clears = (part: EntryPart) => moved && (part === "payee" ? current.transferId == null && !!current.payee.name :
-    part === "category" && current.categoryId != null && !takesCategory(accounts, draft.accountId!, draft.transferId));
+    part === "category" && current.categoryId != null);
   const typed = parts.filter(part => differs(draft, base, part) || (part === "category" && clears(part)));
   const conflicts = parts.filter(part => differs(current, base, part) && (clears(part) || (typed.includes(part) && differs(draft, current, part))));
   // given up, a transfer goes whole, with the category it cleared

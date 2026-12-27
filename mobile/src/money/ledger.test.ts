@@ -257,8 +257,11 @@ test("making an entry a transfer asks before it clears a payee or category chang
   expect(sorted.conflicts).toEqual(["category"]);
   expect(sorted.draft).toMatchObject({ transferId: 2, categoryId: null });
   expect(mergeEntry(bare, base, { ...bare, transferId: 2 }, accounts, true).draft).toEqual(base);
-  // to an account off the budget it keeps its category, and what isn't cleared isn't asked about
-  expect(mergeEntry(bare, base, { ...bare, transferId: 3 }, accounts)).toEqual({ draft: { ...base, transferId: 3 }, conflicts: [] });
+  // to an account off the budget too: it may have joined the budget since the accounts were read
+  const tracked = mergeEntry(bare, base, { ...bare, transferId: 3 }, accounts);
+  expect(tracked).toEqual({ draft: { ...bare, transferId: 3 }, conflicts: ["category"] });
+  expect(mergeEntry(base, base, tracked.draft, accounts).conflicts).toEqual([]);
+  expect(mergeEntry(bare, base, { ...bare, transferId: 3 }, accounts, true).draft).toEqual(base);
   expect(mergeEntry(base, corrected, { ...base, value: "13" }, accounts).conflicts).toEqual([]);
   // the amount given back takes the transfer with it, and so what the transfer cleared
   const amount = entryForm({ ...entry, amount: -1300 }, accounts);
@@ -284,7 +287,10 @@ test("what a transfer would clear is asked about even when the edit holds the sa
   const away = { ...base, categoryId: 3, transferId: 3, accountId: 4 };
   expect(mergeEntry(base, sorted, away, accounts).conflicts).toEqual(["category"]);
   expect(mergeEntry(base, sorted, away, accounts, true).draft).toEqual(sorted);
-  expect(mergeEntry(base, sorted, { ...away, accountId: 1 }, accounts).conflicts).toEqual([]);
+  expect(mergeEntry(base, sorted, { ...away, accountId: 1 }, accounts).conflicts).toEqual(["category"]);
+  // moved there to the same account: saving moves nothing, so the category stays
+  const same = entryForm({ ...entry, categoryId: 3, transferAccountId: 3, transferAmount: 1250, transferId: 77, payeeId: null, payeeName: null }, accounts);
+  expect(mergeEntry(base, same, { ...base, transferId: 3, received: "12.50", notes: "Rent" }, accounts)).toEqual({ draft: { ...same, notes: "Rent" }, conflicts: [] });
 });
 
 test("an entry's name shrinks only as far as its longest word needs, at larger text too", () => {
