@@ -108,6 +108,8 @@ export function putDraft(id: EntryId, draft: Draft | null) {
     [...drafts].map(([key, d]) => ({
       id: key === "new" ? null : key,
       title: title(d),
+      // as it is saved: what tells it from another charge just like it
+      ...(d.base && { date: d.base.date }),
     }))
   )
   listeners.forEach((listener) => listener())
