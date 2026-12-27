@@ -245,9 +245,15 @@ export function rebase(
     if (!dropped.has(key))
       Object.assign(values, { [key]: mine.values[key] })
   // Keeping mine keeps the pair of accounts the edit shows, not the joined one.
-  if (keep === "mine" && joined(draft, initial))
-    for (const key of ["accountId", ...TRANSFER] as const)
-      Object.assign(values, { [key]: draft.values[key] })
+  // What nobody edited here still follows the entry, where it means the same.
+  if (keep === "mine" && joined(draft, initial)) {
+    const { accountId, category, budgetCategoryId, received } = draft.values
+    Object.assign(values, { accountId, category })
+    if (category?.type !== "transfer" || initial.category?.type !== "transfer")
+      values.budgetCategoryId = budgetCategoryId
+    if (currencies(values, currency) !== currencies(initial, currency))
+      values.received = received
+  }
   // and the amount in its currency, not the entry's number in another one
   if (
     keep === "mine" &&

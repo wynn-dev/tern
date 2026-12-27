@@ -663,3 +663,82 @@ test("a budget category picked for a transfer taken off elsewhere is the expense
     categoryId: c,
   })
 })
+
+test("Keep mine on an account keeps the received amount corrected elsewhere", () => {
+  const fund = data.createAccount("person", {
+    name: "Second in dollars",
+    type: "checking",
+    currency: "USD",
+    onBudget: false,
+  }).id
+  const money = (id: number | null) => (id === fund ? "USD" : currency(id))
+  const keep = (patch: Partial<Values>) => {
+    const row = entry({ transferAccountId: ids.travel, transferAmount: 1300 })
+    const initial = initialValues(row, undefined, money)
+    const draft: Draft = {
+      base: row,
+      initial,
+      values: {
+        ...initial,
+        category: transferTo(fund),
+        notes: "mine",
+        ...patch,
+      },
+    }
+    const fresh = data.updateTransaction("person", row.id, {
+      accountId: ids.savings,
+      transferAmount: 1500,
+    })
+    const asked = clashes(draft, fresh, money)
+    const mine = rebase(draft, fresh, money, "mine")!
+    const input = toInput(mine.values, mine.base, mine.initial, money)
+    if (!input?.from) throw new Error("nothing to save")
+    const saved = data.updateTransaction(
+      "person",
+      row.id,
+      input.patch,
+      input.from
+    )
+    expect(saved).toMatchObject({
+      accountId: ids.main,
+      transferAccountId: fund,
+      amount: -1200,
+      notes: "mine",
+    })
+    return [asked, saved.transferAmount]
+  }
+  expect(keep({})).toEqual([["accountId"], 1500])
+  // one typed here is asked about, and stands
+  expect(keep({ received: "14.00" })).toEqual([["accountId", "received"], 1400])
+})
+
+test("nor does it put back a budget category cleared elsewhere", () => {
+  const [a, , c] = categories
+  const keep = (patch: Partial<Values>) => {
+    const row = entry({ transferAccountId: ids.loan, categoryId: a })
+    const draft = edit(row, {
+      accountId: ids.savings,
+      notes: "mine",
+      ...patch,
+    })
+    const fresh = data.updateTransaction("person", row.id, {
+      transferAccountId: ids.travel,
+      transferAmount: 1300,
+      categoryId: null,
+    })
+    const asked = clashes(draft, fresh, currency)
+    const saved = save(rebase(draft, fresh, currency, "mine")!)
+    expect(saved).toMatchObject({
+      accountId: ids.savings,
+      transferAccountId: ids.loan,
+      notes: "mine",
+    })
+    return [asked, saved.categoryId]
+  }
+  expect(keep({})).toEqual([["category"], null])
+  // one picked here is asked about, and stands
+  expect(keep({ budgetCategoryId: c })).toEqual([
+    ["category", "budgetCategoryId"],
+    c,
+  ])
+})
