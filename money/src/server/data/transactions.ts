@@ -19,6 +19,7 @@ import type { SQL } from "drizzle-orm"
 import type { Database } from "../db"
 import type {
   Actor,
+  ExpectedTransaction,
   NewTransaction,
   Transaction,
   TransactionFilter,
@@ -631,12 +632,60 @@ function applyPatch(tx: Tx, id: number, patch: TransactionPatch): string[] {
   return Object.keys(patch)
 }
 
+/** A checked save refused: what it would change is no longer what its editor saw. */
+export class EntryChanged extends Error {
+  constructor(readonly current: Transaction) {
+    super("This entry changed since you opened it.")
+  }
+}
+
+const TRANSFER = ["accountId", "transferId", "transferAccountId"] as const
+const MONEY = [...TRANSFER, "amount", "transferAmount"] as const
+const MOVE = [...MONEY, "categoryId", "payeeId"] as const
+
+/**
+ * What each edit depends on, as applyPatch works: a category or payee means
+ * something else once an entry moves or becomes a transfer, an amount is in
+ * its account's currency and mirrored on the other leg, and moving an entry
+ * or changing its transfer can clear its category and payee. Anything else
+ * changed in the meantime is unrelated: both changes stay.
+ */
+const dependsOn: Record<
+  keyof TransactionPatch,
+  readonly (keyof ExpectedTransaction)[]
+> = {
+  date: ["date"],
+  notes: ["notes"],
+  status: ["status"],
+  categoryId: ["categoryId", ...TRANSFER],
+  payeeId: ["payeeId", ...TRANSFER],
+  payeeName: ["payeeId", ...TRANSFER],
+  amount: MONEY,
+  transferAmount: MONEY,
+  accountId: MOVE,
+  transferAccountId: MOVE,
+}
+
+/** Changes one entry; with `expected`, only if nothing the change depends on differs from it. */
 export function updateTransaction(
   actor: Actor,
   id: number,
-  patch: TransactionPatch
+  patch: TransactionPatch,
+  expected?: ExpectedTransaction
 ): Transaction {
-  return updateTransactions(actor, [id], patch)[0]
+  return db().transaction((tx) => {
+    if (expected) {
+      const current = getTransaction(id, tx)
+      const fields = Object.keys(patch) as (keyof TransactionPatch)[]
+      if (
+        fields.some((field) =>
+          dependsOn[field].some((name) => current[name] !== expected[name])
+        )
+      )
+        throw new EntryChanged(current)
+    }
+    return updateTransactions(actor, [id], patch)[0]
+  })
 }
 
 /** Applies one change (e.g. a category or payee) to several transactions in one database transaction. */

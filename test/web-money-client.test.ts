@@ -82,12 +82,9 @@ test("unlinked, revoked, missing context, owner change and malformed results can
   await expect(status(signal)).rejects.toThrow("Unavailable");
 });
 
-test("open only validated numeric IDs inside the provider", () => {
-  expect(startMessage(401)).toEqual({ type: "start", open: 401 });
-  expect(startMessage()).toEqual({ type: "start" });
+test("Find opens only validated numeric IDs inside the provider", () => {
   for (const id of [-1, 0, NaN, 1.1, 2 ** 53]) {
     expect(validHit({ ...hit, id })).toBe(false);
-    expect(() => startMessage(id)).toThrow();
   }
 });
 

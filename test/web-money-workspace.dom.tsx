@@ -97,6 +97,8 @@ afterEach(async () => {
   Reflect.deleteProperty(document, "hidden");
   history.replaceState(null, "", "/");
   moneyNavigation.forget();
+  // a test that went offline holds the next one's requests back
+  onlineManager.setOnline(true);
   useStore.setState({ account: null, settingsOpen: false });
   queries.clear();
 });
@@ -656,19 +658,24 @@ test("a Money that couldn't start points to tern money status and keeps Mail wor
 });
 
 const sidebar = () => document.querySelector<HTMLElement>("aside")!;
-const row = (name: string) => [...sidebar().querySelectorAll("button")].find((b) => b.textContent.trim() === name || name === "Back" && b.textContent.trim().startsWith("Back"));
+/** A row by its label, whatever count or key hint follows it. */
+const row = (name: string) => [...sidebar().querySelectorAll("button")].find((b) => {
+  const label = b.cloneNode(true) as unknown as HTMLElement;
+  label.querySelectorAll("kbd").forEach((hint) => hint.remove());
+  return label.textContent.trim() === name;
+});
 
 test("Money's places sit in Tern's sidebar, and going to one never asks about an unsaved edit", async () => {
   await setup();
   await click("Money");
   // Mail's folders step aside; Money's places wait until Money says where it is
-  expect(row("Sent")).toBeUndefined();
+  expect(!!row("Sent")).toBe(false);
   expect(row("Budget")?.disabled).toBe(true);
   await act(async () => report({ section: "/" }));
   expect(row("Money")?.getAttribute("aria-current")).toBe("page");
   expect(row("Budget")?.disabled).toBe(false);
-  expect(row("Net worth")).toBeUndefined();
-  expect(row("Back")).toBeUndefined();
+  expect(!!row("Net worth")).toBe(false);
+  expect(!!row("Back")).toBe(false);
   await act(async () => row("Budget")!.click());
   expect(went).toEqual(["/budget"]);
   // Reports lists its reports under it, the open one current; the parent leads back
@@ -680,7 +687,7 @@ test("Money's places sit in Tern's sidebar, and going to one never asks about an
   expect(went).toEqual(["/budget", "/reports/cash-flow"]);
   expect(document.querySelector('[role="dialog"]')).toBeNull();
   // the edit itself is a row there, named by its payee
-  expect(row(hit.title)).toBeDefined();
+  expect(!!row(`${hit.title}, unsaved Money edit`)).toBe(true);
 });
 
 test("Escape inside a dialog over Money closes the dialog, not Money", async () => {
@@ -810,7 +817,7 @@ test("a wide window keeps Mail, Calendar and Money in Tern's sidebar, with no se
   await setup();
   await click("Money");
   expect(document.querySelector('nav[aria-label="Tern"]')).toBeNull();
-  for (const name of ["Inbox", "Calendar", "Money"]) expect(row(name)).toBeDefined();
+  for (const name of ["Inbox", "Calendar", "Money"]) expect(!!row(name)).toBe(true);
 });
 
 test("Escape that closes Tern's Settings over Money leaves Money where it is", async () => {
@@ -852,8 +859,6 @@ test("the Money row waits while access is rechecked; the edit stays and nothing 
 test("removing the mail account Money is open for leaves Money and its unsaved edit alone", async () => {
   const id = "synthetic-account";
   const email = "someone@example.test";
-  // an earlier test went offline, which holds mutations back
-  onlineManager.setOnline(true);
   await setup();
   queries.setQueryData(["accounts"], { accounts: [{ id, email, color: "#888", status: "ok" }], counts: { accounts: { [id]: { inbox: 0, inboxUnread: 0, needsReply: 0, drafts: 0, categories: {} } }, categories: {} }, labels: [] });
   await act(async () => useStore.setState({ account: id }));

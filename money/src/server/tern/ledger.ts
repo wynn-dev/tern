@@ -10,7 +10,12 @@ import {
 } from "../data/validate"
 import { id, optionalInt } from "../http"
 import type { ActivityKind } from "@/shared/activity"
-import type { NewTransaction, TransactionStatus } from "@/shared/types"
+import type {
+  ExpectedTransaction,
+  NewTransaction,
+  TransactionPatch,
+  TransactionStatus,
+} from "@/shared/types"
 import type { LedgerKey, LedgerOperation } from "./operations"
 
 type Query = LedgerOperation["query"]
@@ -98,8 +103,12 @@ const handlers: Record<LedgerKey, (op: LedgerOperation) => unknown> = {
   "DELETE /transactions": (op) =>
     data.deleteTransactions(actor, ids(body<{ ids: unknown }>(op).ids)),
   "GET /transactions/:id": ({ id }) => data.getTransaction(id),
-  "PATCH /transactions/:id": (op) =>
-    data.updateTransaction(actor, op.id, body(op)),
+  "PATCH /transactions/:id": (op) => {
+    const { expected, ...patch } = body<
+      TransactionPatch & { expected?: ExpectedTransaction }
+    >(op)
+    return data.updateTransaction(actor, op.id, patch, expected)
+  },
   "DELETE /transactions/:id": ({ id }) => data.deleteTransaction(actor, id),
   "POST /transactions/link": (op) =>
     data.linkTransfers(actor, body<{ pairs: [number, number][] }>(op).pairs),
@@ -205,6 +214,11 @@ export function runLedger(op: LedgerOperation) {
     // Never log a ledger request, SQLite error (can include parameters), or query.
     if (error instanceof InvalidInput)
       return { status: 400, data: { error: error.message } }
+    if (error instanceof data.EntryChanged)
+      return {
+        status: 409,
+        data: { error: error.message, current: error.current },
+      }
     if (error instanceof NotFound)
       return { status: 404, data: { error: "Not found" } }
     return { status: 500, data: { error: "Money operation failed" } }

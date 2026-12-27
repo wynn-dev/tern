@@ -281,6 +281,9 @@ function Overlay({ layer, account, place, report, target, actions, find, press, 
   }
   const paused = document.hidden || checked !== visit || access?.state !== "linked";
   const linked = !!link && !paused;
+  // a link Find already had isn't enough to start Money on: only one checked since it was opened
+  const started = useRef(false);
+  started.current = !!link && !!layer.money && (started.current || linked);
   const narrow = useNarrow();
   const [menu, setMenu] = useState(false);
   // the drawer hands the keyboard back: to Money after choosing a place, else to its button
@@ -413,7 +416,7 @@ function Overlay({ layer, account, place, report, target, actions, find, press, 
           </NarrowDrawer> : kept ? <div className="w-(--nav-width) shrink-0" /> : <Sidebar />}
           <section aria-label="Money" tabIndex={-1} className="relative flex min-w-0 flex-1 flex-col outline-none">
             {narrow && <NarrowBar menu={menu} opener={opener} onMenu={() => setMenu(true)} />}
-            {link && <Surface paused={paused} hidden={kept} context={link.context} role={link.role} code={link.role === "ledger" ? link.code : undefined} deny={deny} find={find} press={press} report={report} />}
+            {link && started.current && <Surface paused={paused} hidden={kept} context={link.context} role={link.role} code={link.role === "ledger" ? link.code : undefined} deny={deny} find={find} press={press} report={report} />}
             {access?.state !== "linked" && !(link && !access) && <div className={cn("flex min-h-0", link ? "absolute inset-x-0 bottom-0 z-10 bg-background" : "flex-1", link && (narrow ? "top-12" : "top-0"))}>
               <AccessPanel access={access} suspended={suspended} kept={!!link} retry={retry} />
             </div>}
@@ -429,7 +432,10 @@ function Overlay({ layer, account, place, report, target, actions, find, press, 
           money();
           retry();
         }}
-        open={openEntry} />}
+        open={(id, context) => {
+          openEntry(id, context);
+          setVisit((previous) => previous + 1);
+        }} />}
     </>
   );
 }
