@@ -1,7 +1,7 @@
 // What Undo of a delete can put back, decided before the entries go.
 import type { NewTransaction, Transaction } from "@/shared/types"
 
-/** The server takes at most 64 KB in one request. */
+/** Bytes: the server takes at most 65,536 in one request, with what goes around the entries. */
 const MOST = 60_000
 
 /** Nothing on it came from a bank, a file or a link: typing it again gives the same entry. */
@@ -67,5 +67,6 @@ export function restorable(
       transferAmount: to.amount,
     })
   }
-  return JSON.stringify(again).length > MOST ? null : again
+  const bytes = new TextEncoder().encode(JSON.stringify(again)).length
+  return bytes > MOST ? null : again
 }

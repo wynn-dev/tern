@@ -124,3 +124,11 @@ test("no Undo for more than one request can hold", () => {
   const many = Array.from({ length: 900 }, (_, i) => ({ ...one, id: i + 1 }))
   expect(restorable(many, [])).toBeNull()
 })
+
+test("no Undo for memos that are short to read but too many bytes to send", () => {
+  const one = entry({ notes: "旅".repeat(250) })
+  const many = Array.from({ length: 80 }, (_, i) => ({ ...one, id: i + 1 }))
+  expect(JSON.stringify(many.map((t) => t.notes)).length).toBeLessThan(60_000)
+  expect(restorable(many, [])).toBeNull()
+  expect(restorable(many.slice(0, 20), [])).toHaveLength(20)
+})
