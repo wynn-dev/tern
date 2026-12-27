@@ -7,7 +7,7 @@ import { type Access, type ExportKind, application, executeOperation, exportLedg
 import { type Check, operationHandler, type Role } from "./operations";
 import { isMove, type Move, moneyNavigation, type Step } from "./navigation";
 import { type Destination, isPage, isSection, type Page, type Section } from "./sections";
-import type { DraftNote } from "../../shared/money-place";
+import { type DraftNote, isLedgerDate } from "../../shared/money-place";
 import { useTheme, type Theme } from "@/hooks/theme";
 
 /** What Money last said: where it is, what is unsaved in it, and how to take it elsewhere. */
@@ -62,7 +62,7 @@ export function themedSource(html: string, theme: Theme) {
 export function readReport(data: Record<string, unknown>): Omit<Place, "go"> & { at?: Move } {
   const drafts = (Array.isArray(data.drafts) ? data.drafts.slice(0, 50) : []).flatMap((draft: Partial<DraftNote> | null) => {
     const id = draft?.id === null ? null : Number.isSafeInteger(draft?.id) && draft!.id! > 0 ? draft!.id! : undefined;
-    return id === undefined || typeof draft?.title !== "string" ? [] : [{ id, title: draft.title.slice(0, 120) }];
+    return id === undefined || typeof draft?.title !== "string" ? [] : [{ id, title: draft.title.slice(0, 120), ...(isLedgerDate(draft.date) && { date: draft.date }) }];
   });
   return {
     section: isSection(data.section) ? data.section : null,

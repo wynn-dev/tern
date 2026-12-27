@@ -63,14 +63,23 @@ export function reportNavigation(
 /**
  * The entries with an unsaved edit, which Money keeps in memory while other
  * places show: the host lists them so there is always a way back. Only the
- * entry's id (null for a new one) and payee; never what was typed.
+ * entry's id (null for a new one), payee and date; never what was typed.
  */
 export function reportDrafts(next: DraftNote[]) {
   const same =
     next.length === drafts.length &&
-    next.every((d, i) => d.id === drafts[i].id && d.title === drafts[i].title)
+    next.every(
+      (d, i) =>
+        d.id === drafts[i].id &&
+        d.title === drafts[i].title &&
+        d.date === drafts[i].date
+    )
   if (same) return
-  drafts = next.map(({ id, title }) => ({ id, title: title.slice(0, 120) }))
+  drafts = next.map(({ id, title, date }) => ({
+    id,
+    title: title.slice(0, 120),
+    ...(date && { date }),
+  }))
   notify?.()
 }
 

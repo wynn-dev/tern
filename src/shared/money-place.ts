@@ -101,5 +101,6 @@ export type Step = { path: string; key: string };
 export const isStepKey = (key: unknown): key is string => typeof key === "string" && /^[a-z0-9]{6,32}$/.test(key);
 export const stepKey = () => Math.random().toString(36).slice(2, 12).padEnd(8, "0");
 
-/** An unsaved edit as Tern's sidebar names it: which entry, and whose payee. */
-export type DraftNote = { id: number | null; title: string };
+/** An unsaved edit as Tern's sidebar names it: which entry, whose payee and which day (its ledger date, YYYY-MM-DD), as a payee alone can be two entries. */
+export type DraftNote = { id: number | null; title: string; date?: string };
+export const isLedgerDate = (date: unknown): date is string => typeof date === "string" && /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/.test(date);

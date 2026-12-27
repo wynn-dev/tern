@@ -499,13 +499,13 @@ test("visits and returns reach Money; a visit to no page of Money's doesn't", as
   expect(back).toHaveBeenCalledOnce()
 })
 
-test("kept edits are listed by entry and payee only, once per change", () => {
+test("kept edits are listed by entry, payee and date only, once per change", () => {
   const send = vi.fn()
   reportNavigation(send, () => false, () => ({ pathname: "/" }))
   send.mockClear()
-  const draft = { id: 59, title: "Ticketmaster", memo: "private" }
+  const draft = { id: 59, title: "Ticketmaster", date: "2026-06-25" }
+  reportDrafts([{ ...draft, memo: "private" } as typeof draft])
   reportDrafts([draft])
-  reportDrafts([{ id: 59, title: "Ticketmaster" }])
   expect(send.mock.calls).toEqual([
     [
       {
@@ -514,7 +514,7 @@ test("kept edits are listed by entry and payee only, once per change", () => {
         editorId: null,
         dirty: true,
         section: "/",
-        drafts: [{ id: 59, title: "Ticketmaster" }],
+        drafts: [draft],
       },
     ],
   ])

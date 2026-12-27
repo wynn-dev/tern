@@ -9,6 +9,12 @@ export function shortDate(ms: number) {
   return d.toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" });
 }
 
+/** A calendar date (YYYY-MM-DD) as "25 Jun", with the year when it isn't this one. */
+export function plainDate(date: string) {
+  const [y, m, d] = date.split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString([], { month: "short", day: "numeric", ...(y !== new Date().getFullYear() && { year: "numeric" }) });
+}
+
 export const longDate = (ms: number) =>
   new Date(ms).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
