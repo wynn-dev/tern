@@ -21,7 +21,12 @@ import {
 } from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { importCsv, invalidateAfterEdit, previewCsv, undoImport } from "./queries"
+import {
+  importCsv,
+  invalidateAfterEdit,
+  previewCsv,
+  undoImport,
+} from "./queries"
 import type { CsvPreview } from "@/shared/import"
 import type { CsvMapping } from "@/shared/types"
 
@@ -97,7 +102,7 @@ function ImportFlow({
       invalidateAfterEdit(client)
       onDone()
       const already = result.skipped
-        ? ` · ${result.skipped} already in Money`
+        ? `, ${result.skipped} already in Money`
         : ""
       toast(
         `Imported ${result.added} ${result.added === 1 ? "transaction" : "transactions"}${already}`,
@@ -127,11 +132,11 @@ function ImportFlow({
         <DialogTitle className="text-lg">
           {step === "file"
             ? "Import CSV"
-            : `Review import · ${account?.name ?? "Account unavailable"}`}
+            : `Review import: ${account?.name ?? "Account unavailable"}`}
         </DialogTitle>
         {step === "review" && (
           <p className="truncate text-sm text-muted-foreground">
-            {file?.name} · {account?.currency}
+            {file?.name}, {account?.currency}
           </p>
         )}
       </DialogHeader>
@@ -167,7 +172,7 @@ function ImportFlow({
                 <SelectContent>
                   {accounts.map((a) => (
                     <SelectItem key={a.id} value={a.id.toString()}>
-                      {a.name} · {a.currency}
+                      {a.name}, {a.currency}
                     </SelectItem>
                   ))}
                 </SelectContent>

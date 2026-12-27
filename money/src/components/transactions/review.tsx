@@ -54,10 +54,7 @@ export function Review({
             setDone(done.slice(0, -1))
             move(at)
           } else {
-            setDone([
-              ...done,
-              { index: at, saved },
-            ])
+            setDone([...done, { index: at, saved }])
             move(at + 1)
           }
         },
@@ -109,8 +106,8 @@ export function Review({
                 <Money cents={t.amount} currency={account.currency} signed />
               </div>
               <DialogDescription className="shrink-0 truncate">
-                {formatDate(t.date)} · {t.accountName}
-                {t.status === "pending" && " · Pending"}
+                {formatDate(t.date)}, {t.accountName}
+                {t.status === "pending" && ", pending"}
               </DialogDescription>
               {t.notes && <p className="text-sm wrap-anywhere">{t.notes}</p>}
             </div>
@@ -138,7 +135,7 @@ export function Review({
             <CheckIcon className="size-6 text-ink" />
             <DialogDescription className="text-base text-foreground">
               {done.length} categorised
-              {index > done.length && ` · ${index - done.length} skipped`}
+              {index > done.length && `, ${index - done.length} skipped`}
             </DialogDescription>
           </div>
         )}
@@ -158,7 +155,9 @@ export function Review({
               onClick={() => assign(last.index, null, last.saved)}
             >
               <Undo2Icon />
-              <span className="truncate">Undo {last.saved.categoryName ?? "category"}</span>
+              <span className="truncate">
+                Undo {last.saved.categoryName ?? "category"}
+              </span>
             </Button>
           )}
           {update.isPending && <Spinner />}

@@ -125,7 +125,7 @@ export function RulesSettings() {
             </EmptyState>
           ) : (
             <>
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <Button
                   variant="outline"
                   size="sm"
@@ -184,7 +184,7 @@ function plural(n: number, one: string, many: string): string {
   return `${n.toLocaleString()} ${n === 1 ? one : many}`
 }
 
-/** What a rule sets: "Albert Heijn · Groceries", "Investments · transfer to Broker". */
+/** What a rule sets: "Albert Heijn, Groceries", "Investments, transfer to Broker". */
 function ruleResult(
   rule: Pick<Rule, "payee" | "categoryName" | "transferAccountName">
 ): string {
@@ -194,7 +194,7 @@ function ruleResult(
     rule.transferAccountName && `transfer to ${rule.transferAccountName}`,
   ]
     .filter(Boolean)
-    .join(" · ")
+    .join(", ")
 }
 
 function RuleRow({

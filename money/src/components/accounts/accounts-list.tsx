@@ -157,7 +157,7 @@ function Positions({
   const open = all.filter((a) => !a.closed)
   const closed = all.filter((a) => a.closed)
   return (
-    <>
+    <div className="@container">
       {open.length ? (
         <>
           <div className="flex h-9 items-center justify-between gap-3 pr-5 pl-[26px]">
@@ -180,7 +180,7 @@ function Positions({
                 </ToggleGroupItem>
               ))}
             </ToggleGroup>
-            <span className="text-[12px] text-muted-foreground">
+            <span className="text-[12px] whitespace-nowrap text-muted-foreground @max-[17rem]:hidden">
               Last 3 months
             </span>
           </div>
@@ -228,7 +228,7 @@ function Positions({
           <Rows accounts={closed} currency={currency} group="type" />
         </details>
       )}
-    </>
+    </div>
   )
 }
 
@@ -301,7 +301,7 @@ function AccountRow({
             values={points.map((p) => p.value)}
             height={18}
             width={72}
-            className="shrink-0"
+            className="shrink-0 @max-[22rem]:hidden"
           />
         )}
         <Money
@@ -326,7 +326,12 @@ function AccountRow({
             {formatMoney(change.change, account.currency, { signed: true })}
           </span>
         )}
-        <span className="min-w-24 text-right">
+        <span
+          className={cn(
+            "min-w-24 text-right",
+            !foreign && "@max-[22rem]:hidden"
+          )}
+        >
           {foreign &&
             (account.budgetBalance === null ? (
               <span className="text-warning">No {currency} rate</span>

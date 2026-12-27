@@ -105,7 +105,7 @@ export function SegmentedBar({
                 </div>
               </TooltipTrigger>
               <TooltipContent className="tabular-nums">
-                {part.label} · {formatMoney(part.value, currency)} · {text}
+                {part.label}: {formatMoney(part.value, currency)}, {text}
               </TooltipContent>
             </Tooltip>
           )
@@ -118,7 +118,7 @@ export function SegmentedBar({
               className="h-2 w-2 shrink-0 rounded-[2px]"
               style={{ background: CHART_SLOTS[part.slot] }}
             />
-            {part.label} · {formatPercent(part.share)} ·{" "}
+            {part.label}: {formatPercent(part.share)},{" "}
             {formatMoney(part.value, currency)}
           </span>
         ))}

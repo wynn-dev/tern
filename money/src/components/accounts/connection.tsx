@@ -63,7 +63,7 @@ function IbkrFix({ status }: { status: IbkrStatus }) {
   )
 }
 
-/** "Interactive Brokers · pulled 2 hr ago · Pull now", or the error and its fix. */
+/** "Interactive Brokers  pulled 2 hr ago  Pull now", or the error and its fix. */
 function IbkrLine({ className }: { className?: string }) {
   const { data: status, isError } = useIbkrStatus()
   const pull = usePullIbkr()
@@ -72,12 +72,12 @@ function IbkrLine({ className }: { className?: string }) {
   return (
     <p
       className={cn(
-        "flex flex-wrap items-center gap-x-1.5 text-sm text-muted-foreground",
+        "flex flex-wrap items-center gap-x-3 text-[13px] text-muted-foreground",
         className
       )}
     >
       <span>Interactive Brokers</span>
-      {isError && <span>· Status unavailable</span>}
+      {isError && <span>Status unavailable</span>}
       {pull.isError && (
         <span role="alert" className="text-negative">
           {pull.error.message}
@@ -85,21 +85,18 @@ function IbkrLine({ className }: { className?: string }) {
       )}
       {status?.lastPullAt && !status.lastError && (
         <>
-          <span aria-hidden>·</span>
           <Relative iso={status.lastPullAt} prefix="pulled" />
         </>
       )}
       {status?.lastError && (
         <>
-          <span aria-hidden>·</span>
           <span className="text-negative">
-            {status.lastError} · <IbkrFix status={status} />
+            {status.lastError} <IbkrFix status={status} />
           </span>
         </>
       )}
       {status?.configured && (
         <>
-          <span aria-hidden>·</span>
           {running ? (
             <span className="flex items-center gap-1.5">
               <Spinner className="size-3.5" />
@@ -125,7 +122,7 @@ function IbkrLine({ className }: { className?: string }) {
   )
 }
 
-/** "SnapTrade · synced 2 hr ago · Sync now", or the error and Open settings. */
+/** "SnapTrade  synced 2 hr ago  Sync now", or the error and Open settings. */
 function SnapTradeLine({
   accountId,
   className,
@@ -141,7 +138,7 @@ function SnapTradeLine({
   return (
     <p
       className={cn(
-        "flex flex-wrap items-center gap-x-1.5 text-sm text-muted-foreground",
+        "flex flex-wrap items-center gap-x-3 text-[13px] text-muted-foreground",
         className
       )}
     >
@@ -151,11 +148,10 @@ function SnapTradeLine({
           {sync.error.message}
         </span>
       )}
-      {isError && <span>· Status unavailable</span>}
-      {status && !lastSyncAt && !lastError && <span>· Not synced yet</span>}
+      {isError && <span>Status unavailable</span>}
+      {status && !lastSyncAt && !lastError && <span>Not synced yet</span>}
       {lastSyncAt && (
         <>
-          <span aria-hidden>·</span>
           <Relative
             iso={lastSyncAt}
             prefix={lastError ? "last synced" : "synced"}
@@ -164,9 +160,8 @@ function SnapTradeLine({
       )}
       {lastError && (
         <>
-          <span aria-hidden>·</span>
           <span className="text-negative">
-            {lastError} ·{" "}
+            {lastError}{" "}
             <Link
               to="/settings"
               search={{ section: "connections" }}
@@ -180,7 +175,6 @@ function SnapTradeLine({
       )}
       {status?.configured && canSync && (
         <>
-          <span aria-hidden>·</span>
           {running ? (
             <span className="flex items-center gap-1.5">
               <Spinner className="size-3.5" />
@@ -223,7 +217,7 @@ export function ConnectionLine({
   )
 }
 
-/** The list row's second line: "Manual", "Nordea · synced 2 hr ago", or what needs the person. */
+/** The list row's second line: "Manual", "Nordea, synced 2 hr ago", or what needs the person. */
 export function ConnectionState({ account }: { account: Account }) {
   if (account.provider === "ibkr") return <IbkrState />
   if (account.provider === "snaptrade")
@@ -285,8 +279,8 @@ function BankState({ accountId }: { accountId: number }) {
 }
 
 /**
- * "Nordea · synced 12 min ago · Sync now"; the last sync's error with Retry;
- * "Access ends in 5 days · Renew" once the end is near; and once access has
+ * "Nordea  synced 12 min ago  Sync now"; the last sync's error with Retry;
+ * "Access ends in 5 days  Renew" once the end is near; and once access has
  * ended, an alert that says what stops, with Renew access.
  */
 function BankLine({
@@ -312,7 +306,7 @@ function BankLine({
     onError: (e) => toast.error(e.message),
   })
   const line = cn(
-    "flex flex-wrap items-center gap-x-1.5 text-sm text-muted-foreground",
+    "flex flex-wrap items-center gap-x-3 text-[13px] text-muted-foreground",
     className
   )
   if (!link) return <p className={line}>Enable Banking</p>
@@ -337,7 +331,6 @@ function BankLine({
           <span>{link.bank}</span>
           {link.lastSyncAt && (
             <>
-              <span aria-hidden>·</span>
               <Relative iso={link.lastSyncAt} prefix="last synced" />
             </>
           )}
@@ -369,14 +362,11 @@ function BankLine({
       <span>{link.bank}</span>
       {link.lastError ? (
         <>
-          <span aria-hidden>·</span>
           <span className="text-negative">{link.lastError}</span>
-          <span aria-hidden>·</span>
           {linkButton("Retry", () => sync.mutate(link.id), syncing)}
         </>
       ) : syncing ? (
         <>
-          <span aria-hidden>·</span>
           <span className="flex items-center gap-1.5">
             <Spinner className="size-3.5" />
             Syncing
@@ -386,21 +376,17 @@ function BankLine({
         <>
           {link.lastSyncAt && (
             <>
-              <span aria-hidden>·</span>
               <Relative iso={link.lastSyncAt} prefix="synced" />
             </>
           )}
-          <span aria-hidden>·</span>
           {linkButton("Sync now", () => sync.mutate(link.id))}
         </>
       )}
       {link.state === "expiring" && (
         <>
-          <span aria-hidden>·</span>
           <span className="text-warning">
             Access ends {inDays(link.daysLeft)}
           </span>
-          <span aria-hidden>·</span>
           {linkButton("Renew", () => renew.mutate(link.id), renew.isPending)}
         </>
       )}
