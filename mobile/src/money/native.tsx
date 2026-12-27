@@ -192,9 +192,14 @@ export function Row({ title, subtitle, icon, color, value, children, onPress, di
 function useKeyboardUp() {
   const [up, set] = useState(false);
   useEffect(() => {
-    const show = Keyboard.addListener("keyboardWillShow", () => set(true));
-    const hide = Keyboard.addListener("keyboardWillHide", () => set(false));
-    return () => { show.remove(); hide.remove(); };
+    // folding the phone can announce a keyboard and then not show one: what did happen settles it
+    const stops = [
+      Keyboard.addListener("keyboardWillShow", () => set(true)),
+      Keyboard.addListener("keyboardWillHide", () => set(false)),
+      Keyboard.addListener("keyboardDidShow", () => set(Keyboard.isVisible())),
+      Keyboard.addListener("keyboardDidHide", () => set(false)),
+    ];
+    return () => { for (const stop of stops) stop.remove(); };
   }, []);
   return up;
 }

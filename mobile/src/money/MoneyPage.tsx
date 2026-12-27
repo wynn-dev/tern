@@ -94,7 +94,7 @@ export function MoneyPage({ standalone }: { standalone?: boolean }) {
           {where.section === "/reports" ? (
             <Stack.Toolbar.Menu inline title={sectionLabel(where.section)}>
               {pages.map(p => (
-                <Stack.Toolbar.MenuAction key={p.to} isOn={where.page === p.to} onPress={() => goSection(p.to)}>{p.label}</Stack.Toolbar.MenuAction>
+                <Stack.Toolbar.MenuAction key={p.to} isOn={(where.page ?? pages[0].to) === p.to} onPress={() => goSection(p.to)}>{p.label}</Stack.Toolbar.MenuAction>
               ))}
             </Stack.Toolbar.Menu>
           ) : null}
