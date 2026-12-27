@@ -9,6 +9,7 @@ import {
   NotFound,
 } from "../data/validate"
 import { id, optionalInt } from "../http"
+import { DELETION_CHECK } from "@/shared/deletion"
 import type { ActivityKind } from "@/shared/activity"
 import type {
   ExpectedTransaction,
@@ -53,6 +54,15 @@ function transactions(q: Query) {
 
 const actor = "person"
 const body = <T>(op: LedgerOperation) => checkObject(op.body, "body") as T
+
+/** What a checked delete was confirmed on; a malformed one is refused, never taken as unchecked. */
+function deletionExpected(op: LedgerOperation) {
+  const expected = (op.body as { expected?: unknown } | undefined)?.expected
+  if (expected === undefined) return undefined
+  if (typeof expected !== "string" || !DELETION_CHECK.test(expected))
+    throw new InvalidInput("Expected a deletion check")
+  return expected
+}
 
 // Body fields are validated by the same data functions the MCP tools use.
 const handlers: Record<LedgerKey, (op: LedgerOperation) => unknown> = {
@@ -101,7 +111,11 @@ const handlers: Record<LedgerKey, (op: LedgerOperation) => unknown> = {
     return data.updateTransactions(actor, ids(list), patch)
   },
   "DELETE /transactions": (op) =>
-    data.deleteTransactions(actor, ids(body<{ ids: unknown }>(op).ids)),
+    data.deleteTransactions(
+      actor,
+      ids(body<{ ids: unknown }>(op).ids),
+      deletionExpected(op)
+    ),
   "GET /transactions/:id": ({ id }) => data.getTransaction(id),
   "PATCH /transactions/:id": (op) => {
     const { expected, ...patch } = body<
@@ -109,7 +123,8 @@ const handlers: Record<LedgerKey, (op: LedgerOperation) => unknown> = {
     >(op)
     return data.updateTransaction(actor, op.id, patch, expected)
   },
-  "DELETE /transactions/:id": ({ id }) => data.deleteTransaction(actor, id),
+  "DELETE /transactions/:id": (op) =>
+    data.deleteTransaction(actor, op.id, deletionExpected(op)),
   "POST /transactions/link": (op) =>
     data.linkTransfers(actor, body<{ pairs: [number, number][] }>(op).pairs),
   "GET /budget/:month": ({ month }) => data.getBudgetMonth(month),
