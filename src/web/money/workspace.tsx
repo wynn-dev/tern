@@ -107,8 +107,11 @@ export function Workspace({ enabled, children, surface = MoneyFrame }: { enabled
   const openDraft = useCallback(({ id }: DraftNote) => {
     const at = moneyNavigation.at?.path ?? "/";
     const [page, search] = at.split("?");
+    const wanted = String(id ?? "new");
+    // left with it open, in an account's own list too: that very place, filters and all
+    if (new URLSearchParams(search).get("open") === wanted) return money();
     const params = new URLSearchParams(page === "/transactions" ? search : "");
-    params.set("open", String(id ?? "new"));
+    params.set("open", wanted);
     money(`/transactions?${params}`);
   }, [money]);
   const mail = useCallback<MoneyShell["mail"]>((view, restore) => {
@@ -215,11 +218,12 @@ export function Workspace({ enabled, children, surface = MoneyFrame }: { enabled
   return (
     <controls.Provider value={active ? { find: () => find(), money: () => money(), inMoney: open, go: section, drafts: place?.drafts ?? [], openDraft, ...(link && { unlink: () => void disconnect(link) }) } : null}>
       <div className="h-full" inert={active && open}>{children}</div>
-      {active && layer && <Overlay layer={layer} account={account} place={place} report={setPlace} target={target} actions={{ go: section, mail, compose }}
+      {active && layer && <Overlay layer={layer} account={account} place={place} report={setPlace} target={target} lose={() => setTarget(undefined)} actions={{ go: section, mail, compose }}
         find={find} press={press} money={money} leave={leave} setLink={setLink} suspended={suspended} surface={surface}
         close={() => setLayer((old) => old?.money ? { ...old, find: false } : null)}
         drop={() => {
           setPlace(null);
+          setTarget(undefined);
           setLayer((old) => old?.find ? { money: null, find: true } : null);
         }}
         openEntry={(id, context) => {
@@ -251,8 +255,10 @@ function settle(old: Grant, answer: Answer): Grant {
 
 const POLL = { open: 3000, kept: 15_000, unreachable: 5000 };
 
-function Overlay({ layer, account, place, report, target, actions, find, press, money, leave, close, drop, openEntry, setLink, suspended, surface: Surface }: {
+function Overlay({ layer, account, place, report, target, lose, actions, find, press, money, leave, close, drop, openEntry, setLink, suspended, surface: Surface }: {
   layer: Layer; account: string | null; place: Place | null; report: (place: Place | null) => void; target?: string;
+  /** Access ended, so the link a Find result asked for no longer counts: the next check stands on its own. */
+  lose: () => void;
   actions: Pick<MoneyShell, "go" | "mail" | "compose">;
   find: (query?: string) => void; press: (key: string, going: boolean) => void; money: (path?: string) => void;
   /** To Mail or Calendar, Money kept. */
@@ -369,6 +375,7 @@ function Overlay({ layer, account, place, report, target, actions, find, press, 
     unsaved.current = false;
     // nothing of where it was: the next access may be another ledger
     moneyNavigation.forget();
+    lose();
   }, [lost]);
   // Money with no access to keep isn't kept
   const gone = kept && !link && access !== null;
