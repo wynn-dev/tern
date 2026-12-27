@@ -121,7 +121,7 @@ export async function money(subject: Subject | null, request: AbortSignal, actio
     if (!current(marker)) return revoked;
     if (!action) {
       if (marker !== saved.context) db.query("UPDATE money_clients SET context = ? WHERE client = ? AND subject = ?").run(marker, client, subject);
-      return link.state === "linked" ? { state: "linked", context: marker!, role: link.role, code: link.code, checkedSave: true } as const : link;
+      return link.state === "linked" ? { state: "linked", context: marker!, role: link.role, code: link.code, checkedSave: true, checkedDelete: true } as const : link;
     }
     if (link.state !== "linked" || marker !== context) return revoked;
     const result = await execute(client, link, action, signal);
