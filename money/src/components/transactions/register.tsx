@@ -56,6 +56,7 @@ import { canManage } from "@/lib/platform"
 import { cn } from "@/lib/utils"
 import { linkProblem } from "@/shared/transfers"
 import { DeleteDialog } from "./delete-dialog"
+import { DraftMark } from "@/components/detail"
 import { useDrafts } from "./drafts"
 import { EntryPane } from "./entry"
 import { SearchField, TransactionFilters } from "./filters"
@@ -1062,15 +1063,6 @@ function Row({
         </div>
       )}
     </div>
-  )
-}
-
-/** Mail's word for what is still being written. */
-function DraftMark() {
-  return (
-    <span className="shrink-0 text-[12px] font-normal text-muted-foreground italic">
-      Draft
-    </span>
   )
 }
 
