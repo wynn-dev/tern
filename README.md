@@ -130,7 +130,7 @@ Find matches the title shown in each Money result. For example, try **Income** f
 <details>
 <summary>See Find and Money on the web and iPhone Duo (example data)</summary>
 
-![Find showing results from Mail, Calendar and Money](shots/find.png)
+![Find over Money, showing two receipts in Mail and their matching transactions](shots/find.png)
 
 ![The same transaction in Find on the folded phone and in the editor on the unfolded phone](shots/duo-money.png)
 
