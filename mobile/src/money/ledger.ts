@@ -138,6 +138,9 @@ export function mergeEntry(base: EntryForm, current: EntryForm, draft: EntryForm
   const back = give && conflicts.some(part => part === "money" || clears(part));
   const kept = typed.filter(part => !(give && conflicts.includes(part)) && !(back && (part === "money" || (part === "category" && emptied))));
   const merged: EntryForm = { ...current, ...Object.fromEntries(kept.flatMap(part => entryParts[part].map(key => [key, draft[key]]))) };
+  // the amount typed with it wasn't asked about, so it stays, unless it was in another account's currency
+  const unit = (id?: number) => accounts.find(account => account.id === id)?.currency;
+  if (back && !conflicts.includes("money") && unit(draft.accountId) === unit(current.accountId)) Object.assign(merged, { value: draft.value, incoming: draft.incoming });
   // the entry became a transfer, or moved to an account that takes no category, while one was being picked for it
   if (merged.categoryId != null && merged.categoryId !== current.categoryId && !takesCategory(accounts, merged.accountId!, merged.transferId)) {
     merged.categoryId = current.categoryId;
