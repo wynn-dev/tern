@@ -12,8 +12,9 @@ for (const k of Object.getOwnPropertyNames(win)) {
 }
 Object.assign(g, { window: win, document: win.document, navigator: win.navigator, location: win.location, history: win.history, IS_REACT_ACT_ENVIRONMENT: true });
 for (let p = win.HTMLElement.prototype; p; p = Object.getPrototypeOf(p)) delete (p as { animate?: unknown }).animate;
-// live updates aren't under test: a stream that never says anything
-g.EventSource = class { close() {} };
+// a stream that never says anything; the open ones are counted
+const streams = new Set<object>();
+g.EventSource = class { constructor() { streams.add(this); } close() { streams.delete(this); } };
 afterAll(() => void win.happyDOM.close());
 
 const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
@@ -177,4 +178,16 @@ test("switching between cached conversations shows only the selected reader imme
   expect(subjects()).toEqual([server[1].subject]);
   await press("k");
   expect(subjects()).toEqual([server[0].subject]);
+});
+
+test("a page left for another address closes its live stream; Back to it opens a new one and reads the mail again", async () => {
+  await render();
+  expect(streams.size).toBe(1);
+  window.dispatchEvent(new Event("pagehide"));
+  expect(streams.size).toBe(0);
+  server = [thread(20), ...server];
+  await act(async () => void window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true })));
+  expect(streams.size).toBe(1);
+  await wait(50);
+  expect(listed()[0].thread_id).toBe("t20");
 });

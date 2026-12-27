@@ -419,7 +419,11 @@ test("Back the host sends after asking closes the open editor, even when the pag
 test("Tern's history names each of Money's steps, and never hears what was searched for", () => {
   const history = createMemoryHistory({ initialEntries: ["/transactions"] })
   const moves: At[] = []
-  const steps = followHistory(history, "first-step", (at) => moves.push(at))
+  const shown: string[] = []
+  const steps = followHistory(history, "first-step", (at) => {
+    if (at) moves.push(at)
+    else shown.push(history.location.pathname)
+  })
   expect(steps.at()).toEqual({
     path: "/transactions",
     key: "first-step",
@@ -440,7 +444,7 @@ test("Tern's history names each of Money's steps, and never hears what was searc
     was: "first-step",
   })
   expect(JSON.stringify(moves)).not.toContain("clinic")
-  // Back and Forward find the search again; Tern already knows, so nothing is reported
+  // Back and Forward find the search again; Tern has the step, and hears only which page shows
   steps.visit("/transactions", "first-step")
   expect(history.location.href).toBe("/transactions?search=private+clinic")
   steps.visit("/transactions?open=59", opened.key)
@@ -451,6 +455,7 @@ test("Tern's history names each of Money's steps, and never hears what was searc
   steps.visit("/budget/2026-03", "unknown-step".replace("-", ""))
   expect(history.location.href).toBe("/budget/2026-03")
   expect(moves).toHaveLength(2)
+  expect(shown).toEqual(["/transactions", "/transactions", "/budget/2026-03"])
   // the same step under another name: nothing moves
   steps.visit("/budget/2026-03", "returned1", "unknownstep")
   expect(steps.at().key).toBe("returned1")

@@ -36,11 +36,13 @@ export type At = {
 /**
  * Ties Money's own router to Tern's history: every move gets a step Tern can
  * put in the browser's history, and `visit` is Tern saying which one is open.
+ * `moved` hears of both, a visit without a step: Tern's history has it already,
+ * but its sidebar still has to learn which page that is.
  */
 export function followHistory(
   history: RouterHistory,
   start: string | undefined,
-  moved: (at: At) => void
+  moved: (at?: At) => void
 ) {
   const href = () => `${history.location.pathname}${history.location.search}`
   const path = () => publicPlace(href()) ?? "/"
@@ -61,7 +63,11 @@ export function followHistory(
           : here.values
         : undefined
     arrive(key, href(), values ?? new Map())
-    if (!visiting) moved({ path: path(), key, step: push ? "push" : "replace", was })
+    moved(
+      visiting
+        ? undefined
+        : { path: path(), key, step: push ? "push" : "replace", was }
+    )
   })
   return {
     stop,

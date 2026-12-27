@@ -5,9 +5,9 @@ import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, renameSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createFind } from "../mobile/src/money/find";
+import { createAccess } from "../mobile/src/money/access";
 import { checkEntries, deletion, undoImport } from "../mobile/src/money/ledger";
-import { moneySession } from "../mobile/src/money/session";
+import { moneySession, saveEntry } from "../mobile/src/money/session";
 import { transport } from "../mobile/src/money/transport";
 import type { CsvPreview } from "../money/src/shared/import";
 import type { ImportResult, Transaction, TransactionPage } from "../money/src/shared/types";
@@ -154,12 +154,12 @@ test("paired iPhone edits survive concurrent finance-only reads, Find and export
   const account = await owner("POST", "/accounts", { name: "Current", type: "checking" });
   const phone = transport("http://localhost", (url, init) => app.request(url, {
     ...init, headers: { ...init.headers, host: "localhost" },
-  }, { requestIP: () => ({ address: "127.0.0.1" }) }), () => find.exit(), devices.get("original")!);
-  const find = createFind(phone, "money");
-  await find.resume();
-  const grant = find.store.getState().access;
+  }, { requestIP: () => ({ address: "127.0.0.1" }) }), () => access.exit(), devices.get("original")!);
+  const access = createAccess(phone);
+  await access.resume();
+  const grant = access.store.getState().access;
   if (grant?.state !== "linked" || grant.role !== "owner") throw new Error("Phone not linked");
-  const session = moneySession(find, grant.context, grant.role, () => {});
+  const session = moneySession(access, grant.context, grant.role, () => {});
   const stop = session.watch();
   const { api, signal } = session;
   const client = new Client({ name: "synthetic", version: "1" });
@@ -170,7 +170,6 @@ test("paired iPhone edits survive concurrent finance-only reads, Find and export
     const entry = await api<Transaction>("/transactions", { method: "POST", body: {
       accountId: account.id, payeeName: "Museum", date: "2026-04-04", amount: -600, status: "pending",
     } });
-    find.editor({ editorId: entry.id, dirty: true });
     const [accounts, transactions, result, csvBytes, database] = await Promise.all([
       client.callTool({ name: "list_accounts", arguments: {} }),
       client.callTool({ name: "search_transactions", arguments: {} }),
@@ -183,9 +182,9 @@ test("paired iPhone edits survive concurrent finance-only reads, Find and export
     expect(result.money?.[0].id).toBe(entry.id);
     expect(new TextDecoder().decode(csvBytes)).toContain("Museum");
     expect(new TextDecoder().decode(database.slice(0, 16))).toContain("SQLite");
-    expect(find.store.getState().editor).toEqual({ id: entry.id, dirty: true });
-    await api(`/transactions/${entry.id}`, { method: "PATCH", body: { notes: "Tickets" } });
-    find.editor({ editorId: entry.id, dirty: false });
+    // the edit begun before all of that still saves, checked against the entry it began from
+    await saveEntry(api, true, entry, { notes: "Tickets" });
+    await expect(saveEntry(api, true, entry, { notes: "Late" })).rejects.toMatchObject({ status: 409, current: { id: entry.id, notes: "Tickets" } });
     const csv = "Date,Payee,Amount\n2026-04-02,Cinema,-4.50";
     const path = `/accounts/${account.id}/import`;
     const { mapping } = await api<CsvPreview>(`${path}-preview`, { method: "POST", body: { csv } });

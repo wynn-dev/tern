@@ -317,6 +317,13 @@ function Overlay({ layer, account, place, report, target, actions, find, press, 
   useLayoutEffect(() => {
     if (open && !layer.find) focusMoney();
   }, [open, layer.find]);
+  // Settings and the shortcuts list hand it back too, however they were opened
+  const dialog = useStore((state) => state.settingsOpen || state.helpOpen);
+  const covering = useRef(dialog);
+  useEffect(() => {
+    if (covering.current && !dialog && open) focusMoney();
+    covering.current = dialog;
+  }, [dialog, open]);
   const expected = useRef(target);
   expected.current = target;
   useLayoutEffect(() => {
