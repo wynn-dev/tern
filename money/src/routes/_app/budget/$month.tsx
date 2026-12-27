@@ -8,11 +8,16 @@ export const Route = createFileRoute("/_app/budget/$month")({
   beforeLoad: ({ params }) => {
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(params.month)) throw notFound()
   },
-  loader: ({ context, params }) =>
-    Promise.all([
-      context.queryClient.ensureQueryData(queries.budget(params.month)),
-      context.queryClient.ensureQueryData(queries.settings()),
-    ]).catch(() => undefined),
+  loader: ({ context: { queryClient }, params, cause }) => {
+    const month = queryClient
+      .ensureQueryData(queries.budget(params.month))
+      .then(
+        () => undefined,
+        () => undefined
+      )
+    // From month to month the last one stays until the next is there.
+    return cause === "stay" ? month : undefined
+  },
   component: Budget,
 })
 

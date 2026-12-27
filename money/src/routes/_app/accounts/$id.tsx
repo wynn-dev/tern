@@ -12,13 +12,18 @@ function accountId(param: string): number {
 
 export const Route = createFileRoute("/_app/accounts/$id")({
   validateSearch: validateAccountSearch,
-  loader: ({ context, params }) =>
-    Promise.all([
-      context.queryClient.ensureQueryData(
-        accountQueries.account(accountId(params.id))
-      ),
-      context.queryClient.ensureQueryData(queries.settings()),
-    ]).catch(() => undefined),
+  loader: ({ context: { queryClient }, params }) => {
+    const account = accountQueries.account(accountId(params.id))
+    // The accounts list has it already: open at once and ask again beside that.
+    const known = queryClient
+      .getQueryData(queries.accounts().queryKey)
+      ?.some((a) => a.id === Number(params.id))
+    if (known) return void queryClient.prefetchQuery(account)
+    return queryClient.ensureQueryData(account).then(
+      () => undefined,
+      () => undefined
+    )
+  },
   component: Account,
 })
 

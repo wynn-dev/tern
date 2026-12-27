@@ -1,5 +1,5 @@
-import { useCallback, useState } from "react"
-import { useQuery } from "@tanstack/react-query"
+import { useCallback, useEffect, useState } from "react"
+import { useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowLeftIcon, ChevronRightIcon } from "lucide-react"
 import { ImportSchwabDialog } from "./import-schwab-dialog"
 import { AccountMenu } from "./account-menu"
@@ -30,7 +30,15 @@ import type { Account } from "@/shared/types"
  * it got there, until an entry is opened in that place.
  */
 export function AccountPage({ id }: { id: number }) {
-  const account = useQuery(accountQueries.account(id))
+  const client = useQueryClient()
+  // The accounts list has it already: its entries needn't wait for it again.
+  const account = useQuery({
+    ...accountQueries.account(id),
+    placeholderData: () =>
+      client
+        .getQueryData(queries.accounts().queryKey)
+        ?.find((a) => a.id === id),
+  })
   if (account.data) return <AccountRegister key={id} account={account.data} />
   return (
     <div className="flex-1 px-8 pt-6">
@@ -71,10 +79,16 @@ function AccountRegister({ account }: { account: Account }) {
         back={{ label: "Accounts", to: "/accounts" }}
         balance={<Money cents={account.balance} currency={currency} />}
         accountId={id}
-        runningBalance={values?.length === 0 && !holds}
+        // recorded values would mean the balance isn't the sum of these rows;
+        // only an investment is likely to have them, so only it waits
+        runningBalance={
+          !holds && (investment ? values?.length === 0 : !values?.length)
+        }
         search={{ ...search.register, open: search.open }}
         onSearch={onSearch}
-        onImport={canManage() && !investment ? () => setImporting(true) : undefined}
+        onImport={
+          canManage() && !investment ? () => setImporting(true) : undefined
+        }
         menu={(items) => (
           <AccountMenu account={account} onImport={() => setImporting(true)}>
             {items}
@@ -128,6 +142,18 @@ function AccountRegister({ account }: { account: Account }) {
   )
 }
 
+/** Drawing a chart takes a while: not before the entries beside it are there. */
+function useAfterEntries() {
+  const reading = useIsFetching({ queryKey: ["transactions"] }) > 0
+  const [settled, setSettled] = useState(false)
+  useEffect(() => {
+    if (reading || settled) return
+    const timer = setTimeout(() => setSettled(true), 60)
+    return () => clearTimeout(timer)
+  }, [reading, settled])
+  return settled
+}
+
 /** What the account is worth, how that moved, and what it holds. */
 function Overview({
   account,
@@ -151,12 +177,19 @@ function Overview({
   const latest = values.data?.at(-1)
   const balances = useQuery({
     ...accountQueries.balances(id),
-    enabled: values.data?.length === 0,
+    enabled: !investment || values.data?.length === 0,
   })
+  const settled = useAfterEntries()
   const holdings = useQuery({
     ...accountQueries.holdings(id),
     enabled: investment,
   })
+  const historySkeleton = (
+    <>
+      <SkeletonFigure />
+      <SkeletonChart height={180} />
+    </>
+  )
   const uncleared = account.balance - account.clearedBalance
   return (
     <section
@@ -212,7 +245,9 @@ function Overview({
               investment && (
                 <p>
                   The balance of its entries,{" "}
-                  {provider ? "waiting for a valuation" : "no valuation recorded"}
+                  {provider
+                    ? "waiting for a valuation"
+                    : "no valuation recorded"}
                 </p>
               )
             )}
@@ -234,36 +269,37 @@ function Overview({
             ) : (
               provider && <p>An owner manages sync</p>
             )}
-            {canManage() && !provider && (!investment || currency === "USD") && (
-              <button
-                type="button"
-                className="w-fit rounded-sm text-foreground underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-brand"
-                onClick={onImport}
-              >
-                {investment ? "Import Schwab files" : "Import CSV"}
-              </button>
-            )}
+            {canManage() &&
+              !provider &&
+              (!investment || currency === "USD") && (
+                <button
+                  type="button"
+                  className="w-fit rounded-sm text-foreground underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                  onClick={onImport}
+                >
+                  {investment ? "Import Schwab files" : "Import CSV"}
+                </button>
+              )}
           </div>
         </div>
         <QueryState
           query={latest || !values.data ? values : balances}
-          skeleton={
-            <>
-              <SkeletonFigure />
-              <SkeletonChart height={180} />
-            </>
-          }
+          skeleton={historySkeleton}
           error="Couldn’t load the account history."
         >
-          {(points) => (
-            <AccountHistory
-              key={latest ? "values" : "balances"}
-              points={points}
-              snapshots={!!latest}
-              currency={currency}
-              onEntries={(dates) => onEntries(dates, true)}
-            />
-          )}
+          {(points) =>
+            !settled ? (
+              historySkeleton
+            ) : (
+              <AccountHistory
+                key={latest ? "values" : "balances"}
+                points={points}
+                snapshots={!!latest}
+                currency={currency}
+                onEntries={(dates) => onEntries(dates, true)}
+              />
+            )
+          }
         </QueryState>
         {investment && (holds || !!holdings.data) && (
           <QueryState
