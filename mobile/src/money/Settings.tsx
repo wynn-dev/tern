@@ -13,7 +13,7 @@ import { useCategories } from "./category";
 import { usePayees } from "./Entry";
 import { EntryMark, Hero, Item, Note, TextAction, tone, type } from "./design";
 import { transactionDay } from "./format";
-import { Button, Field, Group, Load, Page, Row, Sheet, useBar, useMoney, useRead } from "./native";
+import { Button, Field, Group, Load, Page, Row, Sheet, useBar, useMoney, usePull, useRead } from "./native";
 import { location } from "./sections";
 
 const regions: Record<string, string> = {
@@ -146,6 +146,7 @@ function Payees() {
   const { bottom } = useSafeAreaInsets();
   const [text, set] = useState("");
   const query = usePayees(text);
+  const pull = usePull(query.refetch);
   const [picked, select] = useState<Payee[] | null>(null);
   const [editing, edit] = useState<Payee | "new" | "merge">();
   const toggle = (item: Payee) => select(previous => previous?.some(other => other.id === item.id) ? previous.filter(other => other.id !== item.id) : [...previous ?? [], item]);
@@ -162,7 +163,7 @@ function Payees() {
     <View style={{ paddingHorizontal: 4, paddingTop: 6 }}><Search value={text} onChange={set} /></View>
     <FlatList data={query.items} keyExtractor={item => String(item.id)} contentContainerStyle={{ paddingBottom: bottom + 32 }}
       onEndReached={query.more} keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled"
-      refreshing={query.isRefetching} onRefresh={query.refetch}
+      {...pull}
       ListEmptyComponent={query.isPending ? <Load /> : <Row title={text ? "No Matches" : "No Payees Yet"} />}
       ListFooterComponent={query.error ? <Load error={query.error} retry={query.refetch} /> : undefined}
       renderItem={({ item }) => <Pressable accessibilityRole="button" accessibilityState={picked ? { selected: picked.some(other => other.id === item.id) } : undefined} onLongPress={() => toggle(item)} onPress={() => picked ? toggle(item) : edit(item)}
