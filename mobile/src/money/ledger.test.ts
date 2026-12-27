@@ -103,6 +103,13 @@ test("an edit to the unselected transfer leg during confirmation stops the entir
   expect(calls.every(([, options]) => !options)).toBe(true);
 });
 
+test("a transfer's other side that can't be read stops the delete before it's asked about", async () => {
+  const calls: string[] = [];
+  const api = (async (path: string) => { calls.push(path); throw new Error("Couldn’t reach Tern"); }) as never;
+  await expect(deletion(api, [first], "owner", true)).rejects.toThrow("reach Tern");
+  expect(calls).toEqual(["/transactions/9"]);
+});
+
 test("linked entries stay unlinked unless selected, and a changed leg cannot be guessed from fields", async () => {
   const { api } = fixture({ ...second, id: 90 });
   const linked = { ...first, transferKept: true };
@@ -257,6 +264,27 @@ test("making an entry a transfer asks before it clears a payee or category chang
   const amount = entryForm({ ...entry, amount: -1300 }, accounts);
   expect(mergeEntry(base, amount, typed, accounts)).toMatchObject({ conflicts: ["money"] });
   expect(mergeEntry(base, amount, typed, accounts, true).draft).toEqual(amount);
+});
+
+test("what a transfer would clear is asked about even when the edit holds the same payee or category", () => {
+  const accounts = [{ id: 1, currency: "GBP", onBudget: true }, { id: 2, currency: "GBP", onBudget: true }, { id: 3, currency: "GBP", onBudget: false }, { id: 4, currency: "GBP", onBudget: false }] as Account[];
+  const entry = { ...row, accountId: 1, transferAccountId: null, transferAmount: null, transferId: null, amount: -1250, categoryId: null, payeeId: 4, payeeName: "Old" };
+  const base = entryForm(entry, accounts);
+  const corrected = entryForm({ ...entry, payeeId: 5, payeeName: "Corrected" }, accounts);
+  const typed = { ...base, payee: corrected.payee, transferId: 2 };
+  expect(mergeEntry(base, corrected, typed, accounts)).toEqual({ draft: typed, conflicts: ["payee"] });
+  expect(mergeEntry(base, corrected, typed, accounts, true).draft).toEqual(corrected);
+  // not a transfer, nothing is cleared, and the same payee in both places is no conflict
+  expect(mergeEntry(base, corrected, { ...typed, transferId: null }, accounts).conflicts).toEqual([]);
+  // already the same transfer there: saving clears nothing
+  const linked = entryForm({ ...entry, payeeId: 5, payeeName: "Corrected", transferAccountId: 2, transferAmount: 1250, transferId: 77 }, accounts);
+  expect(mergeEntry(base, linked, { ...linked, notes: "Rent" }, accounts).conflicts).toEqual([]);
+  // a category picked for a transfer off the budget, then the entry moved off the budget as well
+  const sorted = entryForm({ ...entry, categoryId: 3 }, accounts);
+  const away = { ...base, categoryId: 3, transferId: 3, accountId: 4 };
+  expect(mergeEntry(base, sorted, away, accounts).conflicts).toEqual(["category"]);
+  expect(mergeEntry(base, sorted, away, accounts, true).draft).toEqual(sorted);
+  expect(mergeEntry(base, sorted, { ...away, accountId: 1 }, accounts).conflicts).toEqual([]);
 });
 
 test("an entry's name shrinks only as far as its longest word needs, at larger text too", () => {
