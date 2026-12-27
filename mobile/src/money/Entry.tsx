@@ -63,8 +63,8 @@ export function useDeleteEntries(reload?: () => Promise<Transaction[]>) {
 }
 
 export function EntryEditor({ id, accounts, close }: { id: number | null; accounts: Account[]; close(): void }) {
-  const { settings, notify, api, saveEntry, find, editEntry, suspended } = useMoney();
-  const { row, next, initial, draft, change, dirty, saving, save: end, rebase, field, leave, discard } = useEntryDraft(id, (row, accountId) => row ? entryForm(row, accounts) : {
+  const { settings, notify, api, saveEntry, find, editEntry, suspended, refresh } = useMoney();
+  const { row, next, initial, draft, change, dirty, saving, save: end, rebase, field, leave, hold, discard } = useEntryDraft(id, (row, accountId) => row ? entryForm(row, accounts) : {
     date: today(settings), accountId: (accounts.find(item => item.id === accountId) ?? accounts.find(item => !item.closed))?.id, incoming: false,
     value: "", notes: "", categoryId: null, pending: false, transferId: null, received: "", payee: { id: null, name: "" },
   });
@@ -91,6 +91,10 @@ export function EntryEditor({ id, accounts, close }: { id: number | null; accoun
   const conflict = update?.conflicts.length ? update : undefined;
   // nothing typed is at stake: the edit just carries on from the entry as it is now
   useEffect(() => { if (update && !conflict) rebase(update.row, update.draft); }, [update, conflict, rebase]);
+  // the pages under the editor still show it as it was
+  useEffect(() => { if (changed || deleted) void refresh(); }, [changed, deleted, refresh]);
+  const stopped = !!conflict || deleted;
+  useEffect(() => hold(stopped), [stopped, hold]);
   const write = async () => {
     if (!account || amount == null || amount < 0) throw new Error("Choose an account and enter the amount without a sign.");
     if (draft.transferId && !other) throw new Error("This transfer account is no longer available.");
@@ -140,7 +144,7 @@ export function EntryEditor({ id, accounts, close }: { id: number | null; accoun
   ]) : close();
   const canCategorize = account && takesCategory(accounts, account.id, draft.transferId);
   const categoryName = (key: number) => categories.items.find(item => item.id === key)?.name ?? [now.data, row].find(item => item?.categoryId === key)?.categoryName ?? undefined;
-  return <Form title={row ? "Edit Transaction" : "New Transaction"} busy={saving} disabled={!!conflict || deleted} stopped={!!conflict}
+  return <Form title={row ? "Edit Transaction" : "New Transaction"} busy={saving} disabled={stopped} stopped={stopped}
     error={deleted ? "This entry was deleted elsewhere, so there’s nothing to save to." : conflict ? "" : error}
     onFind={() => { leave(); find(draft.payee.name || (row && transactionTitle(row))); }} onClose={cancel} onSave={() => void save(close)} onNext={next?.length ? () => void save(() => editEntry({ row: next[0], next: next.slice(1) })) : undefined}>
     {conflict && <EntryConflict parts={conflict.conflicts} current={conflict.form} draft={draft} accounts={accounts} category={categoryName}

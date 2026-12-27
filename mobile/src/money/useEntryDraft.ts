@@ -37,10 +37,16 @@ export function useEntryDraft(id: number | null, start: (row?: Transaction, acco
     if (typing.current) saved.current = drafts.find(id)?.caret;
     Keyboard.dismiss();
   }, [drafts, id]);
+  const asking = useRef(false);
+  /** While something needs an answer first, the keyboard doesn't come back over it by itself. */
+  const hold = useCallback((on: boolean) => { asking.current = on; }, []);
   useFocusEffect(useCallback(() => {
     if (!saved.current) return;
     // iOS gives the keyboard to nothing under a sheet until it has gone
-    const timer = setTimeout(() => saved.current && inputs.current.get(saved.current.field)?.focus(), 500);
+    const timer = setTimeout(() => {
+      if (asking.current) saved.current = undefined;
+      else if (saved.current) inputs.current.get(saved.current.field)?.focus();
+    }, 500);
     return () => clearTimeout(timer);
   }, []));
   const field = (name: string, value: string, set: (text: string) => void) => ({
@@ -48,8 +54,12 @@ export function useEntryDraft(id: number | null, start: (row?: Transaction, acco
     ref: (node: TextInputInstance | null) => { if (node) inputs.current.set(name, node); else inputs.current.delete(name); },
     onBlur: () => { typing.current = false; },
     onFocus: () => {
-      typing.current = true;
       const at = saved.current;
+      if (at?.field === name && asking.current) {
+        saved.current = undefined;
+        return inputs.current.get(name)?.blur();
+      }
+      typing.current = true;
       if (at?.field === name && at.start != null) inputs.current.get(name)?.setSelection(Math.min(at.start, value.length), Math.min(at.end ?? at.start, value.length));
       saved.current = undefined;
       if (at?.field !== name) drafts.caret(id, { field: name });
@@ -58,6 +68,6 @@ export function useEntryDraft(id: number | null, start: (row?: Transaction, acco
       if (!saved.current) drafts.caret(id, { field: name, ...event.nativeEvent.selection });
     },
   });
-  return { row, next: record?.next, initial: record?.base ?? fresh, draft, change, dirty: isDirty(record), saving: !!record?.saving, save, rebase, field, leave,
+  return { row, next: record?.next, initial: record?.base ?? fresh, draft, change, dirty: isDirty(record), saving: !!record?.saving, save, rebase, field, leave, hold,
     discard: () => drafts.remove(id) };
 }
