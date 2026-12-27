@@ -1,91 +1,153 @@
-import { useRef, useState } from "react"
-import { Link } from "@tanstack/react-router"
+import { useCallback, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
+import { ArrowLeftIcon, ChevronRightIcon } from "lucide-react"
 import { ImportSchwabDialog } from "./import-schwab-dialog"
-import { ImportCsvDialog } from "@/components/transactions/import-csv-dialog"
-import { Button } from "@/components/ui/button"
 import { AccountMenu } from "./account-menu"
+import { ConnectionLine } from "./connection"
 import { AccountHistory } from "./history"
 import { Holdings } from "./investment"
 import { TYPE_LABELS, accountQueries } from "./queries"
-import { ConnectionLine } from "./connection"
-import type { Account } from "@/shared/types"
 import { useAccountSearch } from "./search"
 import { Money } from "@/components/money"
-import { queries } from "@/lib/api"
-import { canManage } from "@/lib/platform"
-import { formatDate } from "@/lib/format"
-import { TransactionsTable } from "@/components/transactions/transactions-table"
-import { Page } from "@/components/page"
 import {
   QueryState,
+  SectionError,
   SkeletonChart,
   SkeletonFigure,
   SkeletonRows,
 } from "@/components/states"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { switchItem, switchList } from "@/components/view-switch"
+import { ImportCsvDialog } from "@/components/transactions/import-csv-dialog"
+import { Register } from "@/components/transactions/register"
+import { Button } from "@/components/ui/button"
+import { queries } from "@/lib/api"
+import { formatDate } from "@/lib/format"
+import { canManage } from "@/lib/platform"
+import type { TransactionSearch } from "@/components/transactions/search"
+import type { Account } from "@/shared/types"
 
+/**
+ * An account: its entries as the list, and beside them what it holds and how
+ * it got there, until an entry is opened in that place.
+ */
 export function AccountPage({ id }: { id: number }) {
   const account = useQuery(accountQueries.account(id))
-  const [importing, setImporting] = useState(false)
-  const openImport = () => setImporting(true)
+  if (account.data) return <AccountRegister key={id} account={account.data} />
   return (
-    <Page
-      width="wide"
-      title={account.data?.name ?? "Account"}
-      parent={{ label: "Accounts", to: "/accounts" }}
-      actions={
-        account.data && (
-          <AccountMenu account={account.data} onImport={openImport} />
-        )
-      }
-    >
-      <QueryState
-        query={account}
-        error="Couldn't load this account."
-        skeleton={
-          <>
-            <SkeletonFigure />
-            <SkeletonChart height={180} />
-            <SkeletonRows rows={8} />
-          </>
-        }
-      >
-        {(data) => (
-          <>
-            <AccountDetail account={data} onImport={openImport} />
-            {canManage() &&
-              (data.type === "investment" ? (
-                <ImportSchwabDialog
-                  open={importing}
-                  onOpenChange={setImporting}
-                  account={data}
-                />
-              ) : (
-                <ImportCsvDialog
-                  open={importing}
-                  onOpenChange={setImporting}
-                  accountId={id}
-                />
-              ))}
-          </>
-        )}
-      </QueryState>
-    </Page>
+    <div className="flex-1 px-8 pt-6">
+      {account.isError ? (
+        <SectionError
+          message="Couldn’t load this account."
+          onRetry={() => void account.refetch()}
+          retrying={account.isFetching}
+        />
+      ) : (
+        <SkeletonRows rows={10} className="max-w-md" />
+      )}
+    </div>
   )
 }
 
-function AccountDetail({
+function AccountRegister({ account }: { account: Account }) {
+  const { id, currency, provider } = account
+  const investment = account.type === "investment"
+  const { search, update } = useAccountSearch()
+  const [importing, setImporting] = useState(false)
+  const values = useQuery(accountQueries.values(id)).data
+  const holdings = useQuery({
+    ...accountQueries.holdings(id),
+    enabled: investment,
+  }).data
+  const holds =
+    provider === "ibkr" || provider === "snaptrade" || !!holdings?.length
+  const onSearch = useCallback(
+    ({ open, ...register }: TransactionSearch, push?: boolean) =>
+      void update({ register, open }, push),
+    [update]
+  )
+  const balance = <Money cents={account.balance} currency={currency} />
+  return (
+    <>
+      <Register
+        title={account.name}
+        back={{ label: "Accounts", to: "/accounts" }}
+        note={balance}
+        accountId={id}
+        runningBalance={values?.length === 0 && !holds}
+        search={{ ...search.register, open: search.open }}
+        onSearch={onSearch}
+        onImport={canManage() && !investment ? () => setImporting(true) : undefined}
+        menu={(items) => (
+          <AccountMenu account={account} onImport={() => setImporting(true)}>
+            {items}
+          </AccountMenu>
+        )}
+        covered={
+          search.accountView
+            ? search.accountView === "holdings"
+            : investment && holds
+        }
+        lead={
+          <button
+            type="button"
+            className="mx-2 mb-1 flex h-11 w-[calc(100%-1rem)] items-center gap-1 rounded-md px-3 text-[13px] text-muted-foreground outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-brand"
+            onClick={() => void update({ accountView: "holdings" }, true)}
+          >
+            {holds ? "Holdings and history" : "Balance and history"}
+            <ChevronRightIcon className="ml-auto size-4" />
+          </button>
+        }
+        aside={(covering) => (
+          <Overview
+            account={account}
+            holds={holds}
+            onImport={() => setImporting(true)}
+            onEntries={(dates, push = covering) =>
+              void update(
+                { accountView: "activity", ...(dates && { register: dates }) },
+                push
+              )
+            }
+            covering={covering}
+          />
+        )}
+      />
+      {canManage() &&
+        (investment ? (
+          <ImportSchwabDialog
+            open={importing}
+            onOpenChange={setImporting}
+            account={account}
+          />
+        ) : (
+          <ImportCsvDialog
+            open={importing}
+            onOpenChange={setImporting}
+            accountId={id}
+          />
+        ))}
+    </>
+  )
+}
+
+/** What the account is worth, how that moved, and what it holds. */
+function Overview({
   account,
+  holds,
+  covering,
+  onEntries,
   onImport,
 }: {
   account: Account
+  /** It reports positions, so its value isn't the sum of its entries. */
+  holds: boolean
+  /** It has the page to itself, over the list. */
+  covering: boolean
+  onEntries: (dates?: { from: string; to: string }, push?: boolean) => void
   onImport: () => void
 }) {
   const { id, currency, provider } = account
-  const budget = useQuery(queries.settings()).data?.currency
   const investment = account.type === "investment"
+  const budget = useQuery(queries.settings()).data?.currency
   const values = useQuery(accountQueries.values(id))
   const latest = values.data?.at(-1)
   const balances = useQuery({
@@ -96,82 +158,67 @@ function AccountDetail({
     ...accountQueries.holdings(id),
     enabled: investment,
   })
-  const { search, update } = useAccountSearch()
-  const register = useRef<HTMLDivElement>(null)
-  const linked = provider === "ibkr" || provider === "snaptrade"
-  const showHoldings = linked || !!holdings.data?.length
-  const entries = (
-    <TransactionsTable
-      accountId={id}
-      runningBalance={values.data?.length === 0 && !showHoldings}
-      search={search.register ?? {}}
-      onSearchChange={(next) => void update({ register: next })}
-    />
-  )
-  const balance = (
-    <Money
-      cents={account.balance}
-      currency={currency}
-      tabular={false}
-      className="whitespace-normal"
-    />
-  )
   const uncleared = account.balance - account.clearedBalance
   return (
-    <div className="flex min-w-0 flex-col gap-6">
-      <div className="@container">
-        <div className="grid items-start gap-5 @5xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] @5xl:gap-x-10">
-          <div className="space-y-2">
-            <p className="text-kicker">
-              {account.closed && (
-                <strong className="text-foreground">Closed · </strong>
-              )}
-              {TYPE_LABELS[account.type]} · {currency} ·{" "}
-              {account.onBudget ? "On budget" : "Tracking only"}
-            </p>
-            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 tabular-nums">
-              <span className="text-display wrap-anywhere">
-                {values.data?.length === 0 ? (
-                  <Link
-                    className="drill"
-                    to="/transactions"
-                    search={{ accountId: id }}
-                    title={`View transactions for ${account.name}`}
-                  >
-                    {balance}
-                  </Link>
+    <section
+      aria-label={`${account.name} overview`}
+      className="scroll-thin min-w-0 flex-1 overflow-y-auto bg-background"
+    >
+      {covering && (
+        <header className="flex h-14 items-center gap-2 px-2">
+          <Button
+            variant="ghost"
+            className="h-10 text-[14px]"
+            onClick={() => onEntries()}
+          >
+            <ArrowLeftIcon /> Entries
+          </Button>
+        </header>
+      )}
+      <div className="@container mx-auto flex w-full max-w-[860px] flex-col gap-8 px-8 pt-5 pb-12 max-md:px-5 max-md:pt-1">
+        <div>
+          <p className="text-kicker">
+            {account.closed && (
+              <strong className="text-foreground">Closed · </strong>
+            )}
+            {TYPE_LABELS[account.type]} · {currency} ·{" "}
+            {account.onBudget ? "On budget" : "Tracking only"}
+          </p>
+          <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 tabular-nums">
+            <span className="text-display wrap-anywhere">
+              <Money
+                cents={account.balance}
+                currency={currency}
+                tabular={false}
+                className="whitespace-normal"
+              />
+            </span>
+            {budget && currency !== budget && (
+              <span className="text-[15px] text-muted-foreground">
+                {account.budgetBalance === null ? (
+                  `No ${budget} rate`
                 ) : (
-                  balance
+                  <>
+                    ≈ <Money cents={account.budgetBalance} currency={budget} />
+                  </>
                 )}
               </span>
-              {budget && currency !== budget && (
-                <span className="text-figure text-muted-foreground">
-                  {account.budgetBalance === null ? (
-                    `No ${budget} rate`
-                  ) : (
-                    <>
-                      ≈{" "}
-                      <Money cents={account.budgetBalance} currency={budget} />
-                    </>
-                  )}
-                </span>
-              )}
-            </div>
+            )}
+          </div>
+          <div className="mt-2 flex flex-col gap-1 text-[13px] text-muted-foreground tabular-nums">
             {latest ? (
-              <p className="text-sm text-muted-foreground">
-                Valued {formatDate(latest.date)}
-              </p>
+              <p>Valued {formatDate(latest.date)}</p>
             ) : (
               values.data &&
               investment && (
-                <p className="text-sm text-muted-foreground">
+                <p>
                   Transaction balance ·{" "}
-                  {linked ? "Waiting for a valuation" : "No valuation recorded"}
+                  {provider ? "Waiting for a valuation" : "No valuation recorded"}
                 </p>
               )
             )}
             {uncleared !== 0 && (
-              <p className="text-sm text-muted-foreground tabular-nums">
+              <p>
                 <Money cents={account.clearedBalance} currency={currency} />{" "}
                 cleared ·{" "}
                 <Money
@@ -183,93 +230,54 @@ function AccountDetail({
                 uncleared
               </p>
             )}
-            <div className="flex flex-wrap items-center gap-x-3">
-              {canManage() ? (
-                <ConnectionLine account={account} />
-              ) : (
-                provider && <span>An owner manages sync</span>
-              )}
-              {canManage() &&
-                !provider &&
-                (!investment || currency === "USD") && (
-                  <Button
-                    variant="link"
-                    className="p-0 text-foreground underline underline-offset-4"
-                    onClick={onImport}
-                  >
-                    {investment ? "Import Schwab files" : "Import CSV"}
-                  </Button>
-                )}
-            </div>
+            {canManage() ? (
+              <ConnectionLine account={account} />
+            ) : (
+              provider && <p>An owner manages sync</p>
+            )}
+            {canManage() && !provider && (!investment || currency === "USD") && (
+              <button
+                type="button"
+                className="w-fit rounded-sm text-foreground underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                onClick={onImport}
+              >
+                {investment ? "Import Schwab files" : "Import CSV"}
+              </button>
+            )}
           </div>
+        </div>
+        <QueryState
+          query={latest || !values.data ? values : balances}
+          skeleton={
+            <>
+              <SkeletonFigure />
+              <SkeletonChart height={180} />
+            </>
+          }
+          error="Couldn’t load the account history."
+        >
+          {(points) => (
+            <AccountHistory
+              key={latest ? "values" : "balances"}
+              points={points}
+              snapshots={!!latest}
+              currency={currency}
+              onEntries={(dates) => onEntries(dates, true)}
+            />
+          )}
+        </QueryState>
+        {investment && (holds || !!holdings.data) && (
           <QueryState
-            query={latest || !values.data ? values : balances}
-            skeleton={<SkeletonChart height={180} />}
-            error="Couldn't load the account history."
+            query={holdings}
+            skeleton={<SkeletonRows rows={6} />}
+            error="Couldn’t load the holdings."
           >
-            {(points) => (
-              <AccountHistory
-                key={latest ? "values" : "balances"}
-                points={points}
-                snapshots={!!latest}
-                currency={currency}
-                onEntries={(dates) => {
-                  void update({
-                    accountView: investment ? "activity" : undefined,
-                    register: dates,
-                  }).then(() =>
-                    requestAnimationFrame(() => {
-                      register.current?.focus({ preventScroll: true })
-                      register.current?.scrollIntoView({ block: "start" })
-                    })
-                  )
-                }}
-              />
+            {(rows) => (
+              <Holdings rows={rows} currency={currency} valuation={latest} />
             )}
           </QueryState>
-        </div>
-      </div>
-      <div ref={register} tabIndex={-1} className="scroll-mt-4 outline-none">
-        {investment ? (
-          <Tabs
-            value={
-              search.accountView ?? (showHoldings ? "holdings" : "activity")
-            }
-            onValueChange={(v) =>
-              void update({ accountView: v === "holdings" ? v : "activity" })
-            }
-            className="gap-4"
-          >
-            <TabsList aria-label="Show" className={switchList}>
-              <TabsTrigger value="holdings" className={switchItem}>
-                Holdings
-                {holdings.data?.length ? ` · ${holdings.data.length}` : ""}
-              </TabsTrigger>
-              <TabsTrigger value="activity" className={switchItem}>
-                Activity
-              </TabsTrigger>
-            </TabsList>
-            <TabsContent value="holdings">
-              <QueryState
-                query={holdings}
-                skeleton={<SkeletonRows rows={6} />}
-                error="Couldn't load the holdings."
-              >
-                {(rows) => (
-                  <Holdings
-                    rows={rows}
-                    currency={currency}
-                    valuation={latest}
-                  />
-                )}
-              </QueryState>
-            </TabsContent>
-            <TabsContent value="activity">{entries}</TabsContent>
-          </Tabs>
-        ) : (
-          entries
         )}
       </div>
-    </div>
+    </section>
   )
 }

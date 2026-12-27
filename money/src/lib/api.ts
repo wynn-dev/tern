@@ -32,7 +32,9 @@ import type { UpdateStatus } from "@/shared/update"
 export class ApiError extends Error {
   constructor(
     message: string,
-    readonly status: number
+    readonly status: number,
+    /** With a refused save (409): the entry as it is now. */
+    readonly current?: unknown
   ) {
     super(message)
   }
@@ -56,8 +58,13 @@ export async function api<T>(
   if (!response.ok) {
     const error = (await response.json().catch(() => null)) as {
       error?: string
+      current?: unknown
     } | null
-    throw new ApiError(error?.error ?? response.statusText, response.status)
+    throw new ApiError(
+      error?.error ?? response.statusText,
+      response.status,
+      error?.current
+    )
   }
   return (response.status === 204 ? undefined : await response.json()) as T
 }
