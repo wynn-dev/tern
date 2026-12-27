@@ -1,3 +1,10 @@
+import {
+  pageOf,
+  sectionOf,
+  type DraftNote,
+} from "../../../src/shared/money-place"
+import type { At } from "./place"
+
 type Editor = {
   editorId: number | null
   dirty: boolean
@@ -8,89 +15,81 @@ type EditorStore = {
   subscribe: (changed: () => void) => { unsubscribe: () => void }
 }
 
-/**
- * Money's top-level places, which a host that draws its own navigation (Tern's
- * sidebar, the iPhone's menu) may open with `{ type: "go", to }`. Keep in step
- * with Tern's sidebar (src/web/money/sections.ts) and the iPhone's menu.
- */
-export const SECTIONS = [
-  "/",
-  "/transactions",
-  "/budget",
-  "/accounts",
-  "/reports",
-  "/subscriptions",
-  "/activity",
-  "/settings",
-] as const
-export type Section = (typeof SECTIONS)[number]
-
-export const isSection = (to: unknown): to is Section =>
-  typeof to === "string" && (SECTIONS as readonly string[]).includes(to)
-
-/**
- * The places inside a place that a host lists under it (Tern's sidebar nests
- * them under Reports and Settings), so Money draws no strip of its own.
- */
-export const PAGES = [
-  "/reports/net-worth",
-  "/reports/spending",
-  "/reports/income-expenses",
-  "/reports/cash-flow",
-  "/settings?section=general",
-  "/settings?section=connections",
-  "/settings?section=payees",
-  "/settings?section=rules",
-] as const
-export type Page = (typeof PAGES)[number]
-
-export const isPage = (to: unknown): to is Page =>
-  typeof to === "string" && (PAGES as readonly string[]).includes(to)
-
-/** Where a host may send Money: a place, or a page inside one. */
-export const isDestination = (to: unknown): to is Section | Page =>
-  isSection(to) || isPage(to)
-
-/** The page inside a place that `location` shows: Settings alone is General. */
-export function pageOf(location: { pathname: string; search?: string }) {
-  if (location.pathname === "/settings") {
-    const section =
-      new URLSearchParams(location.search).get("section") || "general"
-    const page = `/settings?section=${section}`
-    return isPage(page) ? page : null
-  }
-  return isPage(location.pathname) ? location.pathname : null
-}
-
-/** The place `pathname` belongs to: /accounts/12 is in Accounts; /setup and anything unknown, Home. */
-export function sectionOf(pathname: string): Section {
-  const top = `/${pathname.split("/")[1] ?? ""}`
-  return isSection(top) ? top : "/"
-}
+export {
+  isDestination,
+  isPage,
+  isSection,
+  pageOf,
+  PAGES,
+  sectionOf,
+  SECTIONS,
+  type Destination,
+  type DraftNote,
+  type Page,
+  type Section,
+} from "../../../src/shared/money-place"
 
 let active: Editor | undefined
-let notify: (() => void) | undefined
+let drafts: DraftNote[] = []
+let notify: ((at?: At) => void) | undefined
 
+/**
+ * Tells the host where Money is and what is unsaved in it. `at`, only where
+ * the host keeps Money's history: the step just taken, for the address bar.
+ */
 export function reportNavigation(
   send: (message: object) => void,
   canGoBack: () => boolean,
   location: () => { pathname: string; search?: string }
 ) {
-  notify = () => {
+  notify = (at) => {
     const here = location()
     const page = pageOf(here)
     send({
       type: "navigation",
       canGoBack: canGoBack(),
       editorId: active?.editorId ?? null,
-      dirty: active?.dirty ?? false,
+      dirty: active?.dirty || drafts.length > 0,
       section: sectionOf(here.pathname),
       ...(page && { page }),
+      ...(drafts.length > 0 && { drafts }),
+      ...(at && { at }),
     })
   }
   notify()
   return notify
 }
+
+/**
+ * The entries with an unsaved edit, which Money keeps in memory while other
+ * places show: the host lists them so there is always a way back. Only the
+ * entry's id (null for a new one), payee and date; never what was typed.
+ */
+export function reportDrafts(next: DraftNote[]) {
+  const same =
+    next.length === drafts.length &&
+    next.every(
+      (d, i) =>
+        d.id === drafts[i].id &&
+        d.title === drafts[i].title &&
+        d.date === drafts[i].date
+    )
+  if (same) return
+  drafts = next.map(({ id, title, date }) => ({
+    id,
+    title: title.slice(0, 120),
+    ...(date && { date }),
+  }))
+  notify?.()
+}
+
+const resumed = new Set<() => void>()
+/** Runs `back` each time Money returns to view with its access just checked again; returns its own undo. */
+export function onResume(back: () => void) {
+  resumed.add(back)
+  return () => void resumed.delete(back)
+}
+export const resume = () => resumed.forEach((back) => back())
 
 export function trackEditor(
   editorId: number | null,

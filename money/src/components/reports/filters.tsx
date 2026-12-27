@@ -1,5 +1,5 @@
 import { ChevronDownIcon } from "lucide-react"
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { RANGES } from "./search"
 import type { RangeId, ReportSearch } from "./search"
 import type { Account } from "@/shared/types"
@@ -28,7 +28,11 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { useIsMobile } from "@/hooks/use-mobile"
+import { cn } from "@/lib/utils"
 import { addMonths, currentMonth, formatDate, today } from "@/lib/format"
+
+const FILTER =
+  "h-7 w-fit gap-1 border-transparent bg-transparent! px-2 text-[13px] font-normal text-foreground shadow-none hover:bg-accent! aria-expanded:bg-accent! max-md:h-10 [&>svg]:size-3.5!"
 
 /** The one filter row the four reports share: range, then accounts. */
 export function ReportFilters({
@@ -41,26 +45,32 @@ export function ReportFilters({
   accounts: Account[]
 }) {
   const [customOpen, setCustomOpen] = useState(false)
+  // The select takes focus back as it closes, which would shut the calendar
+  // again, so the calendar opens after that.
+  const pickDates = useRef(false)
   const range = search.range ?? "12m"
   return (
-    <div className="flex w-full min-w-0 flex-wrap items-center gap-1 sm:w-auto">
+    <div className="flex min-w-0 flex-wrap items-center gap-x-1">
       <Select
         value={range}
         onValueChange={(value: RangeId) => {
           if (value === "custom") {
             onChange({ range: "custom", from: search.from, to: search.to })
-            setCustomOpen(true)
+            pickDates.current = true
           } else onChange({ range: value, from: undefined, to: undefined })
         }}
       >
-        <SelectTrigger
-          size="sm"
-          className="min-h-11 min-w-0 flex-1 border-transparent bg-transparent text-[13px] shadow-none hover:bg-accent sm:min-h-0 sm:flex-auto dark:bg-transparent dark:hover:bg-accent"
-          aria-label="Range"
-        >
+        <SelectTrigger className={FILTER} aria-label="Range">
           <SelectValue />
         </SelectTrigger>
-        <SelectContent>
+        <SelectContent
+          onCloseAutoFocus={(event) => {
+            if (!pickDates.current) return
+            pickDates.current = false
+            event.preventDefault()
+            setCustomOpen(true)
+          }}
+        >
           {RANGES.filter((r) => r.id !== "custom").map((r) => (
             <SelectItem key={r.id} value={r.id}>
               {r.label}
@@ -112,11 +122,7 @@ function CustomRange({
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger asChild>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="order-last min-h-11 w-full text-[13px] font-normal tabular-nums sm:order-none sm:min-h-0 sm:w-auto"
-        >
+        <Button variant="ghost" className={cn(FILTER, "tabular-nums")}>
           {from && to
             ? `${formatDate(from)} – ${formatDate(to)}`
             : "Pick dates"}
@@ -126,6 +132,7 @@ function CustomRange({
       <PopoverContent className="w-auto p-0" align="start">
         <Calendar
           mode="range"
+          weekStartsOn={1}
           numberOfMonths={mobile ? 1 : 2}
           defaultMonth={
             draft?.from ?? asDate(`${addMonths(currentMonth(), -1)}-01`)
@@ -169,11 +176,7 @@ function AccountsFilter({
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="min-h-11 min-w-0 flex-1 text-[13px] font-normal sm:min-h-0 sm:max-w-52 sm:flex-auto"
-        >
+        <Button variant="ghost" className={cn(FILTER, "max-w-52 min-w-0")}>
           <span className="truncate">{label}</span>
           <ChevronDownIcon className="text-muted-foreground" />
         </Button>

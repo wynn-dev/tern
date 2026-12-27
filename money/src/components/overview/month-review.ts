@@ -34,7 +34,7 @@ export function dateline(
   return dataFrom &&
     dataFrom <= firstDay(previous.month) &&
     day <= previous.days.length
-    ? `${label(current.month)} · compared with ${label(previous.month)}`
+    ? `${label(current.month)} compared with ${label(previous.month)}`
     : label(current.month)
 }
 

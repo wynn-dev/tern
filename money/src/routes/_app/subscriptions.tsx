@@ -3,7 +3,7 @@ import { SubscriptionsPage } from "@/components/subscriptions/subscriptions-page
 import type { Open } from "@/components/subscriptions/subscriptions-page"
 import { queries } from "@/lib/api"
 
-/** ?s=<id> opens one subscription beside the page; ?s=new opens Add. */
+/** ?s=<id> opens one subscription beside the list; ?s=new opens Add. */
 export const Route = createFileRoute("/_app/subscriptions")({
   validateSearch: (raw: Record<string, unknown>): { s?: number | "new" } => ({
     s:
@@ -26,7 +26,11 @@ function Subscriptions() {
     <SubscriptionsPage
       open={s}
       onOpenChange={(open: Open) =>
-        void navigate({ search: { s: open }, replace: true })
+        void navigate({
+          search: { s: open },
+          // one step for whatever is open: Back closes it
+          replace: s !== undefined || open === undefined,
+        })
       }
     />
   )

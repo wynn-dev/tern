@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import { ArrowRightIcon, ChevronDownIcon } from "lucide-react"
+import { ChevronDownIcon } from "lucide-react"
 import { useId, useState } from "react"
 import type { ReactNode } from "react"
 import { toast } from "sonner"
@@ -9,13 +9,16 @@ import type { AttentionItem } from "@/shared/attention"
 import type { BudgetMonth } from "@/shared/types"
 import { ConnectionList, useConnections } from "@/components/sync-status"
 import { Money } from "@/components/money"
+import { Group, ROW, RowLink } from "@/components/split"
 import { QueryState } from "@/components/states"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { api, queries } from "@/lib/api"
 import { followBank } from "@/components/connections/enable-banking/api"
+import { formatQuantity } from "@/lib/format"
 import { canManage } from "@/lib/platform"
+import { cn } from "@/lib/utils"
 
 // Keep the bank and IBKR recovery actions from Attention. The ledger count
 // includes recent entries too, even during the agent's 24-hour grace period.
@@ -33,6 +36,9 @@ export function NeedsAttention({
     ...queries.transactions({ uncategorized: true, limit: 1 }),
     ...live,
   })
+  const possible =
+    useQuery({ ...queries.subscriptions(), ...live }).data?.suggestions
+      .length ?? 0
   const person = query.data?.items.filter((item) => item.who === "person")
   const problems = connections.filter(
     (c) =>
@@ -44,114 +50,128 @@ export function NeedsAttention({
       .flatMap((g) => g.categories)
       .filter((c) => c.available < 0)
       .sort((a, b) => a.available - b.available) ?? []
+  // "And one more" would take the row that the one itself fits in.
+  const shown = over.length > 4 ? 3 : 4
+  const rest = over.slice(shown)
   if (
     person?.length === 0 &&
     !problems.length &&
     review.data?.total === 0 &&
-    !over.length
+    !over.length &&
+    !possible
   )
     return null
   return (
-    <section data-needs className="flex flex-col gap-1 text-sm">
-      {/* At lg it heads the side column: the same row height as Spent so
-          far's heading keeps both columns on one line. */}
-      <h2 className="mb-1 text-title lg:mb-0 lg:flex lg:min-h-9 lg:items-center">
-        Needs you
-      </h2>
+    <Group title="Needs you">
       <QueryState
         query={query}
-        skeleton={<Skeleton className="h-5 w-full" />}
+        skeleton={<SkeletonRow />}
         error="Couldn’t load connection alerts."
       >
         {() =>
           person?.length ? (
-            <ul className="-mx-2 flex flex-col">
+            <ul className="flex flex-col">
               {groups(person).map((items) =>
                 items.length === 1 ? (
-                  <Row key={items[0].id} item={items[0]} />
+                  <Problem key={items[0].id} item={items[0]} />
                 ) : (
-                  <Group key={items[0].id} items={items} names={connections} />
+                  <Problems
+                    key={items[0].id}
+                    items={items}
+                    names={connections}
+                  />
                 )
               )}
             </ul>
           ) : null
         }
       </QueryState>
-      {problems.length > 0 && <ConnectionList connections={problems} />}
+      {problems.length > 0 && (
+        <div className="pr-5 pl-8">
+          <ConnectionList connections={problems} />
+        </div>
+      )}
       <QueryState
         query={review}
-        skeleton={<Skeleton className="h-5 w-full" />}
+        skeleton={<SkeletonRow />}
         error="Couldn’t count uncategorised entries."
       >
         {({ total: count, sums }) =>
           count > 0 && (
-            <Link
+            <RowLink
               to="/transactions"
               search={{ uncategorized: true }}
-              className="-mx-2 flex min-h-11 items-center justify-between gap-3 rounded-md px-2 hover:bg-muted/60 md:min-h-9"
-            >
-              <span>
-                {sums.length === 1 && sums[0].amount < 0 ? (
-                  <>
-                    <Money
-                      cents={-sums[0].amount}
-                      currency={sums[0].currency}
-                    />{" "}
-                    uncategorised in {count} {count === 1 ? "entry" : "entries"}
-                  </>
-                ) : (
-                  <>
-                    {count} {count === 1 ? "entry needs" : "entries need"} a
-                    category
-                  </>
-                )}
-              </span>
-              <span className="inline-flex shrink-0 items-center gap-1 text-[13px] text-muted-foreground">
-                Review <ArrowRightIcon className="size-3.5" />
-              </span>
-            </Link>
+              name="Uncategorised"
+              value={
+                sums.length === 1 && (
+                  <Money cents={sums[0].amount} currency={sums[0].currency} />
+                )
+              }
+              sub={`${formatQuantity(count)} ${count === 1 ? "entry" : "entries"}`}
+              meta="Review"
+            />
           )
         }
       </QueryState>
-      {budget && over.length > 0 && (
-        <ul className="-mx-2 flex flex-col">
-          {over.slice(0, 3).map((c) => (
-            <li key={c.id}>
-              <Link
-                to="/budget/$month"
-                params={{ month: budget.month }}
-                search={{ categoryId: c.id }}
-                className="group flex min-h-11 items-center gap-3 rounded-md px-2 hover:bg-muted/60 md:min-h-9"
-              >
-                <span className="min-w-0 flex-1 truncate">{c.name}</span>
-                <span className="shrink-0 tabular-nums">
-                  <span className="text-muted-foreground">over by </span>
-                  <Money
-                    cents={-c.available}
-                    currency={currency}
-                    className="text-negative"
-                  />
-                </span>
-                <span className="w-12 shrink-0 text-right text-[13px] font-medium text-muted-foreground group-hover:text-foreground">
-                  Cover
-                </span>
-              </Link>
-            </li>
+      {budget &&
+        over
+          .slice(0, shown)
+          .map((c) => (
+            <RowLink
+              key={c.id}
+              to="/budget/$month"
+              params={{ month: budget.month }}
+              search={{ categoryId: c.id }}
+              name={c.name}
+              value={
+                <Money
+                  cents={-c.available}
+                  currency={currency}
+                  className="text-negative"
+                />
+              }
+              sub="Over plan"
+              meta="Cover"
+            />
           ))}
-        </ul>
-      )}
-      {budget && over.length > 3 && (
-        <Link
+      {budget && rest.length > 0 && (
+        <RowLink
           to="/budget/$month"
           params={{ month: budget.month }}
           search={{ over: true }}
-          className="inline-flex min-h-11 w-fit items-center gap-1 text-[13px] text-muted-foreground hover:text-foreground md:min-h-8"
-        >
-          {over.length - 3} more over plan{" "}
-          <ArrowRightIcon className="size-3.5" />
-        </Link>
+          name={`${rest.length} more over plan`}
+          value={
+            <Money
+              cents={-rest.reduce((sum, c) => sum + c.available, 0)}
+              currency={currency}
+              className="text-negative"
+            />
+          }
+          sub={rest.map((c) => c.name).join(", ")}
+          meta="Show"
+        />
       )}
-    </section>
+      {possible > 0 && (
+        <RowLink
+          to="/subscriptions"
+          name={
+            possible === 1
+              ? "A possible subscription"
+              : `${possible} possible subscriptions`
+          }
+          sub="Charges that repeat"
+          meta="Review"
+        />
+      )}
+    </Group>
+  )
+}
+
+function SkeletonRow() {
+  return (
+    <div className={ROW}>
+      <Skeleton className="h-3.5 w-2/5" />
+    </div>
   )
 }
 
@@ -170,7 +190,7 @@ function Dot() {
   return (
     <span
       aria-hidden
-      className="mt-[7px] size-1.5 shrink-0 rounded-full bg-negative"
+      className="absolute top-1/2 left-2 size-2 -translate-y-1/2 rounded-full bg-negative"
     />
   )
 }
@@ -193,27 +213,27 @@ function Text({
   count?: number
 }) {
   return (
-    <span className="flex min-w-0 flex-1 items-start gap-3">
-      <Dot />
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="text-pretty">{head}</span>
-        {!!(reason || count) && (
-          <span className="text-[13px] text-pretty text-muted-foreground">
-            {!!count && (
-              <span className="tabular-nums">{count} connections · </span>
-            )}
-            {reason && reason[0].toUpperCase() + reason.slice(1)}
-          </span>
-        )}
+    <span className="flex min-w-0 flex-1 flex-col">
+      <span className="text-[14px] leading-5 font-[525] text-pretty">
+        {head}
       </span>
+      {!!(reason || count) && (
+        <span className="text-[12px] leading-[18px] text-pretty text-muted-foreground tabular-nums">
+          {!!count && `${count} connections`}
+          {!!count && reason && ", "}
+          {reason &&
+            (count ? reason : reason[0].toUpperCase() + reason.slice(1))}
+        </span>
+      )}
     </span>
   )
 }
 
-function Row({ item }: { item: AttentionItem }) {
+function Problem({ item }: { item: AttentionItem }) {
   const [head, reason] = split(item.text)
   return (
-    <li className="flex min-h-11 items-center gap-3 rounded-md px-2 py-1.5 md:min-h-10">
+    <li className={cn(ROW, "flex-row items-center justify-start gap-3")}>
+      <Dot />
       <Text head={head} reason={reason} />
       {"post" in item.action && !canManage() ? (
         <OwnerOnly />
@@ -234,7 +254,7 @@ function OwnerOnly() {
 
 // One line and one control for links failing the same way; each link's own
 // action is one step away, named, under the line.
-function Group({
+function Problems({
   items,
   names,
 }: {
@@ -250,8 +270,9 @@ function Group({
     names.find((c) => c.key.replace(/^bank-/, "bank:") === item.id)?.name ??
     `Connection ${index + 1}`
   return (
-    <li className="flex flex-col rounded-md px-2 py-1.5">
-      <div className="flex min-h-8 items-center gap-3">
+    <li className="mx-2 flex flex-col rounded-md py-1 pr-3 pl-6">
+      <div className="relative flex min-h-9 items-center gap-3 [&>[aria-hidden]:first-child]:-left-4">
+        <Dot />
         <Text reason={reason} count={items.length} head={head} />
         {restricted ? (
           <OwnerOnly />
@@ -279,7 +300,7 @@ function Group({
         <ul
           id={list}
           aria-label={`${head}, each connection`}
-          className="mt-1 ml-[1.125rem] flex flex-col border-l border-rule"
+          className="mt-1 flex flex-col border-l border-rule"
         >
           {items.map((item, index) => (
             <li

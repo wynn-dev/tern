@@ -135,6 +135,7 @@ export function PayeesSettings() {
           <SearchIcon />
         </InputGroupAddon>
         <InputGroupInput
+          aria-label="Search payees"
           placeholder="Search payees"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
@@ -158,17 +159,17 @@ export function PayeesSettings() {
             )
           ) : (
             <>
-              <Table>
+              <Table className="text-[13px] @max-xs:[&_td]:px-1 @max-xs:[&_th]:px-1 @max-xs:[&_th]:whitespace-normal">
                 <TableHeader>
                   <TableRow className="hover:bg-transparent [&>th]:h-9 [&>th]:text-xs [&>th]:font-medium [&>th]:text-muted-foreground">
-                    <TableHead className="hidden w-8 pl-1 md:table-cell">
+                    <TableHead className="hidden w-7 px-0 md:table-cell">
                       <span className="sr-only">Select</span>
                     </TableHead>
-                    <TableHead className="pl-0 md:pl-2">Name</TableHead>
-                    <TableHead className="w-32 md:w-48">
+                    <TableHead className="pl-0">Name</TableHead>
+                    <TableHead className="w-32 @max-xs:w-20 md:w-48">
                       Default category
                     </TableHead>
-                    <TableHead className="w-24 text-right md:w-28">
+                    <TableHead className="w-24 text-right @max-xs:w-20 @max-[15rem]:hidden md:w-28">
                       Transactions
                     </TableHead>
                     <TableHead className="hidden w-9 md:table-cell">
@@ -182,7 +183,6 @@ export function PayeesSettings() {
                       key={p.id}
                       payee={p}
                       selected={selected.has(p.id)}
-                      anySelected={selected.size > 0}
                       onSelect={(on) => toggle(p.id, on)}
                       onRename={(name) => patch.mutate({ id: p.id, name })}
                       onCategory={(defaultCategoryId) =>
@@ -239,7 +239,6 @@ export function PayeesSettings() {
 function PayeeRow({
   payee,
   selected,
-  anySelected,
   onSelect,
   onRename,
   onCategory,
@@ -247,7 +246,6 @@ function PayeeRow({
 }: {
   payee: Payee
   selected: boolean
-  anySelected: boolean
   onSelect: (on: boolean) => void
   onRename: (name: string) => void
   onCategory: (id: number | null) => void
@@ -258,25 +256,21 @@ function PayeeRow({
       data-state={selected ? "selected" : undefined}
       className="group h-10"
     >
-      <TableCell className="hidden pl-1 md:table-cell">
+      <TableCell className="hidden px-0 md:table-cell">
         <Checkbox
           checked={selected}
           onCheckedChange={(v) => onSelect(v === true)}
           aria-label={`Select ${payee.name}`}
-          className={cn(
-            "transition-opacity",
-            !anySelected &&
-              "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-          )}
         />
       </TableCell>
-      <TableCell className="max-w-0 py-0 pl-0 md:pl-2">
+      <TableCell className="max-w-0 py-0 pl-0">
         <NameCell name={payee.name} onRename={onRename} />
       </TableCell>
       <TableCell className="py-0">
         <div className="flex items-center gap-0.5">
           <CategoryPicker
             variant="inline"
+            inlineLabel={`Default category for ${payee.name}`}
             placeholder="None"
             value={
               payee.defaultCategoryId === null
@@ -286,13 +280,13 @@ function PayeeRow({
             onChange={(choice) => {
               if (choice.type === "category") onCategory(choice.id)
             }}
-            className="max-w-28 md:max-w-40"
+            className="max-w-28 text-[13px] @max-xs:max-w-20 md:max-w-40"
           />
           {payee.defaultCategoryId !== null && (
             <Button
               variant="ghost"
               size="icon-xs"
-              className="text-muted-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+              className="text-muted-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
               onClick={() => onCategory(null)}
               aria-label="Clear default category"
             >
@@ -301,7 +295,7 @@ function PayeeRow({
           )}
         </div>
       </TableCell>
-      <TableCell className="text-right tabular-nums">
+      <TableCell className="text-right tabular-nums @max-[15rem]:hidden">
         {payee.transactionCount ? (
           <Link
             to="/transactions"
@@ -319,7 +313,7 @@ function PayeeRow({
           <Button
             variant="ghost"
             size="icon-sm"
-            className="text-muted-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+            className="text-muted-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
             onClick={onDelete}
             aria-label={`Delete ${payee.name}`}
           >

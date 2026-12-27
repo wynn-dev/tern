@@ -66,7 +66,7 @@ import type { ExportKind } from "@/lib/platform"
 import { useTheme } from "@/lib/theme"
 import type { Theme } from "@/lib/theme"
 
-const CONTROL = "w-44 sm:w-64"
+const CONTROL = "w-44 sm:w-64 @max-xs:w-full"
 
 function useSaveSettings() {
   const queryClient = useQueryClient()
@@ -124,7 +124,9 @@ export function CurrencyRow({ settings }: { settings: Settings }) {
     return (
       <SettingsRow title="Budget currency">
         <Aside>Fixed once transactions exist</Aside>
-        <span className="text-sm font-medium">{settings.currency}</span>
+        <span className="text-[13px] font-medium @max-xs:order-first">
+          {settings.currency}
+        </span>
       </SettingsRow>
     )
   return (
@@ -457,10 +459,7 @@ function ExchangeRatesRow() {
           {oldest ? (
             <Tooltip>
               <TooltipTrigger asChild>
-                <span>
-                  <span className="hidden sm:inline">ECB · updated </span>
-                  {formatDate(oldest)}
-                </span>
+                <span>ECB, {formatDate(oldest)}</span>
               </TooltipTrigger>
               <TooltipContent>
                 {status.data.job.lastSuccessAt
@@ -469,7 +468,7 @@ function ExchangeRatesRow() {
               </TooltipContent>
             </Tooltip>
           ) : (
-            "ECB · no rates yet"
+            "ECB, no rates yet"
           )}
         </Aside>
       )}
@@ -516,7 +515,7 @@ function PublicAddressRow({ settings }: { settings: Settings }) {
         autoComplete="off"
         placeholder={
           embedded
-            ? "Not set: this computer only"
+            ? "This computer only"
             : typeof window === "undefined"
               ? ""
               : window.location.origin

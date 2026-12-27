@@ -1,6 +1,8 @@
-import { useState } from "react"
+import { createContext, useContext, useState } from "react"
+import { Slot } from "radix-ui"
 import { ArrowDownUpIcon, ArrowRightIcon } from "lucide-react"
 import { previewMove, useMoveMoney } from "./queries"
+import type { ReactElement } from "react"
 import type { BudgetCategory, BudgetMonth } from "@/shared/types"
 import type { CategoryChoice } from "@/components/category-picker"
 import { formatAmountInput, formatMoney, parseAmount } from "@/lib/format"
@@ -9,6 +11,26 @@ import { CategoryPicker } from "@/components/category-picker"
 import { PlanInput } from "@/components/amount-input"
 import { Button } from "@/components/ui/button"
 import { Money } from "@/components/money"
+
+/** Opens a move beside the table, from the button that asked for it. */
+export const MoveContext = createContext<
+  ((button: HTMLElement, category?: BudgetCategory) => void) | null
+>(null)
+
+export function MoveBudget({
+  category,
+  children,
+}: {
+  category?: BudgetCategory
+  children: ReactElement
+}) {
+  const openMove = useContext(MoveContext)
+  return (
+    <Slot.Root onClick={(e) => openMove?.(e.currentTarget, category)}>
+      {children}
+    </Slot.Root>
+  )
+}
 
 const unplanned = { type: "ready-to-assign" } as const
 const id = (choice: CategoryChoice | null) =>
@@ -27,13 +49,11 @@ export function MoveMoney({
   category,
   currency,
   onDone,
-  onCancel = onDone,
 }: {
   month: BudgetMonth
   category?: BudgetCategory
   currency: string
   onDone: () => void
-  onCancel?: () => void
 }) {
   const selected = category && { type: "category" as const, id: category.id }
   const send = category && category.available > 0
@@ -130,7 +150,7 @@ export function MoveMoney({
         />
         <dd
           className={cn(
-            "text-right text-figure wrap-anywhere",
+            "text-right font-medium wrap-anywhere",
             next.available < 0 && "text-negative"
           )}
         >
@@ -141,7 +161,7 @@ export function MoveMoney({
   }
   return (
     <form
-      className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4"
+      className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 text-sm"
       onSubmit={(e) => {
         e.preventDefault()
         setTried(true)
@@ -177,6 +197,7 @@ export function MoveMoney({
         <PlanInput
           currency={currency}
           id="move-amount"
+          autoFocus={!!category}
           value={text}
           onChange={(e) => setText(e.target.value)}
           aria-invalid={(text !== "" || tried) && !amount}
@@ -191,11 +212,8 @@ export function MoveMoney({
         </div>
       </div>
       {source && target && id(from) !== id(to) && (
-        <div
-          aria-live="polite"
-          className="grid gap-2 border-t border-rule pt-4"
-        >
-          <dl className="grid grid-cols-[minmax(25%,1fr)_auto_auto_auto] items-baseline gap-x-1.5 gap-y-2 text-[13px] tabular-nums sm:gap-x-3 sm:text-sm">
+        <div aria-live="polite" className="grid gap-2 border-t pt-4">
+          <dl className="grid grid-cols-[minmax(25%,1fr)_auto_auto_auto] items-baseline gap-x-1.5 gap-y-2 text-[13px] tabular-nums @md:gap-x-3 @md:text-sm">
             <dt className="text-kicker">Left</dt>
             <dd className="text-right text-kicker">Now</dd>
             <span />
@@ -239,16 +257,16 @@ export function MoveMoney({
           {problem}
         </p>
       )}
-      <div className="mt-2 flex items-center justify-end gap-2 border-t border-rule pt-4">
+      <div className="mt-2 flex items-center justify-end gap-2 border-t pt-4">
         <Button
           type="button"
           variant="ghost"
-          className="h-11 md:h-9"
-          onClick={onCancel}
+          className="max-md:h-11"
+          onClick={onDone}
         >
           Cancel
         </Button>
-        <Button type="submit" disabled={move.isPending} className="h-11 md:h-9">
+        <Button type="submit" disabled={move.isPending} className="max-md:h-11">
           {!problem && gap === amount ? <>Cover {money(gap)}</> : "Move budget"}
         </Button>
       </div>

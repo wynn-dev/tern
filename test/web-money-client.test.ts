@@ -1,4 +1,4 @@
-import { ownerMessage, readyPort, reportedPage, reportedSection, shellStart, startMessage, themedSource } from "../src/web/money/frame";
+import { ownerMessage, readReport, readyPort, startMessage, themedSource } from "../src/web/money/frame";
 import { afterEach, expect, test } from "bun:test";
 import { executeOperation, exportLedger, application, forgetApplication, searchLocal, searchMoney, status, unavailable, unlink, validHit } from "../src/web/money/client";
 
@@ -82,12 +82,9 @@ test("unlinked, revoked, missing context, owner change and malformed results can
   await expect(status(signal)).rejects.toThrow("Unavailable");
 });
 
-test("open only validated numeric IDs inside the provider", () => {
-  expect(startMessage(401)).toEqual({ type: "start", open: 401 });
-  expect(startMessage()).toEqual({ type: "start" });
+test("Find opens only validated numeric IDs inside the provider", () => {
   for (const id of [-1, 0, NaN, 1.1, 2 ** 53]) {
     expect(validHit({ ...hit, id })).toBe(false);
-    expect(() => startMessage(id)).toThrow();
   }
 });
 
@@ -157,13 +154,16 @@ test("a failed Money start retains only the offline unlink marker", async () => 
   expect(await status(signal)).toEqual(unavailable);
 });
 
-test("the start message names a role only for an owner", () => {
-  expect(startMessage(undefined, "ledger")).toEqual({ type: "start" });
-  expect(startMessage(undefined, "owner")).toEqual({ type: "start", role: "owner" });
-  expect(startMessage(7, "owner")).toEqual({ type: "start", role: "owner", open: 7 });
-  expect(startMessage(undefined, "ledger", "baa1cf4984ca")).toEqual({ type: "start", code: "baa1cf4984ca" });
-  expect(startMessage(7, "owner", "baa1cf4984ca")).toEqual({ type: "start", role: "owner", open: 7 });
-  expect(startMessage(undefined, "ledger", "<b>x</b>")).toEqual({ type: "start" });
+test("Money starts at Tern's place, in its shell and theme, with a role only for an owner", () => {
+  const step = { path: "/transactions?open=7", key: "abc1234567" };
+  const start = { type: "start", shell: "host", history: "host", theme: "dark", ...step } as const;
+  expect(startMessage(step, "dark")).toEqual(start);
+  expect(startMessage(step, "dark", "owner")).toEqual({ ...start, role: "owner" });
+  expect(startMessage(step, "dark", "ledger", "baa1cf4984ca")).toEqual({ ...start, code: "baa1cf4984ca" });
+  expect(startMessage(step, "dark", "owner", "baa1cf4984ca")).toEqual({ ...start, role: "owner" });
+  expect(startMessage(step, "dark", "ledger", "<b>x</b>")).toEqual(start);
+  expect(themedSource('<html lang="en"><head>', "dark")).toBe('<html lang="en" class="host-shell dark"><head>');
+  expect(themedSource("<html><head>", "light")).toBe('<html class="host-shell"><head>');
 });
 
 test("only an owner's frame may leave for an https page or ask for an export", () => {
@@ -229,16 +229,16 @@ test("transaction lookup parameters live only in the Tern POST body", async () =
   expect(JSON.parse(String(calls[0].options.body))).toEqual({ context: linked.context, method: "GET", path });
 });
 
-test("Money starts inside Tern's shell and theme, and an older Money is never sent anywhere", () => {
-  expect(shellStart(startMessage(4), "dark")).toEqual({ ...startMessage(4), shell: "host", theme: "dark" });
-  expect(themedSource('<html lang="en"><head>', "dark")).toBe('<html lang="en" class="host-shell dark"><head>');
-  expect(themedSource("<html><head>", "light")).toBe('<html class="host-shell"><head>');
-  // only the places Money lists, reported by a Money that knows the words
-  expect(reportedSection({ section: "/budget" })).toBe("/budget");
-  expect(reportedSection({})).toBeNull();
-  expect(reportedSection({ section: "/accounts/3" })).toBeNull();
-  expect(reportedSection({ section: "https://example.test/" })).toBeNull();
-  expect(reportedPage({ page: "/settings?section=rules" })).toBe("/settings?section=rules");
-  expect(reportedPage({ page: "/reports/other" })).toBeNull();
-  expect(reportedPage({})).toBeNull();
+test("Money's report is taken field by field: known places, bounded drafts, no address it may not hold", () => {
+  const nothing = { section: null, page: null, drafts: [], dirty: false };
+  expect(readReport({})).toEqual(nothing);
+  expect(readReport({ section: "/budget", page: "/settings?section=rules" })).toEqual({ ...nothing, section: "/budget", page: "/settings?section=rules" });
+  expect(readReport({ section: "/accounts/3", page: "https://example.test/", drafts: "x", dirty: 1 })).toEqual(nothing);
+  const drafts = [{ id: 7, title: "Synthetic lunch", date: "2026-06-25", memo: "private" }, { id: 8, title: "Synthetic lunch", date: "tomorrow" }, { id: null, title: "x".repeat(500) }, { id: -1, title: "no" }, { id: 3 }, null];
+  expect(readReport({ drafts })).toEqual({ ...nothing, dirty: true, drafts: [{ id: 7, title: "Synthetic lunch", date: "2026-06-25" }, { id: 8, title: "Synthetic lunch" }, { id: null, title: "x".repeat(120) }] });
+  const at = { path: "/transactions?open=7", key: "abc1234567", step: "push", was: "abc1234560" } as const;
+  expect(readReport({ at }).at).toEqual(at);
+  for (const wrong of [{ path: "/transactions?search=dentist" }, { path: "https://example.test/" }, { key: "no" }, { step: "back" }, { was: 3 }]) {
+    expect(readReport({ at: { ...at, ...wrong } }).at).toBeUndefined();
+  }
 });

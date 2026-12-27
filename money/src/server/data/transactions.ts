@@ -15,10 +15,12 @@ import {
   found,
   InvalidInput,
 } from "./validate"
+import { deletionCheck } from "@/shared/deletion"
 import type { SQL } from "drizzle-orm"
 import type { Database } from "../db"
 import type {
   Actor,
+  ExpectedTransaction,
   NewTransaction,
   Transaction,
   TransactionFilter,
@@ -71,10 +73,25 @@ export function startingBalanceRow(): SQL {
   return sql`(coalesce(${categories.key}, '') = ${STARTING_BALANCES} or coalesce(${transactions.importedId}, '') = 'eb:opening' or (${payees.name} = 'Starting balance' and ${transactions.categoryId} is null and ${transactions.importedId} is null))`
 }
 
+/** One account's balance after each row, in the list's own order (date, then id). */
+function runningBalances(accountId: number) {
+  return db()
+    .select({
+      id: transactions.id,
+      balance:
+        sql<number>`sum(${transactions.amount}) over (order by ${transactions.date}, ${transactions.id} rows unbounded preceding)`.as(
+          "balance"
+        ),
+    })
+    .from(transactions)
+    .where(eq(transactions.accountId, accountId))
+    .as("running")
+}
+
 function selectTransactions(
   tx: Pick<Database, "select"> = db(),
-  withBalance = false,
-  change?: number
+  change?: number,
+  running?: ReturnType<typeof runningBalances>
 ) {
   return tx
     .select({
@@ -107,12 +124,7 @@ function selectTransactions(
           and ${changes.batch} = ${change} and ${changes.action} = 'create'
         )`.mapWith(Boolean),
       }),
-      ...(withBalance
-        ? {
-            // The account's balance after this row, in the list's own order (date, then id).
-            balance: sql<number>`(select sum(b.amount) from ${transactions} b where b.account_id = ${transactions.accountId} and (b.date < ${transactions.date} or (b.date = ${transactions.date} and b.id <= ${transactions.id})))`,
-          }
-        : {}),
+      ...(running && { balance: running.balance }),
     })
     .from(transactions)
     .innerJoin(accounts, eq(transactions.accountId, accounts.id))
@@ -221,7 +233,12 @@ export function listTransactions(
   const where = filterConditions(filter)
   const limit = Math.min(Math.max(filter.limit ?? 100, 1), 1000)
   const offset = Math.max(filter.offset ?? 0, 0)
-  const rows = selectTransactions(db(), filter.accountId !== undefined, filter.change)
+  const running =
+    filter.accountId === undefined
+      ? undefined
+      : runningBalances(filter.accountId)
+  const rows = selectTransactions(db(), filter.change, running)
+  if (running) rows.innerJoin(running, eq(running.id, transactions.id))
   const totals = db()
     .select({
       currency: accounts.currency,
@@ -616,12 +633,67 @@ function applyPatch(tx: Tx, id: number, patch: TransactionPatch): string[] {
   return Object.keys(patch)
 }
 
+/** A checked save or delete refused: what it would change is no longer what was seen. */
+export class EntryChanged extends Error {
+  constructor(
+    message: string,
+    /** For a save, the entry as it is now. */
+    readonly current?: Transaction
+  ) {
+    super(message)
+  }
+}
+
+const TRANSFER = ["accountId", "transferId", "transferAccountId"] as const
+const MONEY = [...TRANSFER, "amount", "transferAmount"] as const
+const MOVE = [...MONEY, "categoryId", "payeeId"] as const
+
+/**
+ * What each edit depends on, as applyPatch works: a category or payee means
+ * something else once an entry moves or becomes a transfer, an amount is in
+ * its account's currency and mirrored on the other leg, and moving an entry
+ * or changing its transfer can clear its category and payee. Anything else
+ * changed in the meantime is unrelated: both changes stay.
+ */
+const dependsOn: Record<
+  keyof TransactionPatch,
+  readonly (keyof ExpectedTransaction)[]
+> = {
+  date: ["date"],
+  notes: ["notes"],
+  status: ["status"],
+  categoryId: ["categoryId", ...TRANSFER],
+  payeeId: ["payeeId", ...TRANSFER],
+  payeeName: ["payeeId", ...TRANSFER],
+  amount: MONEY,
+  transferAmount: MONEY,
+  accountId: MOVE,
+  transferAccountId: MOVE,
+}
+
+/** Changes one entry; with `expected`, only if nothing the change depends on differs from it. */
 export function updateTransaction(
   actor: Actor,
   id: number,
-  patch: TransactionPatch
+  patch: TransactionPatch,
+  expected?: ExpectedTransaction
 ): Transaction {
-  return updateTransactions(actor, [id], patch)[0]
+  return db().transaction((tx) => {
+    if (expected) {
+      const current = getTransaction(id, tx)
+      const fields = Object.keys(patch) as (keyof TransactionPatch)[]
+      if (
+        fields.some((field) =>
+          dependsOn[field].some((name) => current[name] !== expected[name])
+        )
+      )
+        throw new EntryChanged(
+          "This entry changed since you opened it.",
+          current
+        )
+    }
+    return updateTransactions(actor, [id], patch)[0]
+  })
 }
 
 /** Applies one change (e.g. a category or payee) to several transactions in one database transaction. */
@@ -730,18 +802,37 @@ function logUpdate(
   })
 }
 
-export function deleteTransaction(actor: Actor, id: number): void {
-  deleteTransactions(actor, [id])
+export function deleteTransaction(
+  actor: Actor,
+  id: number,
+  expected?: string
+): void {
+  deleteTransactions(actor, [id], expected)
 }
 
 /**
  * Deletes transactions in one database transaction. Deleting a leg of a
  * transfer deletes the other leg too when florin made it; a linked
- * transaction of its own stays, as a plain row.
+ * transaction of its own stays, as a plain row. With `expected`, the
+ * `deletionCheck` of all that goes, only if every one is still as it was seen.
  */
-export function deleteTransactions(actor: Actor, ids: number[]): void {
+export function deleteTransactions(
+  actor: Actor,
+  ids: number[],
+  expected?: string
+): void {
   db().transaction((tx) => {
     const doomed = checkList(ids, "ids").map((id) => getTransaction(id, tx))
+    if (expected !== undefined) {
+      const given = new Set(ids)
+      const legs = doomed.flatMap((t) =>
+        t.transferId && !t.transferKept && !given.has(t.transferId)
+          ? [getTransaction(t.transferId, tx)]
+          : []
+      )
+      if (deletionCheck([...doomed, ...legs]) !== expected)
+        throw new EntryChanged("These entries changed since you saw them.")
+    }
     for (const t of doomed) {
       if (
         t.transferAccountId &&

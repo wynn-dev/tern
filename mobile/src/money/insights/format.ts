@@ -93,7 +93,8 @@ export type MoneyOptions = {
 export function formatMoney(cents: number, currency: string, options: MoneyOptions = {}): string {
   const { signed = false, symbol = true, compact = false, whole = false } = options;
   const digits = currencyDigits(currency);
-  const major = cents / 10 ** digits;
+  // `-0`, a negated nothing, reads as nothing rather than as minus nothing
+  const major = (cents || 0) / 10 ** digits;
 
   if (compact) {
     const abs = Math.abs(major);

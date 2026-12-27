@@ -56,6 +56,9 @@ function sourceOptions(actors: Actor[]): { value: string; label: string }[] {
   return [...options].map(([value, label]) => ({ value, label }))
 }
 
+export const isFiltered = ({ entry: _, ...filters }: ActivitySearch) =>
+  Object.values(filters).some((v) => v !== undefined)
+
 export function ActivityFilters({
   search,
   onChange,
@@ -66,9 +69,8 @@ export function ActivityFilters({
   const set = (patch: Partial<ActivitySearch>) =>
     onChange({ ...search, ...patch })
   const sources = sourceOptions(useQuery(activityQueries.sources()).data ?? [])
-  const any = Object.values(search).some((v) => v !== undefined)
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="flex flex-wrap items-center">
       <Choice
         label="Source"
         value={search.source}
@@ -89,11 +91,11 @@ export function ActivityFilters({
         to={search.to}
         onChange={(from, to) => set({ from, to })}
       />
-      {any && (
+      {isFiltered(search) && (
         <Button
           variant="ghost"
           className="text-muted-foreground"
-          onClick={() => onChange({})}
+          onClick={() => onChange({ entry: search.entry })}
         >
           Clear
         </Button>

@@ -4,42 +4,53 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "@/lib/toast";
 import { type Access, type ExportKind, application, executeOperation, exportLedger, status, unavailable } from "./client";
-import { operationHandler, type Role } from "./operations";
+import { type Check, operationHandler, type Role } from "./operations";
+import { isMove, type Move, moneyNavigation, type Step } from "./navigation";
 import { type Destination, isPage, isSection, type Page, type Section } from "./sections";
+import { type DraftNote, isLedgerDate } from "../../shared/money-place";
 import { useTheme, type Theme } from "@/hooks/theme";
 
-/** Where Money is, and how Tern's sidebar takes it elsewhere: only once Money said it can. */
-export type Place = { section: Section; page: Page | null; go: (to: Destination) => void };
+/** What Money last said: where it is, what is unsaved in it, and how to take it elsewhere. */
+export type Place = {
+  section: Section | null;
+  page: Page | null;
+  /** Entries with an unsaved edit, which Money keeps in memory while Mail or Calendar shows. */
+  drafts: DraftNote[];
+  /** Whether closing Money would lose something: one of those, or a form left open. */
+  dirty: boolean;
+  go: (to: Destination) => void;
+};
 
 export type FrameProps = {
   context: string;
   role?: Role;
   code?: string;
+  /** Access is being checked again: Money is covered and can't be reached, and its calls wait. */
   paused: boolean;
-  open?: number;
+  /** Mail or Calendar shows: Money keeps its place out of sight. */
+  hidden: boolean;
+  /** Money can't go on: access ended, or its page failed. */
   deny: (next: Access) => void;
-  find: () => void;
-  navigation: (back: (() => void) | null, editor?: { editorId?: number | null; dirty?: boolean }) => void;
-  /** Money's place for the sidebar; null while it starts, closes, or is a Money too old to be told where to go. */
-  place?: (place: Place | null) => void;
+  /** `query`: what to look for, such as the payee whose receipt someone wants. */
+  find: (query?: string) => void;
+  /** A key pressed in Money that belongs to all of Tern. `going`: G came just before. */
+  press: (key: string, going: boolean) => void;
+  /** What Money said; null while it starts and once it closes. */
+  report: (place: Place | null) => void;
 };
 
 const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">`;
 
-export function startMessage(open?: number, role: Role = "ledger", code?: string) {
-  const listed = role === "ledger" && typeof code === "string" && /^[a-f0-9]{12}$/.test(code) ? code : undefined;
-  const start = { type: "start", ...(role === "owner" && { role }), ...(listed && { code: listed }) };
-  if (open === undefined) return start;
-  if (!Number.isSafeInteger(open) || open < 1) throw new Error("Invalid transaction");
-  return { ...start, open };
-}
-
 /**
- * Tern draws Money's places in its sidebar and Money follows Tern's theme.
- * A Money too old to know these words ignores them and keeps its own bar.
+ * How Money starts: with Tern's sidebar, theme and history instead of its own,
+ * on the step the address bar is at.
  */
-export function shellStart(start: object, theme: Theme) {
-  return { ...start, shell: "host", theme } as const;
+export function startMessage(step: Step, theme: Theme, role: Role = "ledger", code?: string) {
+  const listed = role === "ledger" && typeof code === "string" && /^[a-f0-9]{12}$/.test(code) ? code : undefined;
+  return {
+    type: "start", shell: "host", history: "host", theme, path: step.path, key: step.key,
+    ...(role === "owner" && { role }), ...(listed && { code: listed }),
+  } as const;
 }
 
 /** Money's page in Tern's theme from its first paint, before `start` arrives. */
@@ -47,14 +58,19 @@ export function themedSource(html: string, theme: Theme) {
   return html.replace(/<html( lang="[a-z-]+")?>/i, (_, lang = "") => `<html${lang} class="host-shell${theme === "dark" ? " dark" : ""}">`);
 }
 
-/** A Money that reports its place can be sent to another; an older one, never. */
-export function reportedSection(data: { section?: unknown }) {
-  return isSection(data.section) ? data.section : null;
-}
-
-/** Which of a section's pages is open (a report, a part of Settings), when Money says. */
-export function reportedPage(data: { page?: unknown }) {
-  return isPage(data.page) ? data.page : null;
+/** Money's report of where it is and what is unsaved in it, taken field by field. */
+export function readReport(data: Record<string, unknown>): Omit<Place, "go"> & { at?: Move } {
+  const drafts = (Array.isArray(data.drafts) ? data.drafts.slice(0, 50) : []).flatMap((draft: Partial<DraftNote> | null) => {
+    const id = draft?.id === null ? null : Number.isSafeInteger(draft?.id) && draft!.id! > 0 ? draft!.id! : undefined;
+    return id === undefined || typeof draft?.title !== "string" ? [] : [{ id, title: draft.title.slice(0, 120), ...(isLedgerDate(draft.date) && { date: draft.date }) }];
+  });
+  return {
+    section: isSection(data.section) ? data.section : null,
+    page: isPage(data.page) ? data.page : null,
+    drafts,
+    dirty: data.dirty === true || drafts.length > 0,
+    ...(isMove(data.at) && { at: data.at }),
+  };
 }
 
 /**
@@ -95,16 +111,23 @@ export function readyPort(event: MessageEvent, child: Window | null) {
   return event.ports[0];
 }
 
-export function MoneyFrame({ context, role = "ledger", code, open, deny, find, navigation, paused, place }: FrameProps) {
+/** Whether the keyboard is nowhere in particular, so Money may take it: not in Tern's sidebar, a dialog or a menu. */
+const idleFocus = () => {
+  const at = document.activeElement;
+  return !at || at === document.body || at.matches('section[aria-label="Money"], iframe');
+};
+
+export function MoneyFrame({ context, role = "ledger", code, paused, hidden, ...host }: FrameProps) {
+  // what Tern does with Money's messages changes as it draws; the frame must outlive that, with the edits in it
+  const tern = useRef(host);
+  useLayoutEffect(() => { tern.current = host; });
   const container = useRef<HTMLDivElement>(null);
   const { theme } = useTheme();
   const themed = useRef(theme);
   themed.current = theme;
-  // Tern's theme changes live, without reopening Money, once Money has said it follows
-  const follow = useRef<((theme: Theme) => void) | null>(null);
-  useLayoutEffect(() => follow.current?.(theme), [theme]);
-  const placed = useRef(place);
-  placed.current = place;
+  const tell = useRef<((message: object) => void) | null>(null);
+  // Tern's theme changes live, without reopening Money
+  useLayoutEffect(() => tell.current?.({ type: "theme", value: theme }), [theme]);
   const [loading, setLoading] = useState(true);
   const [leaving, setLeaving] = useState<URL | null>(null);
   const hold = useRef<Promise<void> | null>(null);
@@ -117,9 +140,18 @@ export function MoneyFrame({ context, role = "ledger", code, open, deny, find, n
       resume();
     };
   }, [paused]);
+  const covered = paused || hidden;
+  const inView = useRef(!covered);
+  inView.current = !covered;
+  // Out of view, Money's page takes no keys, whatever still had the focus in it. Back in view, on access just
+  // checked, it reads again what may have changed and takes the keyboard back.
+  useLayoutEffect(() => {
+    tell.current?.({ type: covered ? "pause" : "resume" });
+    if (covered || !tell.current) return;
+    if (idleFocus()) container.current?.querySelector("iframe")?.focus();
+  }, [covered]);
   useLayoutEffect(() => {
     const controller = new AbortController();
-    navigation(null, {});
     const { signal } = controller;
     const frame = document.createElement("iframe");
     frame.title = "Money";
@@ -128,6 +160,8 @@ export function MoneyFrame({ context, role = "ledger", code, open, deny, find, n
     frame.referrerPolicy = "no-referrer";
     let port: MessagePort | null = null;
     let loaded = false;
+    const post = (message: object) => port?.postMessage(message);
+    const visit = (step: Step, was?: string) => post({ type: "visit", path: step.path, key: step.key, ...(was && { was }) });
     const timeout = setTimeout(() => stop(unavailable), 12_000);
     function stop(reason?: Access) {
       if (signal.aborted) return;
@@ -136,67 +170,70 @@ export function MoneyFrame({ context, role = "ledger", code, open, deny, find, n
       port?.close();
       port = null;
       frame.remove();
-      follow.current = null;
-      placed.current?.(null);
-      navigation(null);
-      if (reason) deny(reason);
+      tell.current = null;
+      moneyNavigation.visit = () => {};
+      tern.current.report(null);
+      if (reason) tern.current.deny(reason);
     }
-    async function check(method?: string) {
-      if (hold.current) await hold.current;
-      if (signal.aborted || hold.current) return false;
-      if (method === "GET") return true;
-      const grant = await status(signal).catch(() => unavailable);
-      if (signal.aborted) return false;
-      if (grant.state === "linked" && grant.context === context && grant.role === role) {
-        if (hold.current) await hold.current;
-        return !signal.aborted && !hold.current;
+    /** Reads wait while access is checked again; each write asks for itself, just before and just after. */
+    async function check(write: boolean): Promise<Check> {
+      if (!write) {
+        while (hold.current && !signal.aborted) await hold.current;
+        return signal.aborted ? "lost" : "ok";
       }
+      const grant = await status(signal).catch(() => unavailable);
+      if (signal.aborted) return "lost";
+      if (grant.state === "linked" && grant.context === context && grant.role === role) return "ok";
+      if (grant.state === "unavailable") return "unreachable";
       stop(grant.state === "linked" ? { state: "revoked" } : grant);
-      return false;
+      return "lost";
     }
     const ready = async (event: MessageEvent) => {
       if (signal.aborted || port) return;
       const channel = readyPort(event, frame.contentWindow);
       if (!channel) return;
       port = channel;
-      if (!await check("GET")) return;
+      clearTimeout(timeout);
+      if (await check(false) !== "ok") return;
       const handle = operationHandler(context, signal, check, executeOperation,
         (message) => channel.postMessage(message), () => stop(unavailable), role);
+      const allowed = async () => (await check(true)) === "ok" && !signal.aborted;
       let exporting = false;
       channel.onmessageerror = () => stop(unavailable);
       channel.onmessage = ({ data }) => {
         if (signal.aborted) return;
-        if (data?.type === "find") return hold.current ? undefined : find();
-        if (data?.type === "navigation" && typeof data.canGoBack === "boolean") {
-          navigation(data.canGoBack ? () => port?.postMessage({ type: "back" }) : null, data);
-          const section = reportedSection(data);
-          if (section && !follow.current) {
-            let sent = themed.current;
-            follow.current = (next) => {
-              if (next !== sent) port?.postMessage({ type: "theme", value: (sent = next) });
-            };
-            follow.current(themed.current);
-          }
-          placed.current?.(section && { section, page: reportedPage(data), go: (to) => port?.postMessage({ type: "go", to }) });
-          return;
+        if (data?.type === "find") return inView.current ? tern.current.find(typeof data.query === "string" ? data.query.slice(0, 200) : undefined) : undefined;
+        if (data?.type === "key" && typeof data.key === "string" && data.key.length === 1) {
+          return inView.current ? tern.current.press(data.key, data.going === true) : undefined;
+        }
+        if (data?.type === "navigation") {
+          const { at, ...place } = readReport(data);
+          if (at) moneyNavigation.moved(at);
+          return tern.current.report({ ...place, go: (to) => {
+            post({ type: "go", to });
+            frame.focus();
+          } });
         }
         if (data?.type === "request") return void handle(data);
         const owner = ownerMessage(data, role);
-        if (owner?.type === "external") return void check().then((ok) => ok && !signal.aborted && setLeaving(owner.url));
+        if (owner?.type === "external") return void allowed().then((ok) => ok && setLeaving(owner.url));
         if (owner?.type === "export") {
           if (exporting) return;
           exporting = true;
           toast("Preparing the export…");
-          void check().then((ok) => { if (ok) return exportLedger(context, owner.kind, signal); })
+          void allowed().then((ok) => { if (ok) return exportLedger(context, owner.kind, signal); })
             .catch(() => signal.aborted || toast.error("Couldn’t export the ledger. Try again."))
             .finally(() => { exporting = false; });
           return;
         }
         stop(unavailable);
       };
-      channel.postMessage(shellStart(startMessage(open, role, code), themed.current));
-      clearTimeout(timeout);
+      channel.postMessage(startMessage(moneyNavigation.at ?? moneyNavigation.read(), themed.current, role, code));
+      moneyNavigation.visit = visit;
+      tell.current = post;
+      if (!inView.current) post({ type: "pause" });
       setLoading(false);
+      if (inView.current && idleFocus()) frame.focus();
     };
     window.addEventListener("message", ready, { signal });
     frame.onload = () => {
@@ -212,12 +249,15 @@ export function MoneyFrame({ context, role = "ledger", code, open, deny, find, n
       stop();
       setLeaving(null);
     };
-  }, [context, role, code, open, deny, navigation, find]);
+  }, [context, role, code]);
   return (
     <div className="relative min-h-0 flex-1">
       <div ref={container} inert={paused} className={paused ? "h-full opacity-0" : "h-full"} />
-      {(loading || paused) && <div role="status" className="absolute inset-0 grid place-items-center bg-background text-[13px] text-muted-foreground">{paused ? "Checking Money access…" : "Opening Money…"}</div>}
-      <Dialog open={!!leaving && !paused} onOpenChange={(next) => { if (!next) setLeaving(null); }}>
+      {/* checking takes a moment at most, so it only says so when it takes longer */}
+      {(loading || paused) && <div role="status" className="absolute inset-0 grid place-items-center bg-background text-[13px] text-muted-foreground">
+        <span className="animate-in fade-in-0 fill-mode-backwards delay-500 duration-150">{paused ? "Checking Money access…" : "Opening Money…"}</span>
+      </div>}
+      <Dialog open={!!leaving && !covered} onOpenChange={(next) => { if (!next) setLeaving(null); }}>
         <DialogContent className="sm:max-w-sm" onKeyDown={(event) => event.stopPropagation()}>
           <DialogTitle>Continue to {leaving?.hostname}?</DialogTitle>
           <DialogDescription>It opens in a new tab. Finish there, then come back to this tab: Money completes the connection here.</DialogDescription>

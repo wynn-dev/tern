@@ -1,6 +1,5 @@
-// The embedded UI uses Florin's API vocabulary, but not a Florin session.
-// This is an exhaustive list of local data calls, never a URL to fetch. Keep
-// provider operations, imports, exports, admin and automation out of this list.
+// The ledger operations any linked client may run, each a local data call.
+// Owner operations live in Tern's money-owner.ts.
 import * as data from "../data"
 import { db } from "../db"
 import {
@@ -10,65 +9,17 @@ import {
   NotFound,
 } from "../data/validate"
 import { id, optionalInt } from "../http"
+import { DELETION_CHECK } from "@/shared/deletion"
 import type { ActivityKind } from "@/shared/activity"
-import type { NewTransaction, TransactionStatus } from "@/shared/types"
+import type {
+  ExpectedTransaction,
+  NewTransaction,
+  TransactionPatch,
+  TransactionStatus,
+} from "@/shared/types"
+import type { LedgerKey, LedgerOperation } from "./operations"
 
-type Query = Record<string, string | undefined>
-
-const reportFields = ["from", "to", "accounts", "all", "step"]
-const fields: Record<string, string[]> = {
-  "GET /api/transactions": [
-    "transactionId",
-    "accountId",
-    "accountIds",
-    "categoryId",
-    "categoryIds",
-    "change",
-    "payeeId",
-    "scope",
-    "uncategorized",
-    "status",
-    "from",
-    "to",
-    "search",
-    "limit",
-    "offset",
-  ],
-  "GET /api/activity": [
-    "source",
-    "kind",
-    "from",
-    "to",
-    "before",
-    "entry",
-    "limit",
-  ],
-  "GET /api/payees": ["search", "limit", "offset"],
-  "GET /api/accounts/:id/balances": ["months"],
-  "GET /api/reports/spending-by-day": ["month"],
-  "GET /api/reports/net-worth": reportFields,
-  "GET /api/reports/income-expenses": reportFields,
-  "GET /api/reports/spending": reportFields,
-  "GET /api/reports/cash-flow": reportFields,
-  "GET /api/fx/convert": ["amount", "from", "to", "date"],
-  "DELETE /api/categories/:id": ["transferTo"],
-  "DELETE /api/category-groups/:id": ["transferTo"],
-}
-
-function query(operation: string, search: string | undefined) {
-  const q: Query = {}
-  for (const [name, value] of new URLSearchParams(search)) {
-    if (
-      !fields[operation]?.includes(name) ||
-      Object.hasOwn(q, name) ||
-      !value ||
-      value.includes("\0")
-    )
-      throw new InvalidInput("Invalid query parameter")
-    q[name] = value
-  }
-  return q
-}
+type Query = LedgerOperation["query"]
 
 function ids(values: unknown): number[] {
   if (
@@ -101,230 +52,188 @@ function transactions(q: Query) {
   return data.listTransactions(filter)
 }
 
-// Keep both the grant check and the write in the same synchronous turn. Body
-// fields are validated by the same data functions as Florin's dashboard.
-function dispatch(method: string, path: string, input: unknown): unknown {
-  const [route, search] = path.split(/\?(.*)/s)
-  const body = <T>() => checkObject(input, "body") as T
-  const actor = "person"
-  const match =
-    /^\/api\/(accounts|activity|activity\/transactions|categories|category-groups|payees|subscriptions|transactions)\/([1-9]\d*)(\/(?:balances|values|holdings|merge))?$/.exec(
-      route
-    )
-  const monthMatch =
-    /^\/api\/budget\/(20\d\d-\d\d)(?:\/([1-9]\d*|move|cover))?$/.exec(route)
-  const month = monthMatch?.[1] ?? ""
-  let key = route
-  let row = 0
-  if (match) {
-    row = id(match[2])
-    key = `/api/${match[1]}/:id${match[3] ?? ""}`
-  } else if (monthMatch) {
-    key = "/api/budget/:month"
-    const part = monthMatch[2]
-    if (part === "move" || part === "cover") key += `/${part}`
-    else if (part) {
-      key += "/:id"
-      row = id(part)
-    }
-  } else if (!/^\/api\/[a-z-]+(?:\/[a-z-]+)?$/.test(route))
-    throw new NotFound("Unavailable")
+const actor = "person"
+const body = <T>(op: LedgerOperation) => checkObject(op.body, "body") as T
 
-  const operation = `${method} ${key}`
-  const q = query(operation, search)
-  if (input !== undefined) {
-    if (method === "GET") throw new InvalidInput("Unexpected body")
-    if (operation !== "POST /api/transactions" || !Array.isArray(input))
-      checkObject(input, "body")
-  }
-  switch (operation) {
-    case "GET /api/settings": {
-      const { currency, locale } = data.getSettings()
-      return { currency, locale, timeZone: data.effectiveTimeZone() }
-    }
-    case "GET /api/attention":
-      return data.needsAttention()
-    case "GET /api/accounts":
-      return data.listAccounts()
-    case "POST /api/accounts":
-      return data.createAccount(actor, body())
-    case "GET /api/accounts/:id":
-      return data.getAccount(row)
-    case "PATCH /api/accounts/:id":
-      return data.updateAccount(actor, row, body())
-    case "DELETE /api/accounts/:id":
-      return data.deleteAccount(actor, row)
-    case "GET /api/accounts/:id/balances":
-      return data.listAccountBalances(row, optionalInt(q.months))
-    case "GET /api/accounts/:id/holdings":
-      return data.listHoldings(row)
-    case "GET /api/accounts/:id/values":
-      return data.listAccountValues(row)
-    case "PUT /api/accounts/:id/values": {
-      const { date, value } = body<{ date: string; value: number }>()
-      data.setAccountValue(actor, row, date, value)
-      return data.listAccountValues(row)
-    }
-    case "GET /api/activity":
-      return data.listActivityEntries({
-        source: q.source,
-        kind: q.kind as ActivityKind | undefined,
-        from: q.from,
-        to: q.to,
-        before: optionalInt(q.before),
-        entry: optionalInt(q.entry),
-        limit: optionalInt(q.limit),
-      })
-    case "GET /api/activity/:id":
-      return data.getActivityEntry(row)
-    case "GET /api/activity/sources":
-      return data.listActivitySources()
-    case "GET /api/activity/transactions/:id":
-      return data.transactionHistory(row)
-    case "GET /api/transactions":
-      return transactions(q)
-    case "GET /api/transactions/:id":
-      return data.getTransaction(row)
-    case "POST /api/transactions":
-      return Array.isArray(input)
-        ? data.createTransactions(actor, input as NewTransaction[])
-        : data.createTransaction(actor, body())
-    case "PATCH /api/transactions/:id":
-      return data.updateTransaction(actor, row, body())
-    case "DELETE /api/transactions/:id":
-      return data.deleteTransaction(actor, row)
-    case "PATCH /api/transactions": {
-      const { ids: list, patch } = body<{
-        ids: unknown
-        patch: Parameters<typeof data.updateTransactions>[2]
-      }>()
-      return data.updateTransactions(actor, ids(list), patch)
-    }
-    case "DELETE /api/transactions":
-      return data.deleteTransactions(actor, ids(body<{ ids: unknown }>().ids))
-    case "POST /api/transactions/link":
-      return data.linkTransfers(
-        actor,
-        body<{ pairs: [number, number][] }>().pairs
-      )
-    case "GET /api/budget/:month":
-      return data.getBudgetMonth(month)
-    case "GET /api/budget/:month/:id":
-      return data.getBudgetCategoryDetail(month, row)
-    case "PUT /api/budget/:month/:id":
-      return data.setBudgetAmount(
-        actor,
-        month,
-        row,
-        body<{ amount: number }>().amount
-      )
-    case "PUT /api/budget/:month":
-      return data.setBudgetAmounts(
-        actor,
-        month,
-        body<{ amounts: Parameters<typeof data.setBudgetAmounts>[2] }>().amounts
-      )
-    case "POST /api/budget/:month/move":
-      return data.moveBudgetAmounts(
-        actor,
-        month,
-        body<{ moves: data.BudgetMove[] }>().moves
-      )
-    case "POST /api/budget/:month/cover":
-      return data.coverOverspending(actor, month)
-    case "PUT /api/budget/goal":
-      return {
-        amount: data.setMonthlyGoal(
-          actor,
-          body<{ amount: number | null }>().amount
-        ),
-      }
-    case "GET /api/categories":
-      return data.listCategoryGroups()
-    case "POST /api/categories":
-      return data.createCategory(actor, body())
-    case "PATCH /api/categories/:id":
-      return data.updateCategory(actor, row, body())
-    case "DELETE /api/categories/:id":
-      return data.deleteCategory(actor, row, optionalInt(q.transferTo))
-    case "POST /api/category-groups":
-      return data.createCategoryGroup(actor, body())
-    case "PATCH /api/category-groups/:id":
-      return data.renameCategoryGroup(actor, row, body<{ name: string }>().name)
-    case "DELETE /api/category-groups/:id":
-      return data.deleteCategoryGroup(actor, row, optionalInt(q.transferTo))
-    case "GET /api/payees":
-      return data.listPayees({
-        search: q.search,
-        limit: optionalInt(q.limit),
-        offset: optionalInt(q.offset),
-      })
-    case "POST /api/payees":
-      return data.createPayee(actor, body<{ name: string }>().name)
-    case "PATCH /api/payees/:id": {
-      const { name, defaultCategoryId } = body<{
-        name?: string
-        defaultCategoryId?: number | null
-      }>()
-      if (name !== undefined) data.renamePayee(actor, row, name)
-      return defaultCategoryId === undefined
-        ? data.getPayee(row)
-        : data.setPayeeCategory(actor, row, defaultCategoryId)
-    }
-    case "DELETE /api/payees/:id":
-      return data.deletePayee(actor, row)
-    case "POST /api/payees/:id/merge":
-      return data.mergePayees(actor, row, ids(body<{ ids: unknown }>().ids))
-    case "GET /api/rules":
-      return data.listRules()
-    case "GET /api/subscriptions":
-      return data.getSubscriptions()
-    case "POST /api/subscriptions":
-      return data.createSubscription(actor, body())
-    case "PATCH /api/subscriptions/:id":
-      return data.updateSubscription(actor, row, body())
-    case "POST /api/subscriptions/dismiss": {
-      const { key: suggestion, dismissed } = body<{
-        key: string
-        dismissed?: boolean
-      }>()
-      return data.dismissSubscription(actor, suggestion, dismissed)
-    }
-    case "GET /api/reports/net-worth":
-      return data.netWorthReport(data.reportQuery(q))
-    case "GET /api/reports/income-expenses":
-      return data.incomeExpenseReport(data.reportQuery(q))
-    case "GET /api/reports/cash-flow":
-      return data.cashFlowReport(data.reportQuery(q))
-    case "GET /api/reports/spending":
-      return data.spendingReport(data.reportQuery(q))
-    case "GET /api/reports/spending-by-day":
-      return data.spendingByDay(q.month)
-    case "GET /api/fx/convert": {
-      const amount = optionalInt(q.amount)
-      if (amount === undefined) throw new InvalidInput("Amount required")
-      return {
-        amount: data.convert(
-          amount,
-          data.checkCurrency(q.from),
-          data.checkCurrency(q.to),
-          checkDate(q.date)
-        ),
-      }
-    }
-    default:
-      throw new NotFound("Unavailable")
-  }
+/** What a checked delete was confirmed on; a malformed one is refused, never taken as unchecked. */
+function deletionExpected(op: LedgerOperation) {
+  const expected = (op.body as { expected?: unknown } | undefined)?.expected
+  if (expected === undefined) return undefined
+  if (typeof expected !== "string" || !DELETION_CHECK.test(expected))
+    throw new InvalidInput("Expected a deletion check")
+  return expected
 }
 
-export function ledgerRequest(method: string, path: string, body: unknown) {
+// Body fields are validated by the same data functions the MCP tools use.
+const handlers: Record<LedgerKey, (op: LedgerOperation) => unknown> = {
+  "GET /settings": () => {
+    const { currency, locale } = data.getSettings()
+    return { currency, locale, timeZone: data.effectiveTimeZone() }
+  },
+  "GET /attention": () => data.needsAttention(),
+  "GET /accounts": () => data.listAccounts(),
+  "POST /accounts": (op) => data.createAccount(actor, body(op)),
+  "GET /accounts/:id": ({ id }) => data.getAccount(id),
+  "PATCH /accounts/:id": (op) => data.updateAccount(actor, op.id, body(op)),
+  "DELETE /accounts/:id": ({ id }) => data.deleteAccount(actor, id),
+  "GET /accounts/:id/balances": ({ id, query }) =>
+    data.listAccountBalances(id, optionalInt(query.months)),
+  "GET /accounts/:id/holdings": ({ id }) => data.listHoldings(id),
+  "GET /accounts/:id/values": ({ id }) => data.listAccountValues(id),
+  "PUT /accounts/:id/values": (op) => {
+    const { date, value } = body<{ date: string; value: number }>(op)
+    data.setAccountValue(actor, op.id, date, value)
+    return data.listAccountValues(op.id)
+  },
+  "GET /activity": ({ query }) =>
+    data.listActivityEntries({
+      source: query.source,
+      kind: query.kind as ActivityKind | undefined,
+      from: query.from,
+      to: query.to,
+      before: optionalInt(query.before),
+      entry: optionalInt(query.entry),
+      limit: optionalInt(query.limit),
+    }),
+  "GET /activity/:id": ({ id }) => data.getActivityEntry(id),
+  "GET /activity/sources": () => data.listActivitySources(),
+  "GET /activity/transactions/:id": ({ id }) => data.transactionHistory(id),
+  "GET /transactions": ({ query }) => transactions(query),
+  "POST /transactions": (op) =>
+    Array.isArray(op.body)
+      ? data.createTransactions(actor, op.body as NewTransaction[])
+      : data.createTransaction(actor, body(op)),
+  "PATCH /transactions": (op) => {
+    const { ids: list, patch } = body<{
+      ids: unknown
+      patch: Parameters<typeof data.updateTransactions>[2]
+    }>(op)
+    return data.updateTransactions(actor, ids(list), patch)
+  },
+  "DELETE /transactions": (op) =>
+    data.deleteTransactions(
+      actor,
+      ids(body<{ ids: unknown }>(op).ids),
+      deletionExpected(op)
+    ),
+  "GET /transactions/:id": ({ id }) => data.getTransaction(id),
+  "PATCH /transactions/:id": (op) => {
+    const { expected, ...patch } = body<
+      TransactionPatch & { expected?: ExpectedTransaction }
+    >(op)
+    return data.updateTransaction(actor, op.id, patch, expected)
+  },
+  "DELETE /transactions/:id": (op) =>
+    data.deleteTransaction(actor, op.id, deletionExpected(op)),
+  "POST /transactions/link": (op) =>
+    data.linkTransfers(actor, body<{ pairs: [number, number][] }>(op).pairs),
+  "GET /budget/:month": ({ month }) => data.getBudgetMonth(month),
+  "PUT /budget/:month": (op) =>
+    data.setBudgetAmounts(
+      actor,
+      op.month,
+      body<{ amounts: Parameters<typeof data.setBudgetAmounts>[2] }>(op).amounts
+    ),
+  "GET /budget/:month/:id": ({ month, id }) =>
+    data.getBudgetCategoryDetail(month, id),
+  "PUT /budget/:month/:id": (op) =>
+    data.setBudgetAmount(
+      actor,
+      op.month,
+      op.id,
+      body<{ amount: number }>(op).amount
+    ),
+  "POST /budget/:month/move": (op) =>
+    data.moveBudgetAmounts(
+      actor,
+      op.month,
+      body<{ moves: data.BudgetMove[] }>(op).moves
+    ),
+  "POST /budget/:month/cover": ({ month }) =>
+    data.coverOverspending(actor, month),
+  "PUT /budget/goal": (op) => ({
+    amount: data.setMonthlyGoal(
+      actor,
+      body<{ amount: number | null }>(op).amount
+    ),
+  }),
+  "GET /categories": () => data.listCategoryGroups(),
+  "POST /categories": (op) => data.createCategory(actor, body(op)),
+  "PATCH /categories/:id": (op) => data.updateCategory(actor, op.id, body(op)),
+  "DELETE /categories/:id": ({ id, query }) =>
+    data.deleteCategory(actor, id, optionalInt(query.transferTo)),
+  "POST /category-groups": (op) => data.createCategoryGroup(actor, body(op)),
+  "PATCH /category-groups/:id": (op) =>
+    data.renameCategoryGroup(actor, op.id, body<{ name: string }>(op).name),
+  "DELETE /category-groups/:id": ({ id, query }) =>
+    data.deleteCategoryGroup(actor, id, optionalInt(query.transferTo)),
+  "GET /payees": ({ query }) =>
+    data.listPayees({
+      search: query.search,
+      limit: optionalInt(query.limit),
+      offset: optionalInt(query.offset),
+    }),
+  "POST /payees": (op) =>
+    data.createPayee(actor, body<{ name: string }>(op).name),
+  "PATCH /payees/:id": (op) => {
+    const { name, defaultCategoryId } = body<{
+      name?: string
+      defaultCategoryId?: number | null
+    }>(op)
+    if (name !== undefined) data.renamePayee(actor, op.id, name)
+    return defaultCategoryId === undefined
+      ? data.getPayee(op.id)
+      : data.setPayeeCategory(actor, op.id, defaultCategoryId)
+  },
+  "DELETE /payees/:id": ({ id }) => data.deletePayee(actor, id),
+  "POST /payees/:id/merge": (op) =>
+    data.mergePayees(actor, op.id, ids(body<{ ids: unknown }>(op).ids)),
+  "GET /rules": () => data.listRules(),
+  "GET /subscriptions": () => data.getSubscriptions(),
+  "POST /subscriptions": (op) => data.createSubscription(actor, body(op)),
+  "PATCH /subscriptions/:id": (op) =>
+    data.updateSubscription(actor, op.id, body(op)),
+  "POST /subscriptions/dismiss": (op) => {
+    const { key, dismissed } = body<{ key: string; dismissed?: boolean }>(op)
+    return data.dismissSubscription(actor, key, dismissed)
+  },
+  "GET /reports/net-worth": ({ query }) =>
+    data.netWorthReport(data.reportQuery(query)),
+  "GET /reports/spending": ({ query }) =>
+    data.spendingReport(data.reportQuery(query)),
+  "GET /reports/income-expenses": ({ query }) =>
+    data.incomeExpenseReport(data.reportQuery(query)),
+  "GET /reports/cash-flow": ({ query }) =>
+    data.cashFlowReport(data.reportQuery(query)),
+  "GET /reports/spending-by-day": ({ query }) => data.spendingByDay(query.month),
+  "GET /fx/convert": ({ query }) => {
+    const amount = optionalInt(query.amount)
+    if (amount === undefined) throw new InvalidInput("Amount required")
+    return {
+      amount: data.convert(
+        amount,
+        data.checkCurrency(query.from),
+        data.checkCurrency(query.to),
+        checkDate(query.date)
+      ),
+    }
+  },
+}
+
+/** Runs one operation in its own transaction, so a refused one leaves nothing behind. */
+export function runLedger(op: LedgerOperation) {
   try {
-    const result = db().transaction(() => dispatch(method, path, body))
+    const result = db().transaction(() => handlers[op.key](op))
     return { status: result === undefined ? 204 : 200, data: result ?? null }
   } catch (error) {
     // Never log a ledger request, SQLite error (can include parameters), or query.
     if (error instanceof InvalidInput)
       return { status: 400, data: { error: error.message } }
+    if (error instanceof data.EntryChanged)
+      return {
+        status: 409,
+        data: { error: error.message, current: error.current },
+      }
     if (error instanceof NotFound)
       return { status: 404, data: { error: "Not found" } }
     return { status: 500, data: { error: "Money operation failed" } }

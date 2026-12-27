@@ -17,10 +17,10 @@ export function sectionOf(value: unknown): Section | null {
 
 export const PAGES = {
   "/reports": [
-    { to: "/reports/net-worth", label: "Net worth" },
+    { to: "/reports/net-worth", label: "Net Worth" },
     { to: "/reports/spending", label: "Spending" },
-    { to: "/reports/income-expenses", label: "Income & expenses" },
-    { to: "/reports/cash-flow", label: "Cash flow" },
+    { to: "/reports/income-expenses", label: "Income & Expenses" },
+    { to: "/reports/cash-flow", label: "Cash Flow" },
   ],
   "/settings": [
     { to: "/settings?section=general", label: "General" },

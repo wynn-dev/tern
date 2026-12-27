@@ -103,7 +103,7 @@ export function useCategoryActions() {
 }
 
 const menuButton =
-  "size-8 text-muted-foreground @lg:opacity-0 group-[:hover]/row:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100 pointer-coarse:opacity-100"
+  "relative text-muted-foreground @md:opacity-0 group-[:hover]/row:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100 pointer-coarse:size-10 pointer-coarse:opacity-100"
 
 /** A category row's ⋯: Rename, Move to group…, Hide, Counts toward goal (with a goal set), Delete. */
 export function CategoryMenu({
@@ -113,6 +113,7 @@ export function CategoryMenu({
   goalSet,
   onRename,
   onDelete,
+  className = menuButton,
 }: {
   category: BudgetCategory
   groups: BudgetGroup[]
@@ -120,6 +121,7 @@ export function CategoryMenu({
   goalSet: boolean
   onRename: () => void
   onDelete: () => void
+  className?: string
 }) {
   const { update } = useCategoryActions()
   const after = useAfterClose()
@@ -129,7 +131,7 @@ export function CategoryMenu({
         <Button
           variant="ghost"
           size="icon-sm"
-          className={menuButton}
+          className={className}
           aria-label={`${category.name} options`}
           onClick={(e) => e.stopPropagation()}
         >
@@ -346,6 +348,7 @@ function DeleteDialog({
                 : "Move its money to"}
             </span>
             <CategoryPicker
+              inlineLabel="Move to"
               value={target}
               onChange={setTarget}
               exclude={ids}

@@ -3,21 +3,32 @@ import { SymbolView, type SymbolViewProps } from "expo-symbols";
 import { Children, createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Alert, Keyboard, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
   type ColorValue, type ScrollViewInstance, type StyleProp, type TextInputProps, type TextStyle } from "react-native";
+import { Stack } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BAR_TEXT_MAX, C, GROUP_RADIUS } from "@/components/theme";
 import { support } from "./design";
 import { haptic } from "@/lib/haptics";
+import { setLeaveGuard } from "@/lib/leave";
 import { useSheetInsets } from "@/lib/useSheetInsets";
-import type { Settings } from "../../../money/src/shared/types";
+import type { Settings, Transaction, TransactionPatch } from "../../../money/src/shared/types";
 import type { Api, formatter } from "./data";
+import type { EditTarget } from "./drafts";
 import type { ExportKind } from "./transport";
 
 type Money = {
   path: string;
   go(path: string, opts?: { replace?: boolean }): void;
   back(): void;
-  detailBack(action: (() => void) | null): void;
-  find(): void;
+  /** Opens Find across Mail, Calendar and Money, with `text` already searched. */
+  find(text?: unknown): void;
+  /** Opens an entry's editor, or a new entry's; an edit of it already begun goes on where it was. */
+  editEntry(target: EditTarget): void;
+  /** Saves a change to one entry only if it's still as `row` was read; else throws `Refused` with the entry as it is now. */
+  saveEntry(row: Transaction, patch: TransactionPatch): Promise<Transaction>;
+  /** Tern deletes only what is still as it was confirmed (`deletion`). */
+  checkedDelete: boolean;
+  /** Asks, then ends this iPhone's access to Money. */
+  unlink(): void;
   owner: boolean;
   settings: Settings;
   refresh(): Promise<void>;
@@ -30,6 +41,8 @@ type Money = {
   active(): boolean;
   suspended: boolean;
   bar(bar: Bar | null): void;
+  /** Room for a detail beside its list: the Duo unfolded, but not in a sheet over it. */
+  wide: boolean;
 };
 
 /**
@@ -110,6 +123,12 @@ export function Heading({ title, action }: HeadingProps) {
   </View>;
 }
 
+/** Pull to refresh. The spinner is only for a pull: shown for a read in the background, it would push the page down and back. */
+export function usePull(refresh: () => Promise<unknown>) {
+  const [refreshing, set] = useState(false);
+  return { refreshing, onRefresh: () => { set(true); void refresh().finally(() => set(false)); } };
+}
+
 /**
  * A Money page: the plain system ground, its large title at the side margin, then what the page holds edge to edge
  * (design.tsx's lists and sections bring their own margin). Pull to refresh; the keyboard never hides a field.
@@ -117,10 +136,10 @@ export function Heading({ title, action }: HeadingProps) {
 export function Page({ title, bar, children, bare }: Content & { title?: string; bar?: BarItem[]; bare?: boolean }) {
   const { refresh } = useMoney();
   useBar(title && !bare ? { title, items: bar } : null);
-  const [busy, setBusy] = useState(false);
+  const pull = usePull(refresh);
   const { bottom } = useSafeAreaInsets();
   return <ScrollView style={styles.plain} keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled"
-    refreshControl={<RefreshControl refreshing={busy} onRefresh={() => { setBusy(true); void refresh().finally(() => setBusy(false)); }} />}
+    refreshControl={<RefreshControl {...pull} />}
     contentContainerStyle={{ paddingBottom: bottom + 40 }}>
     <Plain value>{children}</Plain>
   </ScrollView>;
@@ -181,9 +200,14 @@ export function Row({ title, subtitle, icon, color, value, children, onPress, di
 function useKeyboardUp() {
   const [up, set] = useState(false);
   useEffect(() => {
-    const show = Keyboard.addListener("keyboardWillShow", () => set(true));
-    const hide = Keyboard.addListener("keyboardWillHide", () => set(false));
-    return () => { show.remove(); hide.remove(); };
+    // folding the phone can announce a keyboard and then not show one: what did happen settles it
+    const stops = [
+      Keyboard.addListener("keyboardWillShow", () => set(true)),
+      Keyboard.addListener("keyboardWillHide", () => set(false)),
+      Keyboard.addListener("keyboardDidShow", () => set(Keyboard.isVisible())),
+      Keyboard.addListener("keyboardDidHide", () => set(false)),
+    ];
+    return () => { for (const stop of stops) stop.remove(); };
   }, []);
   return up;
 }
@@ -232,6 +256,10 @@ export function Sheet({ title, onClose, onSave, onNext, saveLabel, dirty, disabl
 }) {
   const { suspended } = useMoney();
   const { left, right } = useSheetInsets();
+  // a link into Tern closes this sheet first, asking when it holds changes
+  const leave = useRef((go: () => void) => go());
+  leave.current = go => { const done = () => { onClose(); go(); }; if (saving.current) return; dirty ? discard(done) : done(); };
+  useEffect(() => visible ? setLeaveGuard(go => leave.current(go)) : undefined, [visible]);
   const form = useRef<ScrollViewInstance>(null);
   const saving = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -288,7 +316,52 @@ export function Sheet({ title, onClose, onSave, onNext, saveLabel, dirty, disabl
   </Modal>;
 }
 
+/**
+ * A sheet of its own on Tern's stack: the system's bar with Cancel and Save, as compose's, and the form under it. Swiped
+ * down it closes as it is, so what it holds is kept by whoever shows it.
+ */
+export function Form({ title, onClose, onSave, onNext, onFind, disabled, busy, error, stopped, children }: Content & {
+  title: string; onClose(): void; onSave(): void; onNext?(): void; onFind?(): void; disabled?: boolean; busy?: boolean; error?: string;
+  /** Something at the top needs an answer before Save can work. */
+  stopped?: boolean;
+}) {
+  const { left, right } = useSheetInsets();
+  const { suspended } = useMoney();
+  // what stops a save is said at the top: brought into view from under the keyboard, not left above the note
+  const page = useRef<ScrollViewInstance>(null);
+  const told = !!error || !!stopped;
+  useEffect(() => {
+    if (!told) return;
+    const top = () => page.current?.scrollTo({ y: 0 });
+    // a keyboard already on its way up scrolls the form to its field first
+    const hidden = Keyboard.addListener("keyboardDidHide", top);
+    Keyboard.dismiss();
+    top();
+    return () => hidden.remove();
+  }, [told]);
+  // what's typed after Save wouldn't be in it: the fields wait for the answer
+  useEffect(() => { if (busy) Keyboard.dismiss(); }, [busy]);
+  return <>
+    <Stack.Screen options={{ title, headerLargeTitle: false, headerStyle: { backgroundColor: C.groupedBg } }} />
+    <Stack.Toolbar placement="left">
+      <Stack.Toolbar.Button icon="xmark" accessibilityLabel="Cancel" disabled={busy} onPress={onClose} />
+    </Stack.Toolbar>
+    <Stack.Toolbar placement="right">
+      <Stack.Toolbar.Button icon="checkmark" variant="prominent" accessibilityLabel="Save" disabled={disabled || busy || suspended} onPress={onSave} />
+      {/* in the bar, not the form: it's wanted with the keyboard up, halfway through a note */}
+      <Stack.Toolbar.Button hidden={!onFind} separateBackground icon="envelope" accessibilityLabel="Find Receipt" accessibilityHint="Searches Mail; your changes stay here" onPress={() => onFind?.()} />
+    </Stack.Toolbar>
+    <ScrollView ref={page} style={styles.form} contentInsetAdjustmentBehavior="automatic" automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive"
+      keyboardShouldPersistTaps="handled" onAccessibilityEscape={onClose} contentContainerStyle={{ paddingTop: 10, paddingLeft: 16 + left, paddingRight: 16 + right, paddingBottom: 52, gap: 20 }}>
+      {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+      <View pointerEvents={busy ? "none" : "auto"} style={{ gap: 20 }}><Plain value={false}>{children}</Plain></View>
+      {onNext && <Button title="Save and Next" disabled={disabled || busy} onPress={onNext} />}
+    </ScrollView>
+  </>;
+}
+
 const styles = StyleSheet.create({
+  form: { flex: 1, backgroundColor: C.groupedBg },
   screen: { flex: 1, backgroundColor: C.groupedBg },
   page: { paddingHorizontal: 16, paddingTop: 10, gap: 20 },
   plain: { flex: 1, backgroundColor: C.bg },

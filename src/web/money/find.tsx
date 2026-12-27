@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { threadKey } from "@/lib/api";
 import { dayLabel, eventKey, fromIsoDay, useCal, whenText } from "@/lib/calendar";
+import { plainDate } from "@/lib/format";
 import { useStore } from "@/lib/store";
 import { type Access, type LocalHits, type Scope, type Transaction, searchLocal, searchMoney, unavailable } from "./client";
 
@@ -14,11 +15,13 @@ const zone = new Intl.DateTimeFormat(undefined, { timeZoneName: "short" });
 const timeZone = (date: number) => zone.formatToParts(date).find((p) => p.type === "timeZoneName")?.value;
 
 function amount(t: Transaction) {
-  const format = new Intl.NumberFormat(undefined, { style: "currency", currency: t.currency, currencyDisplay: "code", signDisplay: "exceptZero" });
-  return format.format(t.amount / 10 ** (format.resolvedOptions().maximumFractionDigits ?? 2));
+  const format = new Intl.NumberFormat(undefined, { style: "currency", currency: t.currency, signDisplay: "exceptZero" });
+  return format.format(t.amount / 10 ** (format.resolvedOptions().maximumFractionDigits ?? 2)).replace("-", "−");
 }
 
 type Props = {
+  /** Already typed in when Find opens. */
+  initial?: string;
   access: Access | null;
   account: string | null;
   close: () => void;
@@ -28,9 +31,9 @@ type Props = {
   deny: (next: Access) => void;
 };
 
-export function Find({ access, close, showMoney, ...props }: Props) {
+export function Find({ initial = "", access, close, showMoney, ...props }: Props) {
   const input = useRef<HTMLInputElement>(null);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initial);
   const [scope, setScope] = useState<Scope | "all">("all");
   const linked = access?.state === "linked";
   const wasLinked = useRef(linked);
@@ -81,7 +84,7 @@ export function Find({ access, close, showMoney, ...props }: Props) {
   );
 }
 
-function Results({ access, account, deny, leave, open, scope, q }: Omit<Props, "close" | "showMoney"> & { q: string; scope: Scope | "all" }) {
+function Results({ access, account, deny, leave, open, scope, q }: Omit<Props, "initial" | "close" | "showMoney"> & { q: string; scope: Scope | "all" }) {
   const [local, setLocal] = useState<LocalHits | "error">({});
   const [money, setMoney] = useState<Transaction[]>();
   const context = (scope === "all" || scope === "money") && access?.state === "linked" ? access.context : null;
@@ -133,7 +136,7 @@ function Results({ access, account, deny, leave, open, scope, q }: Omit<Props, "
       {context && !!money?.length && <Command.Group heading="Money">
         {money.map((t, i) => <Command.Item key={t.id} value={`money-${i}`} onSelect={() => open(t.id, context)}>
           <WalletIcon /><div className="min-w-0 flex-1"><div className="truncate font-medium">{t.title}</div>
-            <div className="text-xs text-muted-foreground">{dayLabel(fromIsoDay(t.date), { month: "short", day: "numeric", year: "numeric" })}</div></div>
+            <div className="text-xs text-muted-foreground">{plainDate(t.date)}</div></div>
           <span className="font-medium tabular-nums">{amount(t)}</span>
         </Command.Item>)}
       </Command.Group>}

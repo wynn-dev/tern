@@ -1,6 +1,7 @@
 import { extractExpoPathFromURL } from "expo-router/build/fork/extractPathFromURL";
 import { useIncomingPair } from "@/lib/incoming";
-import { guarded, leaveThen } from "@/lib/leave";
+import { leaveThen } from "@/lib/leave";
+import { openPlace, placeAt } from "@/lib/nav";
 import { routePairLink } from "@/lib/pairing";
 import { useSession } from "@/lib/session";
 import { useWidgetLink, widgetLink } from "@/lib/widget-links";
@@ -20,11 +21,13 @@ export function redirectSystemPath({ path, initial }: { path: string; initial: b
     }
     const r = routePairLink(path, { initial, paired: !!useSession.getState().pairing });
     if (r.hold) useIncomingPair.getState().hold(r.hold);
-    // a link arriving while the app's open, over unsaved Money changes: it asks first, as leaving Money does, and goes
-    // only once they may be lost (lib/leave)
-    const to = r.path == null || initial || !guarded() ? null : inApp(r.path);
-    if (to == null) return r.path;
+    if (r.path == null || initial) return r.path;
+    // a link arriving while the app's open: a sheet over it closes first (lib/leave), then a place comes to the front as
+    // it was left, and anything else opens over it
+    const to = inApp(r.path);
     leaveThen(() => {
+      const place = placeAt(to);
+      if (place) return openPlace(place);
       const { router } = require("expo-router") as typeof import("expo-router");
       router.navigate(to as Parameters<typeof router.navigate>[0]);
     });

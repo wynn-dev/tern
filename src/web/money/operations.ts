@@ -70,19 +70,42 @@ export function validRequest(data: unknown, role: Role = "ledger"): data is Requ
   }
 }
 
-export function operationHandler(context: string, signal: AbortSignal, check: (method: Operation["method"]) => Promise<boolean>, execute: Execute,
+/** Whether this browser still has the Money this frame was opened with; "unreachable" when Tern couldn't be asked. */
+export type Check = "ok" | "lost" | "unreachable";
+
+const unanswered = {
+  read: "Tern couldn’t reach Money. Try again.",
+  unsent: "Tern couldn’t reach Money. Nothing was saved.",
+  unconfirmed: "Couldn’t confirm the save. Check the entry before trying again.",
+};
+
+/**
+ * Carries Money's calls to Tern's server. A call the network lost is answered
+ * as failed and Money stays open, so an unsaved edit outlives a bad connection;
+ * no call is ever sent twice. A write that never left says so (`unsent`), and
+ * only that one is safe to ask for again. Access that has ended closes Money (`check`).
+ */
+export function operationHandler(context: string, signal: AbortSignal, check: (write: boolean) => Promise<Check>, execute: Execute,
   respond: (message: object) => void, fail: () => void, role: Role = "ledger") {
   let latest = 0, pending = 0;
   return async (data: unknown) => {
     if (signal.aborted) return;
     if (!validRequest(data, role) || data.id <= latest || pending >= 32) return fail();
     const { id, method, path, body } = data;
+    const write = method !== "GET";
+    const failed = (error: string, unsent = false) => respond({ type: "response", id, status: 408, body: { error, ...(unsent && { unsent }) } });
     latest = id;
     pending++;
     try {
-      if (!await check(method) || signal.aborted) return;
-      const result = await execute(context, { method, path, ...(body !== undefined && { body }) }, signal, role);
-      if (signal.aborted || !await check(method) || signal.aborted) return;
+      const before = await check(write);
+      if (signal.aborted || before === "lost") return;
+      if (before === "unreachable") return write ? failed(unanswered.unsent, true) : failed(unanswered.read);
+      const result = await execute(context, { method, path, ...(body !== undefined && { body }) }, signal, role).catch(() => null);
+      if (signal.aborted) return;
+      // a refused call may mean access has ended, which only Tern can say
+      const after = await check(write || !result);
+      if (signal.aborted || after === "lost") return;
+      if (!result || after === "unreachable") return failed(write ? unanswered.unconfirmed : unanswered.read);
       respond({ type: "response", id, status: result.status, ...(result.body !== undefined && { body: result.body }) });
     } catch {
       if (!signal.aborted) fail();

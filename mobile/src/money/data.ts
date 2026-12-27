@@ -15,7 +15,7 @@ export function homeReads(day: string, owner: boolean) {
     netWorth: `/reports/net-worth?from=${addDays(day, -90)}&to=${day}&step=week`,
     subscriptions: "/subscriptions",
     attention: "/attention",
-    uncategorized: "/transactions?uncategorized=true&limit=1",
+    uncategorized: "/transactions?uncategorized=true&limit=3",
     enableBanking: owner ? "/connections/enable-banking" : null,
     ibkr: owner ? "/connections/ibkr" : null,
     snapTrade: owner ? "/connections/snaptrade" : null,

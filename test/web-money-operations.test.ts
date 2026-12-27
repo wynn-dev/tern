@@ -30,7 +30,7 @@ test("only the descriptor goes to a bounded operation; only the response goes ba
   const replies: object[] = [];
   let checks = 0;
   const abort = new AbortController();
-  const handle = operationHandler("a", abort.signal, async () => { checks++; return true; }, async (context, operation, signal) => {
+  const handle = operationHandler("a", abort.signal, async () => { checks++; return "ok"; }, async (context, operation, signal) => {
     expect(context).toBe("a");
     expect(signal).toBe(abort.signal);
     expect(operation).toEqual({ method: "GET", path: "/transactions/401" });
@@ -45,7 +45,7 @@ test("reject malformed or stale requests before dispatch, and withhold a result 
   for (const outcome of ["malformed", "revoked", "changed", "aborted"]) {
     let dispatches = 0, replies = 0, failures = 0;
     const abort = new AbortController();
-    const handle = operationHandler("a", abort.signal, async () => outcome !== "revoked" && !(outcome === "changed" && dispatches), async () => {
+    const handle = operationHandler("a", abort.signal, async () => outcome === "revoked" || (outcome === "changed" && dispatches) ? "lost" : "ok", async () => {
       dispatches++;
       if (outcome === "aborted") abort.abort();
       return { status: 200, body: { id: 401 } };
@@ -60,7 +60,7 @@ test("reject malformed or stale requests before dispatch, and withhold a result 
 
 test("request IDs increase for a frame lifetime, even after an operation has completed", async () => {
   let dispatched = 0, refused = 0;
-  const frame = () => operationHandler("a", new AbortController().signal, async () => true, async () => {
+  const frame = () => operationHandler("a", new AbortController().signal, async () => "ok", async () => {
     dispatched++;
     return { status: 204 };
   }, () => {}, () => refused++);
@@ -111,8 +111,33 @@ test("an owner may send up to 32 MiB; a ledger client keeps 64 KiB", () => {
 
 test("the handler passes the frame's role to Tern", async () => {
   const roles: unknown[] = [];
-  const handle = operationHandler("a", new AbortController().signal, async () => true, async (_c, _o, _s, role) => { roles.push(role); return { status: 200, body: {} }; },
+  const handle = operationHandler("a", new AbortController().signal, async () => "ok", async (_c, _o, _s, role) => { roles.push(role); return { status: 200, body: {} }; },
     () => {}, () => {}, "owner");
   await handle({ ...request, path: "/settings", method: "PATCH", body: { currency: "EUR" } });
   expect(roles).toEqual(["owner"]);
+});
+
+test("a call the network lost is answered as failed, once, and a write that may have landed says so", async () => {
+  const run = async (method: "GET" | "PATCH", at: "before" | "during" | "after") => {
+    let sent = 0;
+    const replies: { status?: number; body?: { error: string; unsent?: true } }[] = [];
+    const handle = operationHandler("a", new AbortController().signal, async (write) => {
+      expect(write || sent > 0 || method === "GET").toBe(true);
+      return at === "before" && !sent || at === "after" && sent ? "unreachable" : "ok";
+    }, async () => {
+      sent++;
+      if (at === "during") throw new Error("Failed to fetch");
+      return { status: 200, body: { id: 401 } };
+    }, (reply) => replies.push(reply), () => { throw Error("unexpected failure"); });
+    await handle({ ...request, method, ...(method === "PATCH" && { body: { notes: "x" } }) });
+    expect(replies).toHaveLength(1);
+    expect(replies[0].status).toBe(408);
+    return { sent, ...replies[0].body! };
+  };
+  expect(await run("PATCH", "before")).toEqual({ sent: 0, error: "Tern couldn’t reach Money. Nothing was saved.", unsent: true });
+  for (const at of ["during", "after"] as const) {
+    expect(await run("PATCH", at)).toEqual({ sent: 1, error: "Couldn’t confirm the save. Check the entry before trying again." });
+  }
+  expect(await run("GET", "before")).toEqual({ sent: 0, error: "Tern couldn’t reach Money. Try again." });
+  expect(await run("GET", "during")).toEqual({ sent: 1, error: "Tern couldn’t reach Money. Try again." });
 });

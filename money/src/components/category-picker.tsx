@@ -1,7 +1,7 @@
 import { useRef, useState } from "react"
 import type { ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { ChevronsUpDownIcon } from "lucide-react"
+import { ChevronDownIcon, ChevronsUpDownIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { queries } from "@/lib/api"
 import { Button } from "@/components/ui/button"
@@ -289,6 +289,11 @@ export function CategoryPicker({
             type="button"
             variant="outline"
             role="combobox"
+            aria-label={
+              inlineLabel
+                ? `${inlineLabel}: ${label ?? placeholder}`
+                : undefined
+            }
             aria-expanded={open}
             disabled={disabled}
             className={cn("h-9 w-full justify-between font-normal", className)}
@@ -311,12 +316,16 @@ export function CategoryPicker({
             aria-expanded={open}
             disabled={disabled}
             className={cn(
-              "-mx-2 flex h-9 max-w-full items-center rounded-md px-2 text-left text-sm outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 aria-expanded:bg-muted",
+              "group/pick -mx-2 flex h-9 max-w-full items-center gap-1 rounded-md px-2 text-left text-sm outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 aria-expanded:bg-muted",
               !label && "drill text-muted-foreground",
               className
             )}
           >
             <span className="truncate">{label ?? placeholder}</span>
+            <ChevronDownIcon
+              aria-hidden
+              className="size-3.5 shrink-0 text-muted-foreground opacity-60 group-hover/pick:opacity-100 group-focus-visible/pick:opacity-100"
+            />
           </button>
         )}
       </PopoverTrigger>

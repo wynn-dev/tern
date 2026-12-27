@@ -17,11 +17,11 @@ import { Input } from "./components/ui/input";
 import { Tooltip } from "./components/ui/tooltip";
 import { LoadError } from "./components/load-error";
 import { useAccounts, useLiveUpdates, useReadOnOpen, useSessionGuard } from "./hooks/data";
-import { SHORTCUTS, useKeyboard } from "./hooks/keyboard";
+import { MONEY_SHORTCUTS, SHORTCUTS, useKeyboard } from "./hooks/keyboard";
 import { api } from "./lib/api";
 import { useStore } from "./lib/store";
 import { cn } from "./lib/utils";
-import { useNarrow } from "./money/shell";
+import { useNarrow, useWorkspace } from "./money/shell";
 
 export function App() {
   const qc = useQueryClient();
@@ -161,12 +161,13 @@ function Panes() {
 
 function ShortcutsDialog() {
   const { helpOpen, set } = useStore();
+  const inMoney = useWorkspace()?.inMoney;
   return (
     <Dialog open={helpOpen} onOpenChange={(o) => set({ helpOpen: o })}>
-      <DialogContent className="sm:max-w-[440px]">
+      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-[440px]">
         <DialogTitle>Keyboard shortcuts</DialogTitle>
         <div className="-mt-1 divide-y">
-          {SHORTCUTS.map(([k, label]) => (
+          {(inMoney ? MONEY_SHORTCUTS : SHORTCUTS).map(([k, label]) => (
             <div key={k} className="flex items-center justify-between py-1.5 text-[13px]">
               <span className="text-muted-foreground">{label}</span>
               <span className="flex gap-1">

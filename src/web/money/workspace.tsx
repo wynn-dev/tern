@@ -1,10 +1,11 @@
 import { SearchIcon, WalletIcon } from "lucide-react";
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useReducer, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { editorSelection } from "@/components/editor";
-import { goingTo } from "@/hooks/keyboard";
+import { GOTO, goingTo, goTo } from "@/hooks/keyboard";
 import { formatRoute } from "@/lib/route";
+import { cn } from "@/lib/utils";
 import { moneyNavigation, onMoneyRoute } from "./navigation";
 import { useStore } from "@/lib/store";
 import { type Access, forgetApplication, status, unavailable, unlink } from "./client";
@@ -13,42 +14,57 @@ import { clearMoney, onMoneyClear } from "./lifecycle";
 import { type FrameProps, MoneyFrame, type Place } from "./frame";
 import { Find } from "./find";
 import { AccessPanel } from "./access";
-import type { Destination } from "./sections";
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { type Destination, MONEY_GOTO } from "./sections";
 import { NarrowBar, NarrowDrawer, Sidebar } from "@/components/sidebar";
+import type { DraftNote } from "../../shared/money-place";
 import { controls, shell, useNarrow, type MoneyShell } from "./shell";
 
 export type MoneySurface = ComponentType<FrameProps>;
 
-// Where an Escape began, read before any dialog closes on it: by the time it bubbles up,
-// a dialog that closed has taken its target out of the page, and with it the dialog around it.
-const LAYERS = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
-const layered = new WeakSet<Event>();
-if (typeof window !== "undefined") window.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && e.target instanceof Element && e.target.closest(LAYERS)) layered.add(e);
-}, true);
-/** Whether this Escape is for a dialog or menu over Money (Settings, the narrow menu), not Money. */
-const overLayer = (e: Event) => layered.has(e) || (e.target instanceof Element && !!e.target.closest(LAYERS));
-type Target = { id: number; context: string };
-type Layer = { find: boolean; money: boolean; target?: Target; revision?: number };
+/**
+ * What is over Mail and Calendar. `money`: "open" in view, "kept" out of sight
+ * and out of reach behind them, with its place and unsaved edits in memory.
+ */
+type Layer = { money: "open" | "kept" | null; find: boolean; query?: string };
 
 export function WorkspaceButton({ action }: { action: "find" | "money" }) {
   const actions = useContext(controls);
   if (!actions) return null;
   return (
-    <Button variant="ghost" size="sm" className="w-full justify-start gap-2 px-2 text-[13px] font-normal" onClick={actions[action]}
+    <Button variant="ghost" size="sm" className="w-full justify-start gap-2 px-2 text-[13px] font-normal" onClick={() => actions[action]()}
       onMouseDown={(event) => { if (document.activeElement?.matches(".composer-body")) event.preventDefault(); }}>
       {action === "find" ? <><SearchIcon /> Find <kbd className="ml-auto">{navigator.platform.includes("Mac") ? "⌘⇧F" : "Ctrl ⇧ F"}</kbd></> : <><WalletIcon /> Money <kbd className="ml-auto">G M</kbd></>}
     </Button>
   );
 }
 
+const mailAddress = () => formatRoute(useStore.getState());
+
 export function Workspace({ enabled, children, surface = MoneyFrame }: { enabled: boolean; children: ReactNode; surface?: MoneySurface }) {
-  const [layer, setLayer] = useState<Layer | null>(() => enabled && onMoneyRoute() ? { money: true, find: false } : null);
+  const [layer, setLayer] = useState<Layer | null>(() => enabled && onMoneyRoute() ? { money: "open", find: false } : null);
+  const open = layer?.money === "open";
   const account = useStore((s) => s.account);
   const [suspended, setSuspended] = useState(false);
+  const active = enabled && window.top === window;
+  // the link Settings can unlink: Money's, while it's here and its access is known
+  const [link, setLink] = useState<string | null>(null);
+  const [place, setPlace] = useState<Place | null>(null);
+  // the link a Find result came from: Money opens for it, or not at all
+  const [target, setTarget] = useState<string>();
+
+  /** Mail or Calendar comes forward; Money waits behind it as it is. */
+  const leave = useCallback(() => {
+    moneyNavigation.leave(mailAddress());
+    setLayer((old) => old?.money ? { money: "kept", find: false } : null);
+  }, []);
+  /** Money is closed, and with it everything unsaved in it. */
+  const end = useCallback(() => {
+    moneyNavigation.forget(mailAddress());
+    setTarget(undefined);
+    setPlace(null);
+    setLayer(null);
+  }, []);
   const disconnect = async (context: string) => {
-    lastPlace.current = null;
     setSuspended(true);
     clearMoney();
     const result = await unlink(context);
@@ -60,37 +76,7 @@ export function Workspace({ enabled, children, surface = MoneyFrame }: { enabled
     if (result === "unlinked") toast.success("Money unlinked from this browser");
     else toast("Money access changed. Check again before unlinking.");
   };
-  const active = enabled && window.top === window;
-  // the link Settings can unlink: Money's, while it's open and its access is known
-  const [link, setLink] = useState<string | null>(null);
-  const [editor, setEditor] = useState<{ id: number | null; dirty: boolean }>();
-  const [pending, setPending] = useState<(() => void) | null>(null);
-  const guard = useCallback((action: () => void) => {
-    if (!editor?.dirty) return action();
-    setLayer(old => old && { ...old, find: false });
-    setPending(() => action);
-  }, [editor]);
-  const leave = useCallback(() => {
-    setPending(null);
-    setLayer(null);
-    moneyNavigation.exit(formatRoute(useStore.getState()));
-  }, []);
-  // Money's last section or page, kept for its own link only, so a trip to Mail or Calendar comes back there
-  const lastPlace = useRef<{ context: string; to: Destination } | null>(null);
-  const [internalBack, setInternalBack] = useState<(() => void) | null>(null);
-  const navigation = useCallback<FrameProps["navigation"]>((action, metadata) => {
-    setInternalBack(() => action);
-    setPending(null);
-    const id = metadata?.editorId;
-    const valid = id === null || (typeof id === "number" && Number.isSafeInteger(id) && id > 0);
-    setEditor(!metadata ? undefined : valid && typeof metadata.dirty === "boolean" ?
-      { id, dirty: metadata.dirty } : { id: null, dirty: true });
-  }, []);
-  const back = useCallback(() => guard(() => {
-    if (internalBack) return internalBack();
-    setLayer(null);
-    moneyNavigation.exit(formatRoute(useStore.getState()), true);
-  }), [internalBack, guard]);
+
   const previous = useRef<(() => void) | null>(null);
   const remember = () => {
     const origin = document.activeElement as HTMLElement | null;
@@ -102,122 +88,208 @@ export function Workspace({ enabled, children, surface = MoneyFrame }: { enabled
       restore?.();
     };
   };
-  const find = useCallback(() => {
+  const find = useCallback((query?: string) => {
     remember();
-    setLayer((old) => ({ money: false, ...old, find: true }));
+    setLayer((old) => ({ money: old?.money ?? null, find: true, query }));
   }, []);
-  const money = useCallback(() => {
-    remember();
-    moneyNavigation.enter();
-    setLayer({ money: true, find: false });
+  const money = useCallback((path?: string) => {
+    if (!onMoneyRoute()) remember();
+    moneyNavigation.enter(path);
+    setLayer({ money: "open", find: false });
   }, []);
+  /** To one of Money's sections, from anywhere: coming back to the one it was left in keeps what was open there. */
+  const section = useCallback((to: Destination) => {
+    if (open && place) place.go(to);
+    else if (open || (place && (to === place.page || to === place.section))) money();
+    else money(to);
+  }, [open, place, money]);
+  /** Straight back to an unsaved edit, on the list it was opened from when that is still there. */
+  const openDraft = useCallback(({ id }: DraftNote) => {
+    const at = moneyNavigation.at?.path ?? "/";
+    const [page, search] = at.split("?");
+    const wanted = String(id ?? "new");
+    // left with it open, in an account's own list too: that very place, filters and all
+    if (new URLSearchParams(search).get("open") === wanted) return money();
+    const params = new URLSearchParams(page === "/transactions" ? search : "");
+    params.set("open", wanted);
+    money(`/transactions?${params}`);
+  }, [money]);
+  const mail = useCallback<MoneyShell["mail"]>((view, restore) => {
+    const state = useStore.getState();
+    if (restore) restore();
+    else if (state.view !== view) state.setView(view);
+    leave();
+  }, [leave]);
+  const compose = useCallback(() => {
+    leave();
+    useStore.getState().openCompose();
+  }, [leave]);
+  /** Tern's own keys, pressed in Money: the same ones as in Mail and Calendar. */
+  const press = useCallback((key: string, going: boolean) => {
+    const { set } = useStore.getState();
+    if (going && Object.hasOwn(GOTO, key)) mail(GOTO[key]);
+    else if (going && Object.hasOwn(MONEY_GOTO, key)) section(MONEY_GOTO[key]);
+    else if (key === "c") compose();
+    else if (key === ",") set({ settingsOpen: true });
+    else if (key === "?") set({ helpOpen: true });
+    else return false;
+    return true;
+  }, [mail, section, compose]);
+
   useLayoutEffect(() => active ? onMoneyClear(() => {
     forgetApplication();
-    lastPlace.current = null;
-    leave();
-  }) : undefined, [active, leave]);
-  const priorAccount = useRef(account);
+    end();
+  }) : undefined, [active, end]);
   useLayoutEffect(() => {
-    if (!active || priorAccount.current !== account) leave();
-    priorAccount.current = account;
-  }, [active, account, leave]);
+    if (!active) end();
+  }, [active, end]);
+  // Find looks in the mail account chosen when it opened
+  const searched = useRef(account);
   useLayoutEffect(() => {
-    if (!layer) {
-      previous.current?.();
-      previous.current = null;
-    }
-  }, [layer]);
+    if (searched.current !== account) setLayer((old) => old?.money ? { ...old, find: false } : null);
+    searched.current = account;
+  }, [account]);
+  const covering = open || !!layer?.find;
+  useLayoutEffect(() => {
+    if (covering) return;
+    previous.current?.();
+    previous.current = null;
+  }, [covering]);
   useEffect(() => {
     if (!active) return;
     const hide = () => {
-      if (document.hidden) setPending(null);
-      if (!document.hidden || !layer?.find) return;
-      if (layer.money) setLayer({ ...layer, find: false });
-      else leave();
+      if (document.hidden) setLayer((old) => old?.find ? (old.money ? { ...old, find: false } : null) : old);
     };
-    const exit = () => flushSync(leave);
-    const pop = (event: PopStateEvent) => {
-      if (layer?.money && editor?.dirty) {
-        event.stopImmediatePropagation();
-        if (!onMoneyRoute()) moneyNavigation.enter();
-        guard(leave);
-        return;
-      }
-      setLayer(onMoneyRoute() ? { money: true, find: false } : null);
+    // a page kept for Back by the browser holds nothing of Money; its address opens it afresh
+    const exit = () => flushSync(() => {
+      setPlace(null);
+      setLayer(null);
+    });
+    const shown = (event: PageTransitionEvent) => {
+      if (event.persisted && onMoneyRoute()) setLayer({ money: "open", find: false });
     };
-    const unload = (event: BeforeUnloadEvent) => event.preventDefault();
+    const pop = () => {
+      moneyNavigation.popped();
+      setLayer((old) => onMoneyRoute() ? { money: "open", find: false } : old?.money ? { money: "kept", find: false } : null);
+    };
     const key = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
-      if (e.isComposing || e.defaultPrevented || pending || layer?.find || target.closest('[role="menu"]')) return;
+      if (e.isComposing || e.defaultPrevented || layer?.find || target.closest('[role="menu"]')) return;
       const editing = target.closest('input, textarea, select, [contenteditable="true"]');
-      const shortcut = (e.metaKey || e.ctrlKey) && !e.altKey && (e.shiftKey && e.key.toLowerCase() === "f" || layer?.money && e.key.toLowerCase() === "k");
+      const command = (e.metaKey || e.ctrlKey) && !e.altKey;
+      const shortcut = command && (e.shiftKey && e.key.toLowerCase() === "f" || open && e.key.toLowerCase() === "k");
       const dialog = target.closest('[role="dialog"]');
       if (dialog && !(shortcut && dialog.querySelector('.composer-body'))) return;
-      const go = !layer && !editing && !e.ctrlKey && !e.metaKey && !e.altKey && goingTo() && e.key === "m";
-      if (!shortcut && !go) return;
+      const plain = !editing && !command && !e.altKey;
+      const going = plain && goingTo();
+      if (shortcut) find();
+      else if (going && e.key === "m") open ? section("/") : money();
+      else if (going && Object.hasOwn(MONEY_GOTO, e.key)) section(MONEY_GOTO[e.key]);
+      else if (open && plain && e.key === "g") goTo();
+      else if (!open || !plain || !press(e.key, going)) return;
       e.preventDefault();
       e.stopPropagation();
-      if (go) money(); else find();
     };
-    const shield = (e: KeyboardEvent) => {
-      if (!layer) return;
-      e.stopPropagation();
-      if (e.key === "Escape" && !layer.find && !pending && !overLayer(e)) back();
-    };
+    // Mail's own keys stay out of Money and Find
+    const shield = (e: KeyboardEvent) => covering && e.stopPropagation();
     document.addEventListener("keydown", shield);
     window.addEventListener("keydown", key, true);
     window.addEventListener("pagehide", exit);
+    window.addEventListener("pageshow", shown);
     window.addEventListener("popstate", pop, true);
-    if (editor?.dirty) window.addEventListener("beforeunload", unload);
     document.addEventListener("visibilitychange", hide);
     return () => {
       document.removeEventListener("keydown", shield);
       window.removeEventListener("keydown", key, true);
       window.removeEventListener("pagehide", exit);
+      window.removeEventListener("pageshow", shown);
       window.removeEventListener("popstate", pop, true);
-      window.removeEventListener("beforeunload", unload);
       document.removeEventListener("visibilitychange", hide);
     };
-  }, [active, layer, find, money, leave, back, editor, guard, pending]);
+  }, [active, open, covering, layer?.find, find, money, section, press]);
+  // only closing the tab or reloading loses an unsaved edit, so only that asks
+  const dirty = !!place?.dirty;
+  useEffect(() => {
+    if (!dirty) return;
+    const unload = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", unload);
+    return () => window.removeEventListener("beforeunload", unload);
+  }, [dirty]);
   return (
-    <controls.Provider value={active ? { find, money, ...(layer?.money && { guard }), ...(link && { unlink: () => void disconnect(link) }) } : null}>
-      <div className="h-full" inert={active && layer?.money}>{children}</div>
-      {active && layer && <Overlay key={layer.revision ?? 0} layer={layer} account={account} setLayer={setLayer} leave={leave} goBack={back} inside={!!internalBack} navigation={navigation} find={find} setLink={setLink} suspended={suspended} surface={surface} guard={guard} editorId={editor?.id} lastPlace={lastPlace} />}
-      {active && layer && pending && <Dialog open onOpenChange={() => setPending(null)}>
-        <DialogContent className="sm:max-w-sm" onEscapeKeyDown={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
-          <DialogTitle>Discard unsaved Money changes?</DialogTitle>
-          <DialogDescription>Leaving this view will lose any unsaved changes.</DialogDescription>
-          <div className="flex justify-end gap-2">
-            <DialogClose asChild><Button variant="outline">Keep editing</Button></DialogClose>
-            <Button variant="destructive" onClick={() => { setPending(null); pending(); }}>Discard changes</Button>
-          </div>
-        </DialogContent>
-      </Dialog>}
+    <controls.Provider value={active ? { find: () => find(), money: () => money(), inMoney: open, go: section, drafts: place?.drafts ?? [], openDraft, ...(link && { unlink: () => void disconnect(link) }) } : null}>
+      <div className="h-full" inert={active && open}>{children}</div>
+      {active && layer && <Overlay layer={layer} account={account} place={place} report={setPlace} target={target} lose={() => setTarget(undefined)} actions={{ go: section, mail, compose }}
+        find={find} press={press} money={money} leave={leave} setLink={setLink} suspended={suspended} surface={surface}
+        close={() => setLayer((old) => old?.money ? { ...old, find: false } : null)}
+        drop={() => {
+          setPlace(null);
+          setTarget(undefined);
+          setLayer((old) => old?.find ? { money: null, find: true } : null);
+        }}
+        openEntry={(id, context) => {
+          setTarget(context);
+          money(`/transactions?open=${id}`);
+        }} />}
     </controls.Provider>
   );
 }
 
-function Overlay({ layer, account, setLayer, leave, goBack, inside, navigation, find, setLink, suspended, surface: Surface, guard, editorId, lastPlace }: {
-  guard: (action: () => void) => void; editorId?: number | null; inside: boolean;
-  lastPlace: { current: { context: string; to: Destination } | null };
-  navigation: FrameProps["navigation"]; find: () => void;
-  setLink: (context: string | null) => void; suspended: boolean;
-  layer: Layer; account: string | null; setLayer: (layer: Layer | null) => void; leave: () => void; goBack: () => void; surface?: MoneySurface;
+type Linked = Extract<Access, { state: "linked" }>;
+/** `link`: the access Money opened with, held through a bad connection until Tern says otherwise. `over`: nothing more to ask until someone tries again. */
+type Grant = { access: Access | null; link: Linked | null; over: boolean; checked: number };
+type Answer = { next: Access; visit?: number; expected?: string; final?: boolean } | "retry";
+
+function settle(old: Grant, answer: Answer): Grant {
+  if (answer === "retry") return { access: null, link: null, over: false, checked: old.checked };
+  if (old.over) return old;
+  const { next, visit = old.checked, expected, final } = answer;
+  if (next.state === "linked") {
+    const same = (old.link?.context ?? expected ?? next.context) === next.context && (old.link?.role ?? next.role) === next.role;
+    if (same) return { access: next, link: old.link ?? next, over: false, checked: visit };
+    return { access: { state: "revoked" }, link: null, over: true, checked: visit };
+  }
+  // out of reach is not lost: Money stays, covered, and is asked about again
+  if (next.state === "unavailable" && !final) return { ...old, access: next, checked: visit };
+  return { access: next, link: null, over: true, checked: visit };
+}
+
+const POLL = { open: 3000, kept: 15_000, unreachable: 5000 };
+
+function Overlay({ layer, account, place, report, target, lose, actions, find, press, money, leave, close, drop, openEntry, setLink, suspended, surface: Surface }: {
+  layer: Layer; account: string | null; place: Place | null; report: (place: Place | null) => void; target?: string;
+  /** Access ended, so the link a Find result asked for no longer counts: the next check stands on its own. */
+  lose: () => void;
+  actions: Pick<MoneyShell, "go" | "mail" | "compose">;
+  find: (query?: string) => void; press: (key: string, going: boolean) => void; money: (path?: string) => void;
+  /** To Mail or Calendar, Money kept. */
+  leave: () => void;
+  /** Find closes. */
+  close: () => void;
+  /** Money goes, with nothing behind to keep. */
+  drop: () => void;
+  openEntry: (id: number, context: string) => void;
+  setLink: (context: string | null) => void; suspended: boolean; surface: MoneySurface;
 }) {
-  const [access, setAccess] = useState<Access | null>(suspended ? unavailable : null);
+  const open = layer.money === "open";
+  const kept = layer.money === "kept";
+  const [{ access, link, over, checked }, dispatch] = useReducer(settle,
+    suspended ? { access: unavailable, link: null, over: true, checked: 0 } : { access: null, link: null, over: false, checked: 0 });
   const root = useRef<HTMLDivElement>(null);
-  const draft = useStore((s) => !!s.compose);
-  const resume = () => {
-    leave();
-    useStore.getState().minimizeCompose(false);
-    requestAnimationFrame(() => document.querySelector<HTMLElement>('.composer-body[contenteditable="true"]')?.focus());
-  };
-  const deny = useCallback((next: Access) => setAccess(next.state === "linked" ? unavailable : next), []);
-  const blocked = access !== null && access.state !== "linked";
+  const composing = useStore((s) => !!s.compose);
+  const deny = useCallback((next: Access) => dispatch({ next: next.state === "linked" ? unavailable : next, final: true }), []);
+  const unanswered = useCallback((next: Access) => dispatch({ next }), []);
   const [visit, setVisit] = useState(0);
-  const [verified, setVerified] = useState(0);
-  const paused = !blocked && (document.hidden || verified !== visit);
-  const [place, setPlace] = useState<Place | null>(null);
+  // each return to Money is a visit of its own, and shows nothing until its access is checked
+  const [wasOpen, setWasOpen] = useState(open);
+  if (wasOpen !== open) {
+    setWasOpen(open);
+    if (open) setVisit(visit + 1);
+  }
+  const paused = document.hidden || checked !== visit || access?.state !== "linked";
+  const linked = !!link && !paused;
+  // a link Find already had isn't enough to start Money on: only one checked since it was opened
+  const started = useRef(false);
+  started.current = !!link && !!layer.money && (started.current || linked);
   const narrow = useNarrow();
   const [menu, setMenu] = useState(false);
   // the drawer hands the keyboard back: to Money after choosing a place, else to its button
@@ -227,32 +299,45 @@ function Overlay({ layer, account, setLayer, leave, goBack, inside, navigation, 
     if (menu) chose.current = "money";
     setMenu(false);
   };
-  // Find opened from the drawer takes the keyboard; the drawer gets out of its way
+  const focusMoney = () => {
+    const section = root.current?.querySelector<HTMLElement>('section[aria-label="Money"]');
+    section?.focus();
+    // while Money is covered this does nothing; it takes the keyboard itself once it is back in view
+    section?.querySelector<HTMLElement>("iframe")?.focus();
+  };
+  // Find and Settings opened from the drawer take the keyboard; the drawer gets out of their way
+  const settings = useStore((state) => state.settingsOpen);
   useEffect(() => {
-    if (!layer.find) return;
+    if (!layer.find && !settings && open) return;
     setMenu((open) => {
       if (open) chose.current = "elsewhere";
       return false;
     });
-  }, [layer.find]);
+  }, [layer.find, settings, open]);
   useLayoutEffect(() => {
     const visibility = () => flushSync(() => setVisit((previous) => previous + 1));
     document.addEventListener("visibilitychange", visibility);
     return () => document.removeEventListener("visibilitychange", visibility);
   }, []);
-  // arriving in Money, the keyboard lands on Money itself: Tab goes in, Shift+Tab to Tern's sidebar
+  // arriving in Money, the keyboard is Money's: its own keys work at once, and Shift+Tab goes to Tern's sidebar
   useLayoutEffect(() => {
-    if (layer.money && !layer.find) root.current?.querySelector<HTMLElement>('section[aria-label="Money"]')?.focus();
-  }, [layer.money, layer.find]);
+    if (open && !layer.find) focusMoney();
+  }, [open, layer.find]);
+  // Settings and the shortcuts list hand it back too, however they were opened
+  const dialog = useStore((state) => state.settingsOpen || state.helpOpen);
+  const covering = useRef(dialog);
+  useEffect(() => {
+    if (covering.current && !dialog && open) focusMoney();
+    covering.current = dialog;
+  }, [dialog, open]);
+  const expected = useRef(target);
+  expected.current = target;
   useLayoutEffect(() => {
-    if (blocked && layer.target) setLayer({ ...layer, target: undefined });
-  }, [blocked, layer, setLayer]);
-  useLayoutEffect(() => {
-    if (blocked || document.hidden) return;
+    if (over || document.hidden) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     let checking = false;
-    const retries = access === null && layer.money && !layer.target ? [500, 1500] : [];
+    const retries = access === null ? [500, 1500] : [];
     const check = async () => {
       if (checking || controller.signal.aborted) return;
       checking = true;
@@ -265,125 +350,106 @@ function Overlay({ layer, account, setLayer, leave, goBack, inside, navigation, 
         return;
       }
       retries.length = 0;
-      setVerified(visit);
-      setAccess((old) => {
-        if (old && old.state !== "linked") return old;
-        const expected = layer.target?.context ?? old?.context;
-        if (next.state === "linked" && expected && next.context !== expected) return { state: "revoked" };
-        if (next.state === "linked" && old?.state === "linked" && next.role !== old.role) return { state: "revoked" };
-        return next;
-      });
-      if (next.state === "linked") timer = setTimeout(check, 3000);
+      dispatch({ next, visit, expected: expected.current });
+      timer = setTimeout(check, kept ? POLL.kept : next.state === "linked" ? POLL.open : POLL.unreachable);
     };
-    const offline = () => setAccess(unavailable);
+    const offline = () => dispatch({ next: unavailable, visit });
     window.addEventListener("focus", check);
+    window.addEventListener("online", check);
     window.addEventListener("offline", offline);
     void check();
     return () => {
       window.removeEventListener("focus", check);
+      window.removeEventListener("online", check);
       window.removeEventListener("offline", offline);
       controller.abort();
       clearTimeout(timer);
     };
-  }, [blocked, layer.target, visit]);
+  }, [over, visit, kept]);
+  const lost = over && !suspended;
+  const unsaved = useRef(false);
+  if (place) unsaved.current = place.dirty;
+  useLayoutEffect(() => {
+    if (!lost) return;
+    if (unsaved.current) toast("Money closed. Its unsaved changes are gone.");
+    unsaved.current = false;
+    // nothing of where it was: the next access may be another ledger
+    moneyNavigation.forget();
+    lose();
+  }, [lost]);
+  // Money with no access to keep isn't kept
+  const gone = kept && !link && access !== null;
+  useLayoutEffect(() => {
+    if (gone) drop();
+  }, [gone]);
 
   const unlinkContext = access?.state === "linked" ? access.context : access?.state === "unavailable" ? access.unlinkContext : undefined;
-  const linkable = layer.money && unlinkContext && !paused ? unlinkContext : null;
+  const linkable = layer.money && unlinkContext && (checked === visit || kept) ? unlinkContext : null;
   useLayoutEffect(() => {
     setLink(linkable);
     return () => setLink(null);
   }, [linkable, setLink]);
-  const showMoney = () => {
-    moneyNavigation.enter();
-    setLayer({ money: true, find: false, revision: (layer.revision ?? 0) + 1 });
+  const retry = () => {
+    if (!link) dispatch("retry");
+    setVisit((previous) => previous + 1);
   };
-  const linked = access?.state === "linked" && !paused;
-  // back where Money was before a trip to Mail or Calendar, once, and only on the same link
-  const resumed = useRef(false);
-  useEffect(() => {
-    if (resumed.current || !place || !linked || access?.state !== "linked") return;
-    resumed.current = true;
-    const last = lastPlace.current;
-    lastPlace.current = null;
-    if (last && !layer.target && last.context === access.context && last.to !== (place.page ?? place.section)) place.go(last.to);
-  }, [place, linked, access, layer.target, lastPlace]);
-  // every way out of a place asks first about an unsaved edit, and folds the narrow menu
-  const away = (action: () => void) => {
+  const after = <A extends unknown[]>(action: (...args: A) => void) => (...args: A) => {
     choose();
-    guard(action);
+    action(...args);
   };
   const moneyShell: MoneyShell = {
     section: linked ? (place?.section ?? null) : null,
     linked,
     page: linked ? (place?.page ?? null) : null,
-    go: (to) => {
-      choose();
-      // While access is rechecked Money keeps its place and its edit: nothing to reopen yet
-      if (!linked) return paused ? undefined : showMoney();
-      // Only the open report or part of Settings is surely where Money is already;
-      // a section's row also leaves whatever is open inside it.
-      if (place && to !== place.page) guard(() => place.go(to));
-    },
-    mail: (view, restore) => away(() => {
-      if (linked && place && access?.state === "linked") lastPlace.current = { context: access.context, to: place.page ?? place.section };
-      if (restore) {
-        restore();
-        return leave();
-      }
-      const state = useStore.getState();
-      if (state.view !== view) {
-        state.setView(view);
-        return leave();
-      }
-      setLayer(null);
-      moneyNavigation.exit(formatRoute(state), true);
-    }),
-    compose: () => away(() => {
+    // while access is checked again Money keeps its place; without access, its row asks again
+    go: after((to) => linked ? actions.go(to) : over ? retry() : undefined),
+    mail: after(actions.mail),
+    compose: after(actions.compose),
+    resume: composing ? after(() => {
       leave();
-      useStore.getState().openCompose();
-    }),
-    resume: draft ? () => away(resume) : undefined,
-    // the narrow bar carries Back itself, beside the menu
-    back: linked && inside && !narrow ? () => { choose(); goBack(); } : undefined,
+      useStore.getState().minimizeCompose(false);
+      requestAnimationFrame(() => document.querySelector<HTMLElement>('.composer-body[contenteditable="true"]')?.focus());
+    }) : undefined,
   };
   return (
     <>
-      {layer.money && <div ref={root} className="fixed inset-0 z-40 flex bg-background"
-        onKeyDown={(e) => {
-          e.stopPropagation();
-          if (e.key === "Escape" && !layer.find && !overLayer(e.nativeEvent)) goBack();
-        }}>
+      {layer.money && <div ref={root} inert={kept} className={cn("fixed inset-0 z-40 flex bg-background", kept && "invisible")} onKeyDown={(e) => e.stopPropagation()}>
         <shell.Provider value={moneyShell}>
           {narrow ? <NarrowDrawer open={menu} onOpenChange={setMenu}
             onCloseAutoFocus={(e) => {
               e.preventDefault();
               const into = chose.current;
               chose.current = null;
-              // Find, or a question about unsaved changes, keeps the keyboard
+              // Find and Settings keep the keyboard
               if (into === "elsewhere" || document.activeElement?.closest('[role="dialog"], [role="alertdialog"]')) return;
-              (into ? root.current?.querySelector<HTMLElement>('section[aria-label="Money"]') : opener.current)?.focus();
+              if (into) focusMoney();
+              else opener.current?.focus();
             }}>
-            <Sidebar className="w-full" drawer />
-          </NarrowDrawer> : <Sidebar />}
-        <section aria-label="Money" tabIndex={-1} className="flex min-w-0 flex-1 flex-col outline-none">
-          {narrow && <NarrowBar menu={menu} opener={opener} onMenu={() => setMenu(true)} back={linked && inside ? goBack : undefined} />}
-          {access?.state === "linked" && Surface ? <Surface paused={paused} open={layer.target?.id} context={access.context} role={access.role} code={access.role === "ledger" ? access.code : undefined} deny={deny} find={find} navigation={navigation} place={setPlace} /> :
-            <AccessPanel access={access} suspended={suspended} retry={showMoney} />}
-        </section>
+            <div className="flex w-full" onClickCapture={(e) => { if ((e.target as HTMLElement).closest("nav button")) choose(); }}>
+              <Sidebar className="w-full" drawer />
+            </div>
+          </NarrowDrawer> : kept ? <div className="w-(--nav-width) shrink-0" /> : <Sidebar />}
+          <section aria-label="Money" tabIndex={-1} className="relative flex min-w-0 flex-1 flex-col outline-none">
+            {narrow && <NarrowBar menu={menu} opener={opener} onMenu={() => setMenu(true)} />}
+            {link && started.current && <Surface paused={paused} hidden={kept} context={link.context} role={link.role} code={link.role === "ledger" ? link.code : undefined} deny={deny} find={find} press={press} report={report} />}
+            {access?.state !== "linked" && !(link && !access) && <div className={cn("flex min-h-0", link ? "absolute inset-x-0 bottom-0 z-10 bg-background" : "flex-1", link && (narrow ? "top-12" : "top-0"))}>
+              <AccessPanel access={access} suspended={suspended} kept={!!link} retry={retry} />
+            </div>}
+          </section>
         </shell.Provider>
       </div>}
-      {layer.find && !paused && <Find access={access} account={account} deny={deny} leave={select => guard(() => { leave(); select(); })} showMoney={showMoney}
-        close={() => layer.money ? setLayer({ ...layer, find: false }) : leave()}
+      {layer.find && !(link && checked !== visit) && !document.hidden && <Find initial={layer.query} access={access} account={account} deny={unanswered} close={close}
+        leave={(select) => {
+          select();
+          leave();
+        }}
+        showMoney={() => {
+          money();
+          retry();
+        }}
         open={(id, context) => {
-          if (layer.money && editorId === id && access?.state === "linked" && access.context === context) {
-            setVisit(previous => previous + 1);
-            setLayer({ ...layer, find: false });
-            return;
-          }
-          guard(() => {
-            moneyNavigation.enter();
-            setLayer({ money: true, find: false, target: { id, context }, revision: (layer.revision ?? 0) + 1 });
-          });
+          openEntry(id, context);
+          setVisit((previous) => previous + 1);
         }} />}
     </>
   );

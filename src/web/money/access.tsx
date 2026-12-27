@@ -61,7 +61,12 @@ function Adoption() {
   );
 }
 
-export function AccessPanel({ access, suspended, retry }: { access: Access | null; suspended: boolean; retry: () => void }) {
+export function AccessPanel({ access, suspended, kept, retry }: {
+  access: Access | null; suspended: boolean;
+  /** Money is still there behind this, unsaved edits and all, and comes back by itself. */
+  kept: boolean;
+  retry: () => void;
+}) {
   const approval = access?.state === "unlinked" || access?.state === "revoked";
   const message = !access ? "Checking Money access…" : access.state === "unlinked" ? "Money isn’t linked" :
     access.state === "revoked" ? "Money access ended" : access.state === "unavailable" && access.reason === "adoption" ? "Money needs attention" : "Money is unavailable";
@@ -77,7 +82,7 @@ export function AccessPanel({ access, suspended, retry }: { access: Access | nul
             access.state === "unavailable" && access.reason === "adoption" ? <Adoption /> :
             <p>{access.state === "unavailable" && access.reason === "transport" ?
               "Open Tern on its computer, through Tailscale, or at your configured HTTPS address." :
-              "Tern couldn’t reach Money just now. Check that Tern is up to date and running, then try again."} Mail and Calendar are still available.</p>}
+              "Tern couldn’t reach Money just now. Check that Tern is up to date and running, then try again."} {kept ? "Money reopens where you left it, with any unsaved changes." : "Mail and Calendar are still available."}</p>}
           <Button onClick={retry}>{approval ? "Check again" : "Try again"}</Button>
         </>)}
       </div>

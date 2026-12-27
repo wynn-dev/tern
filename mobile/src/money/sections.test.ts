@@ -8,7 +8,7 @@ test("Money's places are the eight Tern's sidebar lists, in its order, and nothi
 });
 
 test("Reports and Settings list their pages under them, and Money's page is one of its section's or none", () => {
-  expect(pagesOf("/reports").map(p => p.label)).toEqual(["Net worth", "Spending", "Income & expenses", "Cash flow"]);
+  expect(pagesOf("/reports").map(p => p.label)).toEqual(["Net Worth", "Spending", "Income & Expenses", "Cash Flow"]);
   expect(pagesOf("/settings").map(p => p.label)).toEqual(["General", "Connections", "Payees", "Rules"]);
   expect(pagesOf("/settings", false).map(p => p.label)).toEqual(["General", "Payees", "Rules"]);
   expect(pagesOf("/accounts")).toEqual([]);

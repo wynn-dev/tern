@@ -30,7 +30,14 @@ import { queries } from "@/lib/api"
 import { setLocale, setTimeZone } from "@/lib/format"
 import { applyHostTheme } from "@/lib/theme"
 import { hostShell, launch } from "./transport"
-import { discardEditor, goBack, pageOf, reportNavigation } from "./navigation"
+import {
+  discardEditor,
+  goBack,
+  pageOf,
+  reportNavigation,
+  resume,
+} from "./navigation"
+import { followHistory } from "./place"
 import { EmbeddedSetup } from "./setup"
 import "./styles.css"
 
@@ -136,12 +143,13 @@ const channel = launch(async (path, _role, _code, host) => {
   if (host.theme) applyHostTheme(host.theme)
   else root.classList.toggle("dark", matchMedia("(prefers-color-scheme: dark)").matches)
   const history = createMemoryHistory({ initialEntries: [path] })
-  history.subscribe(
-    reportNavigation(
-      (message) => channel?.send(message),
-      () => history.canGoBack(),
-      () => history.location
-    )
+  const report = reportNavigation(
+    (message) => channel?.send(message),
+    () => !host.step && history.canGoBack(),
+    () => history.location
+  )
+  const steps = followHistory(history, host.step, (at) =>
+    report(host.step ? at : undefined)
   )
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: 30000 } },
@@ -194,7 +202,27 @@ const channel = launch(async (path, _role, _code, host) => {
     },
     true
   )
-  const stopFind = onOpenPalette(() => channel?.send({ type: "find" }))
+  // While Mail or Calendar shows, this page can't hold the keyboard; the field
+  // someone was typing in gets it back, its caret where it was, once Tern has
+  // given this page the keyboard. It never takes it: Tern may show Mail again
+  // by the time this page hears it was back.
+  let field: Element | null = null
+  let returning = false
+  document.addEventListener("focusin", (e) => {
+    field = e.target instanceof Element ? e.target : null
+  })
+  const refocus = () => {
+    if (!returning || !document.hasFocus()) return
+    returning = false
+    const at = document.activeElement
+    if (at && at !== document.body) return
+    if (field instanceof HTMLElement && field.isConnected)
+      field.focus({ preventScroll: true })
+  }
+  window.addEventListener("focus", refocus)
+  const stopFind = onOpenPalette((query) =>
+    channel?.send({ type: "find", ...(query && { query }) })
+  )
   const view = createRoot(document.getElementById("root")!, {
     onUncaughtError: () => channel?.fail(),
   })
@@ -214,11 +242,12 @@ const channel = launch(async (path, _role, _code, host) => {
   )
   return {
     back: () => goBack(history),
-    // The host asked first if an edit would be lost, so the open editor
-    // closes even where nothing moves. Its own place again
-    // from a page inside it (Accounts from an account) goes up to it.
+    // Its own place again from a page inside it (Accounts from an account)
+    // goes up to it. A host that keeps its own history has asked first if an
+    // edit would be lost, so there the open editor closes even where nothing
+    // moves; Tern's sidebar never asks, and an unsaved edit stays.
     go: (to) => {
-      discardEditor()
+      if (!host.step) discardEditor()
       const here = history.location
       if (to === `${here.pathname}${here.search}` || to === pageOf(here)) return
       // Another report keeps the period and accounts chosen for this one.
@@ -229,6 +258,22 @@ const channel = launch(async (path, _role, _code, host) => {
         ? [...keep].filter(([key]) => ["range", "from", "to", "accounts"].includes(key))
         : []
       history.push(search.length ? `${to}?${new URLSearchParams(search)}` : to)
+    },
+    visit: steps.visit,
+    pause: () => {
+      returning = false
+      document.body.inert = true
+      if (document.activeElement instanceof HTMLElement)
+        document.activeElement.blur()
+    },
+    // What may have changed while Mail or Calendar showed is read again; an
+    // unsaved edit is compared with its entry by whoever holds it.
+    resume: () => {
+      document.body.inert = false
+      returning = true
+      void queryClient.refetchQueries({ type: "active", stale: true })
+      resume()
+      refocus()
     },
     theme: (value) => {
       if (host.shell) applyHostTheme(value)

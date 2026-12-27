@@ -6,6 +6,7 @@ import { addDays } from "@/lib/format"
 import { qs } from "@/components/transactions/queries"
 import type { Actor, TransactionPage } from "@/shared/types"
 import type {
+  ActivityEntry,
   ActivityFilter,
   ActivityKind,
   ActivityPage,
@@ -14,13 +15,13 @@ import type {
 
 export const LIVE = { refetchInterval: 30_000, refetchOnWindowFocus: true }
 
-/** /activity's filters, as its URL keeps them: dates are local days. */
+/** /activity's filters and what is open, as its URL keeps them: dates are local days. */
 export type ActivitySearch = {
   source?: string
   kind?: ActivityKind
   from?: string
   to?: string
-  /** One entry alone, opened (from the Budget inspector's Last change). */
+  /** The change that is open, by its entry (or one of a run's). */
   entry?: number
 }
 
@@ -32,15 +33,14 @@ export function toActivityFilter(search: ActivitySearch): ActivityFilter {
     kind: search.kind,
     from: search.from ? midnight(search.from) : undefined,
     to: search.to ? midnight(addDays(search.to, 1)) : undefined,
-    entry: search.entry,
   }
 }
 
 export const activityQueries = {
-  recent: (limit: number) =>
+  entry: (id: number) =>
     queryOptions({
-      queryKey: ["activity", "entries", "recent", limit],
-      queryFn: () => api<ActivityPage>(`/activity${qs({ limit })}`),
+      queryKey: ["activity", "entry", id],
+      queryFn: () => api<ActivityEntry>(`/activity/${id}`),
     }),
   entries: (filter: ActivityFilter) =>
     infiniteQueryOptions({

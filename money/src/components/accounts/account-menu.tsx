@@ -1,4 +1,5 @@
 import { useState } from "react"
+import type { ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { MoreHorizontalIcon } from "lucide-react"
 import { toast } from "sonner"
@@ -38,9 +39,12 @@ import { Spinner } from "@/components/ui/spinner"
 export function AccountMenu({
   account,
   onImport,
+  children,
 }: {
   account: Account
   onImport: () => void
+  /** Items before its own. */
+  children?: ReactNode
 }) {
   const [renaming, setRenaming] = useState(false)
   const [dialog, setDialog] = useState<"connect" | "delete" | null>(null)
@@ -71,7 +75,8 @@ export function AccountMenu({
             <DropdownMenuTrigger asChild>
               <Button
                 variant="ghost"
-                size="icon"
+                size="icon-sm"
+                className="max-md:size-10"
                 aria-label={`${account.name} options`}
               >
                 <MoreHorizontalIcon />
@@ -83,6 +88,12 @@ export function AccountMenu({
             className="w-52"
             onCloseAutoFocus={after.onCloseAutoFocus}
           >
+            {children && (
+              <>
+                {children}
+                <DropdownMenuSeparator />
+              </>
+            )}
             <DropdownMenuItem onSelect={after.later(() => setRenaming(true))}>
               Rename
             </DropdownMenuItem>

@@ -119,14 +119,18 @@ Check which calendars are included before choosing a time. Tern checks your cale
 
 ## Money and Find
 
-**Find** (`⌘⇧F` on Mac, `Ctrl+Shift+F` elsewhere) searches local mail outside Spam and Trash, shown calendars from 30 days ago to a year ahead, and transactions in Money. It shows up to ten matches per group. `/` still searches mail. Pick a transaction to open that exact entry, or open **Money** (`g m`) for the ledger. Edits go straight to the same ledger as bank sync and finance assistants.
+**Find** (`⌘⇧F` on Mac, `Ctrl+Shift+F` elsewhere) searches local mail outside Spam and Trash, shown calendars from 30 days ago to a year ahead, and transactions in Money. It shows up to ten matches per group. `/` still searches mail. Pick a transaction to open that exact entry, or open **Money** (`g m`) for the ledger. An entry opens beside its list, as mail does, and has its own address, so Back, Forward and refresh work there too. What you search or type never goes into the address.
+
+Nothing is written until you save. Go to Mail to check a receipt halfway through a memo, and the edit waits as you left it: the sidebar lists it under Money with its payee and date. If the entry changed in the meantime, Tern shows both versions instead of overwriting one. Unfinished edits live in memory only, so closing the tab, signing out or unlinking Money drops them. A saved edit goes to the same ledger as bank sync and finance assistants.
+
+Money's settings (currency, connections, payees, rules, export) are in Tern's **Settings → Money**. Press `?` in Money for its keys.
 
 Find matches the title shown in each Money result. For example, try **Income** for an imported deposit, or **Transfer** for a transfer. Notes, raw bank text and account names aren't searched here. For the ledger's usual search and filters, open **Money → Transactions**.
 
 <details>
 <summary>See Find and Money on the web and iPhone Duo (example data)</summary>
 
-![Find showing results from Mail, Calendar and Money](shots/find.png)
+![Find over Money, showing two receipts in Mail and their matching transactions](shots/find.png)
 
 ![The same transaction in Find on the folded phone and in the editor on the unfolded phone](shots/duo-money.png)
 
@@ -156,18 +160,18 @@ Use the protected address for **sign-in itself** as well as for Money. For headl
 
 ### Use Money on your iPhone
 
-Tap **Money** beside Mail and Calendar. Choose a section from the list button, or use the sidebar on an unfolded Duo. In **Transactions**, tap an entry for its history, swipe left to edit or delete it, or press and hold to select several. Unfold to see the list and the selected entry together.
+Tap **Money** beside Mail and Calendar. Choose a section from the list button, or use the sidebar on an unfolded Duo. Home opens on this month's spending and net worth, then what needs doing. In **Transactions**, tap an entry to read it and tap its category there to change it on the spot. Swipe left to edit or delete it, or press and hold and choose **Select** to pick several. Tap an account to see its transactions. Unfold to see the list and the selected entry together. An unsaved edit can wait: swipe it down, look in Mail or Calendar, then tap it at the bottom to carry on. It's kept only while Tern stays open.
 
 <details>
 <summary>Home, transactions and account history on iPhone Duo (example data)</summary>
 
-![Money Home with spending pace, a budget summary and items needing attention](shots/duo-money-home.jpg)
+![Money Home with this month's spending, net worth and items needing attention](shots/duo-money-home.jpg)
 
 ![Transactions beside the selected entry, and a brokerage account with its three-month history](shots/duo-money-register.png)
 
 </details>
 
-Money edits stay in memory until you save or discard them. After you leave the app, Tern checks your access again before showing an unfinished edit. If it can’t verify the same access, it clears the draft.
+Money edits stay in memory until you save or discard them, so you can leave a half-typed note, look up the receipt with Find or in Mail, and come back to it. After you leave the app, Tern checks your access again before showing an unfinished edit. If it can’t verify the same access, it clears the draft.
 
 In Tern on the computer running it, or in a browser already authorized to manage Money, open **Settings → Phone**. Use Tailscale or HTTPS on your iPhone.
 

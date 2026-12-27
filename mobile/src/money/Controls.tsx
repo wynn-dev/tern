@@ -47,8 +47,8 @@ export function Search({ value, onChange, hint = "Search" }: { value: string; on
 }
 
 export function DateRow({ title, value, set }: { title: string; value: string; set(value: string): void }) {
-  return <Row title={title}><DateTimePicker value={new Date(fromIsoDay(value))} mode="date" display="compact" accessibilityLabel={title}
-    onValueChange={(_, date) => set(isoDay(date.getTime()))} /></Row>;
+  return <Row title={title} value={<DateTimePicker value={new Date(fromIsoDay(value))} mode="date" display="compact" accessibilityLabel={title}
+    onValueChange={(_, date) => set(isoDay(date.getTime()))} />} />;
 }
 
 export function SwitchRow({ title, value, set, disabled }: { title: string; value: boolean; set(value: boolean): void; disabled?: boolean }) {

@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import {
   CalendarDaysIcon, InboxIcon, Loader2Icon, MonitorIcon, MoonIcon, PenLineIcon, PenSquareIcon, PlusIcon, SearchIcon, SettingsIcon, SunIcon,
-  AlertCircleIcon, ArrowLeftIcon, HourglassIcon, MenuIcon, WalletIcon,
+  AlertCircleIcon, HourglassIcon, MenuIcon, WalletIcon,
 } from "lucide-react";
-import { pagesOf, SECTIONS } from "@/money/sections";
+import { MONEY_GOTO, pagesOf, SECTIONS, SETTINGS } from "@/money/sections";
 import { COMPACT, useMedia, useMoneyShell, useWorkspace } from "@/money/shell";
 import { Dialog as Sheet } from "radix-ui";
 import { Fragment, useMemo, useRef } from "react";
@@ -12,7 +12,7 @@ import { useAccounts } from "@/hooks/data";
 import { type ThemePref, nextPref, useTheme } from "@/hooks/theme";
 import { api } from "@/lib/api";
 import { scopedCounts } from "@/lib/counts";
-import { accountTrouble, CATCHING_UP } from "@/lib/format";
+import { accountTrouble, CATCHING_UP, plainDate } from "@/lib/format";
 import { backToMail } from "@/lib/mail-place";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -43,6 +43,11 @@ const keepDraftFocus = (event: React.MouseEvent) => {
   if (document.activeElement?.matches(".composer-body")) event.preventDefault();
 };
 const FIND_KEYS = typeof navigator !== "undefined" && navigator.platform.includes("Mac") ? "⌘⇧F" : "Ctrl ⇧ F";
+
+const keyOf = (to: string) => {
+  const key = Object.keys(MONEY_GOTO).find((k) => MONEY_GOTO[k] === to);
+  return key && `G ${key.toUpperCase()}`;
+};
 
 function Item({
   active, onClick, children, count, hint, filter = false, onMouseDown, disabled, open = false, nested = false,
@@ -84,8 +89,7 @@ function Item({
  * Mail, Calendar and Money side by side in the bar of a phone-wide window, where Tern's sidebar
  * has folded into a drawer: one click to either of the others, no menu first, from any of the three.
  * Mail goes back to the mail view (and thread) Calendar or Money opened over; the one you're in does
- * nothing, so its thread or week stays put. From Money each asks first when leaving would lose an
- * unsaved Money edit, as the sidebar's rows do.
+ * nothing, so its thread or week stays put.
  */
 export function Destinations() {
   const money = useMoneyShell();
@@ -136,22 +140,19 @@ export function Destinations() {
 
 /**
  * The one bar of a phone-wide Tern, the same in Mail, Calendar and Money and in the same place:
- * the drawer's button, the three destinations, and Find. In a Money page with somewhere to go back to, Back in Find's place.
+ * the drawer's button, the three destinations, and Find.
  */
-export function NarrowBar({ menu, opener, onMenu, back }: {
+export function NarrowBar({ menu, opener, onMenu }: {
   menu: boolean;
   opener?: React.Ref<HTMLButtonElement>;
   onMenu: () => void;
-  back?: () => void;
 }) {
   const workspace = useWorkspace();
   return (
     <div className="flex h-12 shrink-0 items-center gap-0.5 border-b bg-background px-1.5">
       <IconButton ref={opener} label="Menu" data-tern-menu aria-expanded={menu} className="size-9" onClick={onMenu}><MenuIcon /></IconButton>
       <Destinations />
-      {/* Back takes Find's place, so the menu stays and the three never move; Find is in the menu too */}
-      {back ? <IconButton label="Back" kbd="Esc" className="ml-auto size-9" onClick={back}><ArrowLeftIcon /></IconButton>
-        : workspace && <IconButton label="Find" className="ml-auto size-9" onMouseDown={keepDraftFocus} onClick={workspace.find}><SearchIcon /></IconButton>}
+      {workspace && <IconButton label="Find" className="ml-auto size-9" onMouseDown={keepDraftFocus} onClick={workspace.find}><SearchIcon /></IconButton>}
     </div>
   );
 }
@@ -247,7 +248,8 @@ export function Sidebar({ className, drawer = false }: {
           )}
           {workspace && !drawer && (
             <Item
-              active={!!money && (money.section === "/" || !money.linked)}
+              active={!!money && (money.section === "/" || !money.section)}
+              open={!!money?.section && money.section !== "/"}
               onClick={() => (money ? money.go("/") : workspace.money())}
               onMouseDown={keepDraftFocus}
               hint={money ? undefined : "G M"}
@@ -260,23 +262,18 @@ export function Sidebar({ className, drawer = false }: {
           // Money's places, where Mail's folders go; they wait until Money can be sent to one
           money.linked && (
             <div className="space-y-px">
-              {money.back && (
-                <Item active={false} onClick={money.back} hint="Esc">
-                  <ArrowLeftIcon /> Back
-                </Item>
-              )}
               {/* the bar's Money stays where you are; the drawer's Home goes to Money's front page */}
               {drawer && (
                 <Item active={money.section === "/"} disabled={!money.section} onClick={() => money.go("/")}>
                   Home
                 </Item>
               )}
-              {SECTIONS.map((s) => {
+              {(money.section === SETTINGS.to ? [...SECTIONS, SETTINGS] : SECTIONS).map((s) => {
                 const here = money.section === s.to;
                 const pages = here ? pagesOf(s.to) : [];
                 return (
                   <Fragment key={s.to}>
-                    <Item active={here && !money.page} open={here && !!money.page} disabled={!money.section} onClick={() => money.go(s.to)}>
+                    <Item active={here && !money.page} open={here && !!money.page} disabled={!money.section} hint={keyOf(s.to)} onClick={() => money.go(s.to)}>
                       {s.label}
                     </Item>
                     {pages.length > 0 && (
@@ -306,11 +303,20 @@ export function Sidebar({ className, drawer = false }: {
           ))}
         </div>}
 
-        {money?.resume && (
+        {(money?.resume || !!workspace?.drafts.length) && (
           <div className="space-y-px">
-            <Item active={false} onClick={money.resume}>
-              <PenLineIcon /> Resume draft
-            </Item>
+            {money?.resume && (
+              <Item active={false} onClick={money.resume}>
+                <PenLineIcon /> Resume draft
+              </Item>
+            )}
+            {workspace?.drafts.map((draft) => (
+              <Item key={draft.id ?? "new"} active={false} onClick={() => workspace.openDraft(draft)}>
+                <WalletIcon /><span className="truncate italic">{draft.title || "New entry"}</span>
+                {draft.date && <span className="ml-auto shrink-0 text-[12px] tabular-nums text-muted-foreground"><span className="sr-only">, </span>{plainDate(draft.date)}</span>}
+                <span className="sr-only">, unsaved Money edit</span>
+              </Item>
+            ))}
           </div>
         )}
 

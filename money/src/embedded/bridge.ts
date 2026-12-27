@@ -1,4 +1,9 @@
-import { isDestination, type Page, type Section } from "./navigation"
+import {
+  isStepKey,
+  publicPlace,
+  type Step,
+} from "../../../src/shared/money-place"
+import { isDestination, type Destination } from "./navigation"
 
 export type Reply = {
   type: "response"
@@ -17,8 +22,14 @@ export type Command =
       shell?: "host"
       back?: "host"
       theme?: Theme
+      history?: "host"
+      path?: string
+      key?: string
     }
   | { type: "back" }
+  | { type: "pause" }
+  | { type: "resume" }
+  | ({ type: "visit"; was?: string } & Step)
   | { type: "go"; to: string }
   | { type: "theme"; value: Theme }
   | Reply
@@ -28,14 +39,24 @@ export type Command =
  * sidebar, the iPhone's menu), so Money draws none. `back`: Tern also draws
  * Back (the iPhone's toolbar), so Money's pages leave out their way up.
  * `theme`: Tern's light or dark, which Money follows instead of its own.
+ * `step`: Tern keeps Money's history in the browser's, and this names the step
+ * Money starts on; without it Money keeps a history of its own.
  * An older Tern sends none of these and gets Money's own navigation.
  */
-export type Host = { shell: boolean; back: boolean; theme?: Theme }
+export type Host = {
+  shell: boolean
+  back: boolean
+  theme?: Theme
+  step?: string
+}
 
 /** What the host may do once Money is running. */
 export type Controls = {
   back: () => void
-  go: (to: Section | Page) => void
+  go: (to: Destination) => void
+  visit?: (path: string, key: string, was?: string) => void
+  pause?: () => void
+  resume?: () => void
   theme: (value: Theme) => void
 }
 
@@ -46,12 +67,16 @@ export function startHost(command: {
   shell?: unknown
   back?: unknown
   theme?: unknown
+  history?: unknown
+  key?: unknown
 }): Host {
   const shell = command.shell === "host"
   return {
     shell,
     back: shell && command.back === "host",
     ...(isTheme(command.theme) && { theme: command.theme }),
+    ...(command.history === "host" &&
+      isStepKey(command.key) && { step: command.key }),
   }
 }
 
@@ -72,7 +97,9 @@ export function startCode(command: { role?: unknown; code?: unknown }) {
     : undefined
 }
 
-export function initialPath(open?: number) {
+/** Where Money opens: the page in Tern's address bar, one entry, or Home. */
+export function initialPath(open?: number, path?: unknown) {
+  if (path !== undefined) return publicPlace(path) ?? "/"
   if (open === undefined) return "/"
   if (!Number.isSafeInteger(open) || open <= 0)
     throw new Error("Invalid selection")
@@ -97,7 +124,7 @@ export function connect(
   // A host may ask for a place or a theme as soon as Money reports where it
   // is, which can be before Money has finished starting: the latest of each
   // waits for it.
-  let queued: { go?: Section | Page; theme?: Theme } = {}
+  let queued: { go?: () => void; theme?: Theme; paused?: boolean } = {}
   const pending = new Map<number, (reply?: Reply) => void>()
   const send = (message: object) => {
     if (!closed) port.postMessage(message)
@@ -121,7 +148,7 @@ export function connect(
       if (role === "owner") wait = 10 * 60_000 + 15000
       try {
         controls = await mount(
-          initialPath(data.open),
+          initialPath(data.open, data.path),
           role,
           startCode(data),
           startHost(data)
@@ -131,15 +158,32 @@ export function connect(
       }
       if (closed) return
       if (queued.theme) controls.theme(queued.theme)
-      if (queued.go) controls.go(queued.go)
+      queued.go?.()
+      if (queued.paused) controls.pause?.()
       queued = {}
     } else if (data?.type === "back") {
       controls?.back()
     } else if (started && data?.type === "go") {
       // An unknown place is ignored, not fatal: a newer Tern may list more.
       if (!isDestination(data.to)) return
-      if (controls) controls.go(data.to)
-      else queued.go = data.to
+      const to = data.to
+      const go = () => controls?.go(to)
+      if (controls) go()
+      else queued.go = go
+    } else if (started && data?.type === "visit") {
+      const { key, was } = data
+      const path = publicPlace(data.path)
+      if (!path || !isStepKey(key)) return
+      const visit = () =>
+        controls?.visit?.(path, key, isStepKey(was) ? was : undefined)
+      if (controls) visit()
+      else queued.go = visit
+    } else if (started && data?.type === "pause") {
+      if (controls) controls.pause?.()
+      else queued.paused = true
+    } else if (started && data?.type === "resume") {
+      if (controls) controls.resume?.()
+      else queued.paused = false
     } else if (started && data?.type === "theme") {
       if (!isTheme(data.value)) return
       if (controls) controls.theme(data.value)
@@ -171,18 +215,21 @@ export function connect(
     const body =
       typeof init.body === "string" ? JSON.parse(init.body) : undefined
     return new Promise((resolve, reject) => {
-      const timeout = setTimeout(fail, wait)
-      pending.set(id, (reply) => {
+      // Only this call gives up: an unanswered save mustn't take the edit with
+      // it. Its answer, should it still come, finds nobody waiting.
+      const timeout = setTimeout(() => settle(), wait)
+      const settle = (reply?: Reply) => {
         clearTimeout(timeout)
         pending.delete(id)
-        if (!reply) return reject(new Error("Money unavailable"))
+        if (!reply) return reject(new Error("Money didn’t answer"))
         resolve(
           new Response(
             reply.status === 204 ? null : JSON.stringify(reply.body),
             { status: reply.status }
           )
         )
-      })
+      }
+      pending.set(id, settle)
       send({
         type: "request",
         id,

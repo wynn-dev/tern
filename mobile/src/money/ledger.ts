@@ -1,5 +1,6 @@
 import type { Account, AccountValue, Holding, NewTransaction, Transaction, TransactionFilter, TransactionPage, TransactionPatch } from "../../../money/src/shared/types";
-import type { Api } from "./data";
+import { decimal, type Api } from "./data";
+import { deletionCheck } from "./deletion";
 import { operation, type Role } from "./operation";
 
 export const grouping = ["Type", "Budget", "Currency"] as const;
@@ -60,12 +61,16 @@ export function takesCategory(accounts: Account[], source: number, target?: numb
   return !!accounts.find(account => account.id === source)?.onBudget && (!target || accounts.find(account => account.id === target)?.onBudget === false);
 }
 
+/** Whether an entry still says what it did, whichever list it was read in. */
+export function sameEntry(original: Transaction, now: Transaction) {
+  return (Object.keys(original) as (keyof Transaction)[]).every(field => field === "balance" || field === "createdInChange" || now[field] === original[field]);
+}
+
 export function checkEntries(originals: Transaction[], current: Transaction[]) {
   const entries = new Map(current.map(entry => [entry.id, entry]));
   for (const original of originals) {
     const entry = entries.get(original.id);
-    const fields = Object.keys(original) as (keyof Transaction)[];
-    if (!entry || fields.some(field => field !== "balance" && field !== "createdInChange" && entry[field] !== original[field])) {
+    if (!entry || !sameEntry(original, entry)) {
       throw new Error("An entry changed. Check the latest details before trying again.");
     }
   }
@@ -86,11 +91,91 @@ export function changes(row: Transaction, input: NewTransaction): TransactionPat
   return patch;
 }
 
+/** An entry as its editor holds it: money as typed text, a sign, and what is picked. */
+export type EntryForm = {
+  date: string; accountId?: number; incoming: boolean; value: string; notes: string; categoryId: number | null;
+  pending: boolean; transferId: number | null; received: string; payee: { id: number | null; name: string };
+};
+
+export function entryForm(row: Transaction, accounts: Pick<Account, "id" | "currency">[]): EntryForm {
+  const text = (amount: number | null, id: number | null) => {
+    const currency = accounts.find(account => account.id === id)?.currency;
+    return amount == null || !currency ? "" : decimal(Math.abs(amount), currency);
+  };
+  return { date: row.date, accountId: row.accountId, incoming: row.amount > 0, value: text(row.amount, row.accountId), notes: row.notes,
+    categoryId: row.categoryId, pending: row.status === "pending", transferId: row.transferAccountId,
+    received: text(row.transferAmount, row.transferAccountId), payee: { id: row.payeeId, name: row.payeeName ?? "" } };
+}
+
+/** What an edit changes together. An amount only means something in its account's currency, and a transfer's other side follows it. */
+const entryParts = {
+  money: ["accountId", "incoming", "value", "transferId", "received"], payee: ["payee"], category: ["categoryId"],
+  date: ["date"], status: ["pending"], notes: ["notes"],
+} as const satisfies Record<string, readonly (keyof EntryForm)[]>;
+export type EntryPart = keyof typeof entryParts;
+
+/**
+ * An unsaved edit brought up to date with an entry that changed under it: what wasn't touched follows the entry, so saving
+ * never puts an old value back, and what was typed stays. `conflicts` are the parts changed both here and there, to two
+ * different things, or changed there and cleared by saving this, whatever the edit itself holds for them. With `give`, those take the entry's value as well.
+ */
+export function mergeEntry(base: EntryForm, current: EntryForm, draft: EntryForm, accounts: Account[], give = false) {
+  const differs = (one: EntryForm, other: EntryForm, part: EntryPart) =>
+    entryParts[part].some(key => JSON.stringify(one[key]) !== JSON.stringify(other[key]));
+  const parts = Object.keys(entryParts) as EntryPart[];
+  // as the server saves it: a new transfer has no payee, and one within the budget no category. An account may have joined
+  // the budget since `accounts` were read, so any moved transfer counts as clearing its category. An amount typed on a transfer that was taken off there makes it again
+  const moved = draft.transferId != null && differs(draft, base, "money") && (draft.transferId !== current.transferId || draft.accountId !== current.accountId);
+  const clears = (part: EntryPart) => moved && (part === "payee" ? current.transferId == null && !!current.payee.name :
+    part === "category" && current.categoryId != null);
+  // picking another transfer, or none, empties the category by itself. That None is no choice of one: it goes with the
+  // pick, and says nothing about an entry that already has that transfer
+  const emptied = draft.categoryId == null && draft.transferId !== base.transferId;
+  const typed = parts.filter(part => part === "category" ? clears(part) || (differs(draft, base, part) && !(emptied && draft.transferId === current.transferId)) :
+    differs(draft, base, part));
+  const conflicts = parts.filter(part => differs(current, base, part) && (clears(part) || (typed.includes(part) && differs(draft, current, part))));
+  // given up, a transfer goes whole, with the category it emptied
+  const back = give && conflicts.some(part => part === "money" || clears(part));
+  const kept = typed.filter(part => !(give && conflicts.includes(part)) && !(back && (part === "money" || (part === "category" && emptied))));
+  const merged: EntryForm = { ...current, ...Object.fromEntries(kept.flatMap(part => entryParts[part].map(key => [key, draft[key]]))) };
+  // the amount typed with it wasn't asked about, so it stays, unless it was in another account's currency
+  const unit = (id?: number) => accounts.find(account => account.id === id)?.currency;
+  if (back && !conflicts.includes("money") && unit(draft.accountId) === unit(current.accountId)) Object.assign(merged, { value: draft.value, incoming: draft.incoming });
+  // the entry became a transfer, or moved to an account that takes no category, while one was being picked for it
+  if (merged.categoryId != null && merged.categoryId !== current.categoryId && !takesCategory(accounts, merged.accountId!, merged.transferId)) {
+    merged.categoryId = current.categoryId;
+    if (!conflicts.includes("category")) conflicts.push("category");
+  }
+  return { draft: merged, conflicts };
+}
+
+/**
+ * The two sides of a category conflict: the one the entry has now, and what it's left with if the edit is kept. `kept` is
+ * the edit as `mergeEntry` brought it up to date.
+ */
+export function categorySides(current: EntryForm, draft: EntryForm, kept: EntryForm, accounts: Account[], name: (id: number) => string | undefined) {
+  const say = (id: number | null) => id == null ? "None" : name(id) ?? "Another category";
+  const now = say(current.categoryId);
+  const takes = takesCategory(accounts, kept.accountId!, kept.transferId);
+  if (kept.transferId != null && (kept.transferId !== current.transferId || kept.accountId !== current.accountId)) {
+    // as far as `accounts` know: one of them may have joined the budget since
+    const own = takes ? say(kept.categoryId) : "None";
+    return { now, own: own === now && own !== "None" ? `${own}, if this transfer takes one` : own };
+  }
+  // what was picked can't go on the entry any more, so keeping the edit leaves the category as it is
+  if (!takes && draft.categoryId != null && draft.categoryId !== kept.categoryId) return { now, own: `${say(draft.categoryId)}, but this ${kept.transferId ? "transfer" : "account"} can’t take it` };
+  return { now, own: say(kept.categoryId) };
+}
+
 function manual(row: Transaction) {
   return !row.startingBalance && !row.transferKept && row.importedId == null && row.importedPayee == null && row.bookedDate == null;
 }
 
-export async function deletion(api: Api, rows: Transaction[], role: Role) {
+/**
+ * What deleting `rows` takes with it, whether it can be undone, and the delete itself, sent once. Tern compares what was
+ * confirmed as it deletes when it can (`checked`); for an older one it's read again just before.
+ */
+export async function deletion(api: Api, rows: Transaction[], role: Role, checked: boolean) {
   const selected = new Map(rows.map(row => [row.id, row]));
   if (!rows.length || selected.size !== rows.length) throw new Error("The selection changed. Refresh and try again.");
   const outside = rows.filter(row => row.transferId && !selected.has(row.transferId));
@@ -128,11 +213,14 @@ export async function deletion(api: Api, rows: Transaction[], role: Role) {
     outside.length > extra ? "Separately recorded entries stay, unlinked." : "",
     rows.some(row => /^(er|h|pend):/.test(row.importedId ?? "")) ? "Deleted bank entries won’t return on sync." : "",
     !undo ? "This can’t be undone." : ""].filter(Boolean).join("\n");
+  const ids = [...selected.keys()];
+  const expected = checked ? deletionCheck([...rows, ...mirrors.values()]) : undefined;
   const commit = async (reload?: () => Promise<Transaction[]>) => {
+    if (expected) return void await api("/transactions", { method: "DELETE", body: { ids, expected } });
     const current = rows.length > 1 && reload ? await reload() : await Promise.all(rows.map(row => read(row.id)));
     checkEntries(rows, current);
     for (const other of mirrors.values()) checkEntries([other], [await read(other.id)]);
-    await api("/transactions", { method: "DELETE", body: { ids: [...selected.keys()] } });
+    await api("/transactions", { method: "DELETE", body: { ids } });
   };
   return { commit, count, undo, message };
 }

@@ -1,14 +1,16 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { Stack, ThemeProvider, useRootNavigationState } from "expo-router";
+import { Stack, ThemeProvider, useNavigationContainerRef, useRootNavigationState } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { useEffect } from "react";
 import { AppState, useColorScheme } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { ViewerHost } from "@/components/Attachments";
+import { stackOptions } from "@/components/stackOptions";
 import { navigationTheme } from "@/components/navigationTheme";
 import { PairLinkPrompt } from "@/components/PairLinkPrompt";
 import { queryClient, useLiveEvents } from "@/lib/client";
+import { keepNavigation } from "@/lib/nav";
 import { useIncomingPair } from "@/lib/incoming";
 import { keepLaunchInbox } from "@/lib/launch";
 import { deleteLeavingNow } from "@/lib/draftRows";
@@ -20,6 +22,7 @@ import { useSession } from "@/lib/session";
 import { useAppUpdates } from "@/lib/updates";
 import { useToday } from "@/lib/useToday";
 import { keepWidgetSession, useWidgets } from "@/lib/widgets";
+import { MoneyHost } from "@/money/MoneyHost";
 
 void SplashScreen.preventAutoHideAsync();
 keepLaunchInbox();
@@ -64,6 +67,7 @@ export default function RootLayout() {
   const scheme = useColorScheme();
   const { loaded, pairing, load } = useSession();
   useAppUpdates(pairing);
+  keepNavigation(useNavigationContainerRef());
   useEffect(() => {
     void load().finally(() => SplashScreen.hide());
   }, [load]);
@@ -83,22 +87,17 @@ export default function RootLayout() {
           <ThemeProvider value={navigationTheme(scheme === "dark")}>
             {paired ? <Live /> : null}
             {paired ? <PairLinkPrompt /> : null}
-            {/* a soft edge under the bars, as Mail's: the hard one drew a line across the list that stopped short of
-                the Duo's rail */}
-            <Stack screenOptions={{ headerTransparent: true, headerLargeTitleShadowVisible: false, headerShadowVisible: false, scrollEdgeEffects: { top: "soft", bottom: "soft" } }}>
+            <MoneyHost>
+            <Stack screenOptions={stackOptions}>
               <Stack.Protected guard={paired}>
-                <Stack.Screen name="index" options={{ animation: "none" }} />
-                <Stack.Screen name="find" options={{ title: "Find", headerTransparent: false }} />
-                <Stack.Screen name="money" options={{ title: "Money", headerTransparent: false, animation: "none" }} />
-                <Stack.Screen
-                  name="thread/[account]/[thread]"
-                  // unfolding pops the thread into the reader pane, and folding pushes it back, without a slide
-                  options={({ route }) => ({ title: "", animation: (route.params as { instant?: string } | undefined)?.instant ? "none" : "default" })}
-                />
+                {/* Mail, Calendar and Money, each with its own stack. They go on under whatever is over them: a fold moves
+                    an open thread or entry between its pane and its screen, wherever you are */}
+                <Stack.Screen name="(places)" options={{ headerShown: false, animation: "none" }} activityEnabled={false} />
+                <Stack.Screen name="find" options={{ presentation: "modal", headerShown: false }} />
+                <Stack.Screen name="edit-entry" options={{ presentation: "modal", headerTransparent: false }} />
                 <Stack.Screen name="compose" options={{ presentation: "modal", headerTransparent: false }} />
                 {/* Settings' grouped list insets itself under the system's bar, as in Apple's own Settings sheets */}
                 <Stack.Screen name="settings" options={{ presentation: "modal", title: "Settings" }} />
-                <Stack.Screen name="calendar" options={{ title: "Calendar", animation: "none" }} />
                 {/* an event over the calendar, folded or unfolded: the grid keeps its whole width */}
                 <Stack.Screen name="event" options={{ presentation: "formSheet", headerShown: false, sheetGrabberVisible: true, sheetAllowedDetents: [0.6, 1], sheetCornerRadius: 20 }} />
                 <Stack.Screen name="new-event" options={{ presentation: "modal", headerTransparent: false }} />
@@ -110,6 +109,7 @@ export default function RootLayout() {
                 <Stack.Screen name="pair" options={{ headerShown: false }} />
               </Stack.Protected>
             </Stack>
+            </MoneyHost>
             {/* an attachment open in the viewer stays open across a fold, which swaps the reader under it */}
             {paired ? <ViewerHost /> : null}
           </ThemeProvider>

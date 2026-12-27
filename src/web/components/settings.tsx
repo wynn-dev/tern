@@ -1,5 +1,5 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckIcon, CopyIcon, ExternalLinkIcon, Loader2Icon, PlusIcon, RefreshCwIcon, Trash2Icon } from "lucide-react";
+import { CheckIcon, ChevronRightIcon, CopyIcon, ExternalLinkIcon, Loader2Icon, PlusIcon, RefreshCwIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useAccounts } from "@/hooks/data";
 import { type ThemePref, useTheme } from "@/hooks/theme";
@@ -16,6 +16,7 @@ import { Input } from "./ui/input";
 import { PhoneSection } from "./phone";
 import { UpdateSection } from "./update";
 import { UnlinkButton } from "@/money/access";
+import { PAGES } from "@/money/sections";
 import { useWorkspace } from "@/money/shell";
 
 const MODELS = [
@@ -73,7 +74,7 @@ export function SettingsDialog() {
     <Dialog open={settingsOpen} onOpenChange={(o) => set({ settingsOpen: o })}>
       <DialogContent className="max-h-[85vh] grid-cols-1 overflow-y-auto sm:max-w-[600px]">
         <DialogTitle>Settings</DialogTitle>
-        <DialogDescription className="-mt-3">Accounts, the Google connection, your phone, AI and updates.</DialogDescription>
+        <DialogDescription className="-mt-3">Accounts, Money, your phone, AI and updates.</DialogDescription>
         {settingsOpen && <SettingsBody />}
       </DialogContent>
     </Dialog>
@@ -131,8 +132,12 @@ function SettingsBody() {
     onSettled: () => Promise.all([qc.invalidateQueries({ queryKey: ["settings"] }), qc.invalidateQueries({ queryKey: ["ai-status"] })]),
   });
 
+  // opened from Money, Settings begins with Money's
+  const inMoney = useWorkspace()?.inMoney;
   return (
     <div className="space-y-7">
+      {inMoney && <MoneySection />}
+
       <Section title="Accounts" hint="Every account syncs on its own and lands in one unified inbox.">
         <div className="divide-y rounded-lg border">
           {accts?.accounts.map((a) => <AccountRow key={a.id} account={a} onReconnect={() => connect.mutate()} />)}
@@ -160,7 +165,7 @@ function SettingsBody() {
 
       <AppearanceSection />
 
-      <MoneySection />
+      {!inMoney && <MoneySection />}
 
       <PhoneSection />
 
@@ -238,7 +243,6 @@ function AccountRow({ account: a, onReconnect }: { account: Account; onReconnect
     },
     onError: (e) => toast.error(`Couldn't remove ${a.email}: ${e.message}`),
   });
-  const guard = useWorkspace()?.guard;
   const syncing = sync.isPending || a.status === "syncing";
   const [editing, setEditing] = useState(false);
   return (
@@ -272,10 +276,7 @@ function AccountRow({ account: a, onReconnect }: { account: Account; onReconnect
           disabled={remove.isPending}
           onClick={() => {
             if (!confirm(`Remove ${a.email} from Tern? Its mail is deleted from Tern only, never from Gmail.`)) return;
-            // Money open for this account closes with it: an unsaved Money edit asks first
-            const run = () => remove.mutate();
-            if (guard && useStore.getState().account === a.id) guard(run);
-            else run();
+            remove.mutate();
           }}
         >
           {remove.isPending ? <Loader2Icon className="!size-3.5 animate-spin" /> : <Trash2Icon className="!size-3.5" />}
@@ -334,14 +335,29 @@ function SignatureEditor({ account: a }: { account: Account }) {
   );
 }
 
-/** Unlinking this browser from Money, while Money is open in it and linked. */
+/** The one way to Money's settings, and to unlinking this browser once Money has been opened in it. */
 export function MoneySection() {
   const { set } = useStore();
-  const unlink = useWorkspace()?.unlink;
-  if (!unlink) return null;
+  const money = useWorkspace();
+  if (!money) return null;
+  const leaving = (go: () => void) => () => { set({ settingsOpen: false }); go(); };
   return (
-    <Section title="Money" hint="This browser opens your ledger with your Tern sign-in. Unlinking it leaves the ledger and your other devices as they are.">
-      <UnlinkButton confirm={() => { set({ settingsOpen: false }); unlink(); }} />
+    <Section title="Money">
+      <ul className="divide-y overflow-hidden rounded-lg border">
+        {PAGES["/settings"].map((p) => (
+          <li key={p.to}>
+            <button type="button" onClick={leaving(() => money.go(p.to))}
+              className="flex w-full items-center gap-3 px-3 py-2.5 text-left outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-inset">
+              <span className="min-w-0 flex-1">
+                <span className="block text-[13px] font-medium">{p.label}</span>
+                <span className="block text-[12px] text-muted-foreground">{p.about}</span>
+              </span>
+              <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" />
+            </button>
+          </li>
+        ))}
+      </ul>
+      {money.unlink && <UnlinkButton confirm={leaving(money.unlink)} />}
     </Section>
   );
 }

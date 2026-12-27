@@ -112,7 +112,9 @@ export async function copyText(text: string): Promise<void> {
   area.setAttribute("readonly", "")
   area.style.position = "fixed"
   area.style.opacity = "0"
-  const parent = document.activeElement?.closest('[role="dialog"], [role="menu"]') ?? document.body
+  const parent =
+    document.activeElement?.closest('[role="dialog"], [role="menu"]') ??
+    document.body
   parent.appendChild(area)
   let written = false
   const write = (event: ClipboardEvent) => {
@@ -124,7 +126,8 @@ export async function copyText(text: string): Promise<void> {
   document.addEventListener("copy", write, true)
   try {
     area.select()
-    if (!document.execCommand("copy") || !written) throw new Error("copy failed")
+    if (!document.execCommand("copy") || !written)
+      throw new Error("copy failed")
   } finally {
     document.removeEventListener("copy", write, true)
     area.remove()
@@ -192,7 +195,11 @@ export function McpEndpointRow() {
   return (
     <SettingsRow title="Endpoint">
       {url ? (
-        <CopyField value={url} label="Endpoint" className="w-52 sm:w-72" />
+        <CopyField
+          value={url}
+          label="Endpoint"
+          className="w-52 sm:w-72 @max-xs:w-full"
+        />
       ) : (
         <Skeleton className="h-8 w-52 sm:w-72" />
       )}
@@ -246,18 +253,18 @@ function TokenRow({ token }: { token: McpToken }) {
       title={<span className="truncate font-normal">{token.name}</span>}
       className="min-h-12 py-2"
     >
-      <span className="hidden truncate text-sm text-muted-foreground sm:inline">
+      <span className="hidden truncate text-[13px] text-muted-foreground sm:inline @max-xs:inline">
         Created {formatDate(token.createdAt.slice(0, 10))}
-        {" · "}
+        {", "}
         {token.lastUsedAt ? (
           <Tooltip>
             <TooltipTrigger asChild>
-              <span>Last used {formatRelative(token.lastUsedAt)}</span>
+              <span>last used {formatRelative(token.lastUsedAt)}</span>
             </TooltipTrigger>
             <TooltipContent>{formatDateTime(token.lastUsedAt)}</TooltipContent>
           </Tooltip>
         ) : (
-          "Never used"
+          "never used"
         )}
       </span>
       <Button

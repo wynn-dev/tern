@@ -1,22 +1,28 @@
 import { createContext, useContext, useSyncExternalStore } from "react";
+import type { DraftNote } from "../../shared/money-place";
 import type { Destination, Page, Section } from "./sections";
 
 /** Find and Money, for whatever opens them (the sidebar, Find's own results). */
 export type WorkspaceControls = {
   find: () => void;
   money: () => void;
-  /** Unlinks this browser from Money, when Money is open and linked. */
+  /** Whether Money is the place in view. */
+  inMoney: boolean;
+  /** To one of Money's places, from anywhere in Tern. */
+  go: (to: Destination) => void;
+  /** Money's entries with an unsaved edit, wherever you are in Tern, and the way back to one. */
+  drafts: DraftNote[];
+  openDraft: (draft: DraftNote) => void;
+  /** Unlinks this browser from Money, once Money has been opened and linked. */
   unlink?: () => void;
-  /** Runs what would close Money (removing the mail account it's open for) once an unsaved Money edit may go. */
-  guard?: (action: () => void) => void;
 };
 export const controls = createContext<WorkspaceControls | null>(null);
 export const useWorkspace = () => useContext(controls);
 
 /**
  * Tern's sidebar while Money is open: Money's places where Mail's folders go,
- * and the ways back to Mail and Calendar. Each one asks first when leaving
- * would lose an unsaved Money edit.
+ * and the ways back to Mail and Calendar. None of them loses an unsaved Money
+ * edit: Money keeps it in memory until you come back.
  */
 export type MoneyShell = {
   /** Where Money is; null until Money says, or when it can't be sent elsewhere. */
@@ -31,8 +37,6 @@ export type MoneyShell = {
   compose: () => void;
   /** Back to the draft that was open, when there is one. */
   resume?: () => void;
-  /** Back through Money's own pages, as Escape goes, when it has been elsewhere. */
-  back?: () => void;
 };
 export const shell = createContext<MoneyShell | null>(null);
 export const useMoneyShell = () => useContext(shell);

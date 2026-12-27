@@ -7,10 +7,13 @@ import {
   startHost,
   startRole,
 } from "@/embedded/bridge"
+import { createMemoryHistory } from "@tanstack/react-router"
+import { followHistory, type At } from "@/embedded/place"
 import {
   discardEditor,
   goBack,
   pageOf,
+  reportDrafts,
   reportNavigation,
   sectionOf,
   trackEditor,
@@ -169,7 +172,7 @@ test("malformed startup cannot mount, navigate or open a second channel", async 
   await expect(client.request("/api/settings")).rejects.toThrow()
 })
 
-test("an unanswered write closes the channel without replay", async () => {
+test("an unanswered write gives up alone: never sent again, its late answer ignored, Money still open", async () => {
   vi.useFakeTimers()
   try {
     const { receive, send, client } = fixture()
@@ -181,8 +184,10 @@ test("an unanswered write closes the channel without replay", async () => {
     await receive({ type: "response", id: 1, status: 204 })
     expect(send.mock.calls).toEqual([
       [{ type: "request", method: "DELETE", path: "/transactions/3", id: 1 }],
-      [{ type: "error" }],
     ])
+    const next = client.request("/api/transactions/3")
+    await receive({ type: "response", id: 2, status: 200, body: { id: 3 } })
+    expect(await (await next).json()).toEqual({ id: 3 })
   } finally {
     vi.useRealTimers()
   }
@@ -237,12 +242,14 @@ test("an owner's long sync waits for Tern; a ledger request still times out at 1
     ] as const) {
       const { client, send, receive } = fixture()
       await receive({ type: "start", role })
+      let gaveUp = false
       const answer = client.request("/api/connections/enable-banking/sync", {
         method: "POST",
       })
-      answer.catch(() => {})
+      answer.catch(() => (gaveUp = true))
       vi.advanceTimersByTime(5 * 60_000)
-      expect(send.mock.calls.some(([m]) => m.type === "error")).toBe(!alive)
+      await Promise.resolve()
+      expect(gaveUp).toBe(!alive)
       if (alive) {
         const [[request]] = send.mock.calls.filter(
           ([m]) => m.type === "request"
@@ -407,4 +414,148 @@ test("Back the host sends after asking closes the open editor, even when the pag
   expect(history.back).toHaveBeenCalledTimes(1)
   stop()
   unmount()
+})
+
+test("Tern's history names each of Money's steps, and never hears what was searched for", () => {
+  const history = createMemoryHistory({ initialEntries: ["/transactions"] })
+  const moves: At[] = []
+  const shown: string[] = []
+  const steps = followHistory(history, "first-step", (at) => {
+    if (at) moves.push(at)
+    else shown.push(history.location.pathname)
+  })
+  expect(steps.at()).toEqual({
+    path: "/transactions",
+    key: "first-step",
+    step: "replace",
+  })
+  history.replace("/transactions?search=private+clinic")
+  history.push("/transactions?search=private+clinic&open=59")
+  const [typed, opened] = moves
+  expect(typed).toEqual({
+    path: "/transactions",
+    key: "first-step",
+    step: "replace",
+    was: "first-step",
+  })
+  expect(opened).toMatchObject({
+    path: "/transactions?open=59",
+    step: "push",
+    was: "first-step",
+  })
+  expect(JSON.stringify(moves)).not.toContain("clinic")
+  // Back and Forward find the search again; Tern has the step, and hears only which page shows
+  steps.visit("/transactions", "first-step")
+  expect(history.location.href).toBe("/transactions?search=private+clinic")
+  steps.visit("/transactions?open=59", opened.key)
+  expect(history.location.href).toBe(
+    "/transactions?search=private+clinic&open=59"
+  )
+  // a step this frame never saw (Tern was reloaded) opens at its address alone
+  steps.visit("/budget/2026-03", "unknown-step".replace("-", ""))
+  expect(history.location.href).toBe("/budget/2026-03")
+  expect(moves).toHaveLength(2)
+  expect(shown).toEqual(["/transactions", "/transactions", "/budget/2026-03"])
+  // the same step under another name: nothing moves
+  steps.visit("/budget/2026-03", "returned1", "unknownstep")
+  expect(steps.at().key).toBe("returned1")
+  steps.stop()
+})
+
+test("the host's step and page start Money there; anything malformed starts it Home, without its history", async () => {
+  expect(initialPath(undefined, "/transactions?open=9&search=x")).toBe(
+    "/transactions?open=9"
+  )
+  expect(initialPath(undefined, "//elsewhere.example")).toBe("/")
+  expect(startHost({ shell: "host", history: "host", key: "abcdef12" }).step).toBe(
+    "abcdef12"
+  )
+  for (const start of [
+    { history: "host" },
+    { history: "host", key: "<b>" },
+    { key: "abcdef12" },
+  ])
+    expect(startHost(start)).toEqual(own)
+})
+
+test("visits and returns reach Money; a visit to no page of Money's doesn't", async () => {
+  const visit = vi.fn()
+  const back = vi.fn()
+  const port = { postMessage: vi.fn(), close: vi.fn() } as unknown as MessagePort
+  connect(port, async () => ({
+    back: vi.fn(),
+    go: vi.fn(),
+    theme: vi.fn(),
+    visit,
+    resume: back,
+  }))
+  const receive = (data: unknown) =>
+    port.onmessage?.call(port, new MessageEvent("message", { data }))
+  await receive({ type: "start" })
+  await receive({ type: "visit", path: "/transactions?open=3", key: "abcdef12" })
+  await receive({ type: "visit", path: "/api/settings", key: "abcdef12" })
+  await receive({ type: "visit", path: "/budget", key: 4 })
+  await receive({ type: "visit", path: "/budget", key: "abcdef34", was: "abcdef12" })
+  await receive({ type: "resume" })
+  expect(visit.mock.calls).toEqual([
+    ["/transactions?open=3", "abcdef12", undefined],
+    ["/budget", "abcdef34", "abcdef12"],
+  ])
+  expect(back).toHaveBeenCalledOnce()
+})
+
+test("Money covered while it still starts is paused once it has, unless it's back by then", async () => {
+  for (const back of [false, true]) {
+    const pause = vi.fn()
+    const resume = vi.fn()
+    const port = { postMessage: vi.fn(), close: vi.fn() } as unknown as MessagePort
+    let ready = () => {}
+    const mounted = new Promise<void>((done) => (ready = done))
+    connect(port, async () => {
+      await mounted
+      return { back: vi.fn(), go: vi.fn(), theme: vi.fn(), pause, resume }
+    })
+    const receive = (data: unknown) =>
+      port.onmessage?.call(port, new MessageEvent("message", { data }))
+    const started = receive({ type: "start" })
+    await receive({ type: "pause" })
+    if (back) await receive({ type: "resume" })
+    ready()
+    await started
+    expect(pause).toHaveBeenCalledTimes(back ? 0 : 1)
+    await receive({ type: "pause" })
+    expect(pause).toHaveBeenCalledTimes(back ? 1 : 2)
+    await receive({ type: "resume" })
+    expect(resume).toHaveBeenCalledOnce()
+    expect(port.close).not.toHaveBeenCalled()
+  }
+})
+
+test("kept edits are listed by entry, payee and date only, once per change", () => {
+  const send = vi.fn()
+  reportNavigation(send, () => false, () => ({ pathname: "/" }))
+  send.mockClear()
+  const draft = { id: 59, title: "Ticketmaster", date: "2026-06-25" }
+  reportDrafts([{ ...draft, memo: "private" } as typeof draft])
+  reportDrafts([draft])
+  expect(send.mock.calls).toEqual([
+    [
+      {
+        type: "navigation",
+        canGoBack: false,
+        editorId: null,
+        dirty: true,
+        section: "/",
+        drafts: [draft],
+      },
+    ],
+  ])
+  reportDrafts([])
+  expect(send).toHaveBeenLastCalledWith({
+    type: "navigation",
+    canGoBack: false,
+    editorId: null,
+    dirty: false,
+    section: "/",
+  })
 })

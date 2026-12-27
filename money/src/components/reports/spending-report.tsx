@@ -184,7 +184,7 @@ function Spending({
     },
     {
       id: "amount",
-      header: `Net · ${currency}`,
+      header: "Net",
       value: (r) => r.amount,
       cell: (r) => entryAmount(cell(r.amount), report, r),
       total: () => entryAmount(cell(total), report),
@@ -224,10 +224,14 @@ function Spending({
       total: () => average(total),
     })
   return (
-    <div ref={root} tabIndex={-1} className="min-w-0 space-y-5 outline-none">
+    <div
+      ref={root}
+      tabIndex={-1}
+      className="flex min-w-0 flex-col gap-5 outline-none"
+    >
       {group !== undefined && (
         <Link
-          className="inline-flex items-center gap-1 text-sm hover:underline"
+          className="-my-1 inline-flex w-fit items-center gap-1.5 rounded-sm text-[13px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-brand max-md:min-h-10"
           to="/reports/$report"
           params={{ report: "spending" }}
           search={(prev) => ({ ...prev, group: undefined })}
@@ -244,7 +248,7 @@ function Spending({
       ) : (
         <>
           <Headline
-            label={`${selected?.name ?? "Net spending"} · ${dates(report)}`}
+            label={`${selected?.name ?? "Net spending"}, ${dates(report)}`}
             value={entryAmount(money(total), report)}
             detail={
               previous
@@ -267,24 +271,26 @@ function Spending({
             )}
           </Headline>
           <div className="space-y-2">
-            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-muted-foreground">
               <span className="inline-flex items-center gap-1.5">
                 <span className="h-1.5 w-4 rounded-[1px] bg-chart-ink" />
-                After refunds · no transfers
+                After refunds, without transfers, in {currency}
               </span>
               {previous && (
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-3 w-0.5 bg-foreground" />
-                  Before · {dates(previous)}
+                  Before, {dates(previous)}
                 </span>
               )}
             </div>
-            <ReportTable
-              rows={rows}
-              rowKey={(r) => r.id ?? 0}
-              columns={columns}
-              defaultSort={{ id: "amount", desc: true }}
-            />
+            <div className="-mx-2">
+              <ReportTable
+                rows={rows}
+                rowKey={(r) => r.id ?? 0}
+                columns={columns}
+                defaultSort={{ id: "amount", desc: true }}
+              />
+            </div>
             {partial && covered && (
               <p className="text-xs text-muted-foreground">
                 Averages count partial months as one month.

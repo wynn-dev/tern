@@ -111,7 +111,7 @@ function ImportFlow({
       <DialogHeader className="px-6 pt-5 pb-4">
         <DialogTitle className="text-base">Import Schwab files</DialogTitle>
         <DialogDescription>
-          {account.name} · {account.currency}
+          {account.name}, {account.currency}
           {account.currency !== "USD" &&
             " — Schwab files require a USD investment account."}
         </DialogDescription>
@@ -186,7 +186,7 @@ function ImportFlow({
   )
 }
 
-/** "8 holdings, worth $51,000.00 on 3 Dec · 12 transactions added, 4 already in florin" */
+/** "8 holdings, worth $51,000.00 on 3 Dec; 12 transactions added, 4 already in florin" */
 function summary(result: SchwabImportResult, currency: string): string {
   const parts: string[] = []
   if (result.value)
@@ -197,7 +197,7 @@ function summary(result: SchwabImportResult, currency: string): string {
     parts.push(
       `${result.added} ${result.added === 1 ? "transaction" : "transactions"} added${result.skipped ? `, ${result.skipped} already in Money` : ""}`
     )
-  return parts.join(" · ")
+  return parts.join("; ")
 }
 
 function DropZone({

@@ -18,6 +18,8 @@ export function parseRoute(url: { pathname: string; search: string }): Route {
       return p;
     }
   });
+  // Money's addresses are its own (money/navigation.ts): under it, Mail is at its inbox
+  if (parts[0] === "money") return { view: "inbox", account: null, query: "", selected: null };
   let view = "inbox";
   if ((parts[0] === "category" || parts[0] === "label") && parts[1]) view = `${parts.shift()}:${parts.shift()}`;
   else if (parts[0] && FOLDERS.has(parts[0])) view = parts.shift()!;

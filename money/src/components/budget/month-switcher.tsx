@@ -15,25 +15,19 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover"
 
-/** ‹ · "November 2026" (a month grid) · ›, plus "This month" when away from it. */
-export function MonthSwitcher({
-  month,
-  className,
-}: {
-  month: string
-  className?: string
-}) {
+/** ‹ "November 2026" (a month grid) ›, plus "This month" when away from it. */
+export function MonthSwitcher({ month }: { month: string }) {
   const [open, setOpen] = useState(false)
   const [year, setYear] = useState(Number(month.slice(0, 4)))
   const now = currentMonth()
 
   return (
-    <div className={cn("flex flex-wrap items-center gap-1", className)}>
-      <div className="-ml-2 flex items-center md:ml-0">
+    <div className="flex shrink-0 items-center gap-1">
+      <div className="flex items-center">
         <Button
           variant="ghost"
           size="icon-lg"
-          className="size-10 text-muted-foreground md:size-7"
+          className="size-7 text-muted-foreground max-md:size-10 @max-[280px]/header:size-7"
           asChild
         >
           <Link
@@ -55,9 +49,18 @@ export function MonthSwitcher({
           <PopoverTrigger asChild>
             <Button
               variant="ghost"
-              className="h-10 px-1 text-base font-medium text-foreground tabular-nums md:h-7 md:text-[13px]"
+              className="h-7 px-1 text-[13px] font-medium text-foreground tabular-nums max-md:h-10"
             >
-              {formatMonth(month)}
+              <span className="@max-[360px]/header:hidden">
+                {formatMonth(month)}
+              </span>
+              <span className="hidden @max-[360px]/header:inline">
+                {formatMonthShort(month)}
+                <span className="@max-[280px]/header:hidden">
+                  {" "}
+                  {month.slice(0, 4)}
+                </span>
+              </span>
             </Button>
           </PopoverTrigger>
           <PopoverContent align="start" className="w-64 gap-2 p-2">
@@ -108,12 +111,24 @@ export function MonthSwitcher({
                 )
               })}
             </div>
+            {month !== now && (
+              <Button variant="ghost" size="sm" className="h-9" asChild>
+                <Link
+                  to="/budget/$month"
+                  search={true}
+                  params={{ month: now }}
+                  onClick={() => setOpen(false)}
+                >
+                  This month
+                </Link>
+              </Button>
+            )}
           </PopoverContent>
         </Popover>
         <Button
           variant="ghost"
           size="icon-lg"
-          className="size-10 text-muted-foreground md:size-7"
+          className="size-7 text-muted-foreground max-md:size-10 @max-[280px]/header:size-7"
           asChild
         >
           <Link
@@ -129,7 +144,8 @@ export function MonthSwitcher({
       {month !== now && (
         <Button
           variant="ghost"
-          className="px-1 text-xs text-muted-foreground"
+          size="sm"
+          className="text-[13px] text-muted-foreground @max-[560px]/header:hidden"
           asChild
         >
           <Link to="/budget/$month" search={true} params={{ month: now }}>
