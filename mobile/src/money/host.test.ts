@@ -153,3 +153,60 @@ test("a refused save leaves the edit as it was; a saved one is over, even with i
   expect(d.host.drafts.find(row.id)).toBeUndefined();
   d.host.end();
 });
+
+test("nothing typed is taken in while a save is on its way, so none of it is lost; refused, typing goes on", async () => {
+  const d = await fixture();
+  d.typing("Lunch");
+  const answer = Promise.withResolvers<void>();
+  const saving = d.host.drafts.save(row.id, () => answer.promise);
+  d.host.drafts.change(row.id, { notes: "Lunch for two" });
+  expect(d.note()).toBe("Lunch");
+  answer.reject(new Error("changed"));
+  await expect(saving).rejects.toThrow("changed");
+  d.host.drafts.change(row.id, { notes: "Lunch for two" });
+  expect(d.note()).toBe("Lunch for two");
+  d.host.end();
+});
+
+test("settings are read again after a save, and another grant never shows the last one's", async () => {
+  let status: Access = linked;
+  let locale = "en-GB";
+  let reads = 0;
+  const host = createHost(transport(server, async (url, init) => {
+    if (url.endsWith("/status")) return Response.json(status);
+    if (JSON.parse(String(init.body)).method === "GET") reads++;
+    return Response.json({ locale });
+  }, () => {}, "synthetic-phone"));
+  host.show();
+  await tick();
+  const first = host.grants.getState().grant!;
+  const stop = first.settings.subscribe(() => {});
+  const shown = () => host.grants.getState().grant?.settings.getCurrentResult().data?.locale;
+  await tick(); await tick();
+  expect(shown()).toBe("en-GB");
+  locale = "nl-NL";
+  await first.session.api("/settings", { method: "PATCH", body: { locale } });
+  for (let at = 0; at < 4; at++) await tick();
+  expect(shown()).toBe("nl-NL");
+  expect(reads).toBe(2);
+  // the app put away and back: read again, once, and shown as it was until then
+  host.foreground(false);
+  locale = "de-DE";
+  host.foreground(true);
+  expect(shown()).toBe("nl-NL");
+  for (let at = 0; at < 6; at++) await tick();
+  expect(shown()).toBe("de-DE");
+  expect(reads).toBe(3);
+  locale = "fr-FR";
+  status = { ...linked, context: "another" };
+  await host.access.refresh();
+  stop();
+  const next = host.grants.getState().grant!;
+  expect(next).not.toBe(first);
+  expect(shown()).toBeUndefined();
+  expect(first.client.getQueryData(["/settings"])).toBeUndefined();
+  const end = next.settings.subscribe(() => {});
+  await tick(); await tick();
+  expect(shown()).toBe("fr-FR");
+  end(); host.end();
+});

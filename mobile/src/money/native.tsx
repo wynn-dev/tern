@@ -327,6 +327,8 @@ export function Form({ title, onClose, onSave, onNext, onFind, disabled, busy, e
     Keyboard.dismiss();
     page.current?.scrollTo({ y: 0 });
   }, [told]);
+  // what's typed after Save wouldn't be in it: the fields wait for the answer
+  useEffect(() => { if (busy) Keyboard.dismiss(); }, [busy]);
   return <>
     <Stack.Screen options={{ title, headerLargeTitle: false, headerStyle: { backgroundColor: C.groupedBg } }} />
     <Stack.Toolbar placement="left">
@@ -340,7 +342,7 @@ export function Form({ title, onClose, onSave, onNext, onFind, disabled, busy, e
     <ScrollView ref={page} style={styles.form} contentInsetAdjustmentBehavior="automatic" automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive"
       keyboardShouldPersistTaps="handled" onAccessibilityEscape={onClose} contentContainerStyle={{ paddingTop: 10, paddingLeft: 16 + left, paddingRight: 16 + right, paddingBottom: 52, gap: 20 }}>
       {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
-      <Plain value={false}>{children}</Plain>
+      <View pointerEvents={busy ? "none" : "auto"} style={{ gap: 20 }}><Plain value={false}>{children}</Plain></View>
       {onNext && <Button title="Save and Next" disabled={disabled || busy} onPress={onNext} />}
     </ScrollView>
   </>;

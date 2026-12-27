@@ -2,13 +2,13 @@ import { QueryClient, useQuery } from "@tanstack/react-query";
 import { fetch } from "expo/fetch";
 import { router } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Alert, AppState, Keyboard } from "react-native";
 import { useStore } from "zustand";
 import { beforeSignOut, signOut, useToast } from "@/lib/client";
 import { backToEditor, backToFind, dispatch, placeStates, rootState } from "@/lib/nav";
 import { useSession } from "@/lib/session";
-import type { Settings, Transaction, TransactionPatch } from "../../../money/src/shared/types";
+import type { Transaction, TransactionPatch } from "../../../money/src/shared/types";
 import { externalPage, formatter, type Api } from "./data";
 import { isParked, type EditTarget } from "./drafts";
 import { shareExport } from "./export";
@@ -19,6 +19,7 @@ import { transport, unlinkContext, type ExportKind } from "./transport";
 
 const denied = new Set<string>();
 const idle = new QueryClient();
+const unwatched = () => () => {};
 const nothing = createHost(transport("", fetch, () => {}, null));
 
 const HostContext = createContext<Host>(nothing);
@@ -62,9 +63,8 @@ function useSharedMoney(host: Host) {
   // a write asked for before the app was put away isn't sent after: each activation has its own way in
   const api = useMemo<Api>(() => session?.forActivation() ?? (async () => { throw new Error("Money is not active."); }), [session, suspended]);
   const refresh = useCallback(() => refreshMoney(client), [client]);
-  const settings = useQuery({ queryKey: ["/settings"], enabled: !!grant && !suspended,
-    queryFn: ({ signal }) => api<Settings>("/settings", undefined, signal) }, client);
-  const format = useMemo(() => settings.data && formatter(settings.data), [settings.data]);
+  const settings = useSyncExternalStore(grant?.settings.subscribe ?? unwatched, () => grant?.settings.getCurrentResult());
+  const format = useMemo(() => settings?.data && formatter(settings.data), [settings?.data]);
   const toast = useRef<string | null>(null);
   const notify = useCallback((message: string, undo?: () => void | Promise<void>) => {
     if (!session?.active()) return;
@@ -146,11 +146,11 @@ function useSharedMoney(host: Host) {
       if (context && await host.access.unlink(context) === false) Alert.alert("Couldn’t Confirm Unlink", "Try Unlink Money again when connected, or revoke this iPhone on the computer. Its approval may still be active.");
     } },
   ]), [context, host]);
-  const common = useMemo(() => session && settings.data && format ? {
+  const common = useMemo(() => session && settings?.data && format ? {
     owner, settings: settings.data, format, api, refresh, share, notify, followBank, editEntry, saveEntry, find, unlink,
     checkedSave: checked, active: session.active, suspended,
-  } : null, [session, settings.data, format, owner, api, refresh, share, notify, followBank, editEntry, saveEntry, find, unlink, checked, suspended]);
-  return { grant, access, suspended, trouble, common, front, linked: !!context, unlink, find, error: settings.error, retry: settings.refetch };
+  } : null, [session, settings?.data, format, owner, api, refresh, share, notify, followBank, editEntry, saveEntry, find, unlink, checked, suspended]);
+  return { grant, access, suspended, trouble, common, front, linked: !!context, unlink, find, error: settings?.error, retry: settings?.refetch };
 }
 
 /** The latest unsaved Money edit waiting to be picked up again, for the bar over Mail, Calendar and Money. */

@@ -54,8 +54,9 @@ export function createDrafts() {
       if (find(id) && !find(id)!.form) update(id, { base: form, form });
     },
     change(id: number | null, patch: Partial<EntryForm>) {
-      const form = find(id)?.form;
-      if (form) update(id, { form: { ...form, ...patch } });
+      const { form, saving } = find(id) ?? {};
+      // what is being saved is what was there when Save was tapped, and the edit ends with it
+      if (form && !saving) update(id, { form: { ...form, ...patch } });
     },
     /** The entry changed under the edit: from here on it's an edit of `row`, exactly as given. */
     rebase(id: number | null, row: Transaction, base: EntryForm, form: EntryForm) { update(id, { row, base, form }); },

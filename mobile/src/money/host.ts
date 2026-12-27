@@ -1,5 +1,6 @@
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { createStore } from "zustand/vanilla";
+import type { Settings } from "../../../money/src/shared/types";
 import { createAccess, grantKey } from "./access";
 import { createDrafts, isParked } from "./drafts";
 import { createFind } from "./find";
@@ -10,7 +11,7 @@ import type { transport } from "./transport";
 /** How often access is checked while Money shows, and so how old a check may be before Money is hidden for a new one. */
 const CHECK = 3000;
 
-export type Grant = { key: string; context: string; role: Role; session: Session; client: QueryClient };
+export type Grant = { key: string; context: string; role: Role; session: Session; client: QueryClient; settings: QueryObserver<Settings> };
 
 /**
  * Money for one pairing: its access, its data, its unsaved edits and Find. It lives above every screen, so moving between
@@ -48,7 +49,10 @@ export function createHost(api: ReturnType<typeof transport>) {
     } } });
     const session = moneySession(access, now.context, now.role, () => { void refreshMoney(client); });
     close = session.watch();
-    grants.setState({ grant: { key, context: now.context, role: now.role, session, client } });
+    // watched from above every screen, where useQuery would stay with the first client it had
+    const settings = new QueryObserver<Settings>(client, { queryKey: ["/settings"], enabled: session.active, notifyOnChangeProps: ["data", "error"],
+      queryFn: ({ signal }) => session.api<Settings>("/settings", undefined, signal) });
+    grants.setState({ grant: { key, context: now.context, role: now.role, session, client, settings } });
   }
   const stops = [
     access.store.subscribe((state, last) => {
