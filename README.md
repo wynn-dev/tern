@@ -160,7 +160,7 @@ Use the protected address for **sign-in itself** as well as for Money. For headl
 
 ### Use Money on your iPhone
 
-Tap **Money** beside Mail and Calendar. Choose a section from the list button, or use the sidebar on an unfolded Duo. Home opens on this month's spending and net worth, then what needs doing. In **Transactions**, tap an entry to read it and tap its category there to change it on the spot. Swipe left to edit or delete it, or press and hold and choose **Select** to pick several. Tap an account to see its transactions. Unfold to see the list and the selected entry together.
+Tap **Money** beside Mail and Calendar. Choose a section from the list button, or use the sidebar on an unfolded Duo. Home opens on this month's spending and net worth, then what needs doing. In **Transactions**, tap an entry to read it and tap its category there to change it on the spot. Swipe left to edit or delete it, or press and hold and choose **Select** to pick several. Tap an account to see its transactions. Unfold to see the list and the selected entry together. An unsaved edit can wait: swipe it down, look in Mail or Calendar, then tap it at the bottom to carry on. It's kept only while Tern stays open.
 
 <details>
 <summary>Home, transactions and account history on iPhone Duo (example data)</summary>
