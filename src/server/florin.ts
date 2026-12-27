@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Links } from "../../money/src/server/tern/links";
-import { operationResult, type Operation } from "./money-operations";
+import type { Operation } from "../../money/src/server/tern/operations";
+import { operationResult } from "./money-operations";
 
 type Linked = { state: "linked"; context: string; sha256: string; role: "owner" | "ledger"; code?: string };
 type Approval = Linked | { state: "unlinked" | "revoked"; code: string };

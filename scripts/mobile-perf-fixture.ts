@@ -567,12 +567,7 @@ async function startFixtureServer(opts: Opts) {
         try {
           const parsed = parseOperation(JSON.parse(new TextDecoder().decode(reqBuf)));
           if (parsed) {
-            const routeOnly = parsed.operation.path.split("?")[0];
-            const safeRoute = routeOnly
-              .split("/")
-              .map((part) => (/^[1-9]\d*$/.test(part) ? ":id" : /^20\d\d-(0[1-9]|1[0-2])$/.test(part) ? ":month" : part))
-              .join("/");
-            const opKey = `${parsed.operation.method} ${safeRoute}`;
+            const opKey = parsed.operation.key.replace(" ", " /api");
             const om = moneyOps.get(opKey) ?? { count: 0, reqBytes: 0, resBytes: 0, totalMs: 0 };
             om.count++;
             om.reqBytes += reqBytes;

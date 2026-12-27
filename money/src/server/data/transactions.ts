@@ -71,10 +71,25 @@ export function startingBalanceRow(): SQL {
   return sql`(coalesce(${categories.key}, '') = ${STARTING_BALANCES} or coalesce(${transactions.importedId}, '') = 'eb:opening' or (${payees.name} = 'Starting balance' and ${transactions.categoryId} is null and ${transactions.importedId} is null))`
 }
 
+/** One account's balance after each row, in the list's own order (date, then id). */
+function runningBalances(accountId: number) {
+  return db()
+    .select({
+      id: transactions.id,
+      balance:
+        sql<number>`sum(${transactions.amount}) over (order by ${transactions.date}, ${transactions.id} rows unbounded preceding)`.as(
+          "balance"
+        ),
+    })
+    .from(transactions)
+    .where(eq(transactions.accountId, accountId))
+    .as("running")
+}
+
 function selectTransactions(
   tx: Pick<Database, "select"> = db(),
-  withBalance = false,
-  change?: number
+  change?: number,
+  running?: ReturnType<typeof runningBalances>
 ) {
   return tx
     .select({
@@ -107,12 +122,7 @@ function selectTransactions(
           and ${changes.batch} = ${change} and ${changes.action} = 'create'
         )`.mapWith(Boolean),
       }),
-      ...(withBalance
-        ? {
-            // The account's balance after this row, in the list's own order (date, then id).
-            balance: sql<number>`(select sum(b.amount) from ${transactions} b where b.account_id = ${transactions.accountId} and (b.date < ${transactions.date} or (b.date = ${transactions.date} and b.id <= ${transactions.id})))`,
-          }
-        : {}),
+      ...(running && { balance: running.balance }),
     })
     .from(transactions)
     .innerJoin(accounts, eq(transactions.accountId, accounts.id))
@@ -221,7 +231,12 @@ export function listTransactions(
   const where = filterConditions(filter)
   const limit = Math.min(Math.max(filter.limit ?? 100, 1), 1000)
   const offset = Math.max(filter.offset ?? 0, 0)
-  const rows = selectTransactions(db(), filter.accountId !== undefined, filter.change)
+  const running =
+    filter.accountId === undefined
+      ? undefined
+      : runningBalances(filter.accountId)
+  const rows = selectTransactions(db(), filter.change, running)
+  if (running) rows.innerJoin(running, eq(running.id, transactions.id))
   const totals = db()
     .select({
       currency: accounts.currency,

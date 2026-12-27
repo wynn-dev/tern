@@ -64,14 +64,6 @@ export function stopJobs(): void {
   state.started = false
 }
 
-/** Forgets every registered job; for tests. */
-export function resetJobs(): void {
-  stopJobs()
-  state.jobs.clear()
-  state.running.clear()
-  state.again.clear()
-}
-
 function row(name: string) {
   return db().select().from(table).where(eq(table.name, name)).get()
 }

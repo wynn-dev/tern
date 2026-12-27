@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite"
 import { join } from "node:path"
 import { expect, test } from "bun:test"
-import { useTempHome } from "./setup"
+import { ledgerRequest, useTempHome } from "./setup"
 import { db } from "@/server/db"
 import {
   getBudgetMonth,
@@ -12,7 +12,6 @@ import {
   thisMonth,
   today,
 } from "@/server/data"
-import { ledgerRequest } from "@/server/tern/ledger"
 import { seedDemo } from "@/server/seed"
 
 const home = useTempHome()

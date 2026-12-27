@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test"
-import { useTempHome } from "./setup"
+import { ledgerRequest, useTempHome } from "./setup"
 import * as data from "@/server/data"
 import { searchTransactionsForTern as search } from "@/server/data/tern-transactions"
-import { ledgerRequest } from "@/server/tern/ledger"
 import { db, openDatabase, schema } from "@/server/db"
 
 useTempHome()
