@@ -41,7 +41,7 @@ const day = /^\d{4}-\d{2}(?:-\d{2})?$/;
 const word = /^[A-Za-z0-9-]{1,32}$/;
 const flag = /^true$/;
 const PARAMS: Record<string, RegExp> = {
-  open: id, accountId: id, categoryId: id, payeeId: id, change: id, entry: id, group: id, s: /^(?:\d{1,16}|new)$/,
+  open: /^(?:\d{1,16}|new)$/, accountId: id, categoryId: id, payeeId: id, change: id, entry: id, group: id, s: /^(?:\d{1,16}|new)$/,
   accountIds: ids, categoryIds: ids, accounts: ids,
   from: day, to: day, opening: day, closing: day, through: day, point: day,
   uncategorized: flag, over: flag, hidden: flag,

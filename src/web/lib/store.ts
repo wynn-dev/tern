@@ -220,8 +220,7 @@ export function syncStoreWithUrl() {
   };
   // the Google sign-in redirect's ?connected / ?error are Mail's to read and clear
   moneyNavigation.flush = flush;
-  if (onMoneyRoute()) moneyNavigation.canonicalize();
-  else if (!/[?&](connected|error)=/.test(location.search)) history.replaceState({ from: from() }, "", formatRoute(current));
+  if (!onMoneyRoute() && !/[?&](connected|error)=/.test(location.search)) history.replaceState({ from: from() }, "", formatRoute(current));
 
   useStore.subscribe((s) => {
     if (applying) return;
@@ -230,6 +229,8 @@ export function syncStoreWithUrl() {
     if (mode === "none") return;
     const url = formatRoute(next);
     current = next;
+    // under Money, Mail's place gets its address when Money leaves the way (money/workspace.tsx)
+    if (onMoneyRoute()) return;
     if (mode === "push") {
       flush();
       history.pushState({ from: location.pathname + location.search }, "", url);
@@ -247,7 +248,7 @@ export function syncStoreWithUrl() {
     pending = undefined;
     clearTimeout(timer);
     timer = undefined;
-    if (onMoneyRoute()) return moneyNavigation.canonicalize();
+    if (onMoneyRoute()) return;
     const r = parseRoute(location);
     if (formatRoute(r) === formatRoute(current)) return;
     current = r;

@@ -202,6 +202,18 @@ const channel = launch(async (path, _role, _code, host) => {
     },
     true
   )
+  // While Mail or Calendar shows, this page can't hold the keyboard; the field
+  // someone was typing in gets it back, its caret where it was.
+  let field: Element | null = null
+  document.addEventListener("focusin", (e) => {
+    field = e.target instanceof Element ? e.target : null
+  })
+  const refocus = () => {
+    const at = document.activeElement
+    if (at && at !== document.body) return
+    if (field instanceof HTMLElement && field.isConnected)
+      field.focus({ preventScroll: true })
+  }
   const stopFind = onOpenPalette(() => channel?.send({ type: "find" }))
   const view = createRoot(document.getElementById("root")!, {
     onUncaughtError: () => channel?.fail(),
@@ -245,6 +257,7 @@ const channel = launch(async (path, _role, _code, host) => {
     resume: () => {
       void queryClient.refetchQueries({ type: "active", stale: true })
       resume()
+      refocus()
     },
     theme: (value) => {
       if (host.shell) applyHostTheme(value)

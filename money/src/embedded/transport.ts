@@ -37,6 +37,17 @@ export function hostBack() {
   return host.back
 }
 
+/**
+ * Tern's own keys work in Money too: a letter after G, C for a new message, a
+ * comma for Settings, ? for the list of them. False where Tern doesn't take them.
+ */
+export function pressHost(key: string, going: boolean) {
+  if (!host.step || key.length !== 1) return false
+  if (!going && !["c", ",", "?"].includes(key)) return false
+  channel.send({ type: "key", key, ...(going && { going }) })
+  return true
+}
+
 /** Asks Tern to open a bank or broker page outside Money, after the person confirms. */
 export function openExternal(url: string) {
   if (canManage()) channel.send({ type: "external", url })

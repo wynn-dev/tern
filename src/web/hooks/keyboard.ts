@@ -9,7 +9,7 @@ import { prefetchThread, staysInView, undoLast, useAccounts, useActions } from "
 import { openFromDrafts } from "@/lib/drafts";
 import { undoLastSend } from "@/lib/outbox";
 
-const GOTO: Record<string, string> = { i: "inbox", r: "needs-reply", s: "starred", t: "sent", d: "drafts", a: "all", "!": "spam", "#": "trash", c: "calendar" };
+export const GOTO: Record<string, string> = { i: "inbox", r: "needs-reply", s: "starred", t: "sent", d: "drafts", a: "all", "!": "spam", "#": "trash", c: "calendar" };
 
 export const SHORTCUTS: [string, string][] = [
   ["J / K", "Next / previous conversation"],
@@ -33,7 +33,8 @@ export const SHORTCUTS: [string, string][] = [
   ["⌘ K", "Command menu"],
   ["G then I · R · S · T · D · A · ! · #", "Go to Inbox, Needs reply, Starred, Sent, Drafts, All, Spam, Trash"],
   ["G then C", "Go to Calendar"],
-  ["G then M", "Go to Money"],
+  ["G then M", "Go to Money, or its Home"],
+  ["G then L · B · O · P · U · Y", "Money: Transactions, Budget, Accounts, Reports, Subscriptions, Activity"],
   ["← / →", "Calendar: a day back / on (⇧: the days shown; in the agenda, a week)"],
   ["1–5 · 7", "Calendar: days side by side"],
   ["T · W · A", "Calendar: today, days, agenda"],
@@ -62,6 +63,7 @@ type Ctx = { threads: Thread[]; act: ReturnType<typeof useActions>; accounts?: A
 /** When `g` was last pressed, waiting for where to go; the calendar's own keys stand aside for it. */
 let goAt = 0;
 export const goingTo = () => Date.now() - goAt < 900;
+export const goTo = () => { goAt = Date.now(); };
 
 /** The global shortcut handler; `get` reads the latest list and actions at each key press. */
 export function keyHandler(get: () => Ctx) {

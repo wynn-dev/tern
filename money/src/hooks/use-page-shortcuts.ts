@@ -1,7 +1,9 @@
 import { useEffect } from "react"
 import { useNavigate } from "@tanstack/react-router"
+import { pressHost } from "@/embedded/transport"
 import { hasCommand, openPalette, runCommand } from "@/lib/commands"
 
+/** Where Money has a history and keys of its own: an iPhone from before Money's native pages. */
 const pages = {
   h: "/",
   t: "/transactions",
@@ -32,11 +34,17 @@ export function usePageShortcuts() {
       )
         return
       const key = event.key.toLowerCase()
+      const going = Date.now() - prefix < 1200
+      if (pressHost(event.key, going)) {
+        event.preventDefault()
+        prefix = 0
+        return
+      }
       if (key === "/") {
         event.preventDefault()
         if (hasCommand("focus-search")) runCommand("focus-search")
         else openPalette()
-      } else if (Date.now() - prefix < 1200 && Object.hasOwn(pages, key)) {
+      } else if (going && Object.hasOwn(pages, key)) {
         event.preventDefault()
         void navigate({ to: pages[key as keyof typeof pages] })
       }

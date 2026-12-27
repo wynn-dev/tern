@@ -1,9 +1,12 @@
+import type { Section } from "../../shared/money-place";
+
+export { type Destination, isDestination, isPage, isSection, type Page, type Section } from "../../shared/money-place";
+
 /**
  * Money's places in Tern's sidebar, where Mail's folders go. Money is Home
  * (its own row, like Inbox), the rest are listed under it, and Reports and
- * Settings open their own pages as rows nested under them. Keep `to` in step
- * with SECTIONS and PAGES in money/src/embedded/navigation.ts: Money ignores
- * any other.
+ * Settings open their own pages as rows nested under them. The places
+ * themselves are src/shared/money-place.ts, which Money reads too.
  */
 export const SECTIONS = [
   { to: "/transactions", label: "Transactions" },
@@ -30,15 +33,10 @@ export const PAGES = {
   ],
 } as const;
 
-export type Section = "/" | (typeof SECTIONS)[number]["to"];
-export type Page = (typeof PAGES)[keyof typeof PAGES][number]["to"];
-export type Destination = Section | Page;
-
-export const isSection = (value: unknown): value is Section =>
-  value === "/" || SECTIONS.some((s) => s.to === value);
-
-export const isPage = (value: unknown): value is Page =>
-  Object.values(PAGES).some((pages) => pages.some((p) => p.to === value));
+/** After G, from anywhere in Tern: the places Mail's and Calendar's letters leave free. */
+export const MONEY_GOTO: Record<string, Section> = {
+  l: "/transactions", b: "/budget", o: "/accounts", p: "/reports", u: "/subscriptions", y: "/activity", m: "/",
+};
 
 /** The pages a section lists under its row, if any. */
 export const pagesOf = (section: Section | null) =>

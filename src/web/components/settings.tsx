@@ -238,7 +238,6 @@ function AccountRow({ account: a, onReconnect }: { account: Account; onReconnect
     },
     onError: (e) => toast.error(`Couldn't remove ${a.email}: ${e.message}`),
   });
-  const guard = useWorkspace()?.guard;
   const syncing = sync.isPending || a.status === "syncing";
   const [editing, setEditing] = useState(false);
   return (
@@ -272,10 +271,7 @@ function AccountRow({ account: a, onReconnect }: { account: Account; onReconnect
           disabled={remove.isPending}
           onClick={() => {
             if (!confirm(`Remove ${a.email} from Tern? Its mail is deleted from Tern only, never from Gmail.`)) return;
-            // Money open for this account closes with it: an unsaved Money edit asks first
-            const run = () => remove.mutate();
-            if (guard && useStore.getState().account === a.id) guard(run);
-            else run();
+            remove.mutate();
           }}
         >
           {remove.isPending ? <Loader2Icon className="!size-3.5 animate-spin" /> : <Trash2Icon className="!size-3.5" />}
