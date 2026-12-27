@@ -16,7 +16,7 @@ import { sourceName } from "./insights/logic";
 import { changes, deletion, entryForm, mergeEntry, sameEntry, takesCategory, transactionTitle } from "./ledger";
 import { AccountName, AmountField, EntryMark, Figure, InlineAction, Item, List, MARGIN, support, TextAction, tone, type } from "./design";
 import { Button, Field, Form, Group, IconButton, Load, Page, Row, useBar, useMoney, useRead } from "./native";
-import { Refused } from "./session";
+import { Refused, refreshMoney } from "./session";
 import { useEntryDraft } from "./useEntryDraft";
 
 export function usePayees(text: string) {
@@ -63,7 +63,7 @@ export function useDeleteEntries(reload?: () => Promise<Transaction[]>) {
 }
 
 export function EntryEditor({ id, accounts, close }: { id: number | null; accounts: Account[]; close(): void }) {
-  const { settings, notify, api, saveEntry, find, editEntry, suspended, refresh } = useMoney();
+  const { settings, notify, api, saveEntry, find, editEntry, suspended } = useMoney();
   const { row, next, initial, draft, change, dirty, saving, save: end, rebase, field, leave, hold, discard } = useEntryDraft(id, (row, accountId) => row ? entryForm(row, accounts) : {
     date: today(settings), accountId: (accounts.find(item => item.id === accountId) ?? accounts.find(item => !item.closed))?.id, incoming: false,
     value: "", notes: "", categoryId: null, pending: false, transferId: null, received: "", payee: { id: null, name: "" },
@@ -81,7 +81,7 @@ export function EntryEditor({ id, accounts, close }: { id: number | null; accoun
   const recent = last.data?.items[0];
   // the entry as it is now, read each time its editor opens and after anything else is saved: an edit may have waited a while
   const client = useQueryClient();
-  const live = ["entry-now", id];
+  const live = ["entry-now", id] as const;
   const now = useQuery({ queryKey: live, enabled: id != null && !saving && !suspended, staleTime: 0, gcTime: 0,
     queryFn: ({ signal }) => api<Transaction>(`/transactions/${id}`, undefined, signal) });
   const deleted = now.error instanceof Refused && now.error.status === 404;
@@ -91,8 +91,9 @@ export function EntryEditor({ id, accounts, close }: { id: number | null; accoun
   const conflict = update?.conflicts.length ? update : undefined;
   // nothing typed is at stake: the edit just carries on from the entry as it is now
   useEffect(() => { if (update && !conflict) rebase(update.row, update.draft); }, [update, conflict, rebase]);
-  // the pages under the editor still show it as it was
-  useEffect(() => { if (changed || deleted) void refresh(); }, [changed, deleted, refresh]);
+  // the pages under the editor still show it as it was. Not this check too: read again, a deleted entry's answer is lost
+  // until it comes back, which would ask for all of it again, without end
+  useEffect(() => { if (changed || deleted) void refreshMoney(client, live[0]); }, [changed, deleted, client]);
   const stopped = !!conflict || deleted;
   useEffect(() => hold(stopped), [stopped, hold]);
   const write = async () => {
