@@ -752,6 +752,12 @@ test("a narrow window folds Tern's sidebar into a drawer with the same places", 
     expect(went).toEqual(["/accounts"]);
     expect(document.querySelector('[role="dialog"] aside')).toBeNull();
     expect(document.activeElement).toBe(document.querySelector('section[aria-label="Money"]'));
+    // Settings, opened from its foot, folds it away too
+    await act(async () => menu.click());
+    await act(async () => useStore.setState({ settingsOpen: true }));
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    expect(document.querySelector('[role="dialog"] aside')).toBeNull();
+    await act(async () => useStore.setState({ settingsOpen: false }));
     // Find from the drawer closes it, and keeps the keyboard in Find
     await act(async () => menu.click());
     await act(async () => [...sidebar().querySelectorAll("button")].find((b) => b.textContent.trim().startsWith("Find"))!.click());

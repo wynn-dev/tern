@@ -299,14 +299,15 @@ function Overlay({ layer, account, place, report, target, actions, find, press, 
     // while Money is covered this does nothing; it takes the keyboard itself once it is back in view
     section?.querySelector<HTMLElement>("iframe")?.focus();
   };
-  // Find opened from the drawer takes the keyboard; the drawer gets out of its way
+  // Find and Settings opened from the drawer take the keyboard; the drawer gets out of their way
+  const settings = useStore((state) => state.settingsOpen);
   useEffect(() => {
-    if (!layer.find && open) return;
+    if (!layer.find && !settings && open) return;
     setMenu((open) => {
       if (open) chose.current = "elsewhere";
       return false;
     });
-  }, [layer.find, open]);
+  }, [layer.find, settings, open]);
   useLayoutEffect(() => {
     const visibility = () => flushSync(() => setVisit((previous) => previous + 1));
     document.addEventListener("visibilitychange", visibility);
@@ -405,7 +406,7 @@ function Overlay({ layer, account, place, report, target, actions, find, press, 
               e.preventDefault();
               const into = chose.current;
               chose.current = null;
-              // Find keeps the keyboard
+              // Find and Settings keep the keyboard
               if (into === "elsewhere" || document.activeElement?.closest('[role="dialog"], [role="alertdialog"]')) return;
               if (into) focusMoney();
               else opener.current?.focus();
