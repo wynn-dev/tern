@@ -213,7 +213,7 @@ export function Workspace({ enabled, children, surface = MoneyFrame }: { enabled
     return () => window.removeEventListener("beforeunload", unload);
   }, [dirty]);
   return (
-    <controls.Provider value={active ? { find: () => find(), money: () => money(), drafts: place?.drafts ?? [], openDraft, ...(link && { unlink: () => void disconnect(link) }) } : null}>
+    <controls.Provider value={active ? { find: () => find(), money: () => money(), inMoney: open, go: section, drafts: place?.drafts ?? [], openDraft, ...(link && { unlink: () => void disconnect(link) }) } : null}>
       <div className="h-full" inert={active && open}>{children}</div>
       {active && layer && <Overlay layer={layer} account={account} place={place} report={setPlace} target={target} actions={{ go: section, mail, compose }}
         find={find} press={press} money={money} leave={leave} setLink={setLink} suspended={suspended} surface={surface}
