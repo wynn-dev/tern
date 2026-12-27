@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { covered, withoutRoute, withRouteAbove } from "./stack";
+import { withoutRoute, withRouteAbove } from "./stack";
 
 const r = (name: string, key = name) => ({ key, name });
 
@@ -27,10 +27,5 @@ describe("fold/unfold stack edits", () => {
     const out = withRouteAbove(s, "index", r("thread", "t2"));
     expect(out.routes.map((x) => x.key)).toEqual(["index", "t2", "compose"]);
     expect(out.index).toBe(2);
-  });
-
-  test("covered says whether something is above a route", () => {
-    expect(covered({ routes: [r("index"), r("compose")], index: 1 }, "index")).toBe(true);
-    expect(covered({ routes: [r("index")], index: 0 }, "index")).toBe(false);
   });
 });

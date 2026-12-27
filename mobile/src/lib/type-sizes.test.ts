@@ -42,7 +42,7 @@ test("the event sheet's answer marks follow light and dark, and its names get mo
 // The calendar's load error sat in a 220 pt box: at the accessibility sizes its title and reason ran out of it and
 // under "Try Again".
 test("the calendar's load error grows with its words", () => {
-  const src = readFileSync(join(import.meta.dir, "..", "app", "calendar.tsx"), "utf8");
+  const src = readFileSync(join(import.meta.dir, "..", "app", "(places)", "calendar", "index.tsx"), "utf8");
   expect(src).toContain("<View style={{ minHeight: 220 }}>");
   expect(src).not.toContain("<View style={{ height: 220 }}>");
   // and it scrolls clear of the pills over the calendar's foot, which hid Try Again once it outgrew the room above them
@@ -66,7 +66,7 @@ test("the full-size mail and the photo viewer keep clear of the strip only when 
 
 // Unfolded with nothing open, at the accessibility sizes "No Message Selected" ran out of the reader pane's left side.
 test("the empty reader pane wraps its words within the pane", () => {
-  const src = readFileSync(join(import.meta.dir, "..", "app", "index.tsx"), "utf8");
+  const src = readFileSync(join(import.meta.dir, "..", "app", "(places)", "(mail)", "index.tsx"), "utf8");
   expect(src).toMatch(/none: \{[^}]*paddingHorizontal: 24/);
   expect(src).toMatch(/noneText: \{[^}]*textAlign: "center"/);
 });
