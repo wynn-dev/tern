@@ -120,7 +120,7 @@ test("the handler passes the frame's role to Tern", async () => {
 test("a call the network lost is answered as failed, once, and a write that may have landed says so", async () => {
   const run = async (method: "GET" | "PATCH", at: "before" | "during" | "after") => {
     let sent = 0;
-    const replies: { status?: number; body?: { error: string } }[] = [];
+    const replies: { status?: number; body?: { error: string; unsent?: true } }[] = [];
     const handle = operationHandler("a", new AbortController().signal, async (write) => {
       expect(write || sent > 0 || method === "GET").toBe(true);
       return at === "before" && !sent || at === "after" && sent ? "unreachable" : "ok";
@@ -132,11 +132,12 @@ test("a call the network lost is answered as failed, once, and a write that may 
     await handle({ ...request, method, ...(method === "PATCH" && { body: { notes: "x" } }) });
     expect(replies).toHaveLength(1);
     expect(replies[0].status).toBe(408);
-    return { sent, error: replies[0].body!.error };
+    return { sent, ...replies[0].body! };
   };
-  expect(await run("PATCH", "before")).toEqual({ sent: 0, error: "Tern couldn’t reach Money. Nothing was saved." });
+  expect(await run("PATCH", "before")).toEqual({ sent: 0, error: "Tern couldn’t reach Money. Nothing was saved.", unsent: true });
   for (const at of ["during", "after"] as const) {
     expect(await run("PATCH", at)).toEqual({ sent: 1, error: "Couldn’t confirm the save. Check the entry before trying again." });
   }
+  expect(await run("GET", "before")).toEqual({ sent: 0, error: "Tern couldn’t reach Money. Try again." });
   expect(await run("GET", "during")).toEqual({ sent: 1, error: "Tern couldn’t reach Money. Try again." });
 });
