@@ -44,17 +44,46 @@ const FIELDS = [
 export const editedFields = (draft: Draft) =>
   FIELDS.filter((key) => !sameField(key, draft.values, draft.initial))
 
-/** The fields this edit and the saved entry both changed, each its own way. */
+/** What makes an edit a transfer: given up together, never in part. */
+const TRANSFER: (keyof Values)[] = ["category", "budgetCategoryId", "received"]
+
+/**
+ * Fields saving this edit can clear though nobody edited them, each with the
+ * edits that do it: a transfer has no payee, and one moved between other
+ * accounts, or no longer a transfer, loses its budget category.
+ */
+function clears(draft: Draft): { [key in keyof Values]?: (keyof Values)[] } {
+  const was = draft.initial.category?.type === "transfer"
+  const is = draft.values.category?.type === "transfer"
+  const edited = editedFields(draft)
+  return {
+    ...(is && !was && { payee: TRANSFER }),
+    ...(was &&
+      (edited.includes("category") || edited.includes("accountId")) && {
+        budgetCategoryId: [...TRANSFER, "accountId"],
+      }),
+  }
+}
+
+/**
+ * The fields this edit and the saved entry both changed, each its own way, and
+ * those changed there that saving this edit would clear.
+ */
 export function clashes(draft: Draft, fresh: Transaction, currency: Currency) {
   const now = initialValues(fresh, undefined, currency)
   // An amount is in its account's currency, so an account changed elsewhere to
   // one in another currency clashes with an amount typed here.
   const moved = currencies(draft.initial, currency) !== currencies(now, currency)
-  return editedFields(draft).filter(
-    (key) =>
-      (!sameField(key, draft.initial, now) &&
-        !sameField(key, draft.values, now)) ||
-      (moved && (key === "amount" || key === "received"))
+  const edited = editedFields(draft)
+  const cleared = clears(draft)
+  return FIELDS.filter((key) =>
+    edited.includes(key)
+      ? (!sameField(key, draft.initial, now) &&
+          !sameField(key, draft.values, now)) ||
+        (moved && (key === "amount" || key === "received"))
+      : cleared[key] &&
+        now[key] !== null &&
+        !sameField(key, draft.initial, now)
   )
 }
 
@@ -74,8 +103,21 @@ export function rebase(
   if (both.length && !keep) return { ...draft, theirs: fresh }
   const initial = initialValues(fresh, undefined, currency)
   const values = { ...initial }
-  for (const key of editedFields(draft))
-    if (keep !== "saved" || !both.includes(key))
+  const edited = editedFields(draft)
+  const cleared = clears(draft)
+  // Keeping a field the edit would clear means leaving out what clears it.
+  const dropped =
+    keep === "saved"
+      ? both.flatMap((key) =>
+          key === "category"
+            ? TRANSFER
+            : edited.includes(key)
+              ? [key]
+              : (cleared[key] ?? [])
+        )
+      : []
+  for (const key of edited)
+    if (!dropped.includes(key))
       Object.assign(values, { [key]: draft.values[key] })
   if (
     values.amount !== initial.amount &&

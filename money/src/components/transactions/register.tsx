@@ -224,10 +224,11 @@ export function Register({
     targets.length && setDeleting(targets)
   const deleteAll = (
     targets: Transaction[],
-    again: NewTransaction[] | null
+    again: NewTransaction[] | null,
+    legs: Transaction[]
   ) => {
     const gone = new Set(targets.map((t) => t.id))
-    remove.mutate({ rows: targets, again })
+    remove.mutate({ rows: targets, legs, again })
     if (typeof open === "number" && gone.has(open)) {
       const at = rows.findIndex((t) => t.id === open)
       const next =
@@ -679,9 +680,9 @@ export function Register({
         <DeleteDialog
           rows={deleting}
           onCancel={() => setDeleting(null)}
-          onDelete={(again) => {
+          onDelete={(again, legs) => {
             setDeleting(null)
-            deleteAll(deleting, again)
+            deleteAll(deleting, again, legs)
           }}
         />
       )}

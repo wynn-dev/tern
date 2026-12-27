@@ -1,4 +1,4 @@
-import { useQueries } from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -10,7 +10,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { payeeText } from "./parts"
-import { transactionQueries } from "./queries"
+import { readEntries } from "./queries"
 import { legsToo, restorable } from "./restore"
 import type { NewTransaction, Transaction } from "@/shared/types"
 
@@ -24,21 +24,23 @@ export function DeleteDialog({
 }: {
   rows: Transaction[]
   onCancel: () => void
-  /** Gets what puts the entries back, or null when nothing can. */
-  onDelete: (again: NewTransaction[] | null) => void
+  /** Gets what puts the entries back, or null when nothing can, and the other legs as read for it. */
+  onDelete: (again: NewTransaction[] | null, legs: Transaction[]) => void
 }) {
   const selected = new Set(rows.map((t) => t.id))
   const other = rows.filter((t) => t.transferId && !selected.has(t.transferId))
   const extra = other.filter((t) => !t.transferKept).length
   const total = rows.length + extra
-  const legs = useQueries({
-    queries: legsToo(rows).map((id) => transactionQueries.entry(id)),
+  const legIds = legsToo(rows)
+  const read = useQuery({
+    queryKey: ["transactions", "legs", legIds],
+    queryFn: () => readEntries(legIds),
+    enabled: legIds.length > 0,
+    gcTime: 0,
   })
-  const waiting = legs.some((leg) => leg.isPending)
-  const again = restorable(
-    rows,
-    legs.flatMap((leg) => leg.data ?? [])
-  )
+  const waiting = legIds.length > 0 && read.isPending
+  const legs = (read.data ?? []).filter((leg) => leg !== null)
+  const again = restorable(rows, legs)
   const facts = [
     extra > 0 &&
       `Also deletes ${extra} matching transfer ${extra === 1 ? "entry" : "entries"} in other accounts.`,
@@ -73,7 +75,7 @@ export function DeleteDialog({
           <AlertDialogAction
             variant="destructive"
             disabled={waiting}
-            onClick={() => onDelete(again)}
+            onClick={() => onDelete(again, legs)}
           >
             {total === 1 ? "Delete" : `Delete ${total}`}
           </AlertDialogAction>

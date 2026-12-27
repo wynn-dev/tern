@@ -66,7 +66,7 @@ import {
   useCategorise,
   useSaveTransaction,
 } from "./queries"
-import { initialValues, toInput } from "./values"
+import { initialValues, missing, toInput } from "./values"
 import type { ReactNode } from "react"
 import type { CategoryChoice } from "@/components/category-picker"
 import type { PayeeChoice } from "@/components/payee-picker"
@@ -166,13 +166,8 @@ export function EntryPane({
   const submit = async () => {
     const mine = getDraft(id)
     if (!mine || mine.saving || mine.theirs) return
-    const { accountId, amount } = mine.values
-    if (accountId === null || !amount) {
-      return putDraft(id, {
-        ...mine,
-        error: accountId === null ? "Pick an account." : "Enter an amount.",
-      })
-    }
+    const error = missing(mine.values, currency)
+    if (error) return putDraft(id, { ...mine, error })
     const input = toInput(mine.values, mine.base, mine.initial, currency)
     if (!input) return dropDraft(id)
     putDraft(id, { ...mine, saving: true, error: undefined })
@@ -263,7 +258,7 @@ export function EntryPane({
                 <MailSearchIcon />
               </Action>
             )}
-            <Action label="Delete" keys="#" onClick={() => onDelete(t)}>
+            <Action label="Delete" keys="#" onClick={() => onDelete(draft?.theirs ?? t)}>
               <Trash2Icon />
             </Action>
           </>

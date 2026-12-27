@@ -43,6 +43,23 @@ export function qs(params: object): string {
     : ""
 }
 
+const readEntry = (id: number) =>
+  api<TransactionPage>(
+    `/transactions${qs({ transactionId: id, limit: 1 })}`
+  ).then((page) => page.items[0] ?? null)
+
+/** Entries as they are saved now, null for one that is gone; a few at a time, as Tern closes Money at 32 calls at once. */
+export async function readEntries(ids: number[]) {
+  const found = new Map<number, Transaction | null>()
+  const left = [...ids]
+  const worker = async () => {
+    for (let id = left.shift(); id !== undefined; id = left.shift())
+      found.set(id, await readEntry(id))
+  }
+  await Promise.all(Array.from({ length: 8 }, worker))
+  return ids.map((id) => found.get(id) ?? null)
+}
+
 export const transactionQueries = {
   list: (filter: TransactionFilter) =>
     infiniteQueryOptions({
@@ -61,10 +78,7 @@ export const transactionQueries = {
   entry: (id: number) =>
     queryOptions({
       queryKey: ["transactions", "entry", id],
-      queryFn: () =>
-        api<TransactionPage>(
-          `/transactions${qs({ transactionId: id, limit: 1 })}`
-        ).then((page) => page.items[0] ?? null),
+      queryFn: () => readEntry(id),
     }),
   /** How many on-budget transactions still need a category. */
   uncategorized: (accountId?: number) =>
@@ -382,8 +396,31 @@ export function useLinkTransfer() {
   return mutation
 }
 
+/** A delete refused: an entry is no longer what the dialog showed, or gone (null). */
+class NotAsShown extends Error {
+  constructor(readonly now: Transaction | null) {
+    super(
+      now
+        ? `${payeeText(now) || "An entry"} changed elsewhere, so nothing was deleted.`
+        : "An entry was already deleted, so nothing more was."
+    )
+  }
+}
+
+/** All that a delete removes and its Undo puts back. */
+const kept = (t: Transaction) =>
+  JSON.stringify([
+    expected(t),
+    t.transferKept,
+    t.startingBalance,
+    t.importedId,
+    t.importedPayee,
+    t.bookedDate,
+  ])
+
 /**
- * Deletes at once. `again`, what `restorable` made of the rows, puts them back
+ * Deletes at once, if the entries and the transfer legs that go with them still
+ * are what the dialog had. `again`, what `restorable` made of the rows, puts them back
  * from the toast's Undo; without it the dialog has said there is none.
  */
 export function useDeleteTransactions() {
@@ -391,16 +428,30 @@ export function useDeleteTransactions() {
   const restore = useMutation({
     mutationFn: (again: NewTransaction[]) =>
       api<Transaction[]>("/transactions", { method: "POST", body: again }),
-    onError: (error, again) => errorToast(error, () => restore.mutate(again)),
+    // No Retry: the entries may be back already, and adding them again would
+    // make a second copy.
+    onError: (error) =>
+      toast.error(error.message || "Couldn’t confirm Undo. Check the list."),
     onSettled: () => invalidateAfterEdit(client),
   })
-  type Deletion = { rows: Transaction[]; again: NewTransaction[] | null }
+  type Deletion = {
+    rows: Transaction[]
+    legs: Transaction[]
+    again: NewTransaction[] | null
+  }
   const mutation = useMutation({
-    mutationFn: ({ rows }: Deletion) =>
-      api<void>("/transactions", {
+    mutationFn: async ({ rows, legs }: Deletion) => {
+      const shown = [...rows, ...legs]
+      const now = await readEntries(shown.map((t) => t.id))
+      for (const [i, t] of shown.entries()) {
+        const fresh = now[i]
+        if (!fresh || kept(fresh) !== kept(t)) throw new NotAsShown(fresh)
+      }
+      await api<void>("/transactions", {
         method: "DELETE",
         body: { ids: rows.map((t) => t.id) },
-      }),
+      })
+    },
     onMutate: async ({ rows }) => {
       await client.cancelQueries({ queryKey: ["transactions", "list"] })
       // A transfer florin made goes as a whole; a leg of its own stays.
@@ -415,7 +466,10 @@ export function useDeleteTransactions() {
     },
     onError: (error, input, context) => {
       context?.rollback()
-      errorToast(error, () => mutation.mutate(input))
+      if (error instanceof NotAsShown) {
+        if (error.now) showSaved(client, [error.now])
+        toast.error(error.message)
+      } else errorToast(error, () => mutation.mutate(input))
     },
     onSuccess: (_data, { rows, again }) => {
       for (const t of rows) dropDraft(t.id)

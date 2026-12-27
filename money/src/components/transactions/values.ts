@@ -58,6 +58,23 @@ export function initialValues(
   }
 }
 
+/** What a transfer between currencies receives, or null when that can't be read; undefined for anything else. */
+const receives = (v: Values, currency: (id: number | null) => string) =>
+  v.category?.type === "transfer" &&
+  currency(v.accountId) !== currency(v.category.accountId)
+    ? parseAmount(v.received, currency(v.category.accountId))
+    : undefined
+
+/** What still has to be filled in before these values can be saved. */
+export function missing(
+  v: Values,
+  currency: (id: number | null) => string
+): string | undefined {
+  if (v.accountId === null) return "Pick an account."
+  if (!v.amount) return "Enter an amount."
+  if (receives(v, currency) === null) return "Enter the amount received."
+}
+
 /** The request the form's values make: a whole new transaction, or only what changed. */
 export function toInput(
   v: Values,
@@ -69,10 +86,7 @@ export function toInput(
   | { from?: undefined; create: NewTransaction }
   | null {
   const transfer = v.category?.type === "transfer" ? v.category : null
-  const received =
-    transfer && currency(v.accountId) !== currency(transfer.accountId)
-      ? parseAmount(v.received, currency(transfer.accountId))
-      : null
+  const received = receives(v, currency) ?? null
   // Money that leaves one account arrives in the other.
   const transferAmount =
     received === null ? undefined : (v.amount ?? 0) < 0 ? received : -received
@@ -131,6 +145,7 @@ export function toInput(
     if (
       transferAmount !== undefined &&
       (v.received !== initial.received ||
+        (v.amount ?? 0) < 0 !== (initial.amount ?? 0) < 0 ||
         patch.transferAccountId ||
         sourceChanged)
     )
