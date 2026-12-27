@@ -326,8 +326,12 @@ export function Form({ title, onClose, onSave, onNext, onFind, disabled, busy, e
   const told = !!error || !!stopped;
   useEffect(() => {
     if (!told) return;
+    const top = () => page.current?.scrollTo({ y: 0 });
+    // a keyboard already on its way up scrolls the form to its field first
+    const hidden = Keyboard.addListener("keyboardDidHide", top);
     Keyboard.dismiss();
-    page.current?.scrollTo({ y: 0 });
+    top();
+    return () => hidden.remove();
   }, [told]);
   // what's typed after Save wouldn't be in it: the fields wait for the answer
   useEffect(() => { if (busy) Keyboard.dismiss(); }, [busy]);

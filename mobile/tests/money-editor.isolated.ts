@@ -47,12 +47,13 @@ mock.module(`${root}/money/native.tsx`, () => ({
 }));
 const { createDrafts, isDirty } = await import(`${root}/money/drafts.ts`);
 const drafts = createDrafts();
+const hold = mock((_on: boolean) => {});
 mock.module(`${root}/money/useEntryDraft.ts`, () => ({ useEntryDraft: (id: number, start: (row: unknown) => unknown) => {
   drafts.begin(id, start(drafts.find(id).row));
   const now = drafts.find(id);
   return { row: now.row, initial: now.base, draft: now.form, dirty: isDirty(now), saving: now.saving, change: (patch: object) => drafts.change(id, patch),
     save: (write: () => Promise<void>) => drafts.save(id, write), rebase: (row: unknown, form: unknown) => drafts.rebase(id, row, start(row), form),
-    field: (_name: string, value: string, set: (text: string) => void) => ({ value, onChangeText: set }), discard: () => drafts.remove(id) };
+    field: (_name: string, value: string, set: (text: string) => void) => ({ value, onChangeText: set }), hold, discard: () => drafts.remove(id) };
 } }));
 const { Refused } = await import(`${root}/money/session.ts`);
 const { EntryEditor, useDeleteEntries } = await import(`${root}/money/Entry.tsx`);
@@ -71,7 +72,7 @@ function editor() {
 const settle = () => new Promise(resolve => setTimeout(resolve));
 
 beforeEach(() => {
-  state = []; live = { data: row }; notes.length = 0; close.mockClear(); saveEntry.mockClear(); drafts.clear();
+  state = []; live = { data: row }; notes.length = 0; close.mockClear(); saveEntry.mockClear(); refresh.mockClear(); hold.mockClear(); drafts.clear();
   drafts.open({ row });
   editor();
   drafts.change(9, { notes: "Train to Leeds" });
@@ -116,6 +117,17 @@ test("Use Current takes the entry's side and leaves nothing to save", async () =
   expect(drafts.find(9).form.notes).toBe("Refunded");
   expect(isDirty(drafts.find(9))).toBe(false);
   expect(saveEntry).not.toHaveBeenCalled();
+});
+
+test("resumed over the same field, the keyboard stays away from the question and the pages under it are read again", async () => {
+  editor();
+  expect(hold).toHaveBeenLastCalledWith(false);
+  expect(refresh).not.toHaveBeenCalled();
+  live = { data: { ...row, notes: "Refunded" } };
+  expect(editor().form.stopped).toBe(true);
+  expect(hold).toHaveBeenLastCalledWith(true);
+  expect(refresh).toHaveBeenCalled();
+  expect(drafts.find(9).form.notes).toBe("Train to Leeds");
 });
 
 test("resumed over changes elsewhere in the entry, the edit follows them without asking", async () => {
