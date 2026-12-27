@@ -19,6 +19,8 @@ function amount(t: Transaction) {
 }
 
 type Props = {
+  /** Already typed in when Find opens. */
+  initial?: string;
   access: Access | null;
   account: string | null;
   close: () => void;
@@ -28,9 +30,9 @@ type Props = {
   deny: (next: Access) => void;
 };
 
-export function Find({ access, close, showMoney, ...props }: Props) {
+export function Find({ initial = "", access, close, showMoney, ...props }: Props) {
   const input = useRef<HTMLInputElement>(null);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initial);
   const [scope, setScope] = useState<Scope | "all">("all");
   const linked = access?.state === "linked";
   const wasLinked = useRef(linked);
@@ -81,7 +83,7 @@ export function Find({ access, close, showMoney, ...props }: Props) {
   );
 }
 
-function Results({ access, account, deny, leave, open, scope, q }: Omit<Props, "close" | "showMoney"> & { q: string; scope: Scope | "all" }) {
+function Results({ access, account, deny, leave, open, scope, q }: Omit<Props, "initial" | "close" | "showMoney"> & { q: string; scope: Scope | "all" }) {
   const [local, setLocal] = useState<LocalHits | "error">({});
   const [money, setMoney] = useState<Transaction[]>();
   const context = (scope === "all" || scope === "money") && access?.state === "linked" ? access.context : null;

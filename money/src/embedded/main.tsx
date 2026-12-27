@@ -214,7 +214,9 @@ const channel = launch(async (path, _role, _code, host) => {
     if (field instanceof HTMLElement && field.isConnected)
       field.focus({ preventScroll: true })
   }
-  const stopFind = onOpenPalette(() => channel?.send({ type: "find" }))
+  const stopFind = onOpenPalette((query) =>
+    channel?.send({ type: "find", ...(query && { query }) })
+  )
   const view = createRoot(document.getElementById("root")!, {
     onUncaughtError: () => channel?.fail(),
   })

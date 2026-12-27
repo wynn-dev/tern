@@ -31,7 +31,8 @@ export type FrameProps = {
   hidden: boolean;
   /** Money can't go on: access ended, or its page failed. */
   deny: (next: Access) => void;
-  find: () => void;
+  /** `query`: what to look for, such as the payee whose receipt someone wants. */
+  find: (query?: string) => void;
   /** A key pressed in Money that belongs to all of Tern. `going`: G came just before. */
   press: (key: string, going: boolean) => void;
   /** What Money said; null while it starts and once it closes. */
@@ -200,7 +201,7 @@ export function MoneyFrame({ context, role = "ledger", code, paused, hidden, ...
       channel.onmessageerror = () => stop(unavailable);
       channel.onmessage = ({ data }) => {
         if (signal.aborted) return;
-        if (data?.type === "find") return inView.current ? tern.current.find() : undefined;
+        if (data?.type === "find") return inView.current ? tern.current.find(typeof data.query === "string" ? data.query.slice(0, 200) : undefined) : undefined;
         if (data?.type === "key" && typeof data.key === "string" && data.key.length === 1) {
           return inView.current ? tern.current.press(data.key, data.going === true) : undefined;
         }

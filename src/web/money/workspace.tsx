@@ -25,7 +25,7 @@ export type MoneySurface = ComponentType<FrameProps>;
  * What is over Mail and Calendar. `money`: "open" in view, "kept" out of sight
  * and out of reach behind them, with its place and unsaved edits in memory.
  */
-type Layer = { money: "open" | "kept" | null; find: boolean };
+type Layer = { money: "open" | "kept" | null; find: boolean; query?: string };
 
 export function WorkspaceButton({ action }: { action: "find" | "money" }) {
   const actions = useContext(controls);
@@ -88,9 +88,9 @@ export function Workspace({ enabled, children, surface = MoneyFrame }: { enabled
       restore?.();
     };
   };
-  const find = useCallback(() => {
+  const find = useCallback((query?: string) => {
     remember();
-    setLayer((old) => ({ money: null, ...old, find: true }));
+    setLayer((old) => ({ money: old?.money ?? null, find: true, query }));
   }, []);
   const money = useCallback((path?: string) => {
     if (!onMoneyRoute()) remember();
@@ -213,7 +213,7 @@ export function Workspace({ enabled, children, surface = MoneyFrame }: { enabled
     return () => window.removeEventListener("beforeunload", unload);
   }, [dirty]);
   return (
-    <controls.Provider value={active ? { find, money: () => money(), drafts: place?.drafts ?? [], openDraft, ...(link && { unlink: () => void disconnect(link) }) } : null}>
+    <controls.Provider value={active ? { find: () => find(), money: () => money(), drafts: place?.drafts ?? [], openDraft, ...(link && { unlink: () => void disconnect(link) }) } : null}>
       <div className="h-full" inert={active && open}>{children}</div>
       {active && layer && <Overlay layer={layer} account={account} place={place} report={setPlace} target={target} actions={{ go: section, mail, compose }}
         find={find} press={press} money={money} leave={leave} setLink={setLink} suspended={suspended} surface={surface}
@@ -254,7 +254,7 @@ const POLL = { open: 3000, kept: 15_000, unreachable: 5000 };
 function Overlay({ layer, account, place, report, target, actions, find, press, money, leave, close, drop, openEntry, setLink, suspended, surface: Surface }: {
   layer: Layer; account: string | null; place: Place | null; report: (place: Place | null) => void; target?: string;
   actions: Pick<MoneyShell, "go" | "mail" | "compose">;
-  find: () => void; press: (key: string, going: boolean) => void; money: (path?: string) => void;
+  find: (query?: string) => void; press: (key: string, going: boolean) => void; money: (path?: string) => void;
   /** To Mail or Calendar, Money kept. */
   leave: () => void;
   /** Find closes. */
@@ -420,7 +420,7 @@ function Overlay({ layer, account, place, report, target, actions, find, press, 
           </section>
         </shell.Provider>
       </div>}
-      {layer.find && !(link && checked !== visit) && !document.hidden && <Find access={access} account={account} deny={unanswered} close={close}
+      {layer.find && !(link && checked !== visit) && !document.hidden && <Find initial={layer.query} access={access} account={account} deny={unanswered} close={close}
         leave={(select) => {
           select();
           leave();
