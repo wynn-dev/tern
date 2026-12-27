@@ -234,8 +234,8 @@ test("Money's report is taken field by field: known places, bounded drafts, no a
   expect(readReport({})).toEqual(nothing);
   expect(readReport({ section: "/budget", page: "/settings?section=rules" })).toEqual({ ...nothing, section: "/budget", page: "/settings?section=rules" });
   expect(readReport({ section: "/accounts/3", page: "https://example.test/", drafts: "x", dirty: 1 })).toEqual(nothing);
-  const drafts = [{ id: 7, title: "Synthetic lunch", memo: "private" }, { id: null, title: "x".repeat(500) }, { id: -1, title: "no" }, { id: 3 }, null];
-  expect(readReport({ drafts })).toEqual({ ...nothing, dirty: true, drafts: [{ id: 7, title: "Synthetic lunch" }, { id: null, title: "x".repeat(120) }] });
+  const drafts = [{ id: 7, title: "Synthetic lunch", date: "2026-06-25", memo: "private" }, { id: 8, title: "Synthetic lunch", date: "tomorrow" }, { id: null, title: "x".repeat(500) }, { id: -1, title: "no" }, { id: 3 }, null];
+  expect(readReport({ drafts })).toEqual({ ...nothing, dirty: true, drafts: [{ id: 7, title: "Synthetic lunch", date: "2026-06-25" }, { id: 8, title: "Synthetic lunch" }, { id: null, title: "x".repeat(120) }] });
   const at = { path: "/transactions?open=7", key: "abc1234567", step: "push", was: "abc1234560" } as const;
   expect(readReport({ at }).at).toEqual(at);
   for (const wrong of [{ path: "/transactions?search=dentist" }, { path: "https://example.test/" }, { key: "no" }, { step: "back" }, { was: 3 }]) {

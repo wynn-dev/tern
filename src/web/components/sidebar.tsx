@@ -12,7 +12,7 @@ import { useAccounts } from "@/hooks/data";
 import { type ThemePref, nextPref, useTheme } from "@/hooks/theme";
 import { api } from "@/lib/api";
 import { scopedCounts } from "@/lib/counts";
-import { accountTrouble, CATCHING_UP } from "@/lib/format";
+import { accountTrouble, CATCHING_UP, plainDate } from "@/lib/format";
 import { backToMail } from "@/lib/mail-place";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -312,7 +312,9 @@ export function Sidebar({ className, drawer = false }: {
             )}
             {workspace?.drafts.map((draft) => (
               <Item key={draft.id ?? "new"} active={false} onClick={() => workspace.openDraft(draft)}>
-                <WalletIcon /><span className="truncate italic">{draft.title || "New entry"}</span><span className="sr-only">, unsaved Money edit</span>
+                <WalletIcon /><span className="truncate italic">{draft.title || "New entry"}</span>
+                {draft.date && <span className="ml-auto shrink-0 text-[12px] tabular-nums text-muted-foreground"><span className="sr-only">, </span>{plainDate(draft.date)}</span>}
+                <span className="sr-only">, unsaved Money edit</span>
               </Item>
             ))}
           </div>
