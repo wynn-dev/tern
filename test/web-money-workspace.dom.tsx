@@ -279,6 +279,20 @@ test("a different owner before open never receives the old transaction", async (
   expect(address()).toBe("/money");
 });
 
+test("Money opened from Find checks again on its own after Tern's link changes", async () => {
+  await selectHit(linked);
+  expect(mounted).toBe(true);
+  // Tern restarted, or access was revoked and approved again
+  access = { state: "linked", context: "synthetic-b" };
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  expect(mounted).toBe(false);
+  expect(document.body.innerText).toContain("Money access ended");
+  await click("Check again");
+  expect(mounted).toBe(true);
+  // the entry found belonged to the link that ended
+  expect(opened).toEqual(["/transactions?open=401", "/"]);
+});
+
 const reselect = async () => {
   await search();
   await act(async () => document.querySelector<HTMLElement>('[data-value="money-0"]')!.click());
@@ -421,6 +435,23 @@ test("an unsaved edit is a row in Tern's sidebar, one click away from Mail", asy
   await click("Inbox");
   await act(async () => openDraft(drafts[1]));
   expect(address()).toBe("/money/transactions?open=new");
+  expect(opened).toHaveLength(1);
+});
+
+test("an unsaved edit left open in an account's own list comes back there, filters and all", async () => {
+  await setup();
+  await click("Money");
+  const account = "/accounts/5?register=%7B%22uncategorized%22%3Atrue%7D&open=401";
+  await act(async () => {
+    move(account, "push");
+    report({ section: "/accounts", drafts: [memo], dirty: true });
+  });
+  const left = address();
+  await click("Inbox");
+  const { drafts, openDraft } = await seenControls();
+  await act(async () => openDraft(drafts[0]));
+  expect(address()).toBe(left);
+  expect(address()).toBe(`/money${account}`);
   expect(opened).toHaveLength(1);
 });
 
