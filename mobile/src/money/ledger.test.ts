@@ -324,6 +324,23 @@ test("the category a transfer's picker emptied never clears the entry's own once
   expect(mergeEntry(form(spent), form({ ...spent, notes: "Theirs" }), { ...form(spent), categoryId: null }, accounts)).toMatchObject({ conflicts: [], draft: { categoryId: null } });
 });
 
+test("a transfer given up for a payee or category changed elsewhere leaves the amount typed with it", () => {
+  const accounts = [{ id: 1, currency: "GBP", onBudget: true }, { id: 2, currency: "GBP", onBudget: true }, { id: 3, currency: "GBP", onBudget: false }, { id: 4, currency: "EUR", onBudget: true }] as Account[];
+  const spent = { ...row, accountId: 1, transferAccountId: null, transferAmount: null, transferId: null, amount: -1200, categoryId: 3, payeeId: 4, payeeName: "Old" };
+  const lent = { ...spent, payeeId: null, payeeName: null, transferAccountId: 3, transferAmount: 1200, transferId: 77 };
+  const form = (entry: typeof lent | typeof spent) => entryForm(entry as Transaction, accounts);
+  for (const [was, is, part] of [[lent, { ...lent, categoryId: 8 }, "category"], [spent, { ...spent, payeeId: 5, payeeName: "Corrected" }, "payee"]] as const) {
+    const typed = { ...form(was), transferId: 2, received: "", categoryId: null, value: "17", incoming: true };
+    expect(mergeEntry(form(was), form(is), typed, accounts).conflicts).toEqual([part]);
+    expect(mergeEntry(form(was), form(is), typed, accounts, true).draft).toEqual({ ...form(is), value: "17", incoming: true });
+    // typed in another account's currency, it goes with that account
+    expect(mergeEntry(form(was), form(is), { ...typed, accountId: 4 }, accounts, true).draft).toEqual(form(is));
+    // an amount changed there as well is what was asked about
+    const amount = { ...is, amount: -1300 };
+    expect(mergeEntry(form(was), form(amount), typed, accounts, true).draft).toEqual(form(amount));
+  }
+});
+
 test("a category conflict says what the entry has now and what keeping the edit leaves it with", () => {
   const accounts = [{ id: 1, currency: "GBP", onBudget: true }, { id: 2, currency: "GBP", onBudget: true }, { id: 3, currency: "GBP", onBudget: true }, { id: 4, currency: "GBP", onBudget: false }] as Account[];
   const names: Record<number, string> = { 5: "Food", 8: "Rent" };
