@@ -1,6 +1,6 @@
 # Money in Tern
 
-On a [personal installation](../README.md#personal-sign-in), sign in to Tern or [pair your phone](../README.md#use-money-on-your-iphone) and open Money. [Shared installations](../README.md#shared-installations-and-advanced-access) keep separate approvals. On a new ledger, use a device with full Money access to set up categories, budget currency and time zone. Use Settings › General to export a CSV or consistent SQLite copy; keep downloads and shared files private. A database export is **not** a full backup: it omits configuration, connector keys and device approvals. Before switching from Florin, read [adoption and rollback](../docs/money-adoption.md).
+On a [personal installation](../README.md#personal-sign-in), sign in to Tern or [pair your phone](../README.md#use-money-on-your-iphone) and open Money. [Shared installations](../README.md#shared-installations-and-advanced-access) keep separate approvals. On a new ledger, use a device with full Money access to set up categories, budget currency and time zone. Use Settings › Money › General to export a CSV or consistent SQLite copy; keep downloads and shared files private. A database export is **not** a full backup: it omits configuration, connector keys and device approvals. Before switching from Florin, read [adoption and rollback](../docs/money-adoption.md).
 
 Owners manage connections, import files, change rules and issue assistant tokens. The finance public address in Money settings is separate from Tern's main address. Keep the existing HTTPS origin and proxy routes to the finance listener for an adopted ledger. For a bank link, confirm the destination in Tern and return to the same owner tab or phone after consent. If interrupted, start a new consent rather than reusing the callback.
 
@@ -80,10 +80,10 @@ using your own Enable Banking application.
 1. At enablebanking.com, open the Control Panel and create an application
    (for personal use: production, activated by linking your own accounts).
    Keep the private key file (`.pem`) it gives you.
-2. In Money, open Settings › Connections › Enable Banking and copy the URL
+2. In Tern, open Settings › Money › Connections › Enable Banking and copy the URL
    under "Register this URL in Enable Banking", e.g.
    `https://money.example.com/connect/enable-banking/callback`. It is built
-   from Money's public address (Settings › General), so set that first if
+   from Money's public address (Settings › Money › General), so set that first if
    you reach Money through your own domain. Enable Banking only sends you
    back to `https://` addresses for production applications.
 3. Add that URL to your application's redirect URLs (API applications › ⋮ ›
@@ -133,7 +133,7 @@ In IBKR's Client Portal, under **Performance & Reports › Flex Queries**:
 2. Open **Flex Web Service Configuration**, turn the service on, and generate a
    token. Pick a long validity (up to a year) and keep the token at hand.
 3. In Money: Accounts › Add account › Connect Interactive Brokers (or
-   Settings › Connections › Interactive Brokers), paste the token and the query
+   Settings › Money › Connections › Interactive Brokers), paste the token and the query
    ID, and Connect. Money pulls the report right away and only keeps the token
    once that works; the first pull brings in the past year.
 
@@ -185,14 +185,14 @@ Deposit, Withdrawal).
    plan and turn on two-factor authentication.
 2. In SnapTrade's dashboard, open **Connections** and link your brokerage(s).
 3. Open **API Key** and copy the **Client ID** and the **Consumer Key**.
-4. In Money: Settings › Connections › SnapTrade › Connect, paste both and
+4. In Tern: Settings › Money › Connections › SnapTrade › Connect, paste both and
    choose Next.
 5. Pick the account to keep it in: an existing investment account (for Schwab,
    one already filled from Schwab's files keeps its rows and Money adds only
    the ones it lacks), or a new one. Money checks the keys with SnapTrade
    before it keeps them, then syncs right away.
 6. To sync another brokerage alongside the first, choose **Link account** in
-   Settings › Connections › SnapTrade and pick it from the list. Each linked
+   Settings › Money › Connections › SnapTrade and pick it from the list. Each linked
    account syncs independently and can be unlinked on its own.
 
 SnapTrade's data is end of day. When SnapTrade loses its link to a brokerage,
@@ -246,7 +246,7 @@ without a rule naming the account, and applying the rules never unlinks.
 | `schwab`              | Investments | Schwab              |
 | `to savings pocket`   |             | Savings pocket      |
 
-Manage them in Settings › Rules or with the MCP tools
+Manage them in Settings › Money › Rules or with the MCP tools
 `list_rules`, `save_rules`, `delete_rules` and `apply_rules`.
 
 ## Connecting an MCP client
@@ -276,7 +276,7 @@ stdio mode.
   and value history. Syncs are recorded under the connector, not the client.
   There are no tools for linking accounts, setting keys or trading.
 
-Use the **Assistants** section under Settings › Connections to create a named token. Alternatively, `tern money token NAME` prints the token once. Give the client the displayed streamable HTTP URL (default `http://127.0.0.1:4680/mcp`) and the token as a bearer header. Do not put tokens in URLs or commit them. Existing clients retain their original tokens and endpoint. Edits are recorded as `mcp:<token name>`. Revoking a device does not revoke separately issued assistant tokens: remove those in Connections.
+Use the **Assistants** section under Settings › Money › Connections to create a named token. Alternatively, `tern money token NAME` prints the token once. Give the client the displayed streamable HTTP URL (default `http://127.0.0.1:4680/mcp`) and the token as a bearer header. Do not put tokens in URLs or commit them. Existing clients retain their original tokens and endpoint. Edits are recorded as `mcp:<token name>`. Revoking a device does not revoke separately issued assistant tokens: remove those in Connections.
 
 ## Source
 

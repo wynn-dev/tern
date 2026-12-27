@@ -119,7 +119,11 @@ Check which calendars are included before choosing a time. Tern checks your cale
 
 ## Money and Find
 
-**Find** (`⌘⇧F` on Mac, `Ctrl+Shift+F` elsewhere) searches local mail outside Spam and Trash, shown calendars from 30 days ago to a year ahead, and transactions in Money. It shows up to ten matches per group. `/` still searches mail. Pick a transaction to open that exact entry, or open **Money** (`g m`) for the ledger. Edits go straight to the same ledger as bank sync and finance assistants.
+**Find** (`⌘⇧F` on Mac, `Ctrl+Shift+F` elsewhere) searches local mail outside Spam and Trash, shown calendars from 30 days ago to a year ahead, and transactions in Money. It shows up to ten matches per group. `/` still searches mail. Pick a transaction to open that exact entry, or open **Money** (`g m`) for the ledger. An entry opens beside its list, as mail does, and has its own address, so Back, Forward and refresh work there too. What you search or type never goes into the address.
+
+Nothing is written until you save. Go to Mail to check a receipt halfway through a memo, and the edit waits as you left it: the sidebar lists it under Money with its payee and date. If the entry changed in the meantime, Tern shows both versions instead of overwriting one. Unfinished edits live in memory only, so closing the tab, signing out or unlinking Money drops them. A saved edit goes to the same ledger as bank sync and finance assistants.
+
+Money's settings (currency, connections, payees, rules, export) are in Tern's **Settings → Money**. Press `?` in Money for its keys.
 
 Find matches the title shown in each Money result. For example, try **Income** for an imported deposit, or **Transfer** for a transfer. Notes, raw bank text and account names aren't searched here. For the ledger's usual search and filters, open **Money → Transactions**.
 
