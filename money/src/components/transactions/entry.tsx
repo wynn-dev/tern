@@ -7,13 +7,7 @@ import {
   useState,
 } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import {
-  ArrowLeftIcon,
-  ChevronDownIcon,
-  MailSearchIcon,
-  Trash2Icon,
-  XIcon,
-} from "lucide-react"
+import { ArrowLeftIcon, MailSearchIcon, Trash2Icon, XIcon } from "lucide-react"
 import { onResume } from "@/embedded/navigation"
 import { AccountDot } from "@/components/account-dot"
 import { AmountInput } from "@/components/amount-input"
@@ -22,20 +16,14 @@ import { Money } from "@/components/money"
 import { PayeePicker } from "@/components/payee-picker"
 import { sourceName } from "@/components/source-label"
 import { EmptyState, SectionError } from "@/components/states"
+import { Action, DatePicker, Line, Part, QUIET } from "@/components/detail"
 import { Button } from "@/components/ui/button"
-import { Calendar } from "@/components/ui/calendar"
 import {
   InputGroup,
   InputGroupAddon,
   InputGroupInput,
   InputGroupText,
 } from "@/components/ui/input-group"
-import { Kbd } from "@/components/ui/kbd"
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover"
 import {
   Select,
   SelectContent,
@@ -44,21 +32,14 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip"
 import { ApiError, queries } from "@/lib/api"
 import { openPalette } from "@/lib/commands"
 import {
   currencySymbol,
   formatAmountInput,
   formatDate,
-  formatDayHeading,
   formatDayTime,
   formatMoney,
-  today,
 } from "@/lib/format"
 import { embedded } from "@/lib/platform"
 import { cn } from "@/lib/utils"
@@ -85,10 +66,6 @@ import type { PayeeChoice } from "@/components/payee-picker"
 import type { Account, Transaction } from "@/shared/types"
 import type { Draft, EntryId } from "./drafts"
 import type { Values } from "./values"
-
-/** A value that reads as text and shows it can be changed when pointed at. */
-const QUIET =
-  "-ml-2 h-8 w-fit max-w-full justify-start gap-1 border-transparent bg-transparent! px-2 text-[13px] font-normal text-foreground shadow-none hover:bg-accent! aria-expanded:bg-accent! max-md:h-10 [&>svg]:opacity-0 [&>svg]:transition-opacity hover:[&>svg]:opacity-100 focus-visible:[&>svg]:opacity-100 aria-expanded:[&>svg]:opacity-100"
 
 const LABELS: Record<keyof Values, string> = {
   date: "Date",
@@ -177,10 +154,8 @@ export function EntryPane({
     base: t,
     initial: initialValues(t, defaultAccountId, currency),
   })
-  const change = (
-    patch: Partial<Values>,
-    rest?: Pick<Draft, "followsRate">
-  ) => changeDraft(id, initial, patch, rest)
+  const change = (patch: Partial<Values>, rest?: Pick<Draft, "followsRate">) =>
+    changeDraft(id, initial, patch, rest)
   const submit = async () => {
     const mine = getDraft(id)
     if (!mine || mine.saving || mine.theirs) return
@@ -319,37 +294,6 @@ export function EntryPane({
         />
       )}
     </section>
-  )
-}
-
-function Action({
-  label,
-  keys,
-  onClick,
-  children,
-}: {
-  label: string
-  keys?: string
-  onClick: () => void
-  children: ReactNode
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="max-md:size-10"
-          aria-label={label}
-          onClick={onClick}
-        >
-          {children}
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent>
-        {label} {keys && <Kbd>{keys}</Kbd>}
-      </TooltipContent>
-    </Tooltip>
   )
 }
 
@@ -500,7 +444,8 @@ function Fields({
     }
     // Received is in the destination's currency: a different one needs its
     // own amount, not the old one.
-    const next = category?.type === "transfer" ? currency(category.accountId) : null
+    const next =
+      category?.type === "transfer" ? currency(category.accountId) : null
     onChange({ category, ...(next !== into && { received: "" }) })
   }
 
@@ -704,68 +649,6 @@ function Clear({ label, onClick }: { label: string; onClick: () => void }) {
   )
 }
 
-function Line({
-  label,
-  htmlFor,
-  children,
-}: {
-  label: string
-  htmlFor: string
-  children: ReactNode
-}) {
-  return (
-    <div className="group/line flex min-h-8 max-md:min-h-10">
-      <label
-        htmlFor={htmlFor}
-        className="w-24 shrink-0 py-1.5 text-[13px] leading-5 text-muted-foreground max-md:py-2.5"
-      >
-        {label}
-      </label>
-      <div className="flex min-w-0 flex-1 items-center">{children}</div>
-    </div>
-  )
-}
-
-function DatePicker({
-  id,
-  value,
-  onChange,
-}: {
-  id: string
-  value: string
-  onChange: (value: string) => void
-}) {
-  const [open, setOpen] = useState(false)
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          id={id}
-          variant="ghost"
-          aria-label={`Date: ${formatDate(value)}. Change`}
-          className={cn(QUIET, "text-[14px] tabular-nums")}
-        >
-          {formatDayHeading(value)}
-          <ChevronDownIcon className="text-muted-foreground" />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="start" className="w-auto p-1">
-        <Calendar
-          mode="single"
-          weekStartsOn={1}
-          selected={new Date(`${value}T00:00:00`)}
-          defaultMonth={new Date(`${value}T00:00:00`)}
-          onSelect={(date) => {
-            if (!date) return
-            onChange(today(date))
-            setOpen(false)
-          }}
-        />
-      </PopoverContent>
-    </Popover>
-  )
-}
-
 /**
  * What a transfer into an account in another currency brings in, following
  * that day's ECB rate while the entry is edited and nobody has typed one.
@@ -823,23 +706,15 @@ function Received({
   )
 }
 
-function Part({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="mt-6 border-t pt-4 text-[13px]">
-      <h3 className="mb-2 text-[12px] font-medium text-muted-foreground">
-        {title}
-      </h3>
-      {children}
-    </section>
-  )
-}
-
 /** What the bank (or the file) sent, read-only. */
 function FromYourBank({ t }: { t: Transaction }) {
   const bankId = t.importedId?.startsWith("row:") ? null : t.importedId
   const facts = [
     ["Description", t.importedPayee],
-    ["Booked", t.bookedDate !== t.date && t.bookedDate && formatDate(t.bookedDate)],
+    [
+      "Booked",
+      t.bookedDate !== t.date && t.bookedDate && formatDate(t.bookedDate),
+    ],
     ["Reference", bankId],
   ].filter(([, value]) => value)
   if (!facts.length) return null

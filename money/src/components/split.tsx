@@ -1,9 +1,11 @@
 // The one page shape Money shares with Mail: a list of its own scroll at the
 // left, and beside it what the list leads to. Where both don't fit, the page
 // is one column, or the open side has it to itself.
-import { forwardRef, useLayoutEffect, useRef, useState } from "react"
+import { forwardRef, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { createLink } from "@tanstack/react-router"
+import { ArrowLeftIcon } from "lucide-react"
 import type { ComponentPropsWithoutRef, ReactNode, UIEvent } from "react"
+import { Action } from "@/components/detail"
 import { usePlaceMemory } from "@/embedded/place"
 import { cn } from "@/lib/utils"
 
@@ -164,26 +166,49 @@ export function Scroller({
   )
 }
 
-/** What a list leads to, set as an open email: a bar, and one readable column under it. */
+/**
+ * What a list leads to, set as an open email: a bar, and one readable column
+ * under it. With `onClose` it is one of the list's rows, open.
+ */
 export function Pane({
   label,
   bar,
+  foot,
+  onClose,
   stacked = false,
   children,
 }: {
   label: string
   bar?: ReactNode
+  /** Kept in sight under the column, such as Save. */
+  foot?: ReactNode
+  onClose?: () => void
   /** Part of a single column: no scroll or bar of its own. */
   stacked?: boolean
   children: ReactNode
 }) {
   const body = (
-    <div className="@container mx-auto w-full max-w-[860px] px-8 max-md:px-5">
+    <div
+      className={cn(
+        "@container mx-auto w-full px-8 max-md:px-5",
+        onClose ? "max-w-[640px] pt-6 max-md:pt-2" : "max-w-[860px]"
+      )}
+    >
       {children}
     </div>
   )
-  const top = bar && (
-    <header className="flex h-14 shrink-0 items-center gap-2 px-8 max-md:px-5">
+  const top = (bar || onClose) && (
+    <header
+      className={cn(
+        "flex h-14 shrink-0 items-center",
+        onClose ? "gap-0.5 px-5 max-md:px-2" : "gap-2 px-8 max-md:px-5"
+      )}
+    >
+      {onClose && (
+        <Action label="Close" keys="Esc" onClick={onClose}>
+          <ArrowLeftIcon />
+        </Action>
+      )}
       {bar}
     </header>
   )
@@ -195,11 +220,65 @@ export function Pane({
       </section>
     )
   return (
-    <section aria-label={label} className="flex min-w-0 flex-1 flex-col">
+    <section
+      aria-label={label}
+      tabIndex={-1}
+      className="flex min-w-0 flex-1 flex-col bg-background outline-none"
+    >
       {top}
-      <Scroller name="pane">{body}</Scroller>
+      <Scroller name={onClose ? `pane-${label}` : "pane"}>{body}</Scroller>
+      {foot}
     </section>
   )
+}
+
+/**
+ * Mail's keys for a list and what it opens: j and k (or the arrows) go from
+ * row to row, opening each while one is open, and Esc leaves a field, then
+ * the row.
+ */
+export function useRowKeys(close?: () => void) {
+  const keys = useRef<(e: KeyboardEvent) => void>(undefined)
+  keys.current = (e) => {
+    const target = e.target as HTMLElement
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return
+    if (
+      target.closest?.(
+        "[role=dialog],[role=alertdialog],[role=menu],[role=listbox],[role=radiogroup]"
+      ) ||
+      document.querySelector(
+        "[role=dialog][data-state=open],[role=alertdialog][data-state=open]"
+      )
+    )
+      return
+    const typing = target.closest?.("input,textarea,select,[contenteditable]")
+    if (e.key === "Escape") {
+      if (typing) {
+        // out of the field; what was typed stays
+        target.blur()
+        target.closest<HTMLElement>("section[tabindex]")?.focus()
+      } else if (close) close()
+      else return
+      return e.preventDefault()
+    }
+    const by = { j: 1, ArrowDown: 1, k: -1, ArrowUp: -1 }[e.key]
+    if (!by || typing) return
+    const rows = [...document.querySelectorAll<HTMLElement>("[data-row]")]
+    const open = rows.findIndex((row) => row.ariaCurrent)
+    const at =
+      open < 0 ? rows.indexOf(document.activeElement as HTMLElement) : open
+    const next = rows[at < 0 ? 0 : at + by]
+    if (!next) return
+    e.preventDefault()
+    next.focus({ preventScroll: true })
+    next.scrollIntoView({ block: "nearest" })
+    if (open >= 0) next.click()
+  }
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => keys.current?.(e)
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [])
 }
 
 /** A group of rows under its name, as the days in a mailbox. */
@@ -278,6 +357,7 @@ export const RowLink = createLink(
       <a
         ref={ref}
         aria-current={selected || undefined}
+        data-row
         {...props}
         className={cn(
           ROW,

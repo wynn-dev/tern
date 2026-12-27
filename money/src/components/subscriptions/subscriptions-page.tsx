@@ -8,31 +8,48 @@ import {
   useDismissSuggestion,
   useUpdateSubscription,
 } from "./queries"
-import { RenewalStrip } from "./renewal-strip"
-import { SubscriptionSheet } from "./subscription-sheet"
+import { RenewalCalendar } from "./renewal-calendar"
+import { SubscriptionPane, useEdits } from "./subscription"
 import type {
   Subscription,
   SubscriptionSuggestion,
   Subscriptions,
 } from "@/shared/subscriptions"
+import { DraftMark } from "@/components/detail"
 import { Money } from "@/components/money"
-import { Page } from "@/components/page"
-import { EmptyState, QueryState } from "@/components/states"
+import {
+  Group,
+  ListHeader,
+  Pane,
+  RowLink,
+  Split,
+  useRowKeys,
+} from "@/components/split"
+import {
+  EmptyState,
+  SectionError,
+  SkeletonFigure,
+  SkeletonRows,
+} from "@/components/states"
 import { Button } from "@/components/ui/button"
-import { Skeleton } from "@/components/ui/skeleton"
 import { queries } from "@/lib/api"
 import { useCommand } from "@/lib/commands"
-import { formatDate, formatMoney, today as localToday } from "@/lib/format"
-import { cn } from "@/lib/utils"
+import {
+  formatDate,
+  formatMoney,
+  formatMonth,
+  monthOf,
+  today as localToday,
+} from "@/lib/format"
 
-/** Which subscription the sheet shows: one by id, a new one, or none. */
+/** Which subscription is open: one by id, a new one, or none. */
 export type Open = number | "new" | undefined
 
 /**
- * Subscriptions: what they cost a month and a year, what renews when (the
- * strip), the charges Florin found that look like subscriptions, and the
- * list to change them. Tracking is Florin's alone: nothing here touches the
- * ledger or the provider.
+ * Subscriptions: what's tracked, soonest renewal first, beside what it all
+ * costs, when it renews and the charges Money found that look like more of
+ * them; or beside the one that is open. Tracking is Money's alone: nothing
+ * here touches the ledger or the provider.
  */
 export function SubscriptionsPage({
   open,
@@ -43,12 +60,10 @@ export function SubscriptionsPage({
 }) {
   const query = useQuery(queries.subscriptions())
   const update = useUpdateSubscription()
+  const { data } = query
+  const close = () => onOpenChange(undefined)
   useCommand("add-subscription", () => onOpenChange("new"))
-
-  const subscription =
-    typeof open === "number"
-      ? (query.data?.subscriptions.find((s) => s.id === open) ?? null)
-      : null
+  useRowKeys(open === undefined ? undefined : close)
 
   function setActive(s: Subscription, active: boolean) {
     update.mutate(
@@ -70,265 +85,264 @@ export function SubscriptionsPage({
     )
   }
 
-  return (
-    <Page
-      title="Subscriptions"
-      actions={
-        <Button size="sm" onClick={() => onOpenChange("new")}>
-          <PlusIcon />
-          <span className="sm:hidden">Add</span>
-          <span className="hidden sm:inline">Add subscription</span>
-        </Button>
-      }
-    >
-      <QueryState
-        query={query}
-        error="Couldn't load subscriptions."
-        skeleton={<PageSkeleton />}
+  const header = {
+    title: "Subscriptions",
+    actions: (
+      <Button
+        size="sm"
+        variant="outline"
+        className="max-md:h-9"
+        onClick={() => onOpenChange("new")}
       >
-        {(data) => (
-          <Content
-            data={data}
-            onOpen={(s) => onOpenChange(s.id)}
-            onAdd={() => onOpenChange("new")}
-            onRestore={(s) => setActive(s, true)}
-          />
-        )}
-      </QueryState>
-      {/* Adding needs no list: if it failed to load, use this device's date. */}
-      {(query.data || query.isError) && (
-        <SubscriptionSheet
-          open={open === "new" || subscription !== null}
-          onOpenChange={(o) => !o && onOpenChange(undefined)}
-          subscription={subscription}
-          today={query.data?.today ?? localToday()}
-          onStop={(s) => setActive(s, false)}
-          onRestore={(s) => setActive(s, true)}
+        <PlusIcon /> Add
+      </Button>
+    ),
+  }
+  const subscription = data?.subscriptions.find((s) => s.id === open)
+  // Adding needs no list: if it failed to load, use this device's date.
+  const opened =
+    open === "new" ? (
+      (data || query.isError) && (
+        <SubscriptionPane
+          key="new"
+          subscription={null}
+          today={data?.today ?? localToday()}
+          onClose={close}
+          onAdded={onOpenChange}
+          onActive={setActive}
         />
+      )
+    ) : subscription ? (
+      <SubscriptionPane
+        key={subscription.id}
+        subscription={subscription}
+        today={data!.today}
+        onClose={close}
+        onAdded={onOpenChange}
+        onActive={setActive}
+      />
+    ) : (
+      open !== undefined &&
+      data && (
+        <Pane label="Subscription" onClose={close}>
+          <EmptyState title="This subscription is gone" />
+        </Pane>
+      )
+    )
+
+  if (data && !data.subscriptions.length && !data.suggestions.length && !opened)
+    return (
+      <div className="flex flex-1 flex-col">
+        <ListHeader {...header} />
+        <EmptyState
+          title="No subscriptions yet"
+          description="Add what you pay for regularly. Money also looks for repeating charges as entries come in."
+        >
+          <Button onClick={() => onOpenChange("new")}>Add subscription</Button>
+        </EmptyState>
+      </div>
+    )
+
+  const list = data ? (
+    <Tracked data={data} open={open} />
+  ) : query.isError ? (
+    <SectionError
+      message="Couldn’t load subscriptions."
+      onRetry={() => void query.refetch()}
+      retrying={query.isFetching}
+    />
+  ) : (
+    <SkeletonRows rows={6} className="pt-8 pr-5 pl-8" />
+  )
+  const cost = {
+    label: "What they cost",
+    bar: <h2 className="text-headline">What they cost</h2>,
+  }
+  const rest = data && (
+    <>
+      {data.totals.length > 0 && <RenewalCalendar data={data} />}
+      {data.suggestions.length > 0 && (
+        <Suggestions suggestions={data.suggestions} onOpen={onOpenChange} />
       )}
-    </Page>
+    </>
+  )
+  return (
+    <Split
+      {...header}
+      list={list}
+      pane={
+        opened || (
+          <Pane {...cost}>
+            {data ? <Cost data={data} /> : <SkeletonFigure className="pt-5" />}
+            {rest}
+          </Pane>
+        )
+      }
+      covered={open !== undefined}
+      stack={
+        open === undefined ? (
+          <>
+            {data && (
+              <Pane label={cost.label} stacked>
+                <Cost data={data} />
+              </Pane>
+            )}
+            {list}
+            <Pane label="Coming up" stacked>
+              {rest}
+            </Pane>
+          </>
+        ) : undefined
+      }
+    />
   )
 }
 
-function Content({
-  data,
-  onOpen,
-  onAdd,
-  onRestore,
-}: {
-  data: Subscriptions
-  onOpen: (s: Subscription) => void
-  onAdd: () => void
-  onRestore: (s: Subscription) => void
-}) {
-  const active = data.subscriptions
-    .filter((s) => s.active)
-    .sort(
-      (a, b) =>
-        a.nextRenewal.localeCompare(b.nextRenewal) ||
-        a.name.localeCompare(b.name)
-    )
-  const stopped = data.subscriptions
-    .filter((s) => !s.active)
-    .sort((a, b) => a.name.localeCompare(b.name))
-
-  if (!active.length && !stopped.length && !data.suggestions.length)
-    return (
-      <EmptyState
-        title="No subscriptions yet"
-        description="Add what you pay for regularly. Money also looks for repeating charges as transactions come in."
-        className="py-24"
-      >
-        <Button onClick={onAdd}>Add subscription</Button>
-      </EmptyState>
-    )
-
-  return (
-    <div className="flex flex-col gap-10 md:gap-12">
-      {active.length > 0 ? (
-        <>
-          <Summary data={data} count={active.length} />
-          <RenewalStrip data={data} onOpen={onOpen} />
-        </>
-      ) : (
-        <div className="flex flex-col gap-1 pt-2">
-          <p className="text-title">Nothing tracked yet</p>
-          <p className="text-sm text-muted-foreground">
-            {data.suggestions.length
-              ? "Start with what Money found in your transactions, or add one."
-              : "Add what you pay for regularly."}
-          </p>
-        </div>
-      )}
-      <div className="flex flex-col gap-10 lg:grid lg:grid-cols-12 lg:items-start lg:gap-12">
-        {data.suggestions.length > 0 && (
-          <Suggestions
-            suggestions={data.suggestions}
-            onOpen={onOpen}
-            className={cn(
-              // Beside what's tracked; first when nothing is yet.
-              active.length ? "order-2 lg:col-span-4" : "lg:col-span-8"
-            )}
-          />
-        )}
-        <div
-          className={cn(
-            "order-1 flex flex-col gap-10 lg:col-span-8",
-            !active.length && !stopped.length && "hidden"
-          )}
-        >
-          {active.length > 0 && (
-            <List subscriptions={active} today={data.today} onOpen={onOpen} />
-          )}
-          {stopped.length > 0 && (
-            <Stopped
-              subscriptions={stopped}
-              onOpen={onOpen}
-              onRestore={onRestore}
-            />
-          )}
-        </div>
-      </div>
-    </div>
-  )
+/** Each currency's own figure: "€251.88 + US$6.99". */
+function Sums({ sums }: { sums: [currency: string, cents: number][] }) {
+  return sums.map(([currency, cents], i) => (
+    <span key={currency}>
+      {i > 0 && " + "}
+      <Money cents={cents} currency={currency} />
+    </span>
+  ))
 }
 
 /**
- * The lead: per month, large, then per year and how many. Across currencies
- * the large figure is the estimate in the budget's currency, marked ≈, and
- * each currency's own total is spelled out under it.
+ * What they cost a month, large, then a year. Across currencies the large
+ * figure is the estimate in the budget's currency, marked ≈, beside each
+ * currency's own total; without a rate for it, only those.
  */
-function Summary({ data, count }: { data: Subscriptions; count: number }) {
+function Cost({ data }: { data: Subscriptions }) {
   const total = combinedTotal(data)
-  const mixed = data.totals.length > 1
-  const lead = total ?? { ...data.totals[0], approximate: false }
-  return (
-    <section className="flex flex-col gap-1.5 pt-2" aria-label="Cost">
-      <p className="flex flex-wrap items-baseline gap-x-2">
-        <span className="text-display">
-          {lead.approximate && (
-            <span className="mr-1 font-normal text-muted-foreground">≈</span>
-          )}
-          {formatMoney(lead.monthly, lead.currency)}
-        </span>
-        {!total &&
-          data.totals.slice(1).map((t) => (
-            <span key={t.currency} className="text-figure">
-              <span className="mr-1 font-normal text-muted-foreground">+</span>
-              {formatMoney(t.monthly, t.currency)}
-            </span>
-          ))}
-        <span className="text-muted-foreground">a month</span>
+  if (!data.totals.length)
+    return (
+      <p className="pt-5 text-sm text-muted-foreground max-md:pt-1">
+        Nothing tracked yet.{" "}
+        {data.suggestions.length
+          ? "Start with what Money found in your entries, or add one."
+          : "Add what you pay for regularly."}
       </p>
-      <p className="text-sm text-muted-foreground">
+    )
+  const approximate = total?.approximate && (
+    <span className="font-normal text-muted-foreground">≈ </span>
+  )
+  return (
+    <>
+      <p className="pt-5 text-display max-md:pt-1">
         {total ? (
           <>
-            {total.approximate && "≈ "}
-            <Money
-              cents={total.yearly}
-              currency={total.currency}
-              className="text-foreground"
-            />{" "}
-            a year
+            {approximate}
+            {formatMoney(total.monthly, total.currency)}
           </>
         ) : (
-          <>
-            {data.totals.map((t, i) => (
-              <span key={t.currency}>
-                {i > 0 && " + "}
-                <Money
-                  cents={t.yearly}
-                  currency={t.currency}
-                  className="text-foreground"
-                />
-              </span>
-            ))}{" "}
-            a year
-          </>
-        )}
-        {" · "}
-        {count} {count === 1 ? "subscription" : "subscriptions"}
+          <Sums sums={data.totals.map((t) => [t.currency, t.monthly])} />
+        )}{" "}
+        <span className="text-sm font-normal tracking-normal text-muted-foreground">
+          a month
+        </span>
       </p>
-      {mixed && total && (
-        <p className="text-sm text-muted-foreground">
-          {data.totals.map((t, i) => (
-            <span key={t.currency}>
-              {i > 0 && " + "}
-              <Money cents={t.monthly} currency={t.currency} />
-            </span>
-          ))}{" "}
-          a month at today's rates
+      <div className="mt-1.5 flex flex-wrap justify-between gap-x-4 text-sm text-muted-foreground tabular-nums">
+        <p>
+          {total ? (
+            <>
+              {approximate}
+              <span className="font-medium text-foreground">
+                {formatMoney(total.yearly, total.currency)}
+              </span>
+            </>
+          ) : (
+            <Sums sums={data.totals.map((t) => [t.currency, t.yearly])} />
+          )}{" "}
+          a year
         </p>
-      )}
-    </section>
+        {total?.approximate && (
+          <p className="text-[13px]">
+            <Sums sums={data.totals.map((t) => [t.currency, t.monthly])} /> a
+            month at today’s rates
+          </p>
+        )}
+      </div>
+    </>
   )
 }
 
-/** What's tracked, soonest renewal first. Click one to open it beside the list. */
-function List({
-  subscriptions,
-  today,
-  onOpen,
-}: {
-  subscriptions: Subscription[]
-  today: string
-  onOpen: (s: Subscription) => void
-}) {
+/** What's tracked under the month it next renews in, then what no longer is. */
+function Tracked({ data, open }: { data: Subscriptions; open: Open }) {
+  const edits = useEdits()
+  const groups = new Map<string, Subscription[]>()
+  const byRenewal = [...data.subscriptions].sort(
+    (a, b) =>
+      a.nextRenewal.localeCompare(b.nextRenewal) || a.name.localeCompare(b.name)
+  )
+  for (const s of byRenewal) {
+    if (!s.active) continue
+    const month = monthOf(s.nextRenewal)
+    groups.set(month, [...(groups.get(month) ?? []), s])
+  }
+  const stopped = data.subscriptions
+    .filter((s) => !s.active)
+    .sort((a, b) => a.name.localeCompare(b.name))
+  const row = (s: Subscription) => (
+    <RowLink
+      key={s.id}
+      to="/subscriptions"
+      search={{ s: s.id }}
+      replace={open !== undefined}
+      selected={open === s.id}
+      className={s.active ? undefined : "text-muted-foreground"}
+      name={s.name}
+      value={<Money cents={s.amount} currency={s.currency} />}
+      sub={
+        CADENCE[s.cadence].label +
+        (s.cadence === "monthly"
+          ? ""
+          : `, ${formatMoney(perMonth(s), s.currency)} a month`)
+      }
+      meta={
+        edits.has(s.id) ? (
+          <DraftMark />
+        ) : (
+          s.active && shortDate(s.nextRenewal, data.today)
+        )
+      }
+    />
+  )
   return (
-    <section className="flex flex-col" aria-labelledby="tracking">
-      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-6 border-b pb-2 text-xs text-muted-foreground md:grid-cols-[minmax(0,1fr)_5.5rem_4rem_6.5rem_6.5rem]">
-        <h2 id="tracking" className="text-sm font-medium text-foreground">
-          Tracking
-        </h2>
-        <span className="hidden md:block">Every</span>
-        <span className="hidden md:block">Next</span>
-        <span className="hidden text-right md:block">Charge</span>
-        <span className="text-right">Per month</span>
-      </div>
-      <ul>
-        {subscriptions.map((s) => (
-          <li key={s.id}>
-            <button
-              type="button"
-              onClick={() => onOpen(s)}
-              className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-6 border-b border-border/60 py-2.5 text-left text-sm transition-colors outline-none hover:bg-accent/60 focus-visible:bg-accent md:grid-cols-[minmax(0,1fr)_5.5rem_4rem_6.5rem_6.5rem] md:py-2"
-            >
-              <span className="flex min-w-0 flex-col">
-                <span className="truncate">{s.name}</span>
-                <span className="truncate text-xs text-muted-foreground md:hidden">
-                  {CADENCE[s.cadence].label} · next{" "}
-                  {shortDate(s.nextRenewal, today)}
-                </span>
+    <>
+      {edits.has("new") && (
+        <RowLink
+          to="/subscriptions"
+          search={{ s: "new" }}
+          replace={open !== undefined}
+          selected={open === "new"}
+          name={edits.get("new")?.name || "New subscription"}
+          sub="Not added yet"
+          meta={<DraftMark />}
+        />
+      )}
+      {[...groups].map(([month, subscriptions]) => {
+        const sums = new Map<string, number>()
+        for (const s of subscriptions)
+          sums.set(s.currency, (sums.get(s.currency) ?? 0) + s.amount)
+        return (
+          <Group
+            key={month}
+            title={`Renews in ${formatMonth(month)}`}
+            action={
+              <span>
+                <Sums sums={[...sums]} />
               </span>
-              <span className="hidden text-muted-foreground md:block">
-                {CADENCE[s.cadence].label}
-              </span>
-              <span className="hidden whitespace-nowrap tabular-nums md:block">
-                {shortDate(s.nextRenewal, today)}
-              </span>
-              <Money
-                cents={s.amount}
-                currency={s.currency}
-                className="hidden text-right md:block"
-              />
-              <span className="flex flex-col items-end">
-                <Money
-                  cents={perMonth(s)}
-                  currency={s.currency}
-                  className="text-right text-muted-foreground max-md:text-foreground"
-                />
-                {s.cadence !== "monthly" && (
-                  <span className="text-xs text-muted-foreground md:hidden">
-                    {formatMoney(s.amount, s.currency)}{" "}
-                    {CADENCE[s.cadence].label.toLowerCase()}
-                  </span>
-                )}
-              </span>
-            </button>
-          </li>
-        ))}
-      </ul>
-    </section>
+            }
+          >
+            {subscriptions.map(row)}
+          </Group>
+        )
+      })}
+      {stopped.length > 0 && (
+        <Group title="Not tracking">{stopped.map(row)}</Group>
+      )}
+    </>
   )
 }
 
@@ -340,11 +354,9 @@ function List({
 function Suggestions({
   suggestions,
   onOpen,
-  className,
 }: {
   suggestions: SubscriptionSuggestion[]
-  onOpen: (s: Subscription) => void
-  className?: string
+  onOpen: (id: number) => void
 }) {
   const create = useCreateSubscription()
   const dismiss = useDismissSuggestion()
@@ -364,7 +376,7 @@ function Suggestions({
       {
         onSuccess: (created) =>
           toast.success(`Tracking ${s.name}`, {
-            action: { label: "Edit", onClick: () => onOpen(created) },
+            action: { label: "Edit", onClick: () => onOpen(created.id) },
           }),
         onError: (e) => toast.error(e.message),
         onSettled: () => setBusy(null),
@@ -391,24 +403,13 @@ function Suggestions({
   }
 
   return (
-    <section
-      className={cn("@container flex flex-col", className)}
-      aria-labelledby="found"
-    >
-      <div className="flex flex-col gap-0.5 border-b pb-2">
-        <div className="flex items-baseline justify-between gap-4">
-          <h2 id="found" className="text-sm font-medium">
-            Possible subscriptions
-          </h2>
-          <span className="text-xs text-muted-foreground tabular-nums">
-            {suggestions.length}
-          </span>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          Repeating charges in your transactions. They count once you track
-          them.
-        </p>
-      </div>
+    <section className="mt-7 border-t pt-5" aria-labelledby="found">
+      <h3 id="found" className="text-title">
+        Possible subscriptions
+      </h3>
+      <p className="mt-0.5 mb-1 text-[13px] text-muted-foreground">
+        Repeating charges in your entries. They count once you track them.
+      </p>
       <ul>
         {suggestions.map((s) => (
           <SuggestionRow
@@ -437,28 +438,32 @@ function SuggestionRow({
 }) {
   const varies = new Set(s.charges.map((c) => c.amount)).size > 1
   return (
-    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-1 border-b border-rule py-2.5 @lg:grid-cols-[minmax(0,1fr)_auto_auto]">
-      <span className="truncate text-sm font-medium">{s.name}</span>
-      <Money cents={s.amount} currency={s.currency} className="text-sm" />
-      <div className="col-span-2 row-start-2 flex min-w-0 flex-wrap gap-x-1 text-xs text-muted-foreground @lg:col-span-1">
-        <span className="truncate">
-          {CADENCE[s.cadence].label} · {s.accountName} ·
-        </span>
-        <span className="tabular-nums">
-          Charged{" "}
+    <li className="flex flex-wrap items-center gap-x-4 gap-y-1.5 py-2">
+      <div className="min-w-56 flex-1">
+        <p className="flex items-baseline justify-between gap-3 leading-5">
+          <span className="truncate text-[14px] font-[525]">{s.name}</span>
+          <Money
+            cents={s.amount}
+            currency={s.currency}
+            className="text-[13px] font-medium"
+          />
+        </p>
+        <p className="text-[12px] leading-[18px] text-muted-foreground tabular-nums">
+          {CADENCE[s.cadence].label} from {s.accountName}, last on{" "}
           {s.charges
             .map(
               (c) =>
                 formatDate(c.date) +
-                (varies ? ` ${formatMoney(c.amount, s.currency)}` : "")
+                (varies ? ` (${formatMoney(c.amount, s.currency)})` : "")
             )
             .join(", ")}
-        </span>
+        </p>
       </div>
-      <div className="col-span-2 row-start-3 flex gap-1 @lg:col-span-1 @lg:col-start-3 @lg:row-span-2 @lg:row-start-1 @lg:self-center">
+      <div className="flex gap-1">
         <Button
           size="sm"
           variant="outline"
+          className="max-md:h-10"
           aria-label={`Track ${s.name}`}
           onClick={onTrack}
           disabled={busy}
@@ -468,7 +473,7 @@ function SuggestionRow({
         <Button
           size="sm"
           variant="ghost"
-          className="text-muted-foreground"
+          className="text-muted-foreground max-md:h-10"
           aria-label={`Dismiss ${s.name}`}
           onClick={onDismiss}
           disabled={busy}
@@ -477,73 +482,5 @@ function SuggestionRow({
         </Button>
       </div>
     </li>
-  )
-}
-
-/** Stopped ones stay listed, quietly, to look back at or track again. */
-function Stopped({
-  subscriptions,
-  onOpen,
-  onRestore,
-}: {
-  subscriptions: Subscription[]
-  onOpen: (s: Subscription) => void
-  onRestore: (s: Subscription) => void
-}) {
-  return (
-    <section className="flex flex-col" aria-labelledby="stopped">
-      <h2
-        id="stopped"
-        className="border-b pb-2 text-sm font-medium text-muted-foreground"
-      >
-        Not tracking
-      </h2>
-      <ul>
-        {subscriptions.map((s) => (
-          <li
-            key={s.id}
-            className="flex items-center gap-4 border-b border-border/60 text-sm text-muted-foreground"
-          >
-            <button
-              type="button"
-              onClick={() => onOpen(s)}
-              className="flex min-w-0 flex-1 items-baseline gap-4 py-2 text-left hover:text-foreground"
-            >
-              <span className="min-w-0 flex-1 truncate">{s.name}</span>
-              <span className="whitespace-nowrap tabular-nums">
-                {formatMoney(s.amount, s.currency)}{" "}
-                {CADENCE[s.cadence].label.toLowerCase()}
-              </span>
-            </button>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="-mr-2.5"
-              aria-label={`Track ${s.name} again`}
-              onClick={() => onRestore(s)}
-            >
-              Track again
-            </Button>
-          </li>
-        ))}
-      </ul>
-    </section>
-  )
-}
-
-function PageSkeleton() {
-  return (
-    <div className="flex flex-col gap-10 pt-2" aria-hidden>
-      <div className="flex flex-col gap-2">
-        <Skeleton className="h-10 w-48" />
-        <Skeleton className="h-4 w-56" />
-      </div>
-      <Skeleton className="h-28 w-full" />
-      <div className="flex flex-col gap-3">
-        {Array.from({ length: 4 }, (_, i) => (
-          <Skeleton key={i} className="h-5 w-full" />
-        ))}
-      </div>
-    </div>
   )
 }
