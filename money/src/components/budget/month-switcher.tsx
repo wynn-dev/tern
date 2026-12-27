@@ -27,7 +27,7 @@ export function MonthSwitcher({ month }: { month: string }) {
         <Button
           variant="ghost"
           size="icon-lg"
-          className="size-7 text-muted-foreground max-md:size-10"
+          className="size-7 text-muted-foreground max-md:size-10 @max-[280px]/header:size-7"
           asChild
         >
           <Link
@@ -51,7 +51,16 @@ export function MonthSwitcher({ month }: { month: string }) {
               variant="ghost"
               className="h-7 px-1 text-[13px] font-medium text-foreground tabular-nums max-md:h-10"
             >
-              {formatMonth(month)}
+              <span className="@max-[360px]/header:hidden">
+                {formatMonth(month)}
+              </span>
+              <span className="hidden @max-[360px]/header:inline">
+                {formatMonthShort(month)}
+                <span className="@max-[280px]/header:hidden">
+                  {" "}
+                  {month.slice(0, 4)}
+                </span>
+              </span>
             </Button>
           </PopoverTrigger>
           <PopoverContent align="start" className="w-64 gap-2 p-2">
@@ -119,7 +128,7 @@ export function MonthSwitcher({ month }: { month: string }) {
         <Button
           variant="ghost"
           size="icon-lg"
-          className="size-7 text-muted-foreground max-md:size-10"
+          className="size-7 text-muted-foreground max-md:size-10 @max-[280px]/header:size-7"
           asChild
         >
           <Link

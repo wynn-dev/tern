@@ -1,7 +1,14 @@
 import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import { completeTotal, dates } from "./comparison"
-import { Explorer, Headline, ReportFrame, useChartHeight } from "./report-frame"
+import {
+  Explorer,
+  FACT,
+  Figures,
+  Headline,
+  ReportFrame,
+  useChartHeight,
+} from "./report-frame"
 import { ReportTable } from "./report-table"
 import type { ExplorerProps } from "./report-frame"
 import type { ReportColumn } from "./report-table"
@@ -21,6 +28,7 @@ import {
   formatPercent,
   formatQuantity,
 } from "@/lib/format"
+import { cn } from "@/lib/utils"
 
 const SECTIONS = [
   { label: "Cash", rows: (a: NetWorthAccount) => a.group === "cash" },
@@ -79,7 +87,7 @@ function Worth({
   return (
     <>
       <Headline
-        label={`${report.leftOut.length ? "Partial net worth" : "Net worth"} · ${formatDate(last.date)}`}
+        label={`${report.leftOut.length ? "Partial net worth" : "Net worth"} on ${formatDate(last.date)}`}
         value={money(last.netWorth)}
         detail={
           change === null
@@ -100,6 +108,20 @@ function Worth({
         length={points.length}
         label={formatDate(selected.date)}
         select={(i) => onPoint(points[i].date)}
+        table={
+          <Figures
+            title="All movements"
+            note={`${dates(report)}, in ${currency}`}
+          >
+            <ReportTable
+              rows={accounts}
+              rowKey={(a) => a.id}
+              sections={SECTIONS}
+              defaultSort={{ id: "end", desc: true }}
+              columns={columns(currency)}
+            />
+          </Figures>
+        }
         plot={
           <AreaTrend
             data={points.map((p) => ({
@@ -132,47 +154,54 @@ function Worth({
           />
         }
       >
-        {points.length > 1 && (
-          <p className="text-figure">{money(selected.netWorth)}</p>
-        )}
-        <p className="mt-1 text-xs text-muted-foreground">
-          {report.missingRates && "Known balances · "}
-          {money(selected.assets)} assets − {money(selected.liabilities)} debt
-        </p>
-        <div
-          className="mt-4 border-t pt-3 text-sm tabular-nums"
-          aria-live="polite"
-        >
+        {[
+          ["Assets", selected.assets],
+          ["Debt", -selected.liabilities],
+        ].map(([name, value]) => (
+          <div key={name} className={FACT}>
+            <span>{name}</span>
+            <span>{money(value as number)}</span>
+          </div>
+        ))}
+        <div className={cn(FACT, "border-t font-medium")}>
+          <span>
+            {report.missingRates ? "Net worth, known balances" : "Net worth"}
+          </span>
+          <span>{money(selected.netWorth)}</span>
+        </div>
+        <div className="mt-4 border-t pt-1.5" aria-live="polite">
           {detail.isError ? (
             <SectionError
-              message="Couldn't load movements."
+              message="Couldn’t load movements."
               onRetry={() => void detail.refetch()}
             />
           ) : !detail.data ? (
-            "Loading movements…"
+            <p className="py-1.5 text-muted-foreground">Loading movements…</p>
           ) : delta === null || !matches ? (
-            "Not enough comparable balances for this period."
+            <p className="py-1.5 text-muted-foreground">
+              Not enough comparable balances for this period.
+            </p>
           ) : (
             <>
-              <div className="mb-1 flex flex-wrap justify-between gap-1 font-medium">
+              <div className={cn(FACT, "font-medium")}>
                 <span>Since {formatDate(addDays(from, -1))}</span>
                 <span>{money(delta, true)}</span>
               </div>
               {drivers.length > 0 && (
-                <p className="text-xs text-muted-foreground">
+                <p className="pt-1 text-[12px] text-muted-foreground">
                   Largest movements
                 </p>
               )}
               {drivers.map((a) => (
                 <Link
-                  className="flex min-h-9 scroll-mb-28 items-center justify-between gap-2 hover:underline"
+                  className={cn(FACT, "group scroll-mb-28 outline-none")}
                   key={a.id}
                   to="/accounts/$id"
                   params={{ id: String(a.id) }}
                   // The account's entries for the same dates as this change.
                   search={{ register: { from, to: selected.date } }}
                 >
-                  <span className="truncate underline decoration-border underline-offset-4">
+                  <span className="truncate underline decoration-border underline-offset-4 group-hover:decoration-current group-focus-visible:decoration-current group-focus-visible:decoration-2">
                     {a.name}
                   </span>
                   <span>{money(a.change!, true)}</span>
@@ -181,26 +210,11 @@ function Worth({
             </>
           )}
         </div>
-        <p className="mt-2 text-xs text-muted-foreground">
-          Balance changes include deposits, valuations and exchange rates, not
-          just returns.
+        <p className="mt-2 text-[12px] text-muted-foreground">
+          Changes include deposits, valuations and exchange rates, not just
+          returns.
         </p>
       </Explorer>
-      <div className="min-w-0 space-y-2">
-        <h3 className="text-title">
-          All movements{" "}
-          <span className="font-sans text-[13px] font-normal text-muted-foreground">
-            · {dates(report)}
-          </span>
-        </h3>
-        <ReportTable
-          rows={accounts}
-          rowKey={(a) => a.id}
-          sections={SECTIONS}
-          defaultSort={{ id: "end", desc: true }}
-          columns={columns(currency)}
-        />
-      </div>
     </>
   )
 }
@@ -230,14 +244,14 @@ function columns(currency: string): ReportColumn<NetWorthAccount>[] {
             {a.name}
           </Link>
           {a.currency !== currency && (
-            <span className="text-muted-foreground"> · {a.currency}</span>
+            <span className="text-muted-foreground"> {a.currency}</span>
           )}
         </>
       ),
     },
     {
       id: "start",
-      header: `Start · ${currency}`,
+      header: "Start",
       value: (a) => a.start,
       cell: (a) => (
         <Converted
@@ -251,7 +265,7 @@ function columns(currency: string): ReportColumn<NetWorthAccount>[] {
     },
     {
       id: "end",
-      header: `End · ${currency}`,
+      header: "End",
       value: (a) => a.end,
       cell: (a) => (
         <Converted
@@ -265,7 +279,7 @@ function columns(currency: string): ReportColumn<NetWorthAccount>[] {
     },
     {
       id: "change",
-      header: `Change · ${currency}`,
+      header: "Change",
       value: (a) => a.change,
       cell: (a) =>
         a.change === null ? (
@@ -301,14 +315,14 @@ function Converted({
   if (!conversion) return text
   return (
     <details>
-      <summary className="cursor-pointer underline decoration-muted-foreground/50 decoration-dotted underline-offset-4">
+      <summary className="cursor-pointer list-none rounded-sm underline [&::-webkit-details-marker]:hidden decoration-muted-foreground/50 decoration-dotted underline-offset-4">
         {text}
       </summary>
       <div className="mt-1 text-xs text-muted-foreground">
         {formatMoney(conversion.amount, own)} ×{" "}
         {formatQuantity(conversion.rate, 6)}
         <br />
-        ECB · {formatDate(conversion.rateDate)}
+        ECB, {formatDate(conversion.rateDate)}
       </div>
     </details>
   )

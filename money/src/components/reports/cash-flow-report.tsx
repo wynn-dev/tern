@@ -31,7 +31,7 @@ function columns(currency: string): ReportColumn<CashFlowMonth>[] {
     signed = false
   ): ReportColumn<CashFlowMonth> => ({
     id,
-    header: `${header} · ${currency}`,
+    header,
     value: (m) => m[id],
     cell: (m) =>
       signed ? (

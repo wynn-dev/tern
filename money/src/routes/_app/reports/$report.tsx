@@ -11,7 +11,7 @@ import {
   validateReportSearch,
 } from "@/components/reports/search"
 import { SpendingReport } from "@/components/reports/spending-report"
-import { Page } from "@/components/page"
+import { Single, useSplit } from "@/components/split"
 import { Button } from "@/components/ui/button"
 import { EmptyState, SectionError, SkeletonChart } from "@/components/states"
 import type { ReportId, ReportSearch } from "@/components/reports/search"
@@ -70,11 +70,21 @@ function Reports() {
   // is titled by its report and has no switcher of its own.
   const shell = hostShell()
   const name = REPORTS.find((r) => r.id === report)?.label
+  const { frame, width } = useSplit()
+  const filters = (
+    <ReportFilters
+      search={search}
+      onChange={(next) => update({ ...next, group: undefined })}
+      accounts={offered ?? []}
+    />
+  )
   return (
-    <Page title={shell && name ? name : "Reports"}>
-      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-6 gap-y-2">
-        {/* Which report, as Mail's Unread · All and Calendar's views: one
-            quiet segmented row, never a second tab strip under the header. */}
+    <Single
+      title={shell && name ? name : "Reports"}
+      name={`report-${report}`}
+      beside={width >= 640 && filters}
+    >
+      <div ref={frame} className="flex flex-col gap-6 pt-1">
         {!shell && (
           <nav
             ref={strip}
@@ -113,52 +123,51 @@ function Reports() {
             ))}
           </nav>
         )}
-        <ReportFilters
-          search={search}
-          onChange={(next) => update({ ...next, group: undefined })}
-          accounts={offered ?? []}
-        />
-      </div>
-      {(!accounts.data && accounts.isError) ||
-      (!currency && settings.isError) ? (
-        <SectionError
-          message="Couldn't load report settings."
-          onRetry={() => {
-            void accounts.refetch()
-            void settings.refetch()
-          }}
-        />
-      ) : !currency || !offered ? (
-        <SkeletonChart height={280} />
-      ) : ignored?.length ? (
-        <EmptyState
-          title="Some selected accounts aren't covered"
-          description={
-            report === "cash-flow"
-              ? "Cash flow covers on-budget checking, savings and cash accounts."
-              : "Choose accounts covered by this report."
-          }
-        >
-          <Button
-            variant="outline"
-            onClick={() => update({ accounts: undefined })}
+        {width > 0 && width < 640 && (
+          // the first word stands under the title's
+          <div className="-mx-2 -mt-2 -mb-3">{filters}</div>
+        )}
+        {(!accounts.data && accounts.isError) ||
+        (!currency && settings.isError) ? (
+          <SectionError
+            message="Couldn't load report settings."
+            onRetry={() => {
+              void accounts.refetch()
+              void settings.refetch()
+            }}
+          />
+        ) : !currency || !offered ? (
+          <SkeletonChart height={280} />
+        ) : ignored?.length ? (
+          <EmptyState
+            title="Some selected accounts aren't covered"
+            description={
+              report === "cash-flow"
+                ? "Cash flow covers on-budget checking, savings and cash accounts."
+                : "Choose accounts covered by this report."
+            }
           >
-            Show all eligible accounts
-          </Button>
-        </EmptyState>
-      ) : report === "net-worth" ? (
-        <NetWorthReport {...explorer} currency={currency} />
-      ) : report === "spending" ? (
-        <SpendingReport
-          query={query}
-          currency={currency}
-          group={search.group}
-        />
-      ) : report === "income-expenses" ? (
-        <IncomeExpensesReport {...explorer} currency={currency} />
-      ) : (
-        <CashFlowReport {...explorer} currency={currency} />
-      )}
-    </Page>
+            <Button
+              variant="outline"
+              onClick={() => update({ accounts: undefined })}
+            >
+              Show all eligible accounts
+            </Button>
+          </EmptyState>
+        ) : report === "net-worth" ? (
+          <NetWorthReport {...explorer} currency={currency} />
+        ) : report === "spending" ? (
+          <SpendingReport
+            query={query}
+            currency={currency}
+            group={search.group}
+          />
+        ) : report === "income-expenses" ? (
+          <IncomeExpensesReport {...explorer} currency={currency} />
+        ) : (
+          <CashFlowReport {...explorer} currency={currency} />
+        )}
+      </div>
+    </Single>
   )
 }

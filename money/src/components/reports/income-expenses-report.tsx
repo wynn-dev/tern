@@ -36,13 +36,13 @@ function columns(currency: string): ReportColumn<IncomeExpenseMonth>[] {
       formatMoney(sum(rows.map(pick)), currency, { signed, symbol: false }),
   })
   return [
-    { id: "income", header: `Income · ${currency}`, ...money((m) => m.income) },
+    { id: "income", header: "Income", ...money((m) => m.income) },
     {
       id: "expenses",
-      header: `Expenses · ${currency}`,
+      header: "Expenses",
       ...money((m) => m.expenses),
     },
-    { id: "net", header: `Net · ${currency}`, ...money((m) => m.net, true) },
+    { id: "net", header: "Net", ...money((m) => m.net, true) },
     {
       id: "savingsRate",
       header: "Savings rate",

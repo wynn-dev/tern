@@ -12,7 +12,6 @@ import {
 } from "@/components/states"
 import { Button } from "@/components/ui/button"
 import { useIsMobile } from "@/hooks/use-mobile"
-import { cn } from "@/lib/utils"
 import { formatDate } from "@/lib/format"
 
 export type ExplorerProps = {
@@ -23,7 +22,7 @@ export type ExplorerProps = {
 }
 
 export function useChartHeight() {
-  return useIsMobile() ? 184 : 260
+  return useIsMobile() ? 200 : 320
 }
 
 export function ReportFrame<T extends ReportBase>({
@@ -140,7 +139,7 @@ export function Headline({
 }) {
   return (
     <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
-      <div className="min-w-0 space-y-2">
+      <div className="min-w-0 space-y-1.5">
         <h2 className="text-kicker">{label}</h2>
         <p className="text-display [overflow-wrap:anywhere]">{value}</p>
         {detail && (
@@ -152,13 +151,18 @@ export function Headline({
   )
 }
 
-/** A permanent readout beside the plot, immediately underneath it on phones. */
+/**
+ * The plot with the page's whole width, and under it what the chosen period
+ * comes to beside every period's figures. The readout stays in sight while the
+ * table goes by; where both don't fit it stands above.
+ */
 export function Explorer({
   plot,
   label,
   index,
   length,
   select,
+  table,
   children,
 }: {
   plot: ReactNode
@@ -166,57 +170,81 @@ export function Explorer({
   index: number
   length: number
   select: (index: number) => void
+  /** Every period, or what the last one is made of. */
+  table: ReactNode
   children: ReactNode
 }) {
   return (
-    <div
-      className={cn(
-        "grid min-w-0 gap-3",
-        length > 1
-          ? "lg:grid-cols-[minmax(0,1fr)_minmax(19rem,32%)] lg:gap-7"
-          : "max-w-xl"
-      )}
-    >
-      {length > 1 && <div className="min-w-0 self-center">{plot}</div>}
-      <section
-        id="report-detail"
-        tabIndex={-1}
-        aria-label="Selected period"
-        className={cn(
-          "min-w-0 scroll-mt-24 border-t pt-2 outline-none",
-          length > 1 && "lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6"
-        )}
-      >
-        <div className="sticky top-0 z-10 flex items-center justify-between gap-1 bg-background lg:static">
-          <h3 className="text-title" aria-live="polite">
-            {label}
-          </h3>
-          {length > 1 && (
-            <div className="flex">
-              {[-1, 1].map((step) => {
-                const next = index + step
-                const disabled = next < 0 || next >= length
-                return (
-                  <Button
-                    key={step}
-                    size="icon"
-                    variant="ghost"
-                    className="size-11 aria-disabled:opacity-30 md:size-8"
-                    aria-label={step < 0 ? "Previous period" : "Next period"}
-                    aria-disabled={disabled}
-                    onClick={() => {
-                      if (!disabled) select(next)
-                    }}
-                  >
-                    {step < 0 ? <ChevronLeftIcon /> : <ChevronRightIcon />}
-                  </Button>
-                )
-              })}
-            </div>
-          )}
-        </div>
-        {children}
-      </section>
-    </div>
+    <>
+      {length > 1 && plot}
+      <div className="grid min-w-0 gap-y-7 @3xl:grid-cols-[14rem_minmax(0,1fr)] @3xl:gap-x-6 @4xl:grid-cols-[19rem_minmax(0,1fr)] @4xl:gap-x-10">
+        <section
+          id="report-detail"
+          tabIndex={-1}
+          aria-label="Selected period"
+          className="min-w-0 scroll-mt-4 border-t pt-3 outline-none @3xl:sticky @3xl:top-0 @3xl:self-start"
+        >
+          <div className="flex min-h-8 items-center justify-between gap-1">
+            <h3 className="text-title" aria-live="polite">
+              {label}
+            </h3>
+            {length > 1 && (
+              <div className="-mr-2 flex">
+                {[-1, 1].map((step) => {
+                  const next = index + step
+                  const disabled = next < 0 || next >= length
+                  return (
+                    <Button
+                      key={step}
+                      size="icon-sm"
+                      variant="ghost"
+                      className="text-muted-foreground aria-disabled:opacity-30 max-md:size-10"
+                      aria-label={step < 0 ? "Previous period" : "Next period"}
+                      aria-disabled={disabled}
+                      onClick={() => {
+                        if (!disabled) select(next)
+                      }}
+                    >
+                      {step < 0 ? <ChevronLeftIcon /> : <ChevronRightIcon />}
+                    </Button>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+          <div className="mt-1 text-[13px] tabular-nums">{children}</div>
+        </section>
+        {table}
+      </div>
+    </>
   )
 }
+
+/** A report's table under its name, its text on the page's edge. */
+export function Figures({
+  title,
+  note,
+  children,
+}: {
+  title: string
+  note?: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <section className="min-w-0 border-t pt-3">
+      <div className="flex min-h-8 flex-wrap content-center items-baseline gap-x-2">
+        <h3 className="text-title">{title}</h3>
+        {note && (
+          <p className="text-[12px] text-muted-foreground tabular-nums">
+            {note}
+          </p>
+        )}
+      </div>
+      <div className="-mx-2">{children}</div>
+    </section>
+  )
+}
+
+/** One figure of the chosen period, named at the left. */
+export const FACT =
+  "flex min-h-8 items-center justify-between gap-3 max-md:min-h-10"

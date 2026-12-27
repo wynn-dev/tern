@@ -2,7 +2,13 @@ import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import { ArrowUpRightIcon } from "lucide-react"
 import { dates, entrySearch, monthPeriod, previousPeriod } from "./comparison"
-import { EntryAmount, Explorer, Headline, useChartHeight } from "./report-frame"
+import {
+  EntryAmount,
+  Explorer,
+  Figures,
+  Headline,
+  useChartHeight,
+} from "./report-frame"
 import { ReportTable } from "./report-table"
 import type { ExplorerProps } from "./report-frame"
 import type { ReportColumn } from "./report-table"
@@ -14,7 +20,13 @@ import type {
 import { Bars } from "@/components/charts"
 import { SectionError } from "@/components/states"
 import { queries } from "@/lib/api"
-import { formatDate, formatMoney, formatPercent, today } from "@/lib/format"
+import {
+  formatDate,
+  formatMoney,
+  formatMonthShort,
+  formatPercent,
+  today,
+} from "@/lib/format"
 import { cn } from "@/lib/utils"
 
 type Flow = CashFlowMonth | IncomeExpenseMonth
@@ -84,27 +96,27 @@ export function FlowExplorer<T extends Flow>({
   )
   const detail =
     "starting" in first && "ending" in last ? (
-      `${money(first.starting)} opening cash → ${money(last.ending)} closing cash${residual ? ` · ${money(residual, true)} outside flow` : ""}`
+      `${money(first.starting)} opening cash → ${money(last.ending)} closing cash${residual ? `, ${money(residual, true)} outside flow` : ""}`
     ) : (
       <>
-        {amount("income", `${money(income)} income`)} ·{" "}
+        {amount("income", `${money(income)} income`)},{" "}
         {amount("spending", `${money(income - net)} net expenses`)}
         {income > 0 &&
-          ` · ${formatPercent(net / income, { digits: 1 })} savings rate`}
+          `, ${formatPercent(net / income, { digits: 1 })} savings rate`}
       </>
     )
   const link = (scope: "spending" | "income" | "cash", label: string) => (
     <Link
       to="/transactions"
       search={entrySearch(scope, period, query.accountIds)}
-      className="inline-flex min-h-11 drill scroll-mb-28 items-center gap-1 font-medium md:min-h-10"
+      className="inline-flex drill scroll-mb-28 items-center gap-1 max-md:min-h-10"
       aria-label={`${label} transactions, ${period.label}`}
     >
       {scope !== "cash" && (
         <span
           aria-hidden
           className={cn(
-            "mr-0.5 size-2 shrink-0",
+            "mr-0.5 size-2 shrink-0 rounded-[2px]",
             scope === "income" ? "bg-chart-ink" : "bg-chart-muted"
           )}
         />
@@ -117,11 +129,12 @@ export function FlowExplorer<T extends Flow>({
     label: React.ReactNode,
     value: number,
     old?: number,
-    signed = false
+    signed = false,
+    shown: React.ReactNode = money(value, signed)
   ) => (
-    <div className="[grid-column:1/-1] grid min-h-8 grid-cols-subgrid items-center gap-x-2 border-b border-border/70">
+    <div className="[grid-column:1/-1] grid min-h-8 grid-cols-subgrid items-center gap-x-3 last:border-t last:font-medium max-md:min-h-10">
       <span>{label}</span>
-      <span className="text-right">{money(value, signed)}</span>
+      <span className="text-right">{shown}</span>
       {before && (
         <span className="text-right text-muted-foreground">
           {old === undefined ? "—" : money(value - old, true)}
@@ -136,12 +149,12 @@ export function FlowExplorer<T extends Flow>({
   return (
     <>
       <Headline
-        label={`${cash ? "Net cash flow" : "Income less expenses"} · ${dates(report)}`}
+        label={`${cash ? "Net cash flow" : "Income less expenses"}, ${dates(report)}`}
         value={cash ? amount("cash", money(net, true)) : money(net, true)}
         detail={
           report.dataFrom && report.from < report.dataFrom ? (
             <>
-              {detail} · Records start {formatDate(report.dataFrom)}
+              {detail}. Records start {formatDate(report.dataFrom)}
             </>
           ) : (
             detail
@@ -157,6 +170,68 @@ export function FlowExplorer<T extends Flow>({
         index={index}
         length={months.length}
         select={(i) => onPoint(months[i].month)}
+        table={
+          <Figures title="By month" note={`In ${currency}`}>
+            <ReportTable
+              rows={months}
+              rowKey={(m) => m.month}
+              selectedKey={row.month}
+              defaultSort={{ id: "month", desc: true }}
+              columns={[
+                {
+                  id: "month",
+                  header: "Period",
+                  value: (m) => m.month,
+                  cell: (m) => {
+                    const period = monthPeriod(report, m.month)
+                    return (
+                      <span className="whitespace-nowrap">
+                        {period.full ? (
+                          <>
+                            <span className="@4xl:hidden">
+                              {formatMonthShort(m.month)} {m.month.slice(0, 4)}
+                            </span>
+                            <span className="hidden @4xl:inline">
+                              {period.label}
+                            </span>
+                          </>
+                        ) : (
+                          period.label
+                        )}
+                      </span>
+                    )
+                  },
+                },
+                ...columns.map((column) => {
+                  const scope =
+                    cash && column.id === "net"
+                      ? "cash"
+                      : !cash && column.id === "income"
+                        ? "income"
+                        : !cash && column.id === "expenses"
+                          ? "spending"
+                          : undefined
+                  if (!scope) return column
+                  return {
+                    ...column,
+                    cell: (m: T) =>
+                      amount(
+                        scope,
+                        column.cell?.(m),
+                        monthPeriod(report, m.month)
+                      ),
+                    total: () => amount(scope, column.total?.(months)),
+                  }
+                }),
+              ]}
+              onRowClick={(m) => {
+                onPoint(m.month)
+                document.getElementById("report-detail")?.focus()
+              }}
+              rowLabel={(m) => `Explain ${monthPeriod(report, m.month).label}`}
+            />
+          </Figures>
+        }
         plot={
           <Bars
             data={months.map((m) => ({
@@ -168,7 +243,6 @@ export function FlowExplorer<T extends Flow>({
             category="month"
             currency={currency}
             height={height}
-            showLegend={false}
             variant={cash ? "diverging" : "columns"}
             series={
               cash
@@ -193,43 +267,16 @@ export function FlowExplorer<T extends Flow>({
           />
         }
       >
-        <div className="flex flex-wrap items-center justify-between gap-x-2 text-sm">
-          <span className="text-figure">
-            {cash
-              ? amount("cash", money(row.net, true), period)
-              : money(row.net, true)}{" "}
-            <span className="font-sans text-sm font-normal tracking-normal text-muted-foreground">
-              net
-            </span>
-          </span>
-          {cash && link("cash", "Cash entries")}
-        </div>
-        <div
-          className="mt-1 min-h-5 text-xs text-muted-foreground"
-          aria-live="polite"
-        >
-          {before && prior
-            ? `${money(row.net - before.net, true)} vs ${prior.label}`
-            : selectedStartsLate
-              ? `Records start ${formatDate(report.dataFrom!)}`
-              : prior && previous.isFetching
-                ? "Comparing…"
-                : !prior
-                  ? "No matching earlier period"
-                  : null}
-        </div>
         <div
           className={cn(
-            "mt-3 grid text-sm [overflow-wrap:anywhere] tabular-nums",
+            "grid",
             before ? "grid-cols-[1fr_auto_auto]" : "grid-cols-[1fr_auto]"
           )}
         >
-          {before && (
-            <div className="[grid-column:1/-1] grid grid-cols-subgrid gap-x-2 text-right text-kicker">
-              <span />
-              <span>Amount</span>
-              <span>Change</span>
-            </div>
+          {before && prior && (
+            <p className="[grid-column:1/-1] text-right text-[12px] text-muted-foreground">
+              vs {prior.label}
+            </p>
           )}
           {cash ? (
             <>
@@ -247,19 +294,33 @@ export function FlowExplorer<T extends Flow>({
               )}
             </>
           )}
+          {line(
+            cash ? link("cash", "Net") : "Net",
+            row.net,
+            before?.net,
+            true,
+            cash ? amount("cash", money(row.net, true), period) : undefined
+          )}
         </div>
-        {cash ? (
-          <div className="text-sm">
-            <div className="mt-2 text-xs text-muted-foreground">
-              {money(row.starting)} → {money(row.ending)} cash
-              {opening !== 0 && ` · ${money(opening, true)} outside flow`}
-            </div>
-          </div>
-        ) : (
-          <p className="mt-3 text-xs text-muted-foreground">
-            After refunds, excluding transfers.
-          </p>
-        )}
+        <p
+          className="mt-2 text-[12px] text-muted-foreground empty:hidden"
+          aria-live="polite"
+        >
+          {before
+            ? null
+            : selectedStartsLate
+              ? `Records start ${formatDate(report.dataFrom!)}.`
+              : prior && previous.isFetching
+                ? "Comparing…"
+                : !prior
+                  ? "No matching earlier period."
+                  : null}
+        </p>
+        <p className="mt-2 text-[12px] text-muted-foreground">
+          {cash
+            ? `${money(row.starting)} → ${money(row.ending)} cash${opening !== 0 ? `, ${money(opening, true)} outside flow` : ""}`
+            : "After refunds, without transfers."}
+        </p>
         {prior && !cached && previous.isError && (
           <SectionError
             message="Comparison unavailable."
@@ -267,42 +328,6 @@ export function FlowExplorer<T extends Flow>({
           />
         )}
       </Explorer>
-      <ReportTable
-        rows={months}
-        rowKey={(m) => m.month}
-        selectedKey={row.month}
-        defaultSort={{ id: "month", desc: true }}
-        columns={[
-          {
-            id: "month",
-            header: "Period",
-            value: (m) => m.month,
-            cell: (m) => monthPeriod(report, m.month).label,
-          },
-          ...columns.map((column) => {
-            const scope =
-              cash && column.id === "net"
-                ? "cash"
-                : !cash && column.id === "income"
-                  ? "income"
-                  : !cash && column.id === "expenses"
-                    ? "spending"
-                    : undefined
-            if (!scope) return column
-            return {
-              ...column,
-              cell: (m: T) =>
-                amount(scope, column.cell?.(m), monthPeriod(report, m.month)),
-              total: () => amount(scope, column.total?.(months)),
-            }
-          }),
-        ]}
-        onRowClick={(m) => {
-          onPoint(m.month)
-          document.getElementById("report-detail")?.focus()
-        }}
-        rowLabel={(m) => `Explain ${monthPeriod(report, m.month).label}`}
-      />
     </>
   )
 }

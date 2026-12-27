@@ -93,7 +93,7 @@ export function ReportTable<T extends RowData>({
     : [{ label: null, rows: sorted }]
 
   return (
-    <Table className="text-sm max-md:[&_tr>:first-child]:sticky max-md:[&_tr>:first-child]:left-0 max-md:[&_tr>:first-child]:z-10 max-md:[&_tr>:first-child]:bg-background max-md:[&_tr>:first-child]:shadow-[1px_0_var(--border)]">
+    <Table className="text-[13px] @max-4xl:[&_td]:px-1.5 @max-4xl:[&_th_button]:px-1.5 max-md:[&_tr>:first-child]:sticky max-md:[&_tr>:first-child]:left-0 max-md:[&_tr>:first-child]:z-10 max-md:[&_tr>:first-child]:bg-background max-md:[&_tr>:first-child]:shadow-[1px_0_var(--border)]">
       <TableHeader className="sticky top-0 bg-background">
         <TableRow className="hover:bg-transparent">
           {table.getHeaderGroups()[0].headers.map((header, i) => {
@@ -214,7 +214,8 @@ function Section<T>({
           key={rowKey(row)}
           className={cn(
             onRowClick && "cursor-pointer",
-            selectedKey === rowKey(row) && "bg-foreground/5 font-medium"
+            selectedKey === rowKey(row) &&
+              "bg-selected font-medium max-md:[&>:first-child]:bg-selected!"
           )}
           onClick={onRowClick && (() => onRowClick(row))}
         >
