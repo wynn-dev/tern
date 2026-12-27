@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-na
 import { dayLabel, fromIsoDay, inviteCancelled, inviteEvent, myNote, overlapsText, useCal, whenText } from "@/lib/calendar";
 import { useAccounts } from "@/lib/client";
 import { displayName } from "@/lib/format";
+import { openPlace } from "@/lib/nav";
 import { eventRepeatText } from "@/lib/repeat";
 import { accessibilitySize, inviteTitleLines, linesAt } from "@/lib/reader";
 import type { Invite } from "@/lib/types";
@@ -49,7 +50,7 @@ function InviteCard({ account, thread, invite: inv }: { account: string; thread:
     const s = useCal.getState();
     s.setAnchor(day);
     s.setSheet([inv.event]);
-    router.push("/calendar");
+    openPlace("calendar");
     router.push("/event");
   };
 

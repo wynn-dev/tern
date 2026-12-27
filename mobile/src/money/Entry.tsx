@@ -1,7 +1,7 @@
 import { SymbolView } from "expo-symbols";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
 import { haptic } from "@/lib/haptics";
 import { C } from "@/components/theme";
 import type { HistoryLine } from "../../../money/src/shared/activity";
@@ -12,9 +12,10 @@ import { decimal, minor, search, today } from "./data";
 import { transactionDay } from "./format";
 import { formatDayTime } from "./insights/format";
 import { sourceName } from "./insights/logic";
-import { changes, checkEntries, deletion, takesCategory, transactionTitle } from "./ledger";
+import { changes, deletion, entryForm, takesCategory, transactionTitle } from "./ledger";
 import { AccountName, AmountField, EntryMark, Figure, InlineAction, Item, List, MARGIN, support, TextAction, tone, type } from "./design";
-import { Button, Field, Group, IconButton, Load, Page, Row, Sheet, useBar, useMoney, useRead } from "./native";
+import { Button, Field, Form, Group, IconButton, Load, Page, Row, useBar, useMoney, useRead } from "./native";
+import { useEntryDraft } from "./useEntryDraft";
 
 export function usePayees(text: string) {
   const { api, suspended } = useMoney();
@@ -54,22 +55,13 @@ export function useDeleteEntries(reload?: () => Promise<Transaction[]>) {
   });
 }
 
-export function EntryEditor({ row: original, accounts, accountId, close, next }: {
-  row?: Transaction; accounts: Account[]; accountId?: number; close(): void; next?(): void;
-}) {
-  const { settings, api, notify } = useMoney();
-  const [row] = useState(original);
-  const source = accounts.find(account => account.id === (row?.accountId ?? accountId)) ?? accounts.find(account => !account.closed);
-  const target = accounts.find(account => account.id === row?.transferAccountId);
-  const [initial] = useState(() => ({
-    date: row?.date ?? today(settings), accountId: source?.id, incoming: (row?.amount ?? -1) > 0,
-    value: row && source ? decimal(Math.abs(row.amount), source.currency) : "", notes: row?.notes ?? "",
-    categoryId: row?.categoryId ?? null, pending: row?.status === "pending", transferId: row?.transferAccountId ?? null,
-    received: row?.transferAmount != null && target ? decimal(Math.abs(row.transferAmount), target.currency) : "",
-    payee: { id: row?.payeeId ?? null, name: row?.payeeName ?? "" },
-  }));
-  const [draft, setDraft] = useState(initial);
-  const change = (patch: Partial<typeof initial>) => setDraft(previous => ({ ...previous, ...patch }));
+export function EntryEditor({ id, accounts, close }: { id: number | null; accounts: Account[]; close(): void }) {
+  const { settings, notify, api, saveEntry, find, editEntry } = useMoney();
+  const { row, next, initial, draft, change, dirty, saving, save: end, field, discard } = useEntryDraft(id, (row, accountId) => row ? entryForm(row, accounts) : {
+    date: today(settings), accountId: (accounts.find(item => item.id === accountId) ?? accounts.find(item => !item.closed))?.id, incoming: false,
+    value: "", notes: "", categoryId: null, pending: false, transferId: null, received: "", payee: { id: null, name: "" },
+  });
+  const [error, setError] = useState("");
   const [picking, show] = useState(false);
   const categories = useCategories();
   const account = accounts.find(item => item.id === draft.accountId);
@@ -80,7 +72,7 @@ export function EntryEditor({ row: original, accounts, accountId, close, next }:
   const quote = useRead<{ amount: number | null }>(fx && amount && !draft.received ? `/fx/convert${search({ amount, from: account!.currency, to: other.currency, date: draft.date })}` : null);
   const last = useRead<TransactionPage>(draft.payee.id && draft.payee.id !== initial.payee.id && !draft.categoryId && !other ? `/transactions?payeeId=${draft.payee.id}&limit=1` : null);
   const recent = last.data?.items[0];
-  const save = async (after: () => void) => {
+  const write = async () => {
     if (!account || amount == null || amount < 0) throw new Error("Choose an account and enter the amount without a sign.");
     if (draft.transferId && !other) throw new Error("This transfer account is no longer available.");
     const preserveAmount = row && draft.incoming === initial.incoming && draft.received === initial.received &&
@@ -95,19 +87,30 @@ export function EntryEditor({ row: original, accounts, accountId, close, next }:
     if (!row) await api("/transactions", { method: "POST", body: input });
     else {
       const patch = changes(row, input);
-      if (Object.keys(patch).length) {
-        const path = `/transactions/${row.id}`;
-        checkEntries([row], [await api<Transaction>(path)]);
-        await api(path, { method: "PATCH", body: patch });
-      }
+      if (Object.keys(patch).length) await saveEntry(row, patch);
     }
-    notify(row ? "Changes saved" : "Transaction added");
-    after();
   };
+  const save = async (after: () => void) => {
+    setError("");
+    try {
+      await end(write);
+      notify(row ? "Changes saved" : "Transaction added");
+      after();
+    } catch (reason) {
+      haptic.error();
+      setError(reason instanceof Error ? reason.message : "Couldn’t save. Try again.");
+    }
+  };
+  // closing keeps an edit only when asked to; swiped down, or left for a receipt, it waits as a draft does
+  const cancel = () => dirty ? Alert.alert(row ? "Unsaved Changes" : "Unsaved Transaction", undefined, [
+    { text: "Discard Changes", style: "destructive", onPress: () => { discard(); close(); } },
+    { text: "Keep for Later", onPress: close },
+    { text: "Keep Editing", style: "cancel" },
+  ]) : close();
   const canCategorize = account && takesCategory(accounts, account.id, draft.transferId);
   const category = categories.items.find(item => item.id === draft.categoryId)?.name ?? (draft.categoryId != null ? row?.categoryName : undefined);
-  return <Sheet plain title={row ? "Edit Transaction" : "New Transaction"} dirty={JSON.stringify(initial) !== JSON.stringify(draft)}
-    onClose={close} onSave={() => save(close)} onNext={next && (() => save(next))}>
+  return <Form title={row ? "Edit Transaction" : "New Transaction"} busy={saving} error={error}
+    onClose={cancel} onSave={() => void save(close)} onNext={next?.length ? () => void save(() => editEntry({ row: next[0], next: next.slice(1) })) : undefined}>
     <View style={styles.lead}>
       <EntryMark category={other ? "" : category ?? ""} transfer={!!other} uncategorized={!other && !category} size={52} />
       <Text numberOfLines={2} style={[styles.name, !draft.payee.name && !other && { color: support }]}>{other ? `${draft.incoming ? "From" : "To"} ${other.name}` : draft.payee.name || "No payee"}</Text>
@@ -140,9 +143,10 @@ export function EntryEditor({ row: original, accounts, accountId, close, next }:
       <DateRow title="Date" value={draft.date} set={date => change({ date })} />
       <SwitchRow title="Pending" value={draft.pending} set={pending => change({ pending })} />
     </Group>
-    <Group plain title="Notes"><Field label="" accessibilityLabel="Notes" value={draft.notes} placeholder="Add a note" multiline onChangeText={notes => change({ notes })} /></Group>
+    <Group plain title="Notes"><Field label="" accessibilityLabel="Notes" placeholder="Add a note" multiline {...field("notes", draft.notes, notes => change({ notes }))} /></Group>
+    {row && <View style={[styles.actions, { paddingTop: 8 }]}><InlineAction title="Find Receipt" icon="envelope" onPress={() => find(draft.payee.name || transactionTitle(row))} /></View>}
     {picking && <PayeePicker create onClose={() => show(false)} pick={payee => change({ payee: { id: payee.id, name: payee.name } })} />}
-  </Sheet>;
+  </Form>;
 }
 
 /**
@@ -171,8 +175,7 @@ function Lead({ mark, title, line, warn, value, icon, label, hint, onPress }: {
  * note, what the bank sent, and its history.
  */
 export function Entry({ id, close, split }: { id: number; close?: () => void; split?: boolean }) {
-  const { go, back, find, format } = useMoney();
-  const [edit, show] = useState(false);
+  const { go, back, find, format, editEntry } = useMoney();
   const [picking, pick] = useState(false);
   const accounts = useRead<Account[]>("/accounts");
   const entry = useRead<Transaction>(`/transactions/${id}`);
@@ -187,7 +190,7 @@ export function Entry({ id, close, split }: { id: number; close?: () => void; sp
   useBar(split || !row || !accounts.data?.some(item => item.id === row.accountId) ? null : { title: "", items: [
     { key: "delete", label: "Delete Transaction", icon: "trash", onPress: () => remove([row], close ?? back) },
     "space",
-    { key: "edit", label: "Edit", icon: "pencil", onPress: () => show(true) },
+    { key: "edit", label: "Edit", icon: "pencil", onPress: () => row && editEntry({ row }) },
   ] });
   if (!row || !accounts.data) return <Load error={entry.error ?? accounts.error} retry={() => { void entry.refetch(); void accounts.refetch(); }} />;
   const currency = (key: number) => accounts.data?.find(item => item.id === key)?.currency;
@@ -230,7 +233,7 @@ export function Entry({ id, close, split }: { id: number; close?: () => void; sp
       <SymbolView name="clock.arrow.circlepath" size={15} tintColor={C.label} accessibilityElementsHidden importantForAccessibility="no" />
       <Text numberOfLines={1} style={styles.suggestText}><Text style={{ fontWeight: "600" }}>{last.name}</Text>, as last time</Text>
     </Pressable></View>}
-    <Pressable accessibilityRole="button" accessibilityLabel={row.notes ? `Note, ${row.notes}` : "Add a note"} accessibilityHint={row.notes ? "Edits the note" : undefined} onPress={() => show(true)}
+    <Pressable accessibilityRole="button" accessibilityLabel={row.notes ? `Note, ${row.notes}` : "Add a note"} accessibilityHint={row.notes ? "Edits the note" : undefined} onPress={() => editEntry({ row, focus: "notes" })}
       style={({ pressed }) => [styles.note, pressed && { opacity: 0.5 }]}>
       <Text style={[styles.noteText, !row.notes && { color: C.secondary }]}>{row.notes || "Add a note"}</Text>
     </Pressable>
@@ -241,8 +244,8 @@ export function Entry({ id, close, split }: { id: number; close?: () => void; sp
       </View>)}
     </View>}
     <View style={styles.actions}>
-      <InlineAction title="Edit" icon="pencil" onPress={() => show(true)} />
-      <InlineAction title="Find Receipt" icon="envelope" onPress={find} />
+      <InlineAction title="Edit" icon="pencil" onPress={() => editEntry({ row })} />
+      <InlineAction title="Find Receipt" icon="envelope" onPress={() => find(name)} />
       <View style={{ flex: 1 }} />
       {split && <View style={{ marginRight: -12 }}><IconButton title="Delete Transaction" icon="trash" onPress={() => remove([row], close ?? back)} /></View>}
     </View>
@@ -252,7 +255,6 @@ export function Entry({ id, close, split }: { id: number; close?: () => void; sp
         subtitle={`${sourceName(line.actor)}, ${formatDayTime(line.at)}`} onPress={() => go(`/activity?entry=${line.batch}`)} />)}</List>
     </> : history.error && <Load error={history.error} retry={history.refetch} />}
     {picking && <CategorySheet row={row} close={() => pick(false)} />}
-    {edit && <EntryEditor row={row} accounts={accounts.data} close={() => show(false)} />}
   </Page>;
 }
 

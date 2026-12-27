@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Reader } from "@/components/Reader";
 import { C } from "@/components/theme";
 import { UndoPill } from "@/components/UndoPill";
-import { usePlaces } from "@/components/PlaceButtons";
+import { placeButtons } from "@/components/PlaceButtons";
 import { onSizeClassChange } from "@/lib/layout";
 import { withoutRoute } from "@/lib/stack";
 import { useUi } from "@/lib/ui";
@@ -22,7 +22,6 @@ export default function ThreadScreen() {
   const selected = useUi((s) => s.selected);
   const sel = selected ?? { account, thread };
   const actions = useThreadActions(sel);
-  const places = usePlaces("mail");
   const unfolding = useRef(false);
   const [writing, setWriting] = useState(false);
 
@@ -39,7 +38,6 @@ export default function ThreadScreen() {
     if (onSizeClassChange(sizeClass, { selected: true, threadPushed: true }) !== "pop") return;
     unfolding.current = true;
     navigation.setOptions({ animation: "none" });
-    // only this screen leaves: a sheet open above it (a reply being written) stays where it is
     const state = navigation.getState();
     if (state) navigation.reset(withoutRoute(state, route.key) as Parameters<typeof navigation.reset>[0]);
   }, [sizeClass, navigation, route.key]);
@@ -49,14 +47,14 @@ export default function ThreadScreen() {
   const wasOpen = useRef(false);
   useEffect(() => {
     if (selected) wasOpen.current = true;
-    else if (wasOpen.current && navigation.isFocused() && router.canGoBack()) router.back();
-  }, [selected]);
+    else if (wasOpen.current && navigation.getState()?.routes.at(-1)?.key === route.key) navigation.goBack();
+  }, [selected, navigation, route.key]);
 
   return (
     <>
       <Stack.Screen options={{ title: "", headerLargeTitle: false, headerBackVisible: true }} />
-      {/* Mail, Calendar and Money one tap each, as on the list: folding with Calendar open puts this thread under it */}
-      <Stack.Toolbar placement="left">{places.buttons()}</Stack.Toolbar>
+      {/* Mail, Calendar and Money one tap each, as on the list */}
+      <Stack.Toolbar placement="left">{placeButtons("mail")}</Stack.Toolbar>
       <Stack.Toolbar placement="right">
         <Stack.Toolbar.Menu icon="ellipsis" accessibilityLabel="More">
           {/* The reader itself starts the common reply. Less frequent actions stay available without an

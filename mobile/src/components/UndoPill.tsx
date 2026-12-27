@@ -14,6 +14,8 @@ import { keyboardLift, pillBottom } from "@/lib/layout";
 import { dockedReply, minimisedTitle, useMinimised } from "@/lib/minimised";
 import { takeBack, useOutbox } from "@/lib/outbox";
 import { useSession } from "@/lib/session";
+import { draftTitle } from "@/money/drafts";
+import { useParkedEdit } from "@/money/MoneyHost";
 import { C } from "./theme";
 
 /**
@@ -57,7 +59,11 @@ export function UndoPill({ bottom: at, column, reader, onDraftHeight, hideDraft 
   // A parked draft shouldn't intercept a tap on a search result underneath. Tell the list the actual height
   // (including Dynamic Type), rather than reserving a fixed amount even when there is no draft.
   const [height, setHeight] = useState(0);
-  useLayoutEffect(() => onDraftHeight?.(draft ? height : 0), [draft, height, onDraftHeight]);
+  // a Money entry half edited waits beside it, for as long as Money's access holds
+  const parked = useParkedEdit();
+  const edit = hideDraft ? undefined : parked;
+  const waiting = !!draft || !!edit;
+  useLayoutEffect(() => onDraftHeight?.(waiting ? height : 0), [waiting, height, onDraftHeight]);
   // a draft just put away: VoiceOver goes to its bar on the screen you're back on (the sheet that had focus is gone,
   // and iOS would leave it on whatever opened the sheet), once the sheet has gone and iOS has put focus back
   const focused = useIsFocused();
@@ -79,8 +85,33 @@ export function UndoPill({ bottom: at, column, reader, onDraftHeight, hideDraft 
   return (
     <Animated.View style={[styles.wrap, column ? { left: column.left, width: column.width } : { left: insets.left, right: insets.right }, { bottom: insets.bottom + bottom }, overKeyboard]} pointerEvents="box-none">
       {/* a draft swiped down, as Mail keeps it: over the toolbar, a tap away, under any Undo */}
+      {waiting ? (
+      <View style={styles.drafts} pointerEvents="box-none" onLayout={onDraftHeight ? (e) => setHeight(e.nativeEvent.layout.height) : undefined}>
+      {edit ? (
+        <Animated.View key="edit" entering={FadeInDown.duration(200)} exiting={FadeOutDown.duration(160)} style={styles.item}>
+          <Pressable
+            onPress={() => {
+              haptic.select();
+              edit.resume();
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={`Unsaved Money edit: ${draftTitle(edit.draft)}`}
+            accessibilityHint="Opens the transaction you were editing"
+          >
+            {({ pressed }) => (
+              <Body style={[styles.pill, styles.draft, !glass && styles.fallback, pressed && { opacity: 0.6 }]} {...glassy}>
+                <SymbolView name="creditcard" size={17} tintColor={C.tint} />
+                <Text style={styles.text} maxFontSizeMultiplier={PILL_SCALE} numberOfLines={1}>
+                  {draftTitle(edit.draft)}
+                </Text>
+                <SymbolView name="chevron.up" size={13} weight="semibold" tintColor={C.tertiary} />
+              </Body>
+            )}
+          </Pressable>
+        </Animated.View>
+      ) : null}
       {draft ? (
-        <Animated.View key={draft.id} onLayout={onDraftHeight ? (e) => setHeight(e.nativeEvent.layout.height) : undefined} entering={FadeInDown.duration(200)} exiting={FadeOutDown.duration(160)} style={styles.item}>
+        <Animated.View key={draft.id} entering={FadeInDown.duration(200)} exiting={FadeOutDown.duration(160)} style={styles.item}>
           <Pressable
             ref={bar}
             onPress={() => {
@@ -115,6 +146,8 @@ export function UndoPill({ bottom: at, column, reader, onDraftHeight, hideDraft 
             )}
           </Pressable>
         </Animated.View>
+      ) : null}
+      </View>
       ) : null}
       {/* the Outbox, as Mail's: what waits for Tern to answer before it can go; a tap takes the newest back to change */}
       {queued.length ? (
@@ -157,6 +190,7 @@ export function UndoPill({ bottom: at, column, reader, onDraftHeight, hideDraft 
 
 const styles = StyleSheet.create({
   wrap: { position: "absolute", alignItems: "center", paddingHorizontal: 16, gap: 10 },
+  drafts: { maxWidth: "100%", alignItems: "center", gap: 10 },
   item: { maxWidth: "100%" },
   pill: { flexDirection: "row", alignItems: "center", gap: 18, paddingHorizontal: 20, paddingVertical: 13, borderRadius: 999, maxWidth: 420 },
   fallback: { backgroundColor: C.cell, shadowColor: "#000", shadowOpacity: 0.15, shadowRadius: 16, shadowOffset: { width: 0, height: 4 } },
