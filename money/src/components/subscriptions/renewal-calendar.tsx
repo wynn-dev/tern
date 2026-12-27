@@ -39,19 +39,22 @@ export function RenewalCalendar({ data }: { data: Subscriptions }) {
   return (
     <section className="mt-7 border-t pt-5" aria-labelledby="coming-up">
       <div className="flex items-center gap-2">
-        <h3 id="coming-up" className="shrink-0 text-title">
-          Coming up
-        </h3>
-        <span className="min-w-0 truncate text-[13px] text-muted-foreground tabular-nums">
-          {expected.map(([currency, cents], i) => (
-            <span key={currency}>
-              {i > 0 && " + "}
-              <Money cents={cents} currency={currency} />
+        <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+          <h3 id="coming-up" className="shrink-0 text-title">
+            Coming up
+          </h3>
+          <span className="text-[13px] text-muted-foreground tabular-nums">
+            {expected.map(([currency, cents], i) => (
+              <span key={currency}>
+                {i > 0 && " + "}
+                <Money cents={cents} currency={currency} />
+              </span>
+            ))}{" "}
+            <span className="whitespace-nowrap">
+              {expected.length ? "by" : "Nothing by"} {shortDate(to, today)}
             </span>
-          ))}{" "}
-          {expected.length ? "by" : "Nothing by"} {shortDate(to, today)}
-        </span>
-        <span className="flex-1" />
+          </span>
+        </div>
         {(
           [
             ["Earlier", -1, ChevronLeftIcon],
@@ -115,8 +118,13 @@ export function RenewalCalendar({ data }: { data: Subscriptions }) {
                 </Link>
               ))}
               {charges.length > 0 && (
-                <span className="block truncate font-medium max-md:text-[11px]">
-                  {dayTotal(data, charges)}
+                <span className="block font-medium max-md:text-[11px]">
+                  <span className="@max-xs:hidden">
+                    {dayTotal(data, charges)}
+                  </span>
+                  <span className="hidden @max-xs:block">
+                    {dayTotal(data, charges, true)}
+                  </span>
                 </span>
               )}
             </li>
@@ -127,16 +135,17 @@ export function RenewalCalendar({ data }: { data: Subscriptions }) {
   )
 }
 
-/** A day's charges in one figure where there is one, else how many. */
-function dayTotal(data: Subscriptions, charges: Renewal[]) {
+/** A day's charges in one figure where there is one, else how many; `whole`, without cents, for the narrowest cells. */
+function dayTotal(data: Subscriptions, charges: Renewal[], whole = false) {
   const { currency } = charges[0].subscription
   if (charges.every((r) => r.subscription.currency === currency))
     return formatMoney(
       charges.reduce((sum, r) => sum + r.subscription.amount, 0),
-      currency
+      currency,
+      { whole }
     )
   return combinedTotal(data)
-    ? `≈ ${formatMoney(dayWeight(data, charges), data.currency, { whole: true })}`
+    ? `≈${whole ? "" : " "}${formatMoney(dayWeight(data, charges), data.currency, { whole: true })}`
     : `${charges.length} charges`
 }
 

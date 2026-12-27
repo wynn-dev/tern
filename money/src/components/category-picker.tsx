@@ -289,6 +289,11 @@ export function CategoryPicker({
             type="button"
             variant="outline"
             role="combobox"
+            aria-label={
+              inlineLabel
+                ? `${inlineLabel}: ${label ?? placeholder}`
+                : undefined
+            }
             aria-expanded={open}
             disabled={disabled}
             className={cn("h-9 w-full justify-between font-normal", className)}

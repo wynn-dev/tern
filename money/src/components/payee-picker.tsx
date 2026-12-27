@@ -71,6 +71,7 @@ export function PayeePicker({
           type="button"
           variant="outline"
           role="combobox"
+          aria-label={`Payee: ${value?.name ?? placeholder}`}
           aria-expanded={open}
           disabled={disabled}
           className={cn("h-9 w-full justify-between font-normal", className)}
