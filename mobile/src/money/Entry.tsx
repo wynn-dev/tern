@@ -104,6 +104,8 @@ export function EntryEditor({ id, accounts, close }: { id: number | null; accoun
       if (Object.keys(patch).length) await saveEntry(row, patch);
     }
   };
+  const { fontScale } = useWindowDimensions();
+  const [nameWidth, setNameWidth] = useState<number>();
   // a second tap before the first shows as saving would close twice
   const busy = useRef(false);
   const save = async (after: () => void) => {
@@ -144,7 +146,8 @@ export function EntryEditor({ id, accounts, close }: { id: number | null; accoun
       {other ? <View accessible style={styles.lead}><Text numberOfLines={2} style={styles.name}>{`${draft.incoming ? "From" : "To"} ${other.name}`}</Text></View> :
         <Pressable accessibilityRole="button" accessibilityLabel={`Payee, ${draft.payee.name || "none"}`} accessibilityHint="Chooses another payee" onPress={() => show(true)}
           style={({ pressed }) => [styles.lead, pressed && { backgroundColor: C.selected }]}>
-          <Text numberOfLines={2} style={[styles.name, !draft.payee.name && { color: C.tertiary }]}>{draft.payee.name || "Payee"}</Text>
+          <Text numberOfLines={fontScale >= 1.35 ? 3 : 2} onLayout={event => setNameWidth(event.nativeEvent.layout.width)}
+            style={[styles.name, { fontSize: wordSize(draft.payee.name, 20, nameWidth, fontScale, 11) }, !draft.payee.name && { color: C.tertiary }]}>{draft.payee.name || "Payee"}</Text>
           <SymbolView name="chevron.right" size={13} weight="semibold" tintColor={C.tertiary} accessibilityElementsHidden importantForAccessibility="no" />
         </Pressable>}
       <View style={styles.lead}><View style={{ flex: 1 }}>
@@ -240,7 +243,7 @@ export function Entry({ id, close, split }: { id: number; close?: () => void; sp
   if (!unit) return <Load error={new Error("This transaction’s account no longer exists.")} retry={() => { void entry.refetch(); void accounts.refetch(); }} />;
   const name = transactionTitle(row);
   const size = wordSize(name, 26, width, Math.min(fontScale, 1.8));
-  const tight = split && fontScale >= 1.35;
+  const big = fontScale >= 1.35, tight = split && big;
   const transfer = !!row.transferId;
   // with an edit of it waiting, a category picked here is part of that edit
   const picked = edit?.form && edit.form.categoryId !== row.categoryId;
@@ -297,9 +300,9 @@ export function Entry({ id, close, split }: { id: number; close?: () => void; sp
       <Text style={[styles.noteText, !row.notes && { color: C.secondary }]}>{row.notes || "Add a note"}</Text>
     </Pressable>
     {bank.length > 0 && <View style={styles.bank}>
-      {bank.map(([label, value]) => <View key={label} style={styles.bankRow}>
-        <Text style={styles.bankLabel}>{label}</Text>
-        <Text selectable style={styles.bankValue}>{value}</Text>
+      {bank.map(([label, value]) => <View key={label} style={big ? undefined : styles.bankRow}>
+        <Text style={[styles.bankLabel, big && { width: "auto" }]}>{label}</Text>
+        <Text selectable style={big ? styles.bankText : [styles.bankText, styles.bankValue]}>{value}</Text>
       </View>)}
     </View>}
     <View style={styles.actions}>
@@ -335,7 +338,7 @@ const styles = StyleSheet.create({
   bank: { marginHorizontal: MARGIN, marginTop: 2, marginBottom: 6, padding: 12, gap: 6, borderRadius: 12, borderCurve: "continuous", backgroundColor: C.fill },
   bankRow: { flexDirection: "row", flexWrap: "wrap", columnGap: 10 },
   bankLabel: { width: 78, fontSize: 14, lineHeight: 19, color: support },
-  bankValue: { flexGrow: 1, flexShrink: 1, flexBasis: 160, fontSize: 14, lineHeight: 19, color: C.label },
+  bankValue: { flexGrow: 1, flexShrink: 1, flexBasis: 160 }, bankText: { fontSize: 14, lineHeight: 19, color: C.label },
   actions: { flexDirection: "row", alignItems: "center", gap: 24, paddingHorizontal: MARGIN },
   history: { fontSize: 17, fontWeight: "600", letterSpacing: -0.4, color: C.label, paddingHorizontal: MARGIN, paddingTop: 20, paddingBottom: 2 },
   // the event editor's title

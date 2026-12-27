@@ -1,6 +1,6 @@
 import { SymbolView } from "expo-symbols";
-import { StyleSheet, Text, View } from "react-native";
-import { C } from "@/components/theme";
+import { StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { C, GROUP_RADIUS } from "@/components/theme";
 import type { Account } from "../../../money/src/shared/types";
 import { MARGIN, support, TextAction, tone, type } from "./design";
 import { transactionDay } from "./format";
@@ -30,6 +30,12 @@ function describe(part: EntryPart, form: EntryForm, accounts: Account[], categor
 export function EntryConflict({ parts, current, draft, accounts, category, keep, give }: {
   parts: EntryPart[]; current: EntryForm; draft: EntryForm; accounts: Account[]; category(id: number): string | undefined; keep(): void; give(): void;
 }) {
+  // at accessibility text sizes each side's name goes above its value
+  const big = useWindowDimensions().fontScale >= 1.35;
+  const side = (label: string, value: string, own?: boolean) => <View style={big ? undefined : styles.line}>
+    <Text style={[styles.side, big && { width: "auto" }]}>{label}</Text>
+    <Text style={[styles.text, !big && styles.beside, own && { fontWeight: "600" }]}>{value}</Text>
+  </View>;
   return <View style={styles.box}>
     <View accessible accessibilityRole="alert" style={styles.head}>
       <SymbolView name="exclamationmark.circle.fill" size={17} tintColor={tone.warning} />
@@ -39,8 +45,8 @@ export function EntryConflict({ parts, current, draft, accounts, category, keep,
       const [now, mine] = [describe(part, current, accounts, category), describe(part, draft, accounts, category)];
       return <View key={part} accessible accessibilityLabel={`${names[part]}. Now ${now}. Yours ${mine}.`} style={styles.part}>
         <Text style={styles.name}>{names[part]}</Text>
-        <View style={styles.line}><Text style={styles.side}>Now</Text><Text style={styles.text}>{now}</Text></View>
-        <View style={styles.line}><Text style={styles.side}>Yours</Text><Text style={[styles.text, { fontWeight: "600" }]}>{mine}</Text></View>
+        {side("Now", now)}
+        {side("Yours", mine, true)}
       </View>;
     })}
     <View style={styles.actions}>
@@ -51,13 +57,13 @@ export function EntryConflict({ parts, current, draft, accounts, category, keep,
 }
 
 const styles = StyleSheet.create({
-  // the reader's details panel
-  box: { marginHorizontal: MARGIN, marginTop: 4, marginBottom: 8, paddingTop: 12, borderRadius: 12, borderCurve: "continuous", backgroundColor: C.fill },
-  head: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12 },
-  part: { paddingHorizontal: 12, paddingTop: 10, gap: 2 },
+  // the first of the form's groups, on its edges
+  box: { paddingTop: 14, borderRadius: GROUP_RADIUS, borderCurve: "continuous", backgroundColor: C.cell },
+  head: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: MARGIN },
+  part: { paddingHorizontal: MARGIN, paddingTop: 10, gap: 2 },
   name: { fontSize: 14, color: support },
   line: { flexDirection: "row", flexWrap: "wrap", columnGap: 10 },
   side: { width: 48, fontSize: 15, lineHeight: 20, color: support },
-  text: { flexGrow: 1, flexShrink: 1, flexBasis: 160, fontSize: 15, lineHeight: 20, color: C.label },
+  beside: { flexGrow: 1, flexShrink: 1, flexBasis: 160 }, text: { fontSize: 15, lineHeight: 20, color: C.label },
   actions: { flexDirection: "row", flexWrap: "wrap", marginTop: 2 },
 });

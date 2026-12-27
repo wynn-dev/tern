@@ -13,7 +13,7 @@ import { CategorySheet, useCategories, usePickCategory } from "./category";
 import { ChoiceSheet, DateRow, Picker, Search, SwitchRow, useAction, useDebounce } from "./Controls";
 import { search, today } from "./data";
 import { Entry, PayeePicker, useDeleteEntries } from "./Entry";
-import { transactionDay } from "./format";
+import { transactionDay, wordSize } from "./format";
 import { Import } from "./Import";
 import { checkEntries, dayTotals, filterPeriod, filters, takesCategory, transactionTitle } from "./ledger";
 import { AccountName, ContextMenu, DayHeader, EntryMark, Figure, Item, MARGIN, Note, support, TextAction, tone, type, type MenuAction } from "./design";
@@ -133,7 +133,10 @@ export function Register({ accounts, account, lead, options = [] }: { accounts: 
   // folded, the day heads its rows with its net, so names and amounts keep the width
   const [listWidth, setListWidth] = useState(0);
   const statement = listWidth >= 520;
-  const big = useWindowDimensions().fontScale >= 1.35;
+  const { fontScale } = useWindowDimensions();
+  // at accessibility text sizes the words take the mark's room, and a long name gets smaller rather than broken in two
+  const big = fontScale >= 1.35;
+  const nameWidth = big && listWidth ? listWidth - 2 * MARGIN - (statement ? 46 : 0) - (selection ? 34 : 0) : undefined;
   useBar(selection ? {
     title: `${count.format(selected.length)} Selected`,
     items: [
@@ -219,13 +222,13 @@ export function Register({ accounts, account, lead, options = [] }: { accounts: 
               <Text allowFontScaling={false} style={styles.dayNumber}>{when.getDate()}</Text>
               <Text allowFontScaling={false} style={styles.weekday}>{when.toLocaleDateString(settings.locale || undefined, { weekday: "short" })}</Text>
             </>}</View>}
-            <View style={{ justifyContent: "center", paddingVertical: 10 }}>
+            {!big && <View style={{ justifyContent: "center", paddingVertical: 10 }}>
               <EntryMark category={label} transfer={!!item.transferId} uncategorized={label === "Uncategorized"} />
-            </View>
+            </View>}
             {/* two lines, each with its own end, as a mail row's: a long name only ever gives way to the figure beside it */}
             <View style={[styles.label, !lastOfDay && styles.rule]}>
               <View style={[styles.sides, big && styles.stacked]}>
-                <Text style={[styles.payee, { flexGrow: 1, flexShrink: big ? 0 : 1, flexBasis: big ? "auto" : 0 }]} numberOfLines={big ? 2 : 1}>{name}</Text>
+                <Text style={[styles.payee, big && { fontSize: wordSize(name, 17, nameWidth, fontScale, 11) }, { flexGrow: 1, flexShrink: big ? 0 : 1, flexBasis: big ? "auto" : 0 }]} numberOfLines={big ? 3 : 1}>{name}</Text>
                 {/* a row swiped open to Edit and Delete is narrower: the figures get smaller rather than cut off */}
                 <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} style={[type.figure, styles.number, income && { color: tone.positive }]}>{format(item.amount, unit, true)}</Text>
               </View>
