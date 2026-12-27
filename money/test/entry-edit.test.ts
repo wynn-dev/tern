@@ -14,7 +14,7 @@ import type { Transaction } from "@/shared/types"
 
 useTempHome()
 
-const ids = { main: 0, savings: 0, travel: 0, loan: 0 }
+const ids = { main: 0, savings: 0, travel: 0, loan: 0, card: 0 }
 let categories: number[] = []
 
 beforeAll(() => {
@@ -25,6 +25,7 @@ beforeAll(() => {
   ids.savings = account("Savings")
   ids.travel = account("Travel", "USD", false)
   ids.loan = account("Loan", "EUR", false)
+  ids.card = account("Card", "EUR", false)
   categories = data
     .listCategoryGroups()
     .flatMap((g) => g.categories)
@@ -153,5 +154,99 @@ test("an unrelated change elsewhere still raises no question", () => {
   expect(save(rebase(draft, fresh, currency)!)).toMatchObject({
     notes: "theirs",
     transferAccountId: ids.savings,
+  })
+})
+
+test("Use current keeps a payee corrected elsewhere, though another was picked here", () => {
+  const row = entry({ payeeName: "Old" })
+  const draft = edit(row, {
+    payee: { id: null, name: "Mine" },
+    category: transferTo(ids.savings),
+    notes: "mine",
+  })
+  const fresh = data.updateTransaction("person", row.id, {
+    payeeName: "Corrected",
+  })
+  expect(clashes(draft, fresh, currency)).toEqual(["payee"])
+  expect(save(rebase(draft, fresh, currency, "saved")!)).toMatchObject({
+    payeeName: "Corrected",
+    transferId: null,
+    notes: "mine",
+  })
+})
+
+test("a transfer asks before clearing a payee both picked", () => {
+  const row = entry({ payeeName: "Old" })
+  const fresh = data.updateTransaction("person", row.id, {
+    payeeName: "Both",
+  })
+  const draft = edit(row, {
+    payee: { id: fresh.payeeId, name: "Both" },
+    category: transferTo(ids.savings),
+    notes: "mine",
+  })
+  expect(clashes(draft, fresh, currency)).toEqual(["payee"])
+
+  const mine = rebase(draft, fresh, currency, "mine")!
+  // coming back to it doesn't ask again
+  expect(rebase(mine, fresh, currency)!.theirs).toBeUndefined()
+  expect(mine.values.category).toEqual(transferTo(ids.savings))
+
+  expect(save(rebase(draft, fresh, currency, "saved")!)).toMatchObject({
+    payeeName: "Both",
+    transferId: null,
+    notes: "mine",
+  })
+})
+
+test("a budget category is kept or asked about in the same way, where a move clears it", () => {
+  const onBudget = (id: number | null) =>
+    id === ids.main || id === ids.savings
+  const [a, b, c] = categories
+  for (const picked of [b, c]) {
+    const row = entry({ transferAccountId: ids.loan, categoryId: a })
+    const draft = edit(row, {
+      budgetCategoryId: picked,
+      category: transferTo(ids.savings),
+      notes: "mine",
+    })
+    const fresh = data.updateTransaction("person", row.id, { categoryId: b })
+    expect(clashes(draft, fresh, currency, onBudget)).toEqual([
+      "budgetCategoryId",
+    ])
+    const mine = rebase(draft, fresh, currency, "mine", onBudget)!
+    expect(
+      rebase(mine, fresh, currency, undefined, onBudget)!.theirs
+    ).toBeUndefined()
+    expect(mine.values.category).toEqual(transferTo(ids.savings))
+    expect(
+      save(rebase(draft, fresh, currency, "saved", onBudget)!)
+    ).toMatchObject({
+      categoryId: b,
+      transferAccountId: ids.loan,
+      notes: "mine",
+    })
+  }
+})
+
+test("a move that keeps the budget category doesn't ask about the one both picked", () => {
+  const onBudget = (id: number | null) =>
+    id === ids.main || id === ids.savings
+  const [a, b] = categories
+  const change = (to: Values["category"]) => {
+    const row = entry({ transferAccountId: ids.loan, categoryId: a })
+    const draft = edit(row, { budgetCategoryId: b, category: to })
+    const fresh = data.updateTransaction("person", row.id, { categoryId: b })
+    expect(clashes(draft, fresh, currency, onBudget)).toEqual([])
+    return save(rebase(draft, fresh, currency, undefined, onBudget)!)
+  }
+  expect(change(transferTo(ids.card))).toMatchObject({
+    transferAccountId: ids.card,
+    categoryId: b,
+  })
+  // no longer a transfer, and filed under that very category
+  expect(change({ type: "category", id: b })).toMatchObject({
+    transferId: null,
+    categoryId: b,
   })
 })

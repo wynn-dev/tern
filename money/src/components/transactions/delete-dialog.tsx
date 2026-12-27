@@ -24,8 +24,8 @@ export function DeleteDialog({
 }: {
   rows: Transaction[]
   onCancel: () => void
-  /** Gets what puts the entries back, or null when nothing can, and the other legs that go, if they could be read. */
-  onDelete: (again: NewTransaction[] | null, legs?: Transaction[]) => void
+  /** Gets what puts the entries back, or null when nothing can, and the other legs that go. */
+  onDelete: (again: NewTransaction[] | null, legs: Transaction[]) => void
 }) {
   const selected = new Set(rows.map((t) => t.id))
   const other = rows.filter((t) => t.transferId && !selected.has(t.transferId))
@@ -34,22 +34,20 @@ export function DeleteDialog({
   const legIds = legsToo(rows)
   const read = useQuery({
     queryKey: ["transactions", "legs", legIds],
-    queryFn: () => readEntries(legIds),
+    queryFn: ({ signal }) => readEntries(legIds, signal),
     enabled: legIds.length > 0,
     gcTime: 0,
   })
-  const waiting = legIds.length > 0 && read.isPending
-  const legs = legIds.length
-    ? read.data?.filter((leg) => leg !== null)
-    : []
-  const again = restorable(rows, legs ?? [])
+  // What is deleted is what was read before Delete was pressed, or nothing.
+  const legs = legIds.length ? read.data?.filter((leg) => leg !== null) : []
+  const again = legs ? restorable(rows, legs) : null
   const facts = [
     extra > 0 &&
       `Also deletes ${extra} matching transfer ${extra === 1 ? "entry" : "entries"} in other accounts.`,
     other.length > extra &&
       "Separately recorded transfer entries will stay, unlinked.",
     rows.some(fromBank) && "Deleted bank entries won't return on sync.",
-    !waiting && !again && "This can't be undone.",
+    legs && !again && "This can't be undone.",
   ].filter(Boolean)
   return (
     <AlertDialog
@@ -71,13 +69,28 @@ export function DeleteDialog({
               <span className="mt-1 block">{facts.join(" ")}</span>
             )}
           </AlertDialogDescription>
+          {!legs && read.isError && (
+            <p role="alert" className="text-[13px] text-negative">
+              Couldn’t read the matching transfer{" "}
+              {legIds.length === 1 ? "entry" : "entries"}, so nothing can be
+              deleted yet.{" "}
+              <button
+                type="button"
+                disabled={read.isFetching}
+                onClick={() => void read.refetch()}
+                className="rounded-sm font-medium text-foreground underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-50"
+              >
+                Try again
+              </button>
+            </p>
+          )}
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction
             variant="destructive"
-            disabled={waiting}
-            onClick={() => onDelete(again, legs)}
+            disabled={!legs}
+            onClick={() => legs && onDelete(again, legs)}
           >
             {total === 1 ? "Delete" : `Delete ${total}`}
           </AlertDialogAction>
