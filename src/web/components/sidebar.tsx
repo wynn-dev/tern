@@ -3,7 +3,7 @@ import {
   CalendarDaysIcon, InboxIcon, Loader2Icon, MonitorIcon, MoonIcon, PenLineIcon, PenSquareIcon, PlusIcon, SearchIcon, SettingsIcon, SunIcon,
   AlertCircleIcon, HourglassIcon, MenuIcon, WalletIcon,
 } from "lucide-react";
-import { MONEY_GOTO, pagesOf, SECTIONS } from "@/money/sections";
+import { MONEY_GOTO, pagesOf, SECTIONS, SETTINGS } from "@/money/sections";
 import { COMPACT, useMedia, useMoneyShell, useWorkspace } from "@/money/shell";
 import { Dialog as Sheet } from "radix-ui";
 import { Fragment, useMemo, useRef } from "react";
@@ -268,7 +268,7 @@ export function Sidebar({ className, drawer = false }: {
                   Home
                 </Item>
               )}
-              {SECTIONS.map((s) => {
+              {(money.section === SETTINGS.to ? [...SECTIONS, SETTINGS] : SECTIONS).map((s) => {
                 const here = money.section === s.to;
                 const pages = here ? pagesOf(s.to) : [];
                 return (

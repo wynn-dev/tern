@@ -710,6 +710,23 @@ test("Unlink sits in Tern's Settings only while Money is open and linked", async
   expect(document.body.innerText).not.toContain("Unlink this browser");
 });
 
+test("Money's settings open from Tern's Settings, and Money's sidebar lists them only while one shows", async () => {
+  await setup();
+  const choose = (name: string) => act(async () => [...document.querySelectorAll<HTMLButtonElement>("ul button")].find((b) => b.innerText.startsWith(name))!.click());
+  // from Mail, straight to the page
+  await choose("Rules");
+  expect(address()).toBe("/money/settings?section=rules");
+  expect(mounted).toBe(true);
+  await act(async () => report({ section: "/transactions" }));
+  expect(row("Money settings")).toBeUndefined();
+  // from Money, its own places go on
+  await choose("Payees");
+  expect(went).toEqual(["/settings?section=payees"]);
+  await act(async () => report({ section: "/settings", page: "/settings?section=payees" }));
+  expect(row("Money settings")).toBeDefined();
+  expect(row("Payees")!.getAttribute("aria-current")).toBe("page");
+});
+
 test("a narrow window folds Tern's sidebar into a drawer with the same places", async () => {
   const media = g.matchMedia;
   g.matchMedia = (query: string) => ({ matches: query.includes("768"), addEventListener() {}, removeEventListener() {} });

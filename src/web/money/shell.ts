@@ -6,6 +6,10 @@ import type { Destination, Page, Section } from "./sections";
 export type WorkspaceControls = {
   find: () => void;
   money: () => void;
+  /** Whether Money is the place in view. */
+  inMoney: boolean;
+  /** To one of Money's places, from anywhere in Tern. */
+  go: (to: Destination) => void;
   /** Money's entries with an unsaved edit, wherever you are in Tern, and the way back to one. */
   drafts: DraftNote[];
   openDraft: (draft: DraftNote) => void;
