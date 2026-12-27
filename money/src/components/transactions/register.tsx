@@ -139,7 +139,13 @@ export function Register({
   )
   const drafts = useDrafts()
   const { open } = search
+  const filtered = hasFilters(search, accountId !== undefined)
   const openRow = rows.find((t) => t.id === open)
+  // Opened from Find or a link, it may be older than what the list has read.
+  const elsewhere = useQuery({
+    ...transactionQueries.entry(typeof open === "number" ? open : 0),
+    enabled: typeof open === "number" && !openRow,
+  }).data
 
   // The list keeps its width with an entry open where both fit, as in Mail.
   const frame = useRef<HTMLDivElement>(null)
@@ -349,7 +355,7 @@ export function Register({
     )
   else if (!ready) body = <ListSkeleton />
   else if (!rows.length)
-    body = hasFilters(search, accountId !== undefined) ? (
+    body = filtered ? (
       <EmptyState
         title={
           search.uncategorized
@@ -486,6 +492,7 @@ export function Register({
             showBalance={showBalance}
             dimCategorised={!!search.uncategorized}
             open={open}
+            openEntry={openRow ?? elsewhere}
             selecting={selecting}
             picked={pickedIds}
             drafts={drafts}
@@ -528,7 +535,14 @@ export function Register({
                         {formatQuantity(uncategorised)} uncategorised
                       </button>
                     ) : null}
-                    {sums.length > 0 && (
+                    {accountId !== undefined && (filtered || !runningBalance) && (
+                      <span>
+                        {formatQuantity(count)}{" "}
+                        {count === 1 ? "entry" : "entries"}
+                      </span>
+                    )}
+                    {/* With no filter, an account's net is its balance again. */}
+                    {sums.length > 0 && (accountId === undefined || filtered || !runningBalance) && (
                       <span className="ml-auto flex flex-wrap justify-end gap-x-2">
                         {search.scope ? scopes[search.scope] : "Net"}
                         {sums.map((s) => (
@@ -695,6 +709,7 @@ function Entries({
   lead,
   tail,
   open,
+  openEntry,
   onEnd,
   ...row
 }: {
@@ -707,6 +722,7 @@ function Entries({
   lead: ReactNode
   tail: ReactNode
   open?: number | "new"
+  openEntry?: Transaction
   onEnd: () => void
 } & RowOptions) {
   const memory = usePlaceMemory()
@@ -766,7 +782,15 @@ function Entries({
     if (items.length && last >= items.length - 40) onEnd()
   }, [last, items.length, onEnd])
 
+  const place = at >= 0 ? virtualizer.measurementsCache[at] : undefined
+  const from = virtualizer.scrollOffset ?? 0
+  const inView =
+    !!place &&
+    place.end > from &&
+    place.start < from + (virtualizer.scrollRect?.height ?? 0)
+
   return (
+    <>
     <div
       ref={scroller}
       className="scroll-thin relative min-h-0 flex-1 overflow-y-auto overscroll-contain"
@@ -811,6 +835,62 @@ function Entries({
         })}
       </div>
       {tail}
+    </div>
+    {openEntry && openEntry.id === open && offset > 0 && !inView && (
+      <OpenElsewhere
+        t={openEntry}
+        currency={row.accounts.get(openEntry.accountId)?.currency}
+        onShow={
+          at >= 0
+            ? () => virtualizer.scrollToIndex(at, { align: "center" })
+            : undefined
+        }
+      />
+    )}
+    </>
+  )
+}
+
+/**
+ * The open entry, at the list's foot while its own row is out of sight: the
+ * list stays where it was, and no row that merely looks like it is marked.
+ */
+function OpenElsewhere({
+  t,
+  currency,
+  onShow,
+}: {
+  t: Transaction
+  currency?: string
+  /** Scrolls to its row, when the list has it. */
+  onShow?: () => void
+}) {
+  const Box = onShow ? "button" : "div"
+  return (
+    <div className="shrink-0 border-t py-1.5">
+      <Box
+        {...(onShow && { type: "button" as const, onClick: onShow })}
+        title={onShow && "Show in the list"}
+        className="mx-2 flex h-11 w-[calc(100%-1rem)] flex-col justify-center rounded-md bg-selected pr-3 pl-6 text-left outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-inset"
+      >
+        <span className="flex items-baseline gap-2.5 leading-5">
+          <span className="min-w-0 flex-1 truncate text-[14px] font-[525]">
+            {payeeText(t) || "No payee"}
+          </span>
+          {currency && (
+            <Money
+              cents={t.amount}
+              currency={currency}
+              signed
+              className="text-[13px] font-medium"
+            />
+          )}
+        </span>
+        <span className="flex gap-2.5 text-[12px] leading-[18px] text-muted-foreground">
+          <span className="flex-1">Open entry</span>
+          {formatDayHeading(t.date)}
+        </span>
+      </Box>
     </div>
   )
 }
@@ -969,12 +1049,11 @@ function Row({
             {amount}
           </span>
           <span className="flex items-center gap-2.5 text-[12px] leading-[18px] text-muted-foreground">
-            <span className="flex min-w-0 flex-1 items-center gap-1">
+            <span className="flex min-w-0 flex-1 items-center gap-2 [&>button]:text-foreground/80 [&>span:first-child]:text-foreground/80">
               {draft}
               {what}
               {t.notes && (
                 <span className="min-w-0 flex-1 truncate">
-                  {what && "· "}
                   {t.notes}
                 </span>
               )}
