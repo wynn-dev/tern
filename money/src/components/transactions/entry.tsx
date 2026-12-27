@@ -512,6 +512,7 @@ function Fields({
         {/* Who, how much and when are what tell two entries apart. */}
         <DatePicker
           id="t-date"
+          className="text-[14px]"
           value={v.date}
           onChange={(date) => onChange({ date })}
         />

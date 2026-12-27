@@ -90,7 +90,7 @@ export function Register({
   search,
   onSearch,
   onImport,
-  note,
+  balance,
   menu,
   lead,
   aside,
@@ -101,7 +101,7 @@ export function Register({
   /** The page this one belongs under. */
   back?: { label: string; to: string }
   /** Beside the title in place of the count: an account's balance. */
-  note?: ReactNode
+  balance?: ReactNode
   /** One account's register: no Account filter, and a running balance. */
   accountId?: number
   search: TransactionSearch
@@ -411,7 +411,7 @@ export function Register({
           role="region"
           style={beside && split ? { width: index } : undefined}
           className={cn(
-            "flex min-w-0 flex-col",
+            "@container flex min-w-0 flex-col",
             beside && split ? "shrink-0 border-r" : "w-full",
             covers && "invisible"
           )}
@@ -435,7 +435,14 @@ export function Register({
               )}
               <h1 className="truncate text-headline">{title}</h1>
               <span className="shrink-0 text-[12px] text-muted-foreground tabular-nums">
-                {note ?? (ready && formatQuantity(count))}
+                {balance ? (
+                  // under the search where the name needs the room
+                  <span className="hidden @[400px]:inline">
+                    Balance {balance}
+                  </span>
+                ) : (
+                  ready && formatQuantity(count)
+                )}
               </span>
               <span className="flex-1" />
               {menu ? menu(listItems) : <ListMenu>{listItems}</ListMenu>}
@@ -445,9 +452,11 @@ export function Register({
                     size="sm"
                     variant="outline"
                     className="max-md:h-9"
+                    aria-label="New entry"
                     onClick={add}
                   >
-                    <PlusIcon /> New
+                    <PlusIcon />
+                    <span className="hidden @[380px]:inline">New</span>
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent>
@@ -497,7 +506,7 @@ export function Register({
               <>
                 {!split && lead}
                 {ready && (
-                  <div className="flex min-h-9 flex-wrap items-center gap-x-3 px-5 text-[12px] text-muted-foreground tabular-nums">
+                  <div className="flex min-h-9 flex-wrap content-center items-center justify-between gap-x-3 px-5 text-[12px] leading-5 text-muted-foreground tabular-nums">
                     {search.uncategorized ? (
                       pending.length > 0 && (
                         <Button
@@ -525,6 +534,9 @@ export function Register({
                         {formatQuantity(uncategorised)} uncategorised
                       </button>
                     ) : null}
+                    {balance && !filtered && (
+                      <span className="@[400px]:hidden">Balance {balance}</span>
+                    )}
                     {accountId !== undefined && (filtered || !runningBalance) && (
                       <span>
                         {formatQuantity(count)}{" "}
@@ -533,7 +545,7 @@ export function Register({
                     )}
                     {/* With no filter, an account's net is its balance again. */}
                     {sums.length > 0 && (accountId === undefined || filtered || !runningBalance) && (
-                      <span className="ml-auto flex flex-wrap justify-end gap-x-2">
+                      <span className="flex flex-wrap gap-x-2">
                         {search.scope ? scopes[search.scope] : "Net"}
                         {sums.map((s) => (
                           <Money

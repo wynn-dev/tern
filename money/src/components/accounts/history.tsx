@@ -1,6 +1,6 @@
 import { useAccountSearch } from "./search"
 import { Money } from "@/components/money"
-import { ArrowDownIcon, ChevronDownIcon } from "lucide-react"
+import { ChevronDownIcon } from "lucide-react"
 import { RANGES, inRange, movement } from "./presentation"
 import type { Range } from "./presentation"
 import type { AccountValue } from "@/shared/types"
@@ -129,7 +129,6 @@ export function AccountHistory({
               onClick={() => onEntries(change.entries)}
             >
               {snapshots ? "See activity" : "See entries"}
-              <ArrowDownIcon />
             </Button>
           </div>
         </>

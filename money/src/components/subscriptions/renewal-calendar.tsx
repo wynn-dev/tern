@@ -1,10 +1,10 @@
-import { useRef, useState } from "react"
+import { useState } from "react"
+import { Link } from "@tanstack/react-router"
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react"
 import { combinedTotal, dayWeight, renewalsBetween, shortDate } from "./parts"
-import type { KeyboardEvent } from "react"
+import type { Renewal } from "./parts"
 import type { Subscriptions } from "@/shared/subscriptions"
 import { Money } from "@/components/money"
-import { RowLink } from "@/components/split"
 import { Button } from "@/components/ui/button"
 import { addDays, formatMoney, getLocale } from "@/lib/format"
 import { cn } from "@/lib/utils"
@@ -13,57 +13,22 @@ import { cn } from "@/lib/utils"
 const DAYS = 35
 
 /**
- * Coming up: the next five weeks as a calendar, each day with what is
- * expected on it. Pick a day, by click, tap or the arrow keys, to read what
- * renews on it below; ‹ › turn five weeks. The first day with a charge
- * starts picked.
+ * Coming up: the next five weeks as a calendar, each day with what renews on
+ * it and what that comes to. A narrow page has room for the sums alone, under
+ * the list that names them.
  */
 export function RenewalCalendar({ data }: { data: Subscriptions }) {
   const { today } = data
-  const monday = addDays(today, -((at(today).getUTCDay() + 6) % 7))
   const [page, setPage] = useState(0)
-  const [picked, setPicked] = useState<string | null>(null)
-  const grid = useRef<HTMLDivElement>(null)
-
+  const monday = addDays(today, -((at(today).getUTCDay() + 6) % 7))
   const from = addDays(monday, page * DAYS)
   const to = addDays(from, DAYS - 1)
-  const start = from < today ? today : from
   const days = Array.from({ length: DAYS }, (_, i) => addDays(from, i))
-  const renewals = renewalsBetween(data.subscriptions, start, to)
-  const on = (date: string) => renewals.filter((r) => r.date === date)
-  const day =
-    picked && picked >= start && picked <= to
-      ? picked
-      : (renewals[0]?.date ?? start)
-  const chosen = on(day)
-  const total = combinedTotal(data)
-
-  function move(date: string) {
-    if (date < today) return
-    if (date < from) setPage(page - 1)
-    if (date > to) setPage(page + 1)
-    setPicked(date)
-    requestAnimationFrame(() =>
-      grid.current
-        ?.querySelector<HTMLElement>(`[data-date="${date}"]`)
-        ?.focus({ preventScroll: true })
-    )
-  }
-  function onKeyDown(e: KeyboardEvent) {
-    const by: Record<string, string | undefined> = {
-      ArrowRight: addDays(day, 1),
-      ArrowLeft: addDays(day, -1),
-      ArrowDown: addDays(day, 7),
-      ArrowUp: addDays(day, -7),
-      Home: start,
-      End: to,
-    }
-    const next = by[e.key]
-    if (!next) return
-    e.preventDefault()
-    move(next)
-  }
-
+  const renewals = renewalsBetween(
+    data.subscriptions,
+    from < today ? today : from,
+    to
+  )
   // What these weeks' renewals add up to, per currency.
   const sums = new Map<string, number>()
   for (const { subscription: s } of renewals)
@@ -71,29 +36,10 @@ export function RenewalCalendar({ data }: { data: Subscriptions }) {
   const expected = [...sums].sort(([a], [b]) =>
     a === data.currency ? -1 : b === data.currency ? 1 : 0
   )
-  /** A day's charges in one figure where there is one, else how many. */
-  const figure = (date: string) => {
-    const charges = on(date)
-    const [{ subscription: first }] = charges
-    if (charges.every((r) => r.subscription.currency === first.currency))
-      return formatMoney(
-        charges.reduce((sum, r) => sum + r.subscription.amount, 0),
-        first.currency,
-        { whole: true }
-      )
-    return total
-      ? `≈ ${formatMoney(dayWeight(data, charges), data.currency, { whole: true })}`
-      : `${charges.length} charges`
-  }
-  const turn = (by: number) => {
-    setPage(page + by)
-    setPicked(null)
-  }
-
   return (
     <section className="mt-7 border-t pt-5" aria-labelledby="coming-up">
       <div className="flex items-center gap-2">
-        <h3 id="coming-up" className="text-title">
+        <h3 id="coming-up" className="shrink-0 text-title">
           Coming up
         </h3>
         <span className="min-w-0 truncate text-[13px] text-muted-foreground tabular-nums">
@@ -103,106 +49,95 @@ export function RenewalCalendar({ data }: { data: Subscriptions }) {
               <Money cents={cents} currency={currency} />
             </span>
           ))}{" "}
-          {expected.length ? "by" : "Until"} {shortDate(to, today)}
+          {expected.length ? "by" : "Nothing by"} {shortDate(to, today)}
         </span>
         <span className="flex-1" />
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="max-md:size-10"
-          aria-label="Earlier"
-          disabled={page === 0}
-          onClick={() => turn(-1)}
-        >
-          <ChevronLeftIcon />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="max-md:size-10"
-          aria-label="Later"
-          onClick={() => turn(1)}
-        >
-          <ChevronRightIcon />
-        </Button>
+        {(
+          [
+            ["Earlier", -1, ChevronLeftIcon],
+            ["Later", 1, ChevronRightIcon],
+          ] as const
+        ).map(([label, by, Icon]) => (
+          <Button
+            key={label}
+            variant="ghost"
+            size="icon-sm"
+            className="max-md:size-10"
+            aria-label={`${label} five weeks`}
+            disabled={page + by < 0}
+            onClick={() => setPage(page + by)}
+          >
+            <Icon />
+          </Button>
+        ))}
       </div>
-      <div
-        ref={grid}
-        role="listbox"
-        aria-label="Days"
-        onKeyDown={onKeyDown}
-        className="mt-2 grid grid-cols-7 gap-px"
-      >
+      <ol className="mt-2 grid grid-cols-7">
         {days.slice(0, 7).map((date) => (
-          <span
+          <li
             key={date}
             aria-hidden
-            className="pb-1 pl-2 text-[11px] text-muted-foreground"
+            className="pb-1.5 text-[11px] text-muted-foreground"
           >
             {format(date, { weekday: "short" })}
-          </span>
+          </li>
         ))}
         {days.map((date, i) => {
-          const charges = on(date)
+          const charges = renewals.filter((r) => r.date === date)
           return (
-            <button
+            <li
               key={date}
-              type="button"
-              role="option"
-              data-date={date}
-              disabled={date < today}
-              aria-selected={date === day}
-              aria-label={`${long(date)}${
-                charges.length
-                  ? `, ${charges.length} ${charges.length === 1 ? "renewal" : "renewals"}, ${figure(date)}`
-                  : ""
-              }`}
-              tabIndex={date === day ? 0 : -1}
-              onClick={() => setPicked(date)}
               className={cn(
-                "flex h-12 min-w-0 flex-col items-start rounded-md px-2 py-1 text-left text-[13px] tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-inset disabled:opacity-40 max-md:px-1.5",
-                date === day ? "bg-selected" : "enabled:hover:bg-accent/60",
-                !charges.length && "text-muted-foreground"
+                "min-h-14 min-w-0 border-t pt-1.5 pr-2 pb-2 text-[12px] leading-[18px] tabular-nums max-md:min-h-12 max-md:pr-1",
+                date < today && "opacity-40"
               )}
             >
-              <span
+              <time
+                dateTime={date}
                 className={cn(
-                  "leading-5",
-                  date === today && "font-semibold text-brand"
+                  "text-[13px]",
+                  date === today
+                    ? "font-semibold"
+                    : !charges.length && "text-muted-foreground"
                 )}
               >
                 {i === 0 || date.endsWith("-01")
                   ? format(date, { day: "numeric", month: "short" })
                   : Number(date.slice(8))}
-              </span>
+              </time>
+              {charges.map(({ subscription: s }) => (
+                <Link
+                  key={s.id}
+                  to="/subscriptions"
+                  search={{ s: s.id }}
+                  className="hidden truncate rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-brand @lg:block"
+                >
+                  {s.name}
+                </Link>
+              ))}
               {charges.length > 0 && (
-                <span className="max-w-full truncate text-[12px] font-medium">
-                  {figure(date)}
+                <span className="block truncate font-medium max-md:text-[11px]">
+                  {dayTotal(data, charges)}
                 </span>
               )}
-            </button>
+            </li>
           )
         })}
-      </div>
-      <div aria-live="polite" className="-mx-4 mt-3">
-        <h4 className="px-4 pb-1 text-[12px] text-muted-foreground">
-          {long(day)}, {inDays(day, today)}
-          {!chosen.length && ". Nothing renews."}
-        </h4>
-        {chosen.map(({ subscription: s }) => (
-          <RowLink
-            key={s.id}
-            data-row={undefined}
-            to="/subscriptions"
-            search={{ s: s.id }}
-            className="pl-2"
-            name={s.name}
-            value={<Money cents={s.amount} currency={s.currency} />}
-          />
-        ))}
-      </div>
+      </ol>
     </section>
   )
+}
+
+/** A day's charges in one figure where there is one, else how many. */
+function dayTotal(data: Subscriptions, charges: Renewal[]) {
+  const { currency } = charges[0].subscription
+  if (charges.every((r) => r.subscription.currency === currency))
+    return formatMoney(
+      charges.reduce((sum, r) => sum + r.subscription.amount, 0),
+      currency
+    )
+  return combinedTotal(data)
+    ? `≈ ${formatMoney(dayWeight(data, charges), data.currency, { whole: true })}`
+    : `${charges.length} charges`
 }
 
 const at = (date: string) => new Date(`${date}T00:00:00Z`)
@@ -210,13 +145,3 @@ const format = (date: string, options: Intl.DateTimeFormatOptions) =>
   new Intl.DateTimeFormat(getLocale(), { ...options, timeZone: "UTC" }).format(
     at(date)
   )
-const long = (date: string) =>
-  format(date, { weekday: "long", day: "numeric", month: "long" }).replace(
-    ",",
-    ""
-  )
-
-function inDays(date: string, today: string): string {
-  const n = Math.round((at(date).getTime() - at(today).getTime()) / 86_400_000)
-  return n === 0 ? "today" : n === 1 ? "tomorrow" : `in ${n} days`
-}

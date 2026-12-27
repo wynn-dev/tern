@@ -168,7 +168,8 @@ export function Scroller({
 
 /**
  * What a list leads to, set as an open email: a bar, and one readable column
- * under it. With `onClose` it is one of the list's rows, open.
+ * under it. Given `onClose` it is one of the list's rows, open; null when the
+ * page always has one open.
  */
 export function Pane({
   label,
@@ -182,26 +183,27 @@ export function Pane({
   bar?: ReactNode
   /** Kept in sight under the column, such as Save. */
   foot?: ReactNode
-  onClose?: () => void
+  onClose?: (() => void) | null
   /** Part of a single column: no scroll or bar of its own. */
   stacked?: boolean
   children: ReactNode
 }) {
+  const row = onClose !== undefined
   const body = (
     <div
       className={cn(
         "@container mx-auto w-full px-8 max-md:px-5",
-        onClose ? "max-w-[640px] pt-6 max-md:pt-2" : "max-w-[860px]"
+        row ? "max-w-[640px] pt-6 max-md:pt-2" : "max-w-[860px]"
       )}
     >
       {children}
     </div>
   )
-  const top = (bar || onClose) && (
+  const top = (bar || row) && (
     <header
       className={cn(
         "flex h-14 shrink-0 items-center",
-        onClose ? "gap-0.5 px-5 max-md:px-2" : "gap-2 px-8 max-md:px-5"
+        row ? "gap-0.5 px-5 max-md:px-2" : "gap-2 px-8 max-md:px-5"
       )}
     >
       {onClose && (
@@ -226,7 +228,7 @@ export function Pane({
       className="flex min-w-0 flex-1 flex-col bg-background outline-none"
     >
       {top}
-      <Scroller name={onClose ? `pane-${label}` : "pane"}>{body}</Scroller>
+      <Scroller name={row ? `pane-${label}` : "pane"}>{body}</Scroller>
       {foot}
     </section>
   )
@@ -270,9 +272,9 @@ export function useRowKeys(close?: () => void) {
     const next = rows[at < 0 ? 0 : at + by]
     if (!next) return
     e.preventDefault()
-    next.focus({ preventScroll: true })
     next.scrollIntoView({ block: "nearest" })
-    if (open >= 0) next.click()
+    if (open < 0) next.focus({ preventScroll: true })
+    else next.click()
   }
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => keys.current?.(e)
