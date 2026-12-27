@@ -156,18 +156,18 @@ Use the protected address for **sign-in itself** as well as for Money. For headl
 
 ### Use Money on your iPhone
 
-Tap **Money** beside Mail and Calendar. Choose a section from the list button, or use the sidebar on an unfolded Duo. In **Transactions**, tap an entry for its history, swipe left to edit or delete it, or press and hold to select several. Unfold to see the list and the selected entry together.
+Tap **Money** beside Mail and Calendar. Choose a section from the list button, or use the sidebar on an unfolded Duo. Home opens on this month's spending and net worth, then what needs doing. In **Transactions**, tap an entry to read it and tap its category there to change it on the spot. Swipe left to edit or delete it, or press and hold and choose **Select** to pick several. Tap an account to see its transactions. Unfold to see the list and the selected entry together.
 
 <details>
 <summary>Home, transactions and account history on iPhone Duo (example data)</summary>
 
-![Money Home with spending pace, a budget summary and items needing attention](shots/duo-money-home.jpg)
+![Money Home with this month's spending, net worth and items needing attention](shots/duo-money-home.jpg)
 
 ![Transactions beside the selected entry, and a brokerage account with its three-month history](shots/duo-money-register.png)
 
 </details>
 
-Money edits stay in memory until you save or discard them. After you leave the app, Tern checks your access again before showing an unfinished edit. If it can’t verify the same access, it clears the draft.
+Money edits stay in memory until you save or discard them, so you can leave a half-typed note, look up the receipt with Find or in Mail, and come back to it. After you leave the app, Tern checks your access again before showing an unfinished edit. If it can’t verify the same access, it clears the draft.
 
 In Tern on the computer running it, or in a browser already authorized to manage Money, open **Settings → Phone**. Use Tailscale or HTTPS on your iPhone.
 
