@@ -148,7 +148,7 @@ export function EntryEditor({ id, accounts, close }: { id: number | null; accoun
   return <Form title={row ? "Edit Transaction" : "New Transaction"} busy={saving} disabled={stopped} stopped={stopped}
     error={deleted ? "This entry was deleted elsewhere, so there’s nothing to save to." : conflict ? "" : error}
     onFind={() => { leave(); find(draft.payee.name || (row && transactionTitle(row))); }} onClose={cancel} onSave={() => void save(close)} onNext={next?.length ? () => void save(() => editEntry({ row: next[0], next: next.slice(1) })) : undefined}>
-    {conflict && <EntryConflict parts={conflict.conflicts} current={conflict.form} draft={draft} accounts={accounts} category={categoryName}
+    {conflict && <EntryConflict parts={conflict.conflicts} current={conflict.form} draft={draft} kept={conflict.draft} accounts={accounts} category={categoryName}
       keep={() => { haptic.select(); rebase(conflict.row, conflict.draft); }}
       give={() => { haptic.select(); rebase(conflict.row, mergeEntry(initial, conflict.form, draft, accounts, true).draft); }} />}
     {/* its first two lines as an event's title and place: who, then how much */}

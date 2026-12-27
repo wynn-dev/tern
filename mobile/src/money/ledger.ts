@@ -124,15 +124,19 @@ export function mergeEntry(base: EntryForm, current: EntryForm, draft: EntryForm
     entryParts[part].some(key => JSON.stringify(one[key]) !== JSON.stringify(other[key]));
   const parts = Object.keys(entryParts) as EntryPart[];
   // as the server saves it: a new transfer has no payee, and one within the budget no category. An account may have joined
-  // the budget since `accounts` were read, so any moved transfer counts as clearing its category
-  const moved = draft.transferId != null && [base, current].every(from => draft.transferId !== from.transferId || draft.accountId !== from.accountId);
+  // the budget since `accounts` were read, so any moved transfer counts as clearing its category. An amount typed on a transfer that was taken off there makes it again
+  const moved = draft.transferId != null && differs(draft, base, "money") && (draft.transferId !== current.transferId || draft.accountId !== current.accountId);
   const clears = (part: EntryPart) => moved && (part === "payee" ? current.transferId == null && !!current.payee.name :
     part === "category" && current.categoryId != null);
-  const typed = parts.filter(part => differs(draft, base, part) || (part === "category" && clears(part)));
+  // picking another transfer, or none, empties the category by itself. That None is no choice of one: it goes with the
+  // pick, and says nothing about an entry that already has that transfer
+  const emptied = draft.categoryId == null && draft.transferId !== base.transferId;
+  const typed = parts.filter(part => part === "category" ? clears(part) || (differs(draft, base, part) && !(emptied && draft.transferId === current.transferId)) :
+    differs(draft, base, part));
   const conflicts = parts.filter(part => differs(current, base, part) && (clears(part) || (typed.includes(part) && differs(draft, current, part))));
-  // given up, a transfer goes whole, with the category it cleared
-  const back = give && moved && conflicts.some(part => part === "money" || clears(part));
-  const kept = typed.filter(part => !(give && conflicts.includes(part)) && !(back && (part === "money" || (part === "category" && draft.categoryId == null))));
+  // given up, a transfer goes whole, with the category it emptied
+  const back = give && conflicts.some(part => part === "money" || clears(part));
+  const kept = typed.filter(part => !(give && conflicts.includes(part)) && !(back && (part === "money" || (part === "category" && emptied))));
   const merged: EntryForm = { ...current, ...Object.fromEntries(kept.flatMap(part => entryParts[part].map(key => [key, draft[key]]))) };
   // the entry became a transfer, or moved to an account that takes no category, while one was being picked for it
   if (merged.categoryId != null && merged.categoryId !== current.categoryId && !takesCategory(accounts, merged.accountId!, merged.transferId)) {
@@ -140,6 +144,24 @@ export function mergeEntry(base: EntryForm, current: EntryForm, draft: EntryForm
     if (!conflicts.includes("category")) conflicts.push("category");
   }
   return { draft: merged, conflicts };
+}
+
+/**
+ * The two sides of a category conflict: the one the entry has now, and what it's left with if the edit is kept. `kept` is
+ * the edit as `mergeEntry` brought it up to date.
+ */
+export function categorySides(current: EntryForm, draft: EntryForm, kept: EntryForm, accounts: Account[], name: (id: number) => string | undefined) {
+  const say = (id: number | null) => id == null ? "None" : name(id) ?? "Another category";
+  const now = say(current.categoryId);
+  const takes = takesCategory(accounts, kept.accountId!, kept.transferId);
+  if (kept.transferId != null && (kept.transferId !== current.transferId || kept.accountId !== current.accountId)) {
+    // as far as `accounts` know: one of them may have joined the budget since
+    const own = takes ? say(kept.categoryId) : "None";
+    return { now, own: own === now && own !== "None" ? `${own}, if this transfer takes one` : own };
+  }
+  // what was picked can't go on the entry any more, so keeping the edit leaves the category as it is
+  if (!takes && draft.categoryId != null && draft.categoryId !== kept.categoryId) return { now, own: `${say(draft.categoryId)}, but this ${kept.transferId ? "transfer" : "account"} can’t take it` };
+  return { now, own: say(kept.categoryId) };
 }
 
 function manual(row: Transaction) {
