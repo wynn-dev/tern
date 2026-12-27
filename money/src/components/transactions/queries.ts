@@ -14,7 +14,6 @@ import { ApiError, api } from "@/lib/api"
 import { dropDraft } from "./drafts"
 import { nextOffset } from "./ledger"
 import { payeeText } from "./parts"
-import { legsToo } from "./restore"
 import { deletionCheck } from "@/shared/deletion"
 import type { InfiniteData, QueryClient } from "@tanstack/react-query"
 import type { HistoryLine } from "@/shared/activity"
@@ -50,19 +49,45 @@ const readEntry = (id: number) =>
     `/transactions${qs({ transactionId: id, limit: 1 })}`
   ).then((page) => page.items[0] ?? null)
 
-/** Makes one call for each of `items`, a few at a time, as Tern closes Money at 32 at once. */
-async function eachOf<T, R>(items: T[], call: (item: T) => Promise<R>) {
-  const results: R[] = []
-  const left = items.entries()
-  const worker = async () => {
-    for (const [i, item] of left) results[i] = await call(item)
-  }
-  await Promise.all(Array.from({ length: 8 }, worker))
-  return results
-}
+let calling = 0
+const queued: (() => void)[] = []
 
-/** Entries as they are saved now, null for one that is gone. */
-export const readEntries = (ids: number[]) => eachOf(ids, readEntry)
+/**
+ * Makes one call for each of `items`, at most eight at a time however often
+ * this runs at once, as Tern closes Money at 32.
+ */
+const eachOf = <T, R>(items: T[], call: (item: T) => Promise<R>) =>
+  Promise.all(
+    items.map(async (item) => {
+      if (calling < 8) calling++
+      else await new Promise<void>((go) => queued.push(go))
+      try {
+        return await call(item)
+      } finally {
+        // the next one takes this one's place
+        const next = queued.shift()
+        if (next) next()
+        else calling--
+      }
+    })
+  )
+
+/**
+ * Entries as they are saved now, null for one that is gone. Once `signal` says
+ * nobody waits for them, or one can't be read, no more reads start.
+ */
+export function readEntries(ids: number[], signal?: AbortSignal) {
+  let failed = false
+  return eachOf(ids, async (id) => {
+    if (failed || signal?.aborted) throw new Error("No longer needed.")
+    try {
+      return await readEntry(id)
+    } catch (error) {
+      failed = true
+      throw error
+    }
+  })
+}
 
 export const transactionQueries = {
   list: (filter: TransactionFilter) =>
@@ -431,19 +456,19 @@ export function useDeleteTransactions() {
   })
   type Deletion = {
     rows: Transaction[]
-    /** The other legs that go too; undefined when the dialog couldn't read them. */
-    legs?: Transaction[]
+    /** The other legs that go too, as the dialog had them. */
+    legs: Transaction[]
     again: NewTransaction[] | null
   }
   const mutation = useMutation({
-    mutationFn: async ({ rows, legs }: Deletion) => {
-      const others = legs ?? (await readEntries(legsToo(rows)))
-      const going = [...rows, ...others.filter((leg) => leg !== null)]
-      await api<void>("/transactions", {
+    mutationFn: ({ rows, legs }: Deletion) =>
+      api<void>("/transactions", {
         method: "DELETE",
-        body: { ids: rows.map((t) => t.id), expected: deletionCheck(going) },
-      })
-    },
+        body: {
+          ids: rows.map((t) => t.id),
+          expected: deletionCheck([...rows, ...legs]),
+        },
+      }),
     onMutate: async ({ rows }) => {
       await client.cancelQueries({ queryKey: ["transactions", "list"] })
       // A transfer florin made goes as a whole; a leg of its own stays.

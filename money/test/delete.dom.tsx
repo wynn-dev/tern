@@ -57,13 +57,20 @@ beforeAll(() => {
  */
 let running = 0
 let most = 0
+let reads: string[] = []
 let posts: "answered" | "unsent" | "unconfirmed" = "answered"
 let meanwhile: (() => void) | undefined
+/** Reads that fail before they work again, and what one takes. */
+let unread = 0
+let wait = 5
 g.fetch = async (url: string, init: RequestInit) => {
   most = Math.max(most, ++running)
-  await Bun.sleep(5)
+  reads.push(url)
+  await Bun.sleep(wait)
   running--
   const method = init.method ?? "GET"
+  if (method === "GET" && unread && unread--)
+    return Response.json({ error: "Couldn’t reach Tern." }, { status: 408 })
   if (method === "DELETE") meanwhile?.()
   if (method === "POST" && posts === "unsent")
     return Response.json(
@@ -144,6 +151,9 @@ beforeEach(async () => {
   close = async () => {}
   posts = "answered"
   meanwhile = undefined
+  unread = 0
+  wait = 5
+  reads = []
   most = 0
   const left = data.listTransactions({ limit: 1000 }).items
   // a leg goes with its other one
@@ -255,4 +265,45 @@ test("nor does Undo of a category given to entries from as many others", async (
   )
   expect(most).toBeGreaterThan(1)
   expect(most).toBeLessThan(16)
+})
+
+test("nothing can be deleted before the other leg was read, and then only as it was read", async () => {
+  const loan = data.createAccount("person", {
+    name: "Loan",
+    type: "checking",
+    currency: "EUR",
+    onBudget: false,
+  }).id
+  const debit = entry({ transferAccountId: loan })
+  unread = 1
+  await open([data.getTransaction(debit.transferId!)])
+  await shows("nothing can be deleted yet")
+  expect(document.body.textContent).not.toContain("can't be undone")
+  expect(button(/^Delete 2$/)!.disabled).toBe(true)
+  await click(/^Try again$/)
+  // changed on the other side after that, which the picked row doesn't show
+  meanwhile = () =>
+    data.updateTransaction("person", debit.id, {
+      categoryId: data.listCategoryGroups().flatMap((g) => g.categories)[0].id,
+    })
+  await click(/^Delete 2$/)
+  await shows("nothing was deleted")
+  expect(amounts()).toEqual([-100])
+})
+
+test("dialogs opened and cancelled one after another share the few reads at once, and stop theirs", async () => {
+  const rows = Array.from({ length: 20 }, () =>
+    entry({ transferAccountId: savings })
+  )
+  wait = 200
+  for (let i = 0; i < 6; i++) {
+    await open(rows.slice(i))
+    await act(() => Bun.sleep(20))
+    await close()
+  }
+  await until(() => !running)
+  await act(() => Bun.sleep(50))
+  expect(most).toBe(8)
+  // the first dialog's eight were on their way; no later read was needed
+  expect(reads).toHaveLength(8)
 })
