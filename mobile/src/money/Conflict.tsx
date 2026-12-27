@@ -4,7 +4,7 @@ import { C, GROUP_RADIUS } from "@/components/theme";
 import type { Account } from "../../../money/src/shared/types";
 import { MARGIN, support, TextAction, tone, type } from "./design";
 import { transactionDay } from "./format";
-import type { EntryForm, EntryPart } from "./ledger";
+import { takesCategory, type EntryForm, type EntryPart } from "./ledger";
 
 const names: Record<EntryPart, string> = { money: "Amount and account", payee: "Payee", category: "Category", date: "Date", status: "Status", notes: "Note" };
 
@@ -17,7 +17,7 @@ function describe(part: EntryPart, form: EntryForm, accounts: Account[], categor
     return `${amount}, ${account?.name ?? "No account"}${other ? `, ${form.incoming ? "from" : "to"} ${other.name}${received}` : ""}`;
   }
   if (part === "payee") return form.transferId ? "None, as a transfer" : form.payee.name || "None";
-  if (part === "category") return form.categoryId == null ? "None" : category(form.categoryId) ?? "Another category";
+  if (part === "category") return form.categoryId == null || (form.transferId && !takesCategory(accounts, form.accountId!, form.transferId)) ? "None" : category(form.categoryId) ?? "Another category";
   if (part === "date") return transactionDay(form.date);
   if (part === "status") return form.pending ? "Pending" : "Cleared";
   return form.notes || "Empty";

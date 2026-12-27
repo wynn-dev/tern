@@ -117,7 +117,7 @@ export type EntryPart = keyof typeof entryParts;
 /**
  * An unsaved edit brought up to date with an entry that changed under it: what wasn't touched follows the entry, so saving
  * never puts an old value back, and what was typed stays. `conflicts` are the parts changed both here and there, to two
- * different things, or changed there and cleared by saving this. With `give`, those take the entry's value as well.
+ * different things, or changed there and cleared by saving this, whatever the edit itself holds for them. With `give`, those take the entry's value as well.
  */
 export function mergeEntry(base: EntryForm, current: EntryForm, draft: EntryForm, accounts: Account[], give = false) {
   const differs = (one: EntryForm, other: EntryForm, part: EntryPart) =>
@@ -125,10 +125,10 @@ export function mergeEntry(base: EntryForm, current: EntryForm, draft: EntryForm
   const parts = Object.keys(entryParts) as EntryPart[];
   // as the server saves it: a new transfer has no payee, and one within the budget no category
   const moved = draft.transferId != null && (draft.transferId !== base.transferId || draft.accountId !== base.accountId);
-  const clears = (part: EntryPart) => moved && (part === "payee" ? base.transferId == null && !!current.payee.name :
+  const clears = (part: EntryPart) => moved && (part === "payee" ? current.transferId == null && !!current.payee.name :
     part === "category" && current.categoryId != null && !takesCategory(accounts, draft.accountId!, draft.transferId));
   const typed = parts.filter(part => differs(draft, base, part) || (part === "category" && clears(part)));
-  const conflicts = parts.filter(part => (typed.includes(part) || clears(part)) && differs(current, base, part) && differs(draft, current, part));
+  const conflicts = parts.filter(part => differs(current, base, part) && (clears(part) || (typed.includes(part) && differs(draft, current, part))));
   // given up, a transfer goes whole, with the category it cleared
   const back = give && moved && conflicts.some(part => part === "money" || clears(part));
   const kept = typed.filter(part => !(give && conflicts.includes(part)) && !(back && (part === "money" || (part === "category" && draft.categoryId == null))));

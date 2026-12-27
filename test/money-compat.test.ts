@@ -6,12 +6,12 @@ import { mkdtempSync, renameSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAccess } from "../mobile/src/money/access";
-import { checkEntries, deletion, undoImport } from "../mobile/src/money/ledger";
+import { changes, checkEntries, deletion, entryForm, mergeEntry, undoImport } from "../mobile/src/money/ledger";
 import { moneySession, saveEntry } from "../mobile/src/money/session";
 import { transport } from "../mobile/src/money/transport";
 import type { CsvPreview } from "../money/src/shared/import";
 import { deletionCheck } from "../money/src/shared/deletion";
-import type { ImportResult, Transaction, TransactionPage } from "../money/src/shared/types";
+import type { Account, ImportResult, Transaction, TransactionPage } from "../money/src/shared/types";
 import { configPath, loadConfig, saveConfig } from "../money/src/server/config";
 import { createMcpToken, listActivity, updateSettings, useMcpToken } from "../money/src/server/data";
 import { closeDatabase } from "../money/src/server/db";
@@ -300,6 +300,49 @@ test("of two edits from the same entry, the later checked save is refused with w
   expect(await (await call(token, "money/status")).json()).toEqual(access);
   expect((await save({ notes: "Both", expected: { ...expected, notes: saved.notes } })).status).toBe(200);
   expect((await save({ notes: "Neither", expected: { notes: "Both" } })).status).toBe(400);
+});
+
+test("an edit on the iPhone that makes a transfer never saves over a payee or category corrected elsewhere unless it's kept", async () => {
+  const [current, savings, loan, fund] = [
+    await owner("POST", "/accounts", { name: "Current", type: "checking" }), await owner("POST", "/accounts", { name: "Savings", type: "savings" }),
+    await owner("POST", "/accounts", { name: "Loan", type: "loan", onBudget: false }), await owner("POST", "/accounts", { name: "Fund", type: "investment", onBudget: false }),
+  ];
+  const accounts: Account[] = await owner("GET", "/accounts");
+  const spent = { accountId: current.id, date: "2026-04-04", amount: -600 };
+  const named = async (payeeName: string) => {
+    const { payeeId: id } = await owner("POST", "/transactions", { ...spent, payeeName });
+    return { id, name: payeeName };
+  };
+  const [corrected, other] = [await named("Corrected"), await named("Other")];
+  const { id: group } = await owner("POST", "/category-groups", { name: "Everyday" });
+  const category = await owner("POST", "/categories", { name: "Food", groupId: group });
+  const api = (path: string, options?: { method?: string; body?: unknown }) => owner(options?.method ?? "GET", path, options?.body);
+  const transfer = { transferId: savings.id, categoryId: null };
+  for (const [edit, elsewhere, part] of [
+    [{ ...transfer, payee: corrected }, { payeeId: corrected.id }, "payee"],
+    [{ ...transfer, payee: other }, { payeeId: corrected.id }, "payee"],
+    [transfer, { payeeId: corrected.id }, "payee"],
+    // a category is cleared once neither account takes one
+    [{ transferId: loan.id, accountId: fund.id, categoryId: category.id }, { categoryId: category.id }, "category"],
+    [transfer, { categoryId: category.id }, "category"],
+  ] as const) for (const give of [false, true]) {
+    const row: Transaction = await owner("POST", "/transactions", { ...spent, payeeName: "Original" });
+    const now: Transaction = await owner("PATCH", `/transactions/${row.id}`, elsewhere);
+    const draft = { ...entryForm(row, accounts), ...edit, notes: "Rent" };
+    const [before, after] = [entryForm(row, accounts), entryForm(now, accounts)];
+    const asked = mergeEntry(before, after, draft, accounts);
+    expect(asked.conflicts).toEqual([part]);
+    const chosen = give ? mergeEntry(before, after, draft, accounts, true).draft : asked.draft;
+    // the choice is asked for once
+    expect(mergeEntry(after, after, chosen, accounts).conflicts).toEqual([]);
+    const input = { accountId: chosen.accountId!, date: chosen.date, amount: -600, notes: chosen.notes, categoryId: chosen.categoryId, status: now.status,
+      ...(chosen.transferId ? { transferAccountId: chosen.transferId } : { payeeId: chosen.payee.id }) };
+    await saveEntry(api as never, true, now, changes(now, input));
+    const { payeeName, categoryId, transferAccountId, accountId, notes } = await owner("GET", `/transactions/${row.id}`);
+    expect({ payeeName, categoryId, transferAccountId, accountId, notes }).toEqual(give ?
+      { payeeName: now.payeeName, categoryId: now.categoryId, transferAccountId: null, accountId: current.id, notes: "Rent" } :
+      { payeeName: null, categoryId: null, transferAccountId: edit.transferId, accountId: "accountId" in edit ? edit.accountId : current.id, notes: "Rent" });
+  }
 });
 
 test("a delete confirmed on what an edit replaces at the same moment never takes the edit with it", async () => {
