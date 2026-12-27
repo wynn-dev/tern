@@ -571,7 +571,7 @@ test("Use current on an amount goes back to the account whose currency it is in"
     accountId: dollars,
     amount: -1300,
   })
-  expect(clashes(local, there, money)).toEqual(["accountId"])
+  expect(clashes(local, there, money)).toEqual(["accountId", "amount"])
   expect(keep({ draft: local, fresh: there }, "mine")).toMatchObject({
     accountId: ids.savings,
     amount: -1200,
@@ -778,4 +778,186 @@ test("nor where the account it was paid from changed elsewhere", () => {
     categoryId: a,
   })
   expect(rebase(draft, fresh, currency, "saved")).toBeNull()
+})
+
+test("no number is read in another currency, and none is overwritten unnamed", () => {
+  const add = (name: string, code: string) => {
+    const id = data.createAccount("person", {
+      name,
+      type: "checking",
+      currency: code,
+      onBudget: false,
+    }).id
+    codes.set(id, code)
+    return id
+  }
+  const codes = new Map<number, string>()
+  const money = (id: number | null) =>
+    (id !== null && codes.get(id)) || currency(id)
+  const fund = add("Fund 2", "USD")
+  const sterling = add("Sterling", "GBP")
+  const pounds = add("Sterling 2", "GBP")
+  const { main, savings, travel, loan } = ids
+
+  /** Source, amount, destination and what it received; null for an expense. */
+  type Legs = readonly [number, number, number | null, number | null]
+  const legs = (t: Transaction): Legs => [
+    t.accountId,
+    t.amount,
+    t.transferAccountId,
+    t.transferAmount,
+  ]
+  /** The numbers as the editor shows them: received only between currencies. */
+  const shown = ({ accountId, amount, category, received }: Values) => {
+    const to = category?.type === "transfer" ? category.accountId : null
+    return to !== null && money(to) !== money(accountId)
+      ? [accountId, amount, to, received]
+      : [accountId, amount, to]
+  }
+  const cases: [
+    what: string,
+    start: Legs,
+    here: Partial<Values>,
+    there: object,
+    asked: string[],
+    mine: Legs,
+    current: Legs,
+  ][] = [
+    [
+      "the source's currency there, the destination here",
+      [main, -1200, travel, 1300],
+      { category: transferTo(fund) },
+      { accountId: sterling, transferAmount: 1500 },
+      ["accountId", "amount", "received"],
+      [main, -1200, fund, 1300],
+      [sterling, -1200, travel, 1500],
+    ],
+    [
+      "the source's currency and the amount there",
+      [main, -1200, travel, 1300],
+      { category: transferTo(savings), received: "" },
+      { accountId: fund, amount: -1700 },
+      ["accountId", "amount", "received"],
+      [main, -1200, savings, 1200],
+      [fund, -1700, travel, 1700],
+    ],
+    [
+      "the account on both sides, the amount only there",
+      [main, -1200, null, null],
+      { accountId: savings },
+      { accountId: sterling, amount: -1700 },
+      ["accountId", "amount"],
+      [savings, -1200, null, null],
+      [sterling, -1700, null, null],
+    ],
+    [
+      "the destination's currency on both sides",
+      [main, -1200, travel, 1300],
+      { category: transferTo(fund) },
+      { transferAccountId: sterling, transferAmount: 1500 },
+      ["category", "received"],
+      [main, -1200, fund, 1300],
+      [main, -1200, sterling, 1500],
+    ],
+    [
+      "the destination's currency here, with the same number typed again",
+      [main, -1200, travel, 1300],
+      { category: transferTo(sterling), received: "13.00" },
+      { transferAmount: 1500 },
+      ["received"],
+      [main, -1200, sterling, 1300],
+      [main, -1200, travel, 1500],
+    ],
+    [
+      "from one currency to two there, and both accounts on both sides",
+      [main, -1200, savings, 1200],
+      { accountId: sterling, amount: -1700, category: transferTo(loan) },
+      {
+        accountId: loan,
+        transferAccountId: fund,
+        transferAmount: 1300,
+      },
+      ["accountId", "category", "amount", "received"],
+      [sterling, -1700, loan, 1200],
+      [loan, -1200, fund, 1300],
+    ],
+    [
+      "from two currencies to one there, which has no received amount of its own",
+      [main, -1200, travel, 1300],
+      { category: transferTo(sterling), received: "14.00" },
+      { transferAccountId: savings },
+      ["category", "received"],
+      [main, -1200, sterling, 1400],
+      [main, -1200, savings, 1200],
+    ],
+    [
+      "from two currencies to one here",
+      [main, -1200, travel, 1300],
+      { category: transferTo(loan), received: "" },
+      { accountId: savings },
+      ["accountId"],
+      [main, -1200, loan, 1200],
+      [savings, -1200, travel, 1300],
+    ],
+    [
+      "a correction that still means the same",
+      [main, -1200, travel, 1300],
+      { category: transferTo(fund) },
+      { accountId: savings, transferAmount: 1500 },
+      ["accountId"],
+      [main, -1200, fund, 1500],
+      [savings, -1200, travel, 1500],
+    ],
+    [
+      "one currency there, while the same number was typed here for another pair",
+      [main, -1200, travel, 1300],
+      {
+        accountId: fund,
+        amount: -1700,
+        category: transferTo(pounds),
+        received: "13.00",
+      },
+      { accountId: fund, amount: -1200 },
+      ["amount"],
+      [fund, -1700, pounds, 1300],
+      [fund, -1200, pounds, 1300],
+    ],
+  ]
+  for (const [what, start, here, there, asked, mine, current] of cases)
+    for (const [keep, wanted] of [
+      ["mine", mine],
+      ["saved", current],
+    ] as const) {
+      const [accountId, amount, to, received] = start
+      const row = entry({
+        accountId,
+        amount,
+        ...(to !== null && { transferAccountId: to, transferAmount: received }),
+      })
+      const initial = initialValues(row, undefined, money)
+      const draft: Draft = {
+        base: row,
+        initial,
+        values: { ...initial, notes: "mine", ...here },
+      }
+      const fresh = data.updateTransaction("person", row.id, there)
+      expect([what, ...clashes(draft, fresh, money)]).toEqual([what, ...asked])
+      const next = rebase(draft, fresh, money, keep)!
+      // it isn't asked twice
+      expect(rebase(next, fresh, money)).toEqual(next)
+      const input = toInput(next.values, next.base, next.initial, money)
+      if (!input?.from) throw new Error("nothing to save")
+      const saved = data.updateTransaction(
+        "person",
+        row.id,
+        input.patch,
+        input.from
+      )
+      expect([what, keep, ...legs(saved)]).toEqual([what, keep, ...wanted])
+      expect(saved.notes).toBe("mine")
+      // and what is saved is what the editor showed before Save
+      expect(shown(initialValues(saved, undefined, money))).toEqual(
+        shown(next.values)
+      )
+    }
 })
