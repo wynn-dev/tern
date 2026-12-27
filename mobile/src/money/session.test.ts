@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { createAccess } from "./access";
 import { homeReads } from "./data";
+import { deletion } from "./ledger";
 import { moneySession, refreshMoney, saveEntry } from "./session";
 import { transport, type Access } from "./transport";
 import type { Transaction } from "../../../money/src/shared/types";
@@ -192,6 +193,20 @@ test("a refused save keeps what the entry is now, and isn't sent again without t
   expect(money.store.getState().access).toMatchObject({ checkedSave: true });
   const refusal = await saveEntry(session.api, true, row, { notes: "Lunch" }).catch(reason => reason);
   expect(refusal).toMatchObject({ message: "This entry changed since you opened it.", status: 409, current: now });
+  expect(sent).toHaveLength(1);
+});
+
+test("a confirmed delete whose answer is lost is sent once, and isn't said to have failed", async () => {
+  const sent: string[] = [];
+  const money = createAccess(transport(server, async (url, init) => {
+    if (url.endsWith("/status")) return Response.json({ ...linked, checkedDelete: true });
+    sent.push(String(init.body));
+    throw new TypeError("Network request failed");
+  }, () => {}, "synthetic-phone"));
+  await money.resume();
+  const session = moneySession(money, linked.context, linked.role, () => {});
+  const plan = await deletion(session.api, [row], linked.role, true);
+  await expect(plan.commit()).rejects.toThrow("Couldn’t confirm the change");
   expect(sent).toHaveLength(1);
 });
 
