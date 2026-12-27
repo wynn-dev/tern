@@ -1,8 +1,7 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
+import { Fragment, useCallback, useMemo, useRef, useState } from "react";
 import { support } from "../design";
 import {
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -1137,53 +1136,46 @@ export function RenewalStripChart({
   onSelectDate: (date: string | null) => void;
 }) {
   const ink = useThemeInk();
-  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const weights = useMemo(
     () => days.map((d) => renewalDayWeight(data, d.items)),
     [data, days],
   );
   const maxWeight = Math.max(...weights, 1);
-
-  useEffect(() => {
-    if (!selectedDate) return;
-    const idx = days.findIndex((d) => d.date === selectedDate);
-    if (idx >= 0) {
-      const targetX = Math.max(0, idx * 36 - 108);
-      scrollRef.current?.scrollTo({ x: targetX, animated: true });
+  const due = days.flatMap((day, index) => (day.items.length ? [index] : []));
+  if (!due.length) return null;
+  // today and each day with a renewal carry their number, where there's room for one
+  const numbered = new Set([0]);
+  let last = 0;
+  for (const index of due) {
+    if (index - last >= 3) {
+      numbered.add(index);
+      last = index;
     }
-  }, [selectedDate, days]);
+  }
 
   return (
-    <ScrollView
-      ref={scrollRef}
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      contentContainerStyle={styles.stripContent}
-    >
+    <View style={styles.strip}>
       {days.map((day, idx) => {
-        const w = weights[idx];
         const hasItems = day.items.length > 0;
-        const barH = hasItems ? Math.max(10, Math.round((w / maxWeight) * 60)) : 2;
         const isSelected = selectedDate === day.date;
         const dayNum = Number(day.date.slice(8, 10));
-        const showMonthTag = idx === 0 || dayNum === 1;
-
         return (
+          // a day is a sliver: touching anywhere picks the renewal nearest to it
           <Pressable
             key={day.date}
+            accessible={hasItems}
             accessibilityRole="button"
-            accessibilityLabel={`${formatDate(day.date)}, ${day.items.length} renewals`}
+            accessibilityLabel={`${formatDate(day.date)}, ${day.items.length} ${day.items.length === 1 ? "renewal" : "renewals"}`}
             accessibilityState={{ selected: isSelected }}
             onPress={() => {
+              const near = days[due.reduce((best, index) => (Math.abs(index - idx) < Math.abs(best - idx) ? index : best))].date;
               haptic.select();
-              onSelectDate(isSelected ? null : day.date);
+              onSelectDate(selectedDate === near ? null : near);
             }}
-            hitSlop={{ top: 8, bottom: 8 }}
             style={styles.stripDay}
           >
-            {/* the month starts where its first day's number does, so the first one lines up with the page margin */}
             <View style={styles.stripMonthSlot}>
-              {showMonthTag ? (
+              {idx === 0 || (dayNum === 1 && idx >= 4) ? (
                 <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={styles.stripMonthTag}>
                   {formatMonthShort(day.date)}
                 </Text>
@@ -1194,31 +1186,31 @@ export function RenewalStripChart({
                 style={[
                   styles.stripBar,
                   {
-                    height: barH,
-                    backgroundColor: isSelected
-                      ? ink.tint
-                      : hasItems
-                        ? ink.accent
-                        : ink.track,
+                    height: hasItems ? Math.max(10, Math.round((weights[idx] / maxWeight) * 44)) : 2,
+                    backgroundColor: isSelected ? ink.tint : hasItems ? ink.accent : ink.track,
                   },
                 ]}
               />
             </View>
-            <Text
-              numberOfLines={1}
-              maxFontSizeMultiplier={1.3}
-              style={[
-                styles.stripDayNum,
-                day.isToday && styles.stripTodayNum,
-                isSelected && { color: ink.tint, fontWeight: "700" },
-              ]}
-            >
-              {dayNum}
-            </Text>
+            <View style={styles.stripNumSlot}>
+              {numbered.has(idx) ? (
+                <Text
+                  numberOfLines={1}
+                  maxFontSizeMultiplier={1.3}
+                  style={[
+                    styles.stripDayNum,
+                    day.isToday && styles.stripTodayNum,
+                    isSelected && { color: ink.tint, fontWeight: "700" },
+                  ]}
+                >
+                  {dayNum}
+                </Text>
+              ) : null}
+            </View>
           </Pressable>
         );
       })}
-    </ScrollView>
+    </View>
   );
 }
 
@@ -1287,14 +1279,15 @@ const styles = StyleSheet.create({
     marginLeft: 20,
     backgroundColor: C.separator,
   },
-  stripContent: {
-    // the first day's number on the page margin (MARGIN 20, less the 10 between a day's edge and a two-digit number)
-    paddingHorizontal: 10,
-    paddingTop: 22,
-    paddingBottom: 8,
+  strip: {
+    flexDirection: "row",
+    paddingHorizontal: 20,
+    paddingTop: 14,
+    paddingBottom: 4,
   },
+  // five weeks across the page, however wide it is
   stripDay: {
-    width: 36,
+    flex: 1,
     alignItems: "center",
   },
   stripMonthSlot: {
@@ -1303,24 +1296,33 @@ const styles = StyleSheet.create({
   },
   stripMonthTag: {
     position: "absolute",
-    left: 10,
+    left: 0,
     width: 64,
     fontSize: 12,
     fontWeight: "600",
     color: C.label,
   },
   stripBarArea: {
-    height: 64,
+    height: 48,
     justifyContent: "flex-end",
     alignItems: "center",
     marginTop: 4,
-    marginBottom: 8,
+    marginBottom: 6,
   },
   stripBar: {
-    width: 8,
-    borderRadius: 4,
+    width: 6,
+    borderRadius: 3,
   },
+  stripNumSlot: {
+    alignSelf: "stretch",
+    height: 20,
+  },
+  // wider than its day, which is narrower than two digits
   stripDayNum: {
+    position: "absolute",
+    left: -14,
+    right: -14,
+    textAlign: "center",
     fontSize: 13,
     color: support,
     fontVariant: ["tabular-nums"],

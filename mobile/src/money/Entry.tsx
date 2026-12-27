@@ -238,7 +238,7 @@ export function Entry({ id, close, split }: { id: number; close?: () => void; sp
   const picked = edit?.form && edit.form.categoryId !== row.categoryId;
   const category = categories.items.find(item => item.id === (picked ? edit.form!.categoryId : row.categoryId));
   const categoryName = picked ? category?.name : row.categoryName;
-  const bank = [["From bank", row.importedPayee], ["Booked", row.bookedDate && transactionDay(row.bookedDate)]].filter((line): line is [string, string] => !!line[1]);
+  const bank = [["From bank", row.importedPayee?.trim().toLowerCase() !== name.trim().toLowerCase() && row.importedPayee], ["Booked", row.bookedDate && transactionDay(row.bookedDate)]].filter((line): line is [string, string] => !!line[1]);
   return <Page bare>
     <View style={styles.head}>
       <View style={styles.title}>
@@ -291,7 +291,8 @@ export function Entry({ id, close, split }: { id: number; close?: () => void; sp
       </View>)}
     </View>}
     <View style={styles.actions}>
-      <InlineAction title="Edit" icon="pencil" onPress={() => editEntry({ row })} />
+      {/* on its own page Edit is in the bar; beside the register the bar is the register's */}
+      {split && <InlineAction title="Edit" icon="pencil" onPress={() => editEntry({ row })} />}
       <InlineAction title="Find Receipt" icon="envelope" onPress={() => find(name)} />
       <View style={{ flex: 1 }} />
       {split && <View style={{ marginRight: -12 }}><IconButton title="Delete Transaction" icon="trash" onPress={() => remove([row], close ?? back)} /></View>}

@@ -101,24 +101,25 @@ function AccountRow({ item, onPress }: { item: Account; onPress(): void }) {
   const { settings, format } = useMoney();
   const { points, change, valued, error } = useTrend(item);
   // at accessibility text sizes the balance goes under the name and the line gives up its room
-  const big = useWindowDimensions().fontScale >= 1.35;
+  const { fontScale, width } = useWindowDimensions();
+  const big = fontScale >= 1.35;
   const foreign = item.currency !== settings.currency;
   const kind = error ? "History unavailable" : valued ?? (item.provider ? providers[item.provider] : !item.onBudget ? "Tracking only" : types[item.type] !== item.name ? types[item.type] : undefined);
   const rate = foreign ? item.budgetBalance == null ? "no exchange rate" : `${format(item.budgetBalance)} in ${settings.currency}` : undefined;
   const line = [kind, rate].filter(Boolean).join(", ");
-  const figures = <View style={big ? undefined : { alignItems: "flex-end", gap: 2 }}>
-    <Text numberOfLines={1} style={type.figure}>{format(item.balance, item.currency)}</Text>
-    {change && <Text numberOfLines={1} style={[type.footnote, { fontVariant: ["tabular-nums"] }]}>{change}</Text>}
-  </View>;
+  const name = <Text numberOfLines={big ? 2 : 1} style={[type.body, { fontWeight: "500" }, !big && { flex: 1 }]}>{item.name}</Text>;
+  const kindly = line ? <Text numberOfLines={big ? 3 : 2} style={[type.subhead, !big && { flex: 1 }]}>{line}</Text> : null;
+  const balance = <Text numberOfLines={1} style={type.figure}>{format(item.balance, item.currency)}</Text>;
+  const moved = change && <Text numberOfLines={1} style={[type.footnote, { fontVariant: ["tabular-nums"] }]}>{change}</Text>;
   return <Pressable accessibilityRole="button" accessibilityLabel={[item.name, format(item.balance, item.currency), line, change].filter(Boolean).join(", ")} onPress={onPress}
     style={({ pressed }) => [styles.row, pressed && { backgroundColor: C.selected }]}>
     <AccountDot color={accountColor(item.id)} shape={shapeAt(item.id - 1)} size={10} style={{ alignSelf: "flex-start", marginTop: big ? 12 : 6 }} />
     <View style={{ flex: 1, gap: 2 }}>
-      <Text numberOfLines={big ? 2 : 1} style={[type.body, { fontWeight: "500" }]}>{item.name}</Text>
-      {line ? <Text numberOfLines={big ? 3 : 1} style={type.subhead}>{line}</Text> : null}
-      {big && figures}
+      {big ? <>{name}{kindly}{balance}{moved}</> : <>
+        <View style={styles.side}>{name}{balance}</View>
+        <View style={styles.side}>{kindly ?? <View style={{ flex: 1 }} />}<Spark points={points} width={width >= 600 ? 72 : 34} height={14} />{moved}</View>
+      </>}
     </View>
-    {!big && <><Spark points={points} width={56} height={26} />{figures}</>}
   </Pressable>;
 }
 
@@ -400,6 +401,7 @@ const styles = StyleSheet.create({
   naming: { color: C.label, fontWeight: "600", fontSize: 20, alignSelf: "stretch", padding: 0 },
   form: { gap: 6, paddingHorizontal: MARGIN, paddingTop: 12, paddingBottom: 10 },
   hint: { fontSize: 15, color: support },
+  side: { flexDirection: "row", alignItems: "center", gap: 8 },
   row: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 62, paddingHorizontal: MARGIN, paddingVertical: 10 },
   lead: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: MARGIN, paddingTop: 4, paddingBottom: 10 },
 });

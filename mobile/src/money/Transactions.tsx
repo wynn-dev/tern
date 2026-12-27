@@ -1,7 +1,7 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { SymbolView } from "expo-symbols";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import Swipeable from "react-native-gesture-handler/ReanimatedSwipeable";
 import Animated, { useAnimatedReaction, useSharedValue, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -127,12 +127,15 @@ export function Register({ accounts, account, lead, options = [] }: { accounts: 
   const view = (row: Transaction) => selection ? toggle(row.id) : open(row.id);
   const more = () => { if (!page.isFetching && page.hasNextPage) void page.fetchNextPage(); };
   const totals = summary?.sums.map(sum => format(filter.scope && filter.scope !== "income" && filter.scope !== "cash" ? -sum.amount : sum.amount, sum.currency, !filter.scope));
+  // an account's own figure stands above the list: the net of all its entries would only say it again
+  const restated = !!lead && !active && !text && summary?.sums.length === 1 && summary.sums[0].amount === account?.balance;
   const add = () => accounts.some(item => !item.closed) ? editEntry({ accountId: scoped }) : go("/accounts?add=choose");
   const days = useMemo(() => dayTotals(rows, accounts, !!page.hasNextPage), [rows, accounts, page.hasNextPage]);
   // a wide list (unfolded, nothing open beside it) sets each day's date in a column of its own, as a statement does;
   // folded, the day heads its rows with its net, so names and amounts keep the width
   const [listWidth, setListWidth] = useState(0);
   const statement = listWidth >= 520;
+  const big = useWindowDimensions().fontScale >= 1.35;
   useBar(selection ? {
     title: `${count.format(selected.length)} Selected`,
     items: [
@@ -174,7 +177,7 @@ export function Register({ accounts, account, lead, options = [] }: { accounts: 
             </Pressable>
           </View>}
           {summary && (<View style={styles.summary}>
-            <Text numberOfLines={2} style={[type.footnote, { flex: 1 }]}>{scope ? `${scope}, ` : ""}{count.format(summary.total)} {summary.total === 1 ? "entry" : "entries"}{totals?.length ? `, net ${totals.join(", ")}` : ""}</Text>
+            <Text numberOfLines={2} style={[type.footnote, { flex: 1 }]}>{scope ? `${scope}, ` : ""}{count.format(summary.total)} {summary.total === 1 ? "entry" : "entries"}{totals?.length && !restated ? `, net ${totals.join(", ")}` : ""}</Text>
             {active && <Pressable hitSlop={10} accessibilityRole="button" accessibilityLabel="Clear Filters" onPress={() => apply({})}><Text style={[type.footnote, { color: C.tint }]}>Clear</Text></Pressable>}
           </View>)}
           {match.error && pinned ? <Load error={match.error} retry={match.refetch} /> :
@@ -220,20 +223,21 @@ export function Register({ accounts, account, lead, options = [] }: { accounts: 
             <View style={{ justifyContent: "center", paddingVertical: 10 }}>
               <EntryMark category={label} transfer={!!item.transferId} uncategorized={label === "Uncategorized"} />
             </View>
+            {/* two lines, each with its own end, as a mail row's: a long name only ever gives way to the figure beside it */}
             <View style={[styles.label, !lastOfDay && styles.rule]}>
-              <View style={{ flex: 1, gap: 2 }}>
-                <Text style={styles.payee} numberOfLines={1}>{name}</Text>
+              <View style={[styles.sides, big && styles.stacked]}>
+                <Text style={[styles.payee, big ? { flexGrow: 1 } : { flex: 1 }]} numberOfLines={big ? 2 : 1}>{name}</Text>
+                {/* a row swiped open to Edit and Delete is narrower: the figures get smaller rather than cut off */}
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} style={[type.figure, styles.number, income && { color: tone.positive }]}>{format(item.amount, unit, true)}</Text>
+              </View>
+              <View style={[styles.sides, big && styles.stacked]}>
                 <View style={styles.subtitle}>
                   {waiting.has(item.id) && <Text style={[type.subhead, styles.draft]}>Draft</Text>}
                   {pending && <SymbolView name="clock" tintColor={support} size={13} accessibilityElementsHidden importantForAccessibility="no" />}
                   {!!label && <Text style={[type.subhead, styles.kind, label === "Uncategorized" && { color: tone.warning }]} numberOfLines={1}>{label}</Text>}
-                  {!account && <AccountName id={item.accountId} name={item.accountName} size={7} style={styles.whose} />}
                 </View>
-              </View>
-              <View style={styles.numbers}>
-                {/* a row swiped open to Edit and Delete is narrower: the figures get smaller rather than cut off */}
-                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} style={[type.figure, income && { color: tone.positive }]}>{format(item.amount, unit, true)}</Text>
-                {item.balance != null && <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} style={[type.subhead, { fontVariant: ["tabular-nums"] }]}>{format(item.balance, unit)}</Text>}
+                {!account ? <View style={styles.whose}><AccountName id={item.accountId} name={item.accountName} size={7} style={{ fontSize: 14 }} /></View> :
+                  item.balance != null && <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} style={[type.subhead, styles.number]}>{format(item.balance, unit)}</Text>}
               </View>
             </View>
           </Pressable>;
@@ -244,7 +248,7 @@ export function Register({ accounts, account, lead, options = [] }: { accounts: 
           ];
           return <>
             {monthChange && <Text accessibilityRole="header" style={styles.month}>{when.toLocaleDateString(settings.locale || undefined, { month: "long", year: "numeric" })}</Text>}
-            {!statement && first && <DayHeader title={transactionDay(item.date)} detail={day && day.amount ? format(day.amount, day.currency, true) : undefined} />}
+            {!statement && first && <DayHeader title={transactionDay(item.date)} detail={day && day.amount && !lastOfDay ? format(day.amount, day.currency, true) : undefined} />}
             {selection ? line : <SwipeRow category={category} edit={() => edit(item)} erase={erase}>
               <ContextMenu id={`entry-${item.id}`} actions={menu}>{line}</ContextMenu>
             </SwipeRow>}
@@ -387,17 +391,21 @@ const styles = StyleSheet.create({
   weekday: { fontSize: 12, fontWeight: "600", color: C.secondary, textTransform: "uppercase", letterSpacing: 0.4 },
   month: { fontSize: 28, fontWeight: "700", letterSpacing: -0.6, color: C.label, paddingHorizontal: MARGIN, paddingTop: 22, paddingBottom: 6 },
   rule: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator },
-  label: { flex: 1, flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 10, paddingRight: MARGIN },
+  label: { flex: 1, justifyContent: "center", gap: 2, paddingVertical: 10, paddingRight: MARGIN },
+  sides: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", columnGap: 12 },
+  // at accessibility text sizes what no longer fits beside goes under
+  stacked: { flexWrap: "wrap", justifyContent: "flex-start" },
   payee: { fontSize: 17, fontWeight: "500", letterSpacing: -0.4, color: C.label },
   review: { paddingTop: 12, paddingBottom: 4 },
   reviewLead: { alignItems: "center", gap: 4, paddingHorizontal: MARGIN },
   reviewName: { color: C.label, fontWeight: "600", fontSize: 20, textAlign: "center", marginTop: 6 },
   reviewActions: { flexDirection: "row", justifyContent: "center", marginTop: 4, marginBottom: 4 },
-  subtitle: { flexDirection: "row", alignItems: "center", gap: 6 },
+  subtitle: { flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1 },
   // as Mail marks a conversation with a draft in it
   draft: { color: C.red, fontWeight: "600" },
-  kind: { flexShrink: 1 }, whose: { fontSize: 14, color: C.secondary },
-  numbers: { maxWidth: "48%", alignItems: "flex-end", gap: 2 },
+  // the category keeps its letters, the account gives way first
+  kind: { flexShrink: 1 }, whose: { flexShrink: 20, minWidth: 40 },
+  number: { flexShrink: 0, maxWidth: "60%", fontVariant: ["tabular-nums"] },
   swipe: { flexDirection: "row", alignItems: "center", gap: 9, paddingHorizontal: 12 },
   edit: { justifyContent: "center", alignItems: "center", width: 48, height: 48, borderRadius: 24, backgroundColor: C.label },
   detail: { flex: 1, borderLeftWidth: StyleSheet.hairlineWidth, borderColor: C.separator },
