@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router"
 import type { AddStep } from "@/components/accounts/add-account"
-import type { Group } from "@/components/accounts/accounts-list"
+import type { Grouping } from "@/components/accounts/accounts-list"
 import { queries } from "@/lib/api"
 import { AccountsList } from "@/components/accounts/accounts-list"
 
@@ -16,7 +16,7 @@ const STEPS: AddStep[] = [
 export const Route = createFileRoute("/_app/accounts/")({
   validateSearch: (
     s: Record<string, unknown>
-  ): { add?: AddStep; accountGroup?: Group } => ({
+  ): { add?: AddStep; accountGroup?: Grouping } => ({
     add: STEPS.includes(s.add as AddStep) ? (s.add as AddStep) : undefined,
     accountGroup:
       s.accountGroup === "currency" || s.accountGroup === "budget"

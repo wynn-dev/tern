@@ -183,7 +183,7 @@ export function Pane({
     </div>
   )
   const top = bar && (
-    <header className="flex h-14 shrink-0 items-center gap-2 pr-5 pl-8 max-md:px-5">
+    <header className="flex h-14 shrink-0 items-center gap-2 px-8 max-md:px-5">
       {bar}
     </header>
   )
