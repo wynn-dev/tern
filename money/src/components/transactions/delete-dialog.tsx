@@ -24,8 +24,8 @@ export function DeleteDialog({
 }: {
   rows: Transaction[]
   onCancel: () => void
-  /** Gets what puts the entries back, or null when nothing can, and the other legs as read for it. */
-  onDelete: (again: NewTransaction[] | null, legs: Transaction[]) => void
+  /** Gets what puts the entries back, or null when nothing can, and the other legs that go, if they could be read. */
+  onDelete: (again: NewTransaction[] | null, legs?: Transaction[]) => void
 }) {
   const selected = new Set(rows.map((t) => t.id))
   const other = rows.filter((t) => t.transferId && !selected.has(t.transferId))
@@ -39,8 +39,10 @@ export function DeleteDialog({
     gcTime: 0,
   })
   const waiting = legIds.length > 0 && read.isPending
-  const legs = (read.data ?? []).filter((leg) => leg !== null)
-  const again = restorable(rows, legs)
+  const legs = legIds.length
+    ? read.data?.filter((leg) => leg !== null)
+    : []
+  const again = restorable(rows, legs ?? [])
   const facts = [
     extra > 0 &&
       `Also deletes ${extra} matching transfer ${extra === 1 ? "entry" : "entries"} in other accounts.`,

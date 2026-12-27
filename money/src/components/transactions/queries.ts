@@ -14,6 +14,8 @@ import { ApiError, api } from "@/lib/api"
 import { dropDraft } from "./drafts"
 import { nextOffset } from "./ledger"
 import { payeeText } from "./parts"
+import { legsToo } from "./restore"
+import { deletionCheck } from "@/shared/deletion"
 import type { InfiniteData, QueryClient } from "@tanstack/react-query"
 import type { HistoryLine } from "@/shared/activity"
 import type { CsvPreview } from "@/shared/import"
@@ -48,17 +50,19 @@ const readEntry = (id: number) =>
     `/transactions${qs({ transactionId: id, limit: 1 })}`
   ).then((page) => page.items[0] ?? null)
 
-/** Entries as they are saved now, null for one that is gone; a few at a time, as Tern closes Money at 32 calls at once. */
-export async function readEntries(ids: number[]) {
-  const found = new Map<number, Transaction | null>()
-  const left = [...ids]
+/** Makes one call for each of `items`, a few at a time, as Tern closes Money at 32 at once. */
+async function eachOf<T, R>(items: T[], call: (item: T) => Promise<R>) {
+  const results: R[] = []
+  const left = items.entries()
   const worker = async () => {
-    for (let id = left.shift(); id !== undefined; id = left.shift())
-      found.set(id, await readEntry(id))
+    for (const [i, item] of left) results[i] = await call(item)
   }
   await Promise.all(Array.from({ length: 8 }, worker))
-  return ids.map((id) => found.get(id) ?? null)
+  return results
 }
+
+/** Entries as they are saved now, null for one that is gone. */
+export const readEntries = (ids: number[]) => eachOf(ids, readEntry)
 
 export const transactionQueries = {
   list: (filter: TransactionFilter) =>
@@ -306,13 +310,11 @@ export function useCategorise() {
       for (const t of rows)
         before.set(t.categoryId, [...(before.get(t.categoryId) ?? []), t])
       return (
-        await Promise.all(
-          [...before].map(([categoryId, had]) =>
-            api<Transaction[]>("/transactions", {
-              method: "PATCH",
-              body: { ids: had.map((t) => t.id), patch: { categoryId } },
-            })
-          )
+        await eachOf([...before], ([categoryId, had]) =>
+          api<Transaction[]>("/transactions", {
+            method: "PATCH",
+            body: { ids: had.map((t) => t.id), patch: { categoryId } },
+          })
         )
       ).flat()
     },
@@ -396,31 +398,19 @@ export function useLinkTransfer() {
   return mutation
 }
 
-/** A delete refused: an entry is no longer what the dialog showed, or gone (null). */
-class NotAsShown extends Error {
-  constructor(readonly now: Transaction | null) {
-    super(
-      now
-        ? `${payeeText(now) || "An entry"} changed elsewhere, so nothing was deleted.`
-        : "An entry was already deleted, so nothing more was."
-    )
-  }
+/** What a refused delete says; undefined when the failure was something else. */
+function notDeleted(error: unknown) {
+  if (!(error instanceof ApiError)) return
+  if (error.status === 409)
+    return "Something here changed elsewhere, so nothing was deleted."
+  if (error.status === 404)
+    return "An entry was already deleted, so nothing more was."
 }
 
-/** All that a delete removes and its Undo puts back. */
-const kept = (t: Transaction) =>
-  JSON.stringify([
-    expected(t),
-    t.transferKept,
-    t.startingBalance,
-    t.importedId,
-    t.importedPayee,
-    t.bookedDate,
-  ])
-
 /**
- * Deletes at once, if the entries and the transfer legs that go with them still
- * are what the dialog had. `again`, what `restorable` made of the rows, puts them back
+ * Deletes at once, as long as the entries and the transfer legs that go with
+ * them still are what the dialog had: the server checks that in the delete's
+ * own write, and otherwise deletes nothing. `again`, what `restorable` made of the rows, puts them back
  * from the toast's Undo; without it the dialog has said there is none.
  */
 export function useDeleteTransactions() {
@@ -428,28 +418,29 @@ export function useDeleteTransactions() {
   const restore = useMutation({
     mutationFn: (again: NewTransaction[]) =>
       api<Transaction[]>("/transactions", { method: "POST", body: again }),
-    // No Retry: the entries may be back already, and adding them again would
-    // make a second copy.
-    onError: (error) =>
-      toast.error(error.message || "Couldn’t confirm Undo. Check the list."),
+    // Retry only when Tern says nothing was sent: otherwise the entries may be
+    // back already, and adding them again would make a second copy.
+    onError: (error, again) => {
+      if (error instanceof ApiError && error.unsent)
+        errorToast(error, () => restore.mutate(again))
+      else
+        toast.error(error.message || "Couldn’t confirm Undo. Check the list.")
+    },
     onSettled: () => invalidateAfterEdit(client),
   })
   type Deletion = {
     rows: Transaction[]
-    legs: Transaction[]
+    /** The other legs that go too; undefined when the dialog couldn't read them. */
+    legs?: Transaction[]
     again: NewTransaction[] | null
   }
   const mutation = useMutation({
     mutationFn: async ({ rows, legs }: Deletion) => {
-      const shown = [...rows, ...legs]
-      const now = await readEntries(shown.map((t) => t.id))
-      for (const [i, t] of shown.entries()) {
-        const fresh = now[i]
-        if (!fresh || kept(fresh) !== kept(t)) throw new NotAsShown(fresh)
-      }
+      const others = legs ?? (await readEntries(legsToo(rows)))
+      const going = [...rows, ...others.filter((leg) => leg !== null)]
       await api<void>("/transactions", {
         method: "DELETE",
-        body: { ids: rows.map((t) => t.id) },
+        body: { ids: rows.map((t) => t.id), expected: deletionCheck(going) },
       })
     },
     onMutate: async ({ rows }) => {
@@ -466,10 +457,9 @@ export function useDeleteTransactions() {
     },
     onError: (error, input, context) => {
       context?.rollback()
-      if (error instanceof NotAsShown) {
-        if (error.now) showSaved(client, [error.now])
-        toast.error(error.message)
-      } else errorToast(error, () => mutation.mutate(input))
+      const refused = notDeleted(error)
+      if (refused) toast.error(refused)
+      else errorToast(error, () => mutation.mutate(input))
     },
     onSuccess: (_data, { rows, again }) => {
       for (const t of rows) dropDraft(t.id)

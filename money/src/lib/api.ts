@@ -34,7 +34,9 @@ export class ApiError extends Error {
     message: string,
     readonly status: number,
     /** With a refused save (409): the entry as it is now. */
-    readonly current?: unknown
+    readonly current?: unknown,
+    /** Tern couldn't be reached and never sent the call, so repeating it is safe. */
+    readonly unsent = false
   ) {
     super(message)
   }
@@ -59,11 +61,13 @@ export async function api<T>(
     const error = (await response.json().catch(() => null)) as {
       error?: string
       current?: unknown
+      unsent?: unknown
     } | null
     throw new ApiError(
       error?.error ?? response.statusText,
       response.status,
-      error?.current
+      error?.current,
+      error?.unsent === true
     )
   }
   return (response.status === 204 ? undefined : await response.json()) as T

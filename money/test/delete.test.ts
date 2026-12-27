@@ -10,5 +10,5 @@ test("Delete and its Undo act only on what the dialog showed (test/delete.dom.ts
   const out = run.stderr.toString() + run.stdout.toString()
   if (run.exitCode !== 0) console.error(out)
   expect(run.exitCode).toBe(0)
-  expect(out).toMatch(/\b4 pass\b/)
+  expect(out).toMatch(/\b7 pass\b/)
 }, 60_000)
