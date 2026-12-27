@@ -140,6 +140,10 @@ async function comeBack() {
   expect(document.body.textContent).toContain(
     `Budget category is now ${corrected.name}`
   )
+  // what choosing it undoes here, said before it is chosen
+  expect(document.body.textContent).toContain(
+    "Use current also goes back to → Loan"
+  )
   expect(button("Save")).toBeUndefined()
   return { id, loan, fund, corrected: corrected.id }
 }

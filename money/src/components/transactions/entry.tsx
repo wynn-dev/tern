@@ -55,6 +55,7 @@ import {
   clashes,
   dropDraft,
   getDraft,
+  putBack,
   putDraft,
   rebase,
   useDrafts,
@@ -316,6 +317,7 @@ function Unsaved({
   onKeep: (keep: "mine" | "saved") => void
 }) {
   const { theirs, error, saving } = draft
+  const back = theirs ? putBack(draft, theirs, currency) : []
   return (
     <footer className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-t px-5 py-2.5">
       <div role="status" className="min-w-40 flex-1 text-[13px]">
@@ -327,6 +329,14 @@ function Unsaved({
                 {LABELS[key]} is now {savedText(key, theirs, currency)}
               </p>
             ))}
+            {back.length > 0 && (
+              <p>
+                Use current also goes back to{" "}
+                {back
+                  .map((key) => savedText(key, theirs, currency))
+                  .join(", ")}
+              </p>
+            )}
           </>
         ) : error ? (
           <p className="text-negative">{error}</p>
@@ -378,7 +388,9 @@ function savedText(
           Math.abs(t.transferAmount),
           currency(t.transferAccountId ?? null)
         )
-  return t.categoryName ?? transferText(t) ?? "Uncategorised"
+  return (
+    (key === "category" && transferText(t)) || t.categoryName || "Uncategorised"
+  )
 }
 
 function Fields({
