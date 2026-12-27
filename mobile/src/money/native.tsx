@@ -311,13 +311,14 @@ export function Form({ title, onClose, onSave, onNext, onFind, disabled, busy, e
   title: string; onClose(): void; onSave(): void; onNext?(): void; onFind?(): void; disabled?: boolean; busy?: boolean; error?: string;
 }) {
   const { left, right } = useSheetInsets();
+  const { suspended } = useMoney();
   return <>
     <Stack.Screen options={{ title, headerLargeTitle: false, headerStyle: { backgroundColor: C.groupedBg } }} />
     <Stack.Toolbar placement="left">
       <Stack.Toolbar.Button icon="xmark" accessibilityLabel="Cancel" disabled={busy} onPress={onClose} />
     </Stack.Toolbar>
     <Stack.Toolbar placement="right">
-      <Stack.Toolbar.Button icon="checkmark" variant="prominent" accessibilityLabel="Save" disabled={disabled || busy} onPress={onSave} />
+      <Stack.Toolbar.Button icon="checkmark" variant="prominent" accessibilityLabel="Save" disabled={disabled || busy || suspended} onPress={onSave} />
       {/* in the bar, not the form: it's wanted with the keyboard up, halfway through a note */}
       <Stack.Toolbar.Button hidden={!onFind} separateBackground icon="envelope" accessibilityLabel="Find Receipt" accessibilityHint="Searches Mail; your changes stay here" onPress={() => onFind?.()} />
     </Stack.Toolbar>
