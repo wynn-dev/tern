@@ -44,6 +44,9 @@ const FIELDS = [
 export const editedFields = (draft: Draft) =>
   FIELDS.filter((key) => !sameField(key, draft.values, draft.initial))
 
+/** What makes an edit a transfer: given up together, never in part. */
+const TRANSFER: (keyof Values)[] = ["category", "budgetCategoryId", "received"]
+
 /**
  * Fields saving this edit can clear though nobody edited them, each with the
  * edits that do it: a transfer has no payee, and one moved between other
@@ -54,10 +57,10 @@ function clears(draft: Draft): { [key in keyof Values]?: (keyof Values)[] } {
   const is = draft.values.category?.type === "transfer"
   const edited = editedFields(draft)
   return {
-    ...(is && !was && { payee: ["category", "budgetCategoryId", "received"] }),
+    ...(is && !was && { payee: TRANSFER }),
     ...(was &&
       (edited.includes("category") || edited.includes("accountId")) && {
-        budgetCategoryId: ["category", "accountId", "received"],
+        budgetCategoryId: [...TRANSFER, "accountId"],
       }),
   }
 }
@@ -106,7 +109,11 @@ export function rebase(
   const dropped =
     keep === "saved"
       ? both.flatMap((key) =>
-          edited.includes(key) ? [key] : (cleared[key] ?? [])
+          key === "category"
+            ? TRANSFER
+            : edited.includes(key)
+              ? [key]
+              : (cleared[key] ?? [])
         )
       : []
   for (const key of edited)

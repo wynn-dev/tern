@@ -116,6 +116,22 @@ test("nor is a category added elsewhere", () => {
   })
   expect(clashes(draft, fresh, currency)).toEqual(["category"])
   expect(rebase(draft, fresh, currency, "saved")).toBeNull()
+  expect(save(rebase(draft, fresh, currency, "mine")!)).toMatchObject({
+    categoryId: null,
+    transferAccountId: ids.savings,
+  })
+})
+
+test("Use current gives up a whole transfer, its budget category too", () => {
+  const row = entry()
+  const draft = edit(row, {
+    category: transferTo(ids.loan),
+    budgetCategoryId: categories[2],
+  })
+  const fresh = data.updateTransaction("person", row.id, {
+    categoryId: categories[0],
+  })
+  expect(rebase(draft, fresh, currency, "saved")).toBeNull()
 })
 
 test("a transfer's category changed elsewhere isn't cleared by moving it unasked", () => {
