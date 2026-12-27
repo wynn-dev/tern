@@ -199,13 +199,7 @@ export function EntryPane({
     } catch (e) {
       // Changed under the edit: nothing was written, and nothing is sent again
       // until the person has seen it and says so.
-      const now =
-        entryNow(e) ??
-        (!adding && e instanceof ApiError && e.status === 409
-          ? await client
-              .fetchQuery({ ...transactionQueries.entry(id), staleTime: 0 })
-              .catch(() => null)
-          : null)
+      const now = entryNow(e)
       const moved = now ? rebase(mine, now, currency) : mine
       putDraft(
         id,
