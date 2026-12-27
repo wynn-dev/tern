@@ -43,7 +43,7 @@
   /* behind white text (the Send button), in either theme */
   --brand-solid: oklch(0.255 0.004 260);
   /* What a number means, as text on the background: money in, wrong, needs you soon. */
-  --positive: oklch(0.56 0.13 160);
+  --positive: oklch(0.54 0.13 160);
   --negative: var(--destructive);
   --warning: oklch(0.56 0.15 55);
   /* Series colours, in this order, never cycled: Tern's label hues (bits.tsx). */
