@@ -514,7 +514,7 @@ function Fields({
             Transfer
           </h2>
         ) : (
-          <h2 className="min-w-0">
+          <h2 className="-ml-2 min-w-0">
             <PayeePicker
               id="t-payee"
               value={v.payee}
@@ -524,7 +524,7 @@ function Fields({
               onChange={pickPayee}
               className={cn(
                 QUIET,
-                "h-auto min-h-9 py-0.5 text-left text-[25px] leading-tight font-semibold tracking-tight whitespace-normal max-md:h-auto max-md:text-[21px] [&>span]:line-clamp-3 [&>span]:whitespace-normal"
+                "ml-0 h-auto min-h-9 py-0.5 text-left text-[25px] leading-tight font-semibold tracking-tight whitespace-normal max-md:h-auto max-md:text-[21px] [&>span]:line-clamp-3 [&>span]:whitespace-normal"
               )}
             />
           </h2>
