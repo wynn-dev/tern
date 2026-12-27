@@ -10,6 +10,7 @@ import { checkEntries, deletion, undoImport } from "../mobile/src/money/ledger";
 import { moneySession, saveEntry } from "../mobile/src/money/session";
 import { transport } from "../mobile/src/money/transport";
 import type { CsvPreview } from "../money/src/shared/import";
+import { deletionCheck } from "../money/src/shared/deletion";
 import type { ImportResult, Transaction, TransactionPage } from "../money/src/shared/types";
 import { configPath, loadConfig, saveConfig } from "../money/src/server/config";
 import { createMcpToken, listActivity, updateSettings, useMcpToken } from "../money/src/server/data";
@@ -222,7 +223,7 @@ test("of two edits from the same entry, the later checked save is refused with w
   const expected = { accountId, date, amount, notes, status, categoryId, payeeId, transferId, transferAccountId, transferAmount };
   const token = devices.get("original")!;
   const access = await (await call(token, "money/status")).json();
-  expect(access).toMatchObject({ state: "linked", role: "owner", checkedSave: true });
+  expect(access).toMatchObject({ state: "linked", role: "owner", checkedSave: true, checkedDelete: true });
   const save = (body: unknown) => call(token, "money/operation", { context: access.context, method: "PATCH", path: `/transactions/${entry.id}`, body });
   const history = () => listActivity({ limit: 200 }).total;
   const before = history();
@@ -237,6 +238,37 @@ test("of two edits from the same entry, the later checked save is refused with w
   expect(await (await call(token, "money/status")).json()).toEqual(access);
   expect((await save({ notes: "Both", expected: { ...expected, notes: saved.notes } })).status).toBe(200);
   expect((await save({ notes: "Neither", expected: { notes: "Both" } })).status).toBe(400);
+});
+
+test("a delete confirmed on what an edit replaces at the same moment never takes the edit with it", async () => {
+  const account = await owner("POST", "/accounts", { name: "Current", type: "checking" });
+  const savings = await owner("POST", "/accounts", { name: "Savings", type: "savings" });
+  const entry: Transaction = await owner("POST", "/transactions", { accountId: account.id, date: "2026-04-04", amount: -600, notes: "Tickets" });
+  const transfer: Transaction = await owner("POST", "/transactions", { accountId: account.id, transferAccountId: savings.id, date: "2026-04-04", amount: -500 });
+  const token = devices.get("original")!;
+  const { context } = await (await call(token, "money/status")).json();
+  const send = (method: string, path: string, body: unknown) => call(token, "money/operation", { context, method, path, body });
+  const history = () => listActivity({ limit: 200 }).total;
+  const shown = async () => ((await owner("GET", "/transactions")) as TransactionPage).items;
+  const remove = (rows: Transaction[]) => send("DELETE", "/transactions", { ids: [entry.id, transfer.id], expected: deletionCheck(rows) });
+
+  const rows = await shown();
+  expect(rows).toHaveLength(3);
+  let before = history();
+  // The other side of the transfer, which the delete takes without naming it.
+  const [edit, refused] = await Promise.all([send("PATCH", `/transactions/${transfer.transferId}`, { notes: "Rent" }), remove(rows)]);
+  // Whichever came first, the edit is kept or was never made.
+  if (edit.status === 200) {
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ error: "Operation refused" });
+    expect(await shown()).toHaveLength(3);
+    expect(history()).toBe(before + 1);
+    before = history();
+    expect((await remove(await shown())).status).toBe(204);
+  } else expect([edit.status, refused.status]).toEqual([404, 204]);
+  expect(await shown()).toEqual([]);
+  // One line for each of the two entries named, as an unchecked delete writes.
+  expect(history()).toBe(before + 2);
 });
 
 test("bank callback only stages the code; the initiating owner can finish once and sync the adopted mapping", async () => {
