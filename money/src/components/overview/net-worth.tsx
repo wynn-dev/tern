@@ -1,11 +1,11 @@
 import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import { ArrowRightIcon } from "lucide-react"
 import { live } from "./live"
 import { composition } from "./month-review"
 import { completeTotal } from "@/components/reports/comparison"
 import type { Account } from "@/shared/types"
 import { Money } from "@/components/money"
+import { QuietLink } from "@/components/split"
 import { QueryState, SkeletonFigure } from "@/components/states"
 import { queries } from "@/lib/api"
 import { formatDate, formatMoney } from "@/lib/format"
@@ -21,13 +21,8 @@ export function NetWorth({
   return (
     <section className="space-y-2 text-sm">
       <div className="flex items-center justify-between">
-        <h2 className="text-title">Net worth</h2>
-        <Link
-          to="/accounts"
-          className="inline-flex min-h-11 items-center gap-1 text-[13px] text-muted-foreground hover:text-foreground md:min-h-9"
-        >
-          Accounts <ArrowRightIcon className="size-3.5" />
-        </Link>
+        <h3 className="text-title">Net worth</h3>
+        <QuietLink to="/accounts">Accounts</QuietLink>
       </div>
       <QueryState
         query={query}
@@ -77,7 +72,7 @@ export function NetWorth({
               ) : (
                 <Link
                   to="/accounts"
-                  className="flex min-h-11 drill flex-wrap items-center gap-x-2 text-[13px] md:min-h-9"
+                  className="flex drill flex-wrap items-center gap-x-3 text-[13px] max-md:py-2"
                 >
                   {parts.map(({ label, value }) => (
                     <span

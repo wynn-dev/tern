@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import { ArrowUpRightIcon } from "lucide-react"
 import { live } from "./live"
 import { planProgress } from "./month-review"
 import { Money } from "@/components/money"
+import { QuietLink } from "@/components/split"
 import { QueryState, SkeletonFigure } from "@/components/states"
 import { queries } from "@/lib/api"
 import { formatLeft, lastDay } from "@/lib/format"
@@ -24,14 +24,10 @@ export function ThisMonth({
   return (
     <section className="space-y-3 text-sm">
       <div className="flex items-center justify-between">
-        <h2 className="text-title">{query.data?.goal ? "Goal" : "Budget"}</h2>
-        <Link
-          to="/budget/$month"
-          params={{ month }}
-          className="inline-flex min-h-11 shrink-0 items-center gap-1 text-[13px] text-muted-foreground hover:text-foreground md:min-h-9"
-        >
-          Edit plan <ArrowUpRightIcon className="size-3.5" />
-        </Link>
+        <h3 className="text-title">{query.data?.goal ? "Goal" : "Budget"}</h3>
+        <QuietLink to="/budget/$month" params={{ month }}>
+          Edit plan
+        </QuietLink>
       </div>
       <QueryState
         query={query}
@@ -54,7 +50,7 @@ export function ThisMonth({
                           ? "Spending that counts towards the goal"
                           : "Category activity, including transfers to accounts outside the budget"
                       }
-                      className="inline-flex min-h-11 drill items-center md:min-h-9"
+                      className="drill max-md:py-1.5"
                     >
                       <Money
                         cents={used}
@@ -102,7 +98,7 @@ export function ThisMonth({
                       </span>
                       {budget.groups.some((g) =>
                         g.categories.some((c) => c.outsideGoal)
-                      ) && " · some categories excluded"}
+                      ) && ", some categories excluded"}
                     </div>
                   )}
                 </div>
@@ -117,7 +113,7 @@ export function ThisMonth({
                     to="/budget/$month"
                     params={{ month }}
                     className={cn(
-                      "-mx-2 flex min-h-11 items-center justify-between gap-2 rounded-md px-2 hover:bg-muted/60 md:min-h-10",
+                      "-mx-2 flex min-h-11 items-center justify-between gap-2 rounded-md px-2 hover:bg-accent/60 md:min-h-9",
                       toBudget < 0 && "text-negative"
                     )}
                   >

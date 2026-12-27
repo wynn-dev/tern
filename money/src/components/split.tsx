@@ -1,0 +1,310 @@
+// The one page shape Money shares with Mail: a list of its own scroll at the
+// left, and beside it what the list leads to. Where both don't fit, the page
+// is one column, or the open side has it to itself.
+import { forwardRef, useLayoutEffect, useRef, useState } from "react"
+import { createLink } from "@tanstack/react-router"
+import type { ComponentPropsWithoutRef, ReactNode, UIEvent } from "react"
+import { usePlaceMemory } from "@/embedded/place"
+import { cn } from "@/lib/utils"
+
+/** The room a page has, and whether a list and its detail fit beside each other. */
+export function useSplit() {
+  const frame = useRef<HTMLDivElement>(null)
+  const [width, setWidth] = useState(0)
+  useLayoutEffect(() => {
+    const el = frame.current!
+    // no width: Mail or Calendar is showing instead
+    const measure = () => el.clientWidth && setWidth(el.clientWidth)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+  return {
+    frame,
+    width,
+    split: width >= 720,
+    /** The list's width beside a detail, as Mail's. */
+    index: width < 900 ? 320 : Math.min(540, Math.max(360, width * 0.35)),
+  }
+}
+
+export function Split({
+  title,
+  note,
+  actions,
+  list,
+  pane,
+  stack,
+  covered = false,
+}: {
+  title: ReactNode
+  /** Quiet words beside the title, as Mail's "10 unread". */
+  note?: ReactNode
+  actions?: ReactNode
+  list: ReactNode
+  /** Beside the list: its own scroll unless it brings one. */
+  pane: ReactNode
+  /** One column's content; without it, the list or, `covered`, the pane has the page. */
+  stack?: ReactNode
+  covered?: boolean
+}) {
+  const { frame, width, split, index } = useSplit()
+  const header = <ListHeader title={title} note={note} actions={actions} />
+  let content: ReactNode = null
+  if (split)
+    content = (
+      <>
+        <div
+          className="flex min-w-0 shrink-0 flex-col border-r"
+          style={{ width: index }}
+        >
+          {header}
+          <Scroller name="list">{list}</Scroller>
+        </div>
+        {pane}
+      </>
+    )
+  else if (width && stack !== undefined)
+    content = (
+      <Scroller name="page">
+        {header}
+        {stack}
+      </Scroller>
+    )
+  else if (width)
+    content = (
+      <>
+        <div
+          inert={covered}
+          className={cn("flex w-full min-w-0 flex-col", covered && "invisible")}
+        >
+          {header}
+          <Scroller name="list">{list}</Scroller>
+        </div>
+        {covered && <div className="absolute inset-0 flex">{pane}</div>}
+      </>
+    )
+  return (
+    <div ref={frame} className="relative min-h-0 flex-1">
+      <div className="absolute inset-0 flex">{content}</div>
+    </div>
+  )
+}
+
+/** Mail's list header: 56px, the view's name, a quiet count and what it can do. */
+export function ListHeader({
+  title,
+  note,
+  actions,
+}: {
+  title: ReactNode
+  note?: ReactNode
+  actions?: ReactNode
+}) {
+  return (
+    <header className="flex h-14 shrink-0 items-center gap-2 pr-3 pl-5">
+      <h1 className="truncate text-headline">{title}</h1>
+      {note && (
+        <span className="min-w-0 truncate text-[12px] text-muted-foreground tabular-nums">
+          {note}
+        </span>
+      )}
+      <span className="flex-1" />
+      {actions}
+    </header>
+  )
+}
+
+/** A column with its own scroll, found again where it was left. */
+export function Scroller({
+  name,
+  className,
+  children,
+}: {
+  name: string
+  className?: string
+  children: ReactNode
+}) {
+  const memory = usePlaceMemory()
+  const el = useRef<HTMLDivElement>(null)
+  const inner = useRef<HTMLDivElement>(null)
+  // What it held may still be loading: wait until there is that much of it.
+  useLayoutEffect(() => {
+    const top = memory.get<number>(`scroll-${name}`)
+    const box = el.current!
+    if (!top) return
+    const restore = () => {
+      if (box.scrollHeight - box.clientHeight < top) return
+      box.scrollTop = top
+      observer.disconnect()
+    }
+    const observer = new ResizeObserver(restore)
+    observer.observe(inner.current!)
+    return () => observer.disconnect()
+  }, [memory, name])
+  return (
+    <div
+      ref={el}
+      className="scroll-thin min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain"
+      onScroll={(e: UIEvent<HTMLDivElement>) =>
+        memory.set(`scroll-${name}`, e.currentTarget.scrollTop)
+      }
+    >
+      <div
+        ref={inner}
+        className={cn(
+          "pb-10 in-[.host-phone]:pb-[calc(4rem+env(safe-area-inset-bottom))]",
+          className
+        )}
+      >
+        {children}
+      </div>
+    </div>
+  )
+}
+
+/** What a list leads to, set as an open email: a bar, and one readable column under it. */
+export function Pane({
+  label,
+  bar,
+  stacked = false,
+  children,
+}: {
+  label: string
+  bar?: ReactNode
+  /** Part of a single column: no scroll or bar of its own. */
+  stacked?: boolean
+  children: ReactNode
+}) {
+  const body = (
+    <div className="@container mx-auto w-full max-w-[860px] px-8 max-md:px-5">
+      {children}
+    </div>
+  )
+  const top = bar && (
+    <header className="flex h-14 shrink-0 items-center gap-2 pr-5 pl-8 max-md:px-5">
+      {bar}
+    </header>
+  )
+  if (stacked)
+    return (
+      <section aria-label={label} className="pb-4">
+        {top}
+        {body}
+      </section>
+    )
+  return (
+    <section aria-label={label} className="flex min-w-0 flex-1 flex-col">
+      {top}
+      <Scroller name="pane">{body}</Scroller>
+    </section>
+  )
+}
+
+/** A group of rows under its name, as the days in a mailbox. */
+export function Group({
+  title,
+  action,
+  children,
+  className,
+}: {
+  title: ReactNode
+  action?: ReactNode
+  children: ReactNode
+  className?: string
+}) {
+  return (
+    <section className={cn("pb-2", className)}>
+      <div className="flex h-8 items-end justify-between gap-3 pr-5 pb-1.5 pl-8 text-[12px] text-muted-foreground tabular-nums">
+        <h2 className="truncate font-medium">{title}</h2>
+        {action}
+      </div>
+      {children}
+    </section>
+  )
+}
+
+/** One row's box: Mail's height, inset, highlight and gutter (for a dot). */
+export const ROW =
+  "relative mx-2 flex min-h-11 flex-col justify-center rounded-md py-0.5 pr-3 pl-6 text-left outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-inset max-md:min-h-14"
+
+type RowProps = {
+  /** Whose it is, and at the right how much. */
+  name: ReactNode
+  value?: ReactNode
+  /** Under them, what for, and at the right from where or when. */
+  sub?: ReactNode
+  meta?: ReactNode
+  selected?: boolean
+}
+
+export function RowText({
+  name,
+  value,
+  sub,
+  meta,
+}: Omit<RowProps, "selected">) {
+  return (
+    <>
+      <span className="flex items-baseline gap-2.5 leading-5">
+        <span className="min-w-0 flex-1 truncate text-[14px] font-[525]">
+          {name}
+        </span>
+        <span className="shrink-0 text-[13px] font-medium tabular-nums">
+          {value}
+        </span>
+      </span>
+      {(sub || meta) && (
+        <span className="flex items-center gap-2.5 text-[12px] leading-[18px] text-muted-foreground">
+          <span className="min-w-0 flex-1 truncate">{sub}</span>
+          <span className="shrink-0 tabular-nums">{meta}</span>
+        </span>
+      )}
+    </>
+  )
+}
+
+/** A row that opens something: a typed Link. */
+export const RowLink = createLink(
+  forwardRef<
+    HTMLAnchorElement,
+    Omit<ComponentPropsWithoutRef<"a">, "children"> & RowProps
+  >(function RowAnchor(
+    { name, value, sub, meta, selected, className, ...props },
+    ref
+  ) {
+    return (
+      <a
+        ref={ref}
+        aria-current={selected || undefined}
+        {...props}
+        className={cn(
+          ROW,
+          selected ? "bg-selected" : "hover:bg-accent/60",
+          className
+        )}
+      >
+        <RowText name={name} value={value} sub={sub} meta={meta} />
+      </a>
+    )
+  })
+)
+
+/** Quiet words that lead on, beside a title. */
+export const QuietLink = createLink(
+  forwardRef<HTMLAnchorElement, ComponentPropsWithoutRef<"a">>(
+    function QuietAnchor({ className, ...props }, ref) {
+      return (
+        <a
+          ref={ref}
+          {...props}
+          className={cn(
+            "shrink-0 rounded-sm text-[13px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-brand max-md:py-2",
+            className
+          )}
+        />
+      )
+    }
+  )
+)

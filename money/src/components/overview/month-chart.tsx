@@ -50,7 +50,7 @@ export function MonthChart({
   return (
     <div
       className={cn(
-        "relative mt-6 mr-3 mb-9 h-36 text-[11px] text-muted-foreground tabular-nums select-none has-focus-visible:outline-2 has-focus-visible:outline-offset-8 has-focus-visible:outline-ring sm:h-48",
+        "relative mt-6 mr-3 mb-9 h-36 text-[12px] text-muted-foreground tabular-nums select-none has-focus-visible:outline-2 has-focus-visible:outline-offset-8 has-focus-visible:outline-ring @md:h-52",
         distinct ? "ml-[4.5rem]" : "ml-3"
       )}
     >

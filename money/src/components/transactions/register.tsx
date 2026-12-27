@@ -22,6 +22,7 @@ import { usePlaceMemory, usePlaceState } from "@/embedded/place"
 import { AccountDot } from "@/components/account-dot"
 import { CategoryList } from "@/components/category-picker"
 import { Money } from "@/components/money"
+import { useSplit } from "@/components/split"
 import { EmptyState, SectionError } from "@/components/states"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -148,19 +149,7 @@ export function Register({
   }).data
 
   // The list keeps its width with an entry open where both fit, as in Mail.
-  const frame = useRef<HTMLDivElement>(null)
-  const [width, setWidth] = useState(0)
-  useLayoutEffect(() => {
-    const el = frame.current!
-    // no width: Mail or Calendar is showing instead
-    const measure = () => el.clientWidth && setWidth(el.clientWidth)
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [])
-  const split = width >= 720
-  const index = width < 900 ? 320 : Math.min(540, Math.max(360, width * 0.35))
+  const { frame, width, split, index } = useSplit()
   const beside = open !== undefined || !!aside
   const wide = !beside && width >= 840
   const covers = !split && (open !== undefined || (!!aside && covered))
