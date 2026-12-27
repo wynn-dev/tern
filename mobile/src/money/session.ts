@@ -28,8 +28,9 @@ export async function saveEntry(api: Api, checked: boolean, row: Transaction, pa
   return api<Transaction>(path, { method: "PATCH", body: patch });
 }
 
-export async function refreshMoney(client: QueryClient) {
-  const sections: QueryFilters = { predicate: query => query.queryKey[0] !== "bank-return" };
+/** Everything read is read again, but `except`: a page's own check that asks for the rest to be read. */
+export async function refreshMoney(client: QueryClient, except?: string) {
+  const sections: QueryFilters = { predicate: ({ queryKey: [name] }) => name !== "bank-return" && name !== except };
   await client.cancelQueries(sections);
   await client.invalidateQueries(sections);
 }
