@@ -27,6 +27,7 @@ export type Command =
       key?: string
     }
   | { type: "back" }
+  | { type: "pause" }
   | { type: "resume" }
   | ({ type: "visit"; was?: string } & Step)
   | { type: "go"; to: string }
@@ -54,6 +55,7 @@ export type Controls = {
   back: () => void
   go: (to: Destination) => void
   visit?: (path: string, key: string, was?: string) => void
+  pause?: () => void
   resume?: () => void
   theme: (value: Theme) => void
 }
@@ -122,7 +124,7 @@ export function connect(
   // A host may ask for a place or a theme as soon as Money reports where it
   // is, which can be before Money has finished starting: the latest of each
   // waits for it.
-  let queued: { go?: () => void; theme?: Theme } = {}
+  let queued: { go?: () => void; theme?: Theme; paused?: boolean } = {}
   const pending = new Map<number, (reply?: Reply) => void>()
   const send = (message: object) => {
     if (!closed) port.postMessage(message)
@@ -157,6 +159,7 @@ export function connect(
       if (closed) return
       if (queued.theme) controls.theme(queued.theme)
       queued.go?.()
+      if (queued.paused) controls.pause?.()
       queued = {}
     } else if (data?.type === "back") {
       controls?.back()
@@ -175,8 +178,12 @@ export function connect(
         controls?.visit?.(path, key, isStepKey(was) ? was : undefined)
       if (controls) visit()
       else queued.go = visit
+    } else if (started && data?.type === "pause") {
+      if (controls) controls.pause?.()
+      else queued.paused = true
     } else if (started && data?.type === "resume") {
-      controls?.resume?.()
+      if (controls) controls.resume?.()
+      else queued.paused = false
     } else if (started && data?.type === "theme") {
       if (!isTheme(data.value)) return
       if (controls) controls.theme(data.value)

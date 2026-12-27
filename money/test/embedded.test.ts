@@ -504,6 +504,33 @@ test("visits and returns reach Money; a visit to no page of Money's doesn't", as
   expect(back).toHaveBeenCalledOnce()
 })
 
+test("Money covered while it still starts is paused once it has, unless it's back by then", async () => {
+  for (const back of [false, true]) {
+    const pause = vi.fn()
+    const resume = vi.fn()
+    const port = { postMessage: vi.fn(), close: vi.fn() } as unknown as MessagePort
+    let ready = () => {}
+    const mounted = new Promise<void>((done) => (ready = done))
+    connect(port, async () => {
+      await mounted
+      return { back: vi.fn(), go: vi.fn(), theme: vi.fn(), pause, resume }
+    })
+    const receive = (data: unknown) =>
+      port.onmessage?.call(port, new MessageEvent("message", { data }))
+    const started = receive({ type: "start" })
+    await receive({ type: "pause" })
+    if (back) await receive({ type: "resume" })
+    ready()
+    await started
+    expect(pause).toHaveBeenCalledTimes(back ? 0 : 1)
+    await receive({ type: "pause" })
+    expect(pause).toHaveBeenCalledTimes(back ? 1 : 2)
+    await receive({ type: "resume" })
+    expect(resume).toHaveBeenCalledOnce()
+    expect(port.close).not.toHaveBeenCalled()
+  }
+})
+
 test("kept edits are listed by entry, payee and date only, once per change", () => {
   const send = vi.fn()
   reportNavigation(send, () => false, () => ({ pathname: "/" }))

@@ -203,17 +203,23 @@ const channel = launch(async (path, _role, _code, host) => {
     true
   )
   // While Mail or Calendar shows, this page can't hold the keyboard; the field
-  // someone was typing in gets it back, its caret where it was.
+  // someone was typing in gets it back, its caret where it was, once Tern has
+  // given this page the keyboard. It never takes it: Tern may show Mail again
+  // by the time this page hears it was back.
   let field: Element | null = null
+  let returning = false
   document.addEventListener("focusin", (e) => {
     field = e.target instanceof Element ? e.target : null
   })
   const refocus = () => {
+    if (!returning || !document.hasFocus()) return
+    returning = false
     const at = document.activeElement
     if (at && at !== document.body) return
     if (field instanceof HTMLElement && field.isConnected)
       field.focus({ preventScroll: true })
   }
+  window.addEventListener("focus", refocus)
   const stopFind = onOpenPalette((query) =>
     channel?.send({ type: "find", ...(query && { query }) })
   )
@@ -254,9 +260,17 @@ const channel = launch(async (path, _role, _code, host) => {
       history.push(search.length ? `${to}?${new URLSearchParams(search)}` : to)
     },
     visit: steps.visit,
+    pause: () => {
+      returning = false
+      document.body.inert = true
+      if (document.activeElement instanceof HTMLElement)
+        document.activeElement.blur()
+    },
     // What may have changed while Mail or Calendar showed is read again; an
     // unsaved edit is compared with its entry by whoever holds it.
     resume: () => {
+      document.body.inert = false
+      returning = true
       void queryClient.refetchQueries({ type: "active", stale: true })
       resume()
       refocus()

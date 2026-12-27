@@ -143,10 +143,11 @@ export function MoneyFrame({ context, role = "ledger", code, paused, hidden, ...
   const covered = paused || hidden;
   const inView = useRef(!covered);
   inView.current = !covered;
-  // Back in view, on access just checked: Money reads again what may have changed and takes the keyboard back
+  // Out of view, Money's page takes no keys, whatever still had the focus in it. Back in view, on access just
+  // checked, it reads again what may have changed and takes the keyboard back.
   useLayoutEffect(() => {
+    tell.current?.({ type: covered ? "pause" : "resume" });
     if (covered || !tell.current) return;
-    tell.current({ type: "resume" });
     if (idleFocus()) container.current?.querySelector("iframe")?.focus();
   }, [covered]);
   useLayoutEffect(() => {
@@ -230,6 +231,7 @@ export function MoneyFrame({ context, role = "ledger", code, paused, hidden, ...
       channel.postMessage(startMessage(moneyNavigation.at ?? moneyNavigation.read(), themed.current, role, code));
       moneyNavigation.visit = visit;
       tell.current = post;
+      if (!inView.current) post({ type: "pause" });
       setLoading(false);
       if (inView.current && idleFocus()) frame.focus();
     };
