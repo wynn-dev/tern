@@ -82,7 +82,8 @@ const unanswered = {
 /**
  * Carries Money's calls to Tern's server. A call the network lost is answered
  * as failed and Money stays open, so an unsaved edit outlives a bad connection;
- * no call is ever sent twice. Access that has ended closes Money (`check`).
+ * no call is ever sent twice. A write that never left says so (`unsent`), and
+ * only that one is safe to ask for again. Access that has ended closes Money (`check`).
  */
 export function operationHandler(context: string, signal: AbortSignal, check: (write: boolean) => Promise<Check>, execute: Execute,
   respond: (message: object) => void, fail: () => void, role: Role = "ledger") {
@@ -92,13 +93,13 @@ export function operationHandler(context: string, signal: AbortSignal, check: (w
     if (!validRequest(data, role) || data.id <= latest || pending >= 32) return fail();
     const { id, method, path, body } = data;
     const write = method !== "GET";
-    const failed = (error: string) => respond({ type: "response", id, status: 408, body: { error } });
+    const failed = (error: string, unsent = false) => respond({ type: "response", id, status: 408, body: { error, ...(unsent && { unsent }) } });
     latest = id;
     pending++;
     try {
       const before = await check(write);
       if (signal.aborted || before === "lost") return;
-      if (before === "unreachable") return failed(write ? unanswered.unsent : unanswered.read);
+      if (before === "unreachable") return write ? failed(unanswered.unsent, true) : failed(unanswered.read);
       const result = await execute(context, { method, path, ...(body !== undefined && { body }) }, signal, role).catch(() => null);
       if (signal.aborted) return;
       // a refused call may mean access has ended, which only Tern can say
