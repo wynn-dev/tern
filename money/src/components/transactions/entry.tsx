@@ -55,6 +55,7 @@ import {
   currencySymbol,
   formatAmountInput,
   formatDate,
+  formatDayHeading,
   formatDayTime,
   formatMoney,
   today,
@@ -530,7 +531,7 @@ function Fields({
           <Clear label="Clear payee" onClick={() => pickPayee(null)} />
         )}
       </div>
-      <div className="mt-1.5 mb-5">
+      <div className="mt-1.5 mb-5 flex min-h-8 flex-wrap items-center gap-x-4 gap-y-1">
         {typingAmount || v.amount === null ? (
           <div
             className="max-w-80"
@@ -563,6 +564,12 @@ function Fields({
             )}
           </button>
         )}
+        {/* Who, how much and when are what tell two entries apart. */}
+        <DatePicker
+          id="t-date"
+          value={v.date}
+          onChange={(date) => onChange({ date })}
+        />
       </div>
 
       <div className="flex flex-col">
@@ -642,13 +649,6 @@ function Fields({
                 ))}
             </SelectContent>
           </Select>
-        </Line>
-        <Line label="Date" htmlFor="t-date">
-          <DatePicker
-            id="t-date"
-            value={v.date}
-            onChange={(date) => onChange({ date })}
-          />
         </Line>
         {into && into !== from && (
           <Line label="Received" htmlFor="t-received">
@@ -742,9 +742,10 @@ function DatePicker({
         <Button
           id={id}
           variant="ghost"
-          className={cn(QUIET, "tabular-nums")}
+          aria-label={`Date: ${formatDate(value)}. Change`}
+          className={cn(QUIET, "text-[14px] tabular-nums")}
         >
-          {formatDate(value)}
+          {formatDayHeading(value)}
           <ChevronDownIcon className="text-muted-foreground" />
         </Button>
       </PopoverTrigger>
@@ -856,7 +857,7 @@ function FromYourBank({ t }: { t: Transaction }) {
   )
 }
 
-/** "Added by Revolut sync · 10 Nov 06:12", oldest first. */
+/** "Added by Revolut sync, 10 Nov 06:12", oldest first. */
 function History({ id }: { id: number }) {
   const history = useQuery(transactionQueries.history(id))
   if (!history.data?.length) return null

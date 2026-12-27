@@ -172,7 +172,7 @@ function Observation({
       >
         {options.map((p) => (
           <option key={p.date} value={p.date}>
-            {formatDate(p.date)} · {formatMoney(p.value, currency)}
+            {formatDate(p.date)}, {formatMoney(p.value, currency)}
           </option>
         ))}
       </select>

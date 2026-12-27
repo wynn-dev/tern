@@ -146,7 +146,7 @@ export function Holdings({
         <span className="text-left">Holding</span>
         <span className="hidden @3xl:block">Quantity</span>
         <span className="hidden @3xl:block">Price</span>
-        <span>Value · {currency}</span>
+        <span>Value in {currency}</span>
         {pnl && <span className="hidden @3xl:block">Unrealised P/L</span>}
         <span>Weight</span>
       </div>
@@ -236,12 +236,12 @@ export function Holdings({
             </summary>
             <div className="space-y-3 bg-muted/40 p-4 tabular-nums">
               <p>
-                {cash ? name : h.name || h.symbol} · {formatDate(h.asOf)}
+                {cash ? name : h.name || h.symbol} on {formatDate(h.asOf)}
               </p>
               <dl className="grid grid-cols-2 gap-3 wrap-anywhere @2xl:flex @2xl:flex-wrap @2xl:gap-x-8">
                 <Figure label={cash ? "Cash" : "Quantity"} value={quantity} />
                 {!cash && (
-                  <Figure label={`Unit price · ${h.currency}`} value={unit} />
+                  <Figure label={`Unit price in ${h.currency}`} value={unit} />
                 )}
                 <Figure
                   label="Reported value"
@@ -271,7 +271,7 @@ export function Holdings({
               {asOf && (
                 <p className="border-t pt-3 text-muted-foreground">
                   Other holdings{" "}
-                  <Money cents={total - h.value} currency={currency} /> · With{" "}
+                  <Money cents={total - h.value} currency={currency} />, with{" "}
                   {name}{" "}
                   <span className="font-medium text-foreground">
                     <Money cents={total} currency={currency} />

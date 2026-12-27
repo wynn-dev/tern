@@ -239,7 +239,7 @@ function IbkrState() {
   if (status?.lastError)
     return <span className="text-negative">IBKR report failed</span>
   if (status?.lastPullAt)
-    return <>Interactive Brokers · pulled {formatRelative(status.lastPullAt)}</>
+    return <>Interactive Brokers, pulled {formatRelative(status.lastPullAt)}</>
   return <>Interactive Brokers</>
 }
 
@@ -249,8 +249,8 @@ function SnapTradeState({ accountId }: { accountId: number }) {
   if (isError) return <>SnapTrade status unavailable</>
   if (lastError)
     return <span className="text-negative">SnapTrade sync failed</span>
-  if (lastSyncAt) return <>SnapTrade · synced {formatRelative(lastSyncAt)}</>
-  return <>{status ? "SnapTrade · Not synced yet" : "SnapTrade"}</>
+  if (lastSyncAt) return <>SnapTrade, synced {formatRelative(lastSyncAt)}</>
+  return <>{status ? "SnapTrade, not synced yet" : "SnapTrade"}</>
 }
 
 /** The Enable Banking link feeding this account, if any. */
@@ -279,7 +279,7 @@ function BankState({ accountId }: { accountId: number }) {
   return (
     <>
       {link.bank}
-      {link.lastSyncAt && <> · synced {formatRelative(link.lastSyncAt)}</>}
+      {link.lastSyncAt && <>, synced {formatRelative(link.lastSyncAt)}</>}
     </>
   )
 }

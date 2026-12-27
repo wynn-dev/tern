@@ -70,7 +70,7 @@ function AccountRegister({ account }: { account: Account }) {
       <Register
         title={account.name}
         back={{ label: "Accounts", to: "/accounts" }}
-        note={balance}
+        note={<>Balance {balance}</>}
         accountId={id}
         runningBalance={values?.length === 0 && !holds}
         search={{ ...search.register, open: search.open }}
@@ -179,10 +179,10 @@ function Overview({
         <div>
           <p className="text-kicker">
             {account.closed && (
-              <strong className="text-foreground">Closed · </strong>
+              <strong className="text-foreground">Closed, </strong>
             )}
-            {TYPE_LABELS[account.type]} · {currency} ·{" "}
-            {account.onBudget ? "On budget" : "Tracking only"}
+            {TYPE_LABELS[account.type]} in {currency},{" "}
+            {account.onBudget ? "on budget" : "tracking only"}
           </p>
           <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 tabular-nums">
             <span className="text-display wrap-anywhere">
@@ -212,15 +212,15 @@ function Overview({
               values.data &&
               investment && (
                 <p>
-                  Transaction balance ·{" "}
-                  {provider ? "Waiting for a valuation" : "No valuation recorded"}
+                  The balance of its entries,{" "}
+                  {provider ? "waiting for a valuation" : "no valuation recorded"}
                 </p>
               )
             )}
             {uncleared !== 0 && (
               <p>
                 <Money cents={account.clearedBalance} currency={currency} />{" "}
-                cleared ·{" "}
+                cleared,{" "}
                 <Money
                   cents={uncleared}
                   currency={currency}
