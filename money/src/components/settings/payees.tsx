@@ -286,7 +286,7 @@ function PayeeRow({
             <Button
               variant="ghost"
               size="icon-xs"
-              className="text-muted-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+              className="text-muted-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
               onClick={() => onCategory(null)}
               aria-label="Clear default category"
             >
@@ -313,7 +313,7 @@ function PayeeRow({
           <Button
             variant="ghost"
             size="icon-sm"
-            className="text-muted-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+            className="text-muted-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
             onClick={onDelete}
             aria-label={`Delete ${payee.name}`}
           >
