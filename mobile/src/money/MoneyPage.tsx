@@ -90,19 +90,19 @@ export function MoneyPage({ standalone }: { standalone?: boolean }) {
         {placeButtons("money", standalone)}
         {/* folded, Money's sections are a menu in the bar, as Mail's mailboxes; unfolded, the sidebar beside it */}
         <Stack.Toolbar.Menu hidden={!grant || regular || standalone} separateBackground icon="list.bullet" accessibilityLabel="Money Sections">
-          <Stack.Toolbar.Menu inline title="Money">
-            {SECTIONS.map(s => (
-              <Stack.Toolbar.MenuAction key={s.to} icon={s.icon} isOn={where.section === s.to} onPress={() => goSection(s.to)}>{s.label}</Stack.Toolbar.MenuAction>
-            ))}
-          </Stack.Toolbar.Menu>
-          {/* the open section's own pages (report types, Settings' parts), as the sidebar nests them */}
-          {pages.length > 0 ? (
+          {/* the other reports come first: below the sections they'd be out of sight. Settings lists its own parts */}
+          {where.section === "/reports" ? (
             <Stack.Toolbar.Menu inline title={sectionLabel(where.section)}>
               {pages.map(p => (
                 <Stack.Toolbar.MenuAction key={p.to} isOn={where.page === p.to} onPress={() => goSection(p.to)}>{p.label}</Stack.Toolbar.MenuAction>
               ))}
             </Stack.Toolbar.Menu>
           ) : null}
+          <Stack.Toolbar.Menu inline title="Money">
+            {SECTIONS.map(s => (
+              <Stack.Toolbar.MenuAction key={s.to} icon={s.icon} isOn={where.section === s.to} onPress={() => goSection(s.to)}>{s.label}</Stack.Toolbar.MenuAction>
+            ))}
+          </Stack.Toolbar.Menu>
         </Stack.Toolbar.Menu>
       </Stack.Toolbar>
       <Stack.Toolbar placement="right">
