@@ -148,12 +148,19 @@ export function clashes(
   const edited = editedFields(draft, currency)
   const cleared = clears(draft, now)
   const pair = joined(draft, now)
+  // Keeping the pair picked here keeps its budget category, though the other
+  // one there has another, or none.
+  const refiles =
+    pair &&
+    draft.initial.category?.type === "transfer" &&
+    now.category?.type === "transfer"
   return FIELDS.filter(
     (key) =>
       key === pair ||
       (!sameField(key, draft.initial, now) &&
         (cleared[key] ||
-          (edited.includes(key) && !sameField(key, draft.values, now)))) ||
+          ((edited.includes(key) || (refiles && key === "budgetCategoryId")) &&
+            !sameField(key, draft.values, now)))) ||
       (moved && edited.includes(key) && (key === "amount" || key === "received"))
   )
 }
@@ -245,12 +252,10 @@ export function rebase(
     if (!dropped.has(key))
       Object.assign(values, { [key]: mine.values[key] })
   // Keeping mine keeps the pair of accounts the edit shows, not the joined one.
-  // What nobody edited here still follows the entry, where it means the same.
+  // What it received still follows the entry, where it means the same.
   if (keep === "mine" && joined(draft, initial)) {
     const { accountId, category, budgetCategoryId, received } = draft.values
-    Object.assign(values, { accountId, category })
-    if (category?.type !== "transfer" || initial.category?.type !== "transfer")
-      values.budgetCategoryId = budgetCategoryId
+    Object.assign(values, { accountId, category, budgetCategoryId })
     if (currencies(values, currency) !== currencies(initial, currency))
       values.received = received
   }

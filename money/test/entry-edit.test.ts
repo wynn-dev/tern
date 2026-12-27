@@ -712,33 +712,70 @@ test("Keep mine on an account keeps the received amount corrected elsewhere", ()
   expect(keep({ received: "14.00" })).toEqual([["accountId", "received"], 1400])
 })
 
-test("nor does it put back a budget category cleared elsewhere", () => {
+test("nor does it put back a budget category cleared elsewhere unasked", () => {
   const [a, , c] = categories
-  const keep = (patch: Partial<Values>) => {
-    const row = entry({ transferAccountId: ids.loan, categoryId: a })
-    const draft = edit(row, {
-      accountId: ids.savings,
-      notes: "mine",
-      ...patch,
-    })
-    const fresh = data.updateTransaction("person", row.id, {
-      transferAccountId: ids.travel,
-      transferAmount: 1300,
-      categoryId: null,
-    })
-    const asked = clashes(draft, fresh, currency)
-    const saved = save(rebase(draft, fresh, currency, "mine")!)
-    expect(saved).toMatchObject({
-      accountId: ids.savings,
-      transferAccountId: ids.loan,
-      notes: "mine",
-    })
-    return [asked, saved.categoryId]
-  }
-  expect(keep({})).toEqual([["category"], null])
-  // one picked here is asked about, and stands
-  expect(keep({ budgetCategoryId: c })).toEqual([
-    ["category", "budgetCategoryId"],
-    c,
+  // cleared there by hand, or by the ledger for a transfer within the budget
+  for (const there of [
+    { transferAccountId: ids.travel, transferAmount: 1300, categoryId: null },
+    { transferAccountId: ids.savings },
   ])
+    for (const picked of [a, c]) {
+      const row = entry({ transferAccountId: ids.loan, categoryId: a })
+      const draft = edit(row, {
+        accountId: ids.savings,
+        budgetCategoryId: picked,
+        notes: "mine",
+      })
+      const fresh = data.updateTransaction("person", row.id, there)
+      expect(fresh.categoryId).toBeNull()
+      expect(clashes(draft, fresh, currency)).toEqual([
+        "category",
+        "budgetCategoryId",
+      ])
+      const mine = rebase(draft, fresh, currency, "mine")!
+      expect(rebase(mine, fresh, currency)!.theirs).toBeUndefined()
+      expect(save(mine)).toMatchObject({
+        accountId: ids.savings,
+        transferAccountId: ids.loan,
+        categoryId: picked,
+        notes: "mine",
+      })
+    }
+
+  // Use current takes the transfer made there, without one
+  const row = entry({ transferAccountId: ids.loan, categoryId: a })
+  const draft = edit(row, { accountId: ids.savings, notes: "mine" })
+  const fresh = data.updateTransaction("person", row.id, {
+    transferAccountId: ids.savings,
+  })
+  expect(save(rebase(draft, fresh, currency, "saved")!)).toMatchObject({
+    accountId: ids.main,
+    transferAccountId: ids.savings,
+    categoryId: null,
+    notes: "mine",
+  })
+})
+
+test("nor where the account it was paid from changed elsewhere", () => {
+  const [a] = categories
+  const row = entry({
+    transferAccountId: ids.travel,
+    transferAmount: 1300,
+    categoryId: a,
+  })
+  const draft = edit(row, { category: transferTo(ids.loan), received: "" })
+  const fresh = data.updateTransaction("person", row.id, {
+    accountId: ids.savings,
+    categoryId: null,
+  })
+  expect(clashes(draft, fresh, currency)).toEqual([
+    "accountId",
+    "budgetCategoryId",
+  ])
+  expect(save(rebase(draft, fresh, currency, "mine")!)).toMatchObject({
+    accountId: ids.main,
+    transferAccountId: ids.loan,
+    categoryId: a,
+  })
+  expect(rebase(draft, fresh, currency, "saved")).toBeNull()
 })
