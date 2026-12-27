@@ -131,9 +131,58 @@ function joined({ initial, values }: Draft, now: Values) {
     return "accountId"
 }
 
+/** What Keep mine makes of the entry as it is `now`, where `both` are in question. */
+function kept(
+  draft: Draft,
+  now: Values,
+  both: (keyof Values)[],
+  currency: Currency
+) {
+  const values = { ...now }
+  const mine = refiled(draft, now)
+  for (const key of editedFields(mine, currency))
+    Object.assign(values, { [key]: mine.values[key] })
+  // It keeps the pair of accounts the edit shows, not the joined one,
+  if (joined(draft, now)) {
+    const { accountId, category, budgetCategoryId } = draft.values
+    Object.assign(values, { accountId, category, budgetCategoryId })
+  }
+  // and the amounts in their currencies, not the entry's numbers in others.
+  // Where they mean the same, they still follow the entry.
+  if (currency(values.accountId) !== currency(now.accountId))
+    values.amount = draft.values.amount
+  if (currencies(values, currency) !== currencies(now, currency))
+    values.received = draft.values.received
+  // A move can be asked about a budget category nobody edited here: this then
+  // keeps the one the edit shows, not the one just turned down.
+  if (
+    both.includes("budgetCategoryId") &&
+    draft.initial.category?.type === "transfer"
+  )
+    values.budgetCategoryId = draft.values.budgetCategoryId
+  return values
+}
+
+/** The currency a transfer arrives in, where that isn't the one it left in. */
+function arrivesIn({ accountId, category }: Values, currency: Currency) {
+  if (category?.type !== "transfer") return
+  const into = currency(category.accountId)
+  return into === currency(accountId) ? undefined : into
+}
+
+/** Whether what `a` has in a field is something else in `b`: an amount is its number and its currency. */
+function differs(key: keyof Values, a: Values, b: Values, currency: Currency) {
+  if (key === "amount" && currency(a.accountId) !== currency(b.accountId))
+    return true
+  if (key === "received" && arrivesIn(a, currency) !== arrivesIn(b, currency))
+    return true
+  return !sameField(key, a, b)
+}
+
 /**
  * The fields this edit and the saved entry both changed, each its own way, and
- * those changed there that saving this edit could clear or join to its own.
+ * those changed there that saving this edit could clear or join to its own, or
+ * that keeping it would put back.
  */
 export function clashes(
   draft: Draft,
@@ -144,24 +193,33 @@ export function clashes(
   // An amount is in its account's currency, so an account changed elsewhere to
   // one in another currency clashes with an amount typed here.
   const moved = currencies(draft.initial, currency) !== currencies(now, currency)
-  draft = refiled(draft, now)
-  const edited = editedFields(draft, currency)
-  const cleared = clears(draft, now)
-  const pair = joined(draft, now)
-  // Keeping the pair picked here keeps its budget category, though the other
-  // one there has another, or none.
-  const refiles =
-    pair &&
-    draft.initial.category?.type === "transfer" &&
-    now.category?.type === "transfer"
-  return FIELDS.filter(
+  const mine = refiled(draft, now)
+  const edited = editedFields(mine, currency)
+  const cleared = clears(mine, now)
+  const pair = joined(mine, now)
+  const both = FIELDS.filter(
     (key) =>
       key === pair ||
-      (!sameField(key, draft.initial, now) &&
+      (!sameField(key, mine.initial, now) &&
         (cleared[key] ||
-          ((edited.includes(key) || (refiles && key === "budgetCategoryId")) &&
-            !sameField(key, draft.values, now)))) ||
+          (edited.includes(key) && !sameField(key, mine.values, now)))) ||
       (moved && edited.includes(key) && (key === "amount" || key === "received"))
+  )
+  // Keep mine also puts back what goes with the accounts it keeps, of what
+  // both have: an expense has no budget category, and a transfer within one
+  // currency no received amount of its own.
+  const back = kept(draft, now, both, currency)
+  const has = (key: keyof Values, v: Values) =>
+    key === "received"
+      ? arrivesIn(v, currency) !== undefined
+      : key !== "budgetCategoryId" || v.category?.type === "transfer"
+  return FIELDS.filter(
+    (key) =>
+      both.includes(key) ||
+      (has(key, now) &&
+        has(key, back) &&
+        differs(key, mine.initial, now, currency) &&
+        differs(key, back, now, currency))
   )
 }
 
@@ -241,38 +299,20 @@ export function rebase(
   const both = clashes(draft, fresh, currency)
   if (both.length && !keep) return { ...draft, theirs: fresh }
   const initial = initialValues(fresh, undefined, currency)
-  const values = { ...initial }
-  const mine = refiled(draft, initial)
-  const edited = editedFields(mine, currency)
-  const dropped =
-    keep === "saved"
-      ? givenUp(draft, initial, both, currency)
-      : new Set<keyof Values>()
-  for (const key of edited)
-    if (!dropped.has(key))
-      Object.assign(values, { [key]: mine.values[key] })
-  // Keeping mine keeps the pair of accounts the edit shows, not the joined one.
-  // What it received still follows the entry, where it means the same.
-  if (keep === "mine" && joined(draft, initial)) {
-    const { accountId, category, budgetCategoryId, received } = draft.values
-    Object.assign(values, { accountId, category, budgetCategoryId })
-    if (currencies(values, currency) !== currencies(initial, currency))
-      values.received = received
-  }
-  // and the amount in its currency, not the entry's number in another one
-  if (
-    keep === "mine" &&
-    currency(values.accountId) !== currency(initial.accountId)
-  )
-    values.amount = draft.values.amount
-  // A move can be asked about a budget category nobody edited here: keeping
-  // mine then keeps the one the edit shows, not the one just turned down.
-  if (
-    keep === "mine" &&
-    both.includes("budgetCategoryId") &&
-    draft.initial.category?.type === "transfer"
-  )
-    values.budgetCategoryId = draft.values.budgetCategoryId
+  let values = { ...initial }
+  if (keep === "saved") {
+    const mine = refiled(draft, initial)
+    const dropped = givenUp(draft, initial, both, currency)
+    for (const key of editedFields(mine, currency))
+      if (!dropped.has(key))
+        Object.assign(values, { [key]: mine.values[key] })
+    // a transfer kept from here doesn't take the number received in another currency
+    if (
+      !dropped.has("received") &&
+      arrivesIn(values, currency) !== arrivesIn(initial, currency)
+    )
+      values.received = draft.values.received
+  } else values = kept(draft, initial, both, currency)
   if (
     values.amount !== initial.amount &&
     currency(values.accountId) !== currency(draft.values.accountId)
