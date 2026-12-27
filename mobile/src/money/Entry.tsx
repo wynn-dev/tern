@@ -239,6 +239,31 @@ export function Entry({ id, close, split }: { id: number; close?: () => void; sp
   const category = categories.items.find(item => item.id === (picked ? edit.form!.categoryId : row.categoryId));
   const categoryName = picked ? category?.name : row.categoryName;
   const bank = [["From bank", row.importedPayee?.trim().toLowerCase() !== name.trim().toLowerCase() && row.importedPayee], ["Booked", row.bookedDate && transactionDay(row.bookedDate)]].filter((line): line is [string, string] => !!line[1]);
+  // Layout B (comparison only): the event editor's shape, every fact a labelled row
+  if (process.env.EXPO_PUBLIC_MONEY_LAYOUT === "b") return <Page bare>
+    <View style={[styles.head, { flexDirection: "row", alignItems: "flex-start", gap: 12 }]}>
+      <EntryMark category={row.categoryName ?? ""} transfer={transfer} uncategorized={!row.categoryName} size={44} />
+      <View style={{ flex: 1 }}>
+        <Text accessibilityRole="header" style={styles.name} maxFontSizeMultiplier={1.8}>{name}</Text>
+        <Figure text={format(row.amount, unit, true)} currency={unit} size={24} color={row.amount > 0 && !transfer ? tone.positive : C.label} />
+      </View>
+      {split && <View style={styles.close}><IconButton title="Close" icon="xmark" onPress={close!} /></View>}
+    </View>
+    <Group plain>
+      {(takes || row.categoryName) && <Row title="Category" value={row.categoryName ?? "Choose"} onPress={takes && !busy ? () => pick(true) : undefined} />}
+      {last && <Row icon="clock.arrow.circlepath" color={C.tint} title={`Use ${last.name}, as last time`} onPress={() => void assign(row, last)} />}
+      <Row title="Account" value={row.accountName} onPress={() => go(`/accounts/${row.accountId}`)} />
+      {transfer && <Row title={row.amount > 0 ? "Transfer from" : "Transfer to"} value={row.transferAccountName ?? "Other account"} onPress={() => go(`/transactions/${row.transferId}`)} />}
+      <Row title="Date" value={transactionDay(row.date)} onPress={() => editEntry({ row })} />
+      <Row title="Status" value={row.status === "pending" ? "Pending" : "Cleared"} />
+    </Group>
+    <Group plain title="Notes"><Row title={row.notes || "Add a note"} onPress={() => editEntry({ row, focus: "notes" })} /></Group>
+    {bank.length > 0 && <Group plain title="From the bank">{bank.map(([label, value]) => <Row key={label} title={label} value={value} />)}</Group>}
+    <Group plain><Button title="Find Receipt" icon="envelope" onPress={() => find(name)} /></Group>
+    {history.data?.length ? <Group plain title="History">{history.data.map(line => <Item key={line.id} title={line.text} lines={2} titleStyle={{ fontSize: 16 }}
+      subtitle={`${sourceName(line.actor)}, ${formatDayTime(line.at)}`} onPress={() => go(`/activity?entry=${line.batch}`)} />)}</Group> : null}
+    {picking && <CategorySheet row={row} close={() => pick(false)} />}
+  </Page>;
   return <Page bare>
     <View style={styles.head}>
       <View style={styles.title}>

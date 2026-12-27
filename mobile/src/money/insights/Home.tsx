@@ -590,6 +590,94 @@ function FinancialBrief({ data }: { data: HomeData }) {
 }
 
 // ---------------------------------------------------------------------------
+// Layout B (comparison only): Home as an agenda. The month's figures are one strip, then what needs you, then what
+// is coming and what came through, by day.
+// ---------------------------------------------------------------------------
+
+function Cell({ label, text, currency, line, lineTone, onPress }: {
+  label: string; text: string; currency: string; line?: string; lineTone?: keyof typeof tone; onPress: () => void;
+}) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={[label, text, line].filter(Boolean).join(", ")} onPress={onPress}
+      style={({ pressed }) => [styles.cell, pressed && styles.dim]}>
+      <Text numberOfLines={1} style={typeScale.footnote}>{label}</Text>
+      <Figure text={text} currency={currency} size={20} />
+      {line ? <Text numberOfLines={2} style={[typeScale.footnote, lineTone && { color: tone[lineTone] }]}>{line}</Text> : null}
+    </Pressable>
+  );
+}
+
+function AgendaHome({ data }: { data: HomeData }) {
+  const { go } = useMoney();
+  const recentQ = useRead<TransactionPage>("/transactions?limit=15");
+  const { fontScale } = useWindowDimensions();
+  const wide = useWideLayout() && fontScale < 1.2;
+  const nw = data.netWorth;
+  const latest = nw ? netWorthSummary(nw).latest : null;
+  const partial = Boolean(nw && (nw.missingRates || nw.leftOut.length > 0));
+  const change = nw && !partial && latest !== null && nw.points.length > 1 ? latest - nw.points[0].netWorth : null;
+  const byDay = data.spendingByDay;
+  const pace = byDay ? homePaceSummary(byDay, Math.max(1, byDay.current.days.length), data.spending?.dataFrom) : null;
+  const sentence = pace && byDay ? paceSentence(pace, byDay.previous.month, data.currency) : null;
+  const plan = data.budget ? homePlanSummary(data.budget, data.today) : null;
+  const upcoming = data.subscriptions ? renewalSummary(data.subscriptions, 4).upcoming : [];
+
+  const strip = (
+    <View style={[styles.strip, fontScale >= 1.2 && { flexDirection: "column" }]}>
+      <Cell label={`Spent in ${formatMonthName(data.month)}`} text={pace ? formatMoney(pace.current, data.currency) : "—"} currency={data.currency}
+        line={sentence?.text} onPress={() => go(reportUrl("spending", { range: "this-month" }))} />
+      {plan ? <Cell label={plan.kind === "goal" ? "Monthly goal" : "Monthly plan"} currency={data.currency}
+        text={plan.target > 0 ? formatMoney(Math.abs(plan.variance), data.currency) : "None"}
+        line={plan.target > 0 ? `${plan.over ? "over" : "left"} of ${formatMoney(plan.target, data.currency)}` : "Set one"}
+        lineTone={plan.over ? "negative" : undefined} onPress={() => go(budgetUrl(data.month))} /> : null}
+      <Cell label={nw?.leftOut.length ? "Partial net worth" : "Net worth"} text={latest === null ? "—" : formatMoney(latest, data.currency)} currency={data.currency}
+        line={change === null ? undefined : `${formatMoney(change, data.currency, { signed: true })} in 90 days`} onPress={() => go(reportUrl("net-worth"))} />
+    </View>
+  );
+  const coming = upcoming.length ? (
+    <View>
+      <SectionTitle title="Coming Up" onPress={() => go(subscriptionsUrl())} />
+      <List>{upcoming.map((item) => <Item key={`${item.id}-${item.date}`} leading={<EntryMark category={item.name} size={38} />} title={item.name}
+        subtitle={`${inDaysLabel(item.date, data.today)}, ${formatDate(item.date)}`} value={formatMoney(item.amount, item.currency)}
+        chevron={false} onPress={() => go(subscriptionsUrl(item.id))} />)}</List>
+    </View>
+  ) : null;
+  const rows = recentQ.data?.items ?? [];
+  const recent = rows.map((entry, index) => {
+    const unit = data.accounts.find((account) => account.id === entry.accountId)?.currency ?? data.currency;
+    const label = entry.transferId ? "Transfer" : entry.categoryName;
+    return (
+      <View key={entry.id}>
+        {rows[index - 1]?.date !== entry.date ? <SectionTitle title={entry.date === data.today ? "Today" : formatDate(entry.date)} /> : null}
+        <Item leading={<EntryMark category={label ?? ""} transfer={!!entry.transferId} uncategorized={!label} />}
+          title={transactionTitle(entry)} titleStyle={{ fontWeight: "600" }} chevron={false}
+          subtitle={<View style={styles.entryLine}>
+            <Text numberOfLines={1} style={[typeScale.subhead, { flexShrink: 1 }, !label && { color: tone.warning }]}>{label ?? "Uncategorized"}</Text>
+            <AccountName id={entry.accountId} name={entry.accountName} size={7} style={styles.entryAccount} />
+          </View>}
+          value={formatMoney(entry.amount, unit, { signed: true })} valueTone={entry.amount > 0 && !entry.transferId ? "positive" : "neutral"}
+          onPress={() => go(`/transactions/${entry.id}`)} />
+      </View>
+    );
+  });
+  const activity = <View>
+    {recentQ.isLoading || recentQ.error ? <InlineLoad error={recentQ.error} retry={() => void recentQ.refetch()} /> : recent}
+    {rows.length ? <Item title="All Transactions" onPress={() => go("/transactions")} /> : null}
+  </View>;
+
+  if (wide) {
+    return <View>
+      {strip}
+      <View style={styles.wide}>
+        <View style={styles.half}>{activity}</View>
+        <View style={[styles.half, styles.beside]}><NeedsYouBlock data={data} />{coming}<DriversSection data={data} /></View>
+      </View>
+    </View>;
+  }
+  return <Column gap={0}>{strip}<NeedsYouBlock data={data} />{coming}{activity}<DriversSection data={data} /></Column>;
+}
+
+// ---------------------------------------------------------------------------
 // Home Screen Container
 // ---------------------------------------------------------------------------
 
@@ -751,13 +839,15 @@ export function HomeScreen({ through }: { through?: string }) {
       ) : !hasAccounts ? (
         <EmptyHome />
       ) : (
-        <FinancialBrief data={data} />
+        process.env.EXPO_PUBLIC_MONEY_LAYOUT === "b" ? <AgendaHome data={data} /> : <FinancialBrief data={data} />
       )}
     </Page>
   );
 }
 
 const styles = StyleSheet.create({
+  strip: { flexDirection: "row", gap: 16, paddingHorizontal: MARGIN, paddingTop: 6, paddingBottom: 12 },
+  cell: { flex: 1, minWidth: 0, gap: 2 },
   spending: {
     gap: 12,
     paddingHorizontal: MARGIN,
