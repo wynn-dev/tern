@@ -116,15 +116,21 @@ export type EntryPart = keyof typeof entryParts;
 /**
  * An unsaved edit brought up to date with an entry that changed under it: what wasn't touched follows the entry, so saving
  * never puts an old value back, and what was typed stays. `conflicts` are the parts changed both here and there, to two
- * different things. With `give`, those take the entry's value as well.
+ * different things, or changed there and cleared by saving this. With `give`, those take the entry's value as well.
  */
 export function mergeEntry(base: EntryForm, current: EntryForm, draft: EntryForm, accounts: Account[], give = false) {
   const differs = (one: EntryForm, other: EntryForm, part: EntryPart) =>
     entryParts[part].some(key => JSON.stringify(one[key]) !== JSON.stringify(other[key]));
   const parts = Object.keys(entryParts) as EntryPart[];
-  const typed = parts.filter(part => differs(draft, base, part));
-  const conflicts = typed.filter(part => differs(current, base, part) && differs(draft, current, part));
-  const kept = typed.filter(part => !give || !conflicts.includes(part));
+  // as the server saves it: a new transfer has no payee, and one within the budget no category
+  const moved = draft.transferId != null && (draft.transferId !== base.transferId || draft.accountId !== base.accountId);
+  const clears = (part: EntryPart) => moved && (part === "payee" ? base.transferId == null && !!current.payee.name :
+    part === "category" && current.categoryId != null && !takesCategory(accounts, draft.accountId!, draft.transferId));
+  const typed = parts.filter(part => differs(draft, base, part) || (part === "category" && clears(part)));
+  const conflicts = parts.filter(part => (typed.includes(part) || clears(part)) && differs(current, base, part) && differs(draft, current, part));
+  // given up, a transfer goes whole, with the category it cleared
+  const back = give && moved && conflicts.some(part => part === "money" || clears(part));
+  const kept = typed.filter(part => !(give && conflicts.includes(part)) && !(back && (part === "money" || (part === "category" && draft.categoryId == null))));
   const merged: EntryForm = { ...current, ...Object.fromEntries(kept.flatMap(part => entryParts[part].map(key => [key, draft[key]]))) };
   // the entry became a transfer, or moved to an account that takes no category, while one was being picked for it
   if (merged.categoryId != null && merged.categoryId !== current.categoryId && !takesCategory(accounts, merged.accountId!, merged.transferId)) {

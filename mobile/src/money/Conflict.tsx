@@ -16,7 +16,7 @@ function describe(part: EntryPart, form: EntryForm, accounts: Account[], categor
     const received = other && other.currency !== account?.currency && form.received ? ` (${form.received} ${other.currency})` : "";
     return `${amount}, ${account?.name ?? "No account"}${other ? `, ${form.incoming ? "from" : "to"} ${other.name}${received}` : ""}`;
   }
-  if (part === "payee") return form.payee.name || "None";
+  if (part === "payee") return form.transferId ? "None, as a transfer" : form.payee.name || "None";
   if (part === "category") return form.categoryId == null ? "None" : category(form.categoryId) ?? "Another category";
   if (part === "date") return transactionDay(form.date);
   if (part === "status") return form.pending ? "Pending" : "Cleared";

@@ -208,6 +208,33 @@ test("a typed amount never lands on another account's currency, nor a picked cat
   expect(picked.draft).toEqual(transfer);
 });
 
+test("making an entry a transfer asks before it clears a payee or category changed elsewhere", () => {
+  const accounts = [{ id: 1, currency: "GBP", onBudget: true }, { id: 2, currency: "GBP", onBudget: true }, { id: 3, currency: "GBP", onBudget: false }] as Account[];
+  const entry = { ...row, accountId: 1, transferAccountId: null, transferAmount: null, transferId: null, amount: -1250, categoryId: 3, payeeId: 4, payeeName: "Old" };
+  const base = entryForm(entry, accounts);
+  const typed = { ...base, transferId: 2, categoryId: null };
+  const corrected = entryForm({ ...entry, payeeId: 5, payeeName: "Corrected" }, accounts);
+  const asked = mergeEntry(base, corrected, typed, accounts);
+  expect(asked.conflicts).toEqual(["payee"]);
+  // kept, it's still the transfer; given up, the entry is as it is now, its category too
+  expect(asked.draft).toEqual({ ...typed, payee: corrected.payee });
+  expect(mergeEntry(corrected, corrected, asked.draft, accounts).conflicts).toEqual([]);
+  expect(mergeEntry(base, corrected, { ...typed, notes: "Rent" }, accounts, true).draft).toEqual({ ...corrected, notes: "Rent" });
+  // a category put on it elsewhere, where it had none
+  const bare = entryForm({ ...entry, categoryId: null }, accounts);
+  const sorted = mergeEntry(bare, base, { ...bare, transferId: 2 }, accounts);
+  expect(sorted.conflicts).toEqual(["category"]);
+  expect(sorted.draft).toMatchObject({ transferId: 2, categoryId: null });
+  expect(mergeEntry(bare, base, { ...bare, transferId: 2 }, accounts, true).draft).toEqual(base);
+  // to an account off the budget it keeps its category, and what isn't cleared isn't asked about
+  expect(mergeEntry(bare, base, { ...bare, transferId: 3 }, accounts)).toEqual({ draft: { ...base, transferId: 3 }, conflicts: [] });
+  expect(mergeEntry(base, corrected, { ...base, value: "13" }, accounts).conflicts).toEqual([]);
+  // the amount given back takes the transfer with it, and so what the transfer cleared
+  const amount = entryForm({ ...entry, amount: -1300 }, accounts);
+  expect(mergeEntry(base, amount, typed, accounts)).toMatchObject({ conflicts: ["money"] });
+  expect(mergeEntry(base, amount, typed, accounts, true).draft).toEqual(amount);
+});
+
 test("an entry's name shrinks only as far as its longest word needs, at larger text too", () => {
   expect(wordSize("Ticketmaster", 26, undefined, 1)).toBe(26);
   expect(wordSize("Ticketmaster", 26, 240, 1)).toBe(26);
