@@ -15,6 +15,7 @@ import {
   found,
   InvalidInput,
 } from "./validate"
+import { deletionCheck } from "@/shared/deletion"
 import type { SQL } from "drizzle-orm"
 import type { Database } from "../db"
 import type {
@@ -632,10 +633,14 @@ function applyPatch(tx: Tx, id: number, patch: TransactionPatch): string[] {
   return Object.keys(patch)
 }
 
-/** A checked save refused: what it would change is no longer what its editor saw. */
+/** A checked save or delete refused: what it would change is no longer what was seen. */
 export class EntryChanged extends Error {
-  constructor(readonly current: Transaction) {
-    super("This entry changed since you opened it.")
+  constructor(
+    message: string,
+    /** For a save, the entry as it is now. */
+    readonly current?: Transaction
+  ) {
+    super(message)
   }
 }
 
@@ -682,7 +687,10 @@ export function updateTransaction(
           dependsOn[field].some((name) => current[name] !== expected[name])
         )
       )
-        throw new EntryChanged(current)
+        throw new EntryChanged(
+          "This entry changed since you opened it.",
+          current
+        )
     }
     return updateTransactions(actor, [id], patch)[0]
   })
@@ -794,18 +802,37 @@ function logUpdate(
   })
 }
 
-export function deleteTransaction(actor: Actor, id: number): void {
-  deleteTransactions(actor, [id])
+export function deleteTransaction(
+  actor: Actor,
+  id: number,
+  expected?: string
+): void {
+  deleteTransactions(actor, [id], expected)
 }
 
 /**
  * Deletes transactions in one database transaction. Deleting a leg of a
  * transfer deletes the other leg too when florin made it; a linked
- * transaction of its own stays, as a plain row.
+ * transaction of its own stays, as a plain row. With `expected`, the
+ * `deletionCheck` of all that goes, only if every one is still as it was seen.
  */
-export function deleteTransactions(actor: Actor, ids: number[]): void {
+export function deleteTransactions(
+  actor: Actor,
+  ids: number[],
+  expected?: string
+): void {
   db().transaction((tx) => {
     const doomed = checkList(ids, "ids").map((id) => getTransaction(id, tx))
+    if (expected !== undefined) {
+      const given = new Set(ids)
+      const legs = doomed.flatMap((t) =>
+        t.transferId && !t.transferKept && !given.has(t.transferId)
+          ? [getTransaction(t.transferId, tx)]
+          : []
+      )
+      if (deletionCheck([...doomed, ...legs]) !== expected)
+        throw new EntryChanged("These entries changed since you saw them.")
+    }
     for (const t of doomed) {
       if (
         t.transferAccountId &&
