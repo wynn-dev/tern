@@ -93,9 +93,7 @@ export default function RootLayout() {
                 {/* Mail, Calendar and Money, each with its own stack. They go on under whatever is over them: a fold moves
                     an open thread or entry between its pane and its screen, wherever you are */}
                 <Stack.Screen name="(places)" options={{ headerShown: false, animation: "none" }} activityEnabled={false} />
-                <Stack.Screen name="find" options={{ title: "Find", headerTransparent: false }} />
-                <Stack.Screen name="found" options={{ title: "" }} />
-                <Stack.Screen name="money-page" options={{ title: "Money", headerTransparent: false }} />
+                <Stack.Screen name="find" options={{ presentation: "modal", headerShown: false }} />
                 <Stack.Screen name="edit-entry" options={{ presentation: "modal", headerTransparent: false }} />
                 <Stack.Screen name="compose" options={{ presentation: "modal", headerTransparent: false }} />
                 {/* Settings' grouped list insets itself under the system's bar, as in Apple's own Settings sheets */}

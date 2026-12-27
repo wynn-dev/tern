@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import type { TextInputInstance } from "react-native";
+import { useFocusEffect } from "expo-router";
+import { Keyboard, type TextInputInstance } from "react-native";
 import { useStore } from "zustand";
 import type { Transaction } from "../../../money/src/shared/types";
 import { isDirty } from "./drafts";
@@ -27,15 +28,29 @@ export function useEntryDraft(id: number | null, start: (row?: Transaction, acco
   const rebase = useCallback((next: Transaction, form: EntryForm) => drafts.rebase(id, next, latest.current(next), form), [drafts, id]);
   const save = useCallback((write: () => Promise<void>) => drafts.save(id, write), [drafts, id]);
 
-  // the field the keyboard was in, and where in it: put back once, as the editor opens
+  // the field the keyboard was in, and where in it: put back once as the editor opens, or is come back to from Find
   const saved = useRef(drafts.find(id)?.caret);
-  const input = useRef<TextInputInstance | null>(null);
+  const typing = useRef(false);
+  const inputs = useRef(new Map<string, TextInputInstance>());
+  /** Going somewhere over the editor. The keyboard goes first: a sheet opened over it leaves iOS keeping its room in the bars. */
+  const leave = useCallback(() => {
+    if (typing.current) saved.current = drafts.find(id)?.caret;
+    Keyboard.dismiss();
+  }, [drafts, id]);
+  useFocusEffect(useCallback(() => {
+    if (!saved.current) return;
+    // iOS gives the keyboard to nothing under a sheet until it has gone
+    const timer = setTimeout(() => saved.current && inputs.current.get(saved.current.field)?.focus(), 500);
+    return () => clearTimeout(timer);
+  }, []));
   const field = (name: string, value: string, set: (text: string) => void) => ({
     value, onChangeText: set, autoFocus: saved.current?.field === name,
-    ref: (node: TextInputInstance | null) => { if (saved.current?.field === name) input.current = node; },
+    ref: (node: TextInputInstance | null) => { if (node) inputs.current.set(name, node); else inputs.current.delete(name); },
+    onBlur: () => { typing.current = false; },
     onFocus: () => {
+      typing.current = true;
       const at = saved.current;
-      if (at?.field === name && at.start != null) input.current?.setSelection(Math.min(at.start, value.length), Math.min(at.end ?? at.start, value.length));
+      if (at?.field === name && at.start != null) inputs.current.get(name)?.setSelection(Math.min(at.start, value.length), Math.min(at.end ?? at.start, value.length));
       saved.current = undefined;
       if (at?.field !== name) drafts.caret(id, { field: name });
     },
@@ -43,6 +58,6 @@ export function useEntryDraft(id: number | null, start: (row?: Transaction, acco
       if (!saved.current) drafts.caret(id, { field: name, ...event.nativeEvent.selection });
     },
   });
-  return { row, next: record?.next, initial: record?.base ?? fresh, draft, change, dirty: isDirty(record), saving: !!record?.saving, save, rebase, field,
+  return { row, next: record?.next, initial: record?.base ?? fresh, draft, change, dirty: isDirty(record), saving: !!record?.saving, save, rebase, field, leave,
     discard: () => drafts.remove(id) };
 }

@@ -93,13 +93,15 @@ export function Hero({ caption, children, line, lineTone = "quiet", align = "lef
  * it leads somewhere, and an optional quiet figure at its end.
  */
 export function SectionTitle({ title, detail, onPress, style }: { title: string; detail?: string; onPress?: () => void; style?: StyleProp<ViewStyle> }) {
+  // at accessibility text sizes the detail goes under the title rather than cutting it
+  const big = useWindowDimensions().fontScale >= 1.35;
   const body = <>
-    <Text accessibilityRole="header" numberOfLines={1} style={[type.section, { flexShrink: 1 }]}>{title}</Text>
+    <Text accessibilityRole="header" numberOfLines={big ? 2 : 1} style={[type.section, { flexShrink: 1 }]}>{title}</Text>
     {onPress ? <SymbolView name="chevron.right" size={12} weight="bold" tintColor={C.tertiary} style={{ marginTop: 1 }} /> : null}
-    <View style={{ flex: 1 }} />
-    {detail ? <Text numberOfLines={1} style={[type.subhead, { fontVariant: ["tabular-nums"] }]}>{detail}</Text> : null}
+    {!big && <View style={{ flex: 1 }} />}
+    {detail ? <Text numberOfLines={1} style={[type.subhead, big && { flexBasis: "100%" }, { fontVariant: ["tabular-nums"] }]}>{detail}</Text> : null}
   </>;
-  const frame: StyleProp<ViewStyle> = [styles.sectionTitle, style];
+  const frame: StyleProp<ViewStyle> = [styles.sectionTitle, big && { flexWrap: "wrap" }, style];
   return onPress ? <Pressable accessibilityRole="button" accessibilityHint="Opens it" onPress={() => { haptic.select(); onPress(); }}
     style={({ pressed }) => [frame, pressed && { opacity: 0.5 }]}>{body}</Pressable> : <View style={frame}>{body}</View>;
 }
@@ -272,9 +274,10 @@ export const accountColor = (id: number) => ACCOUNTS[(Math.max(1, id) - 1) % ACC
 
 /** Whose an entry is, as a mail row says it: the account's dot, then its name. */
 export function AccountName({ id, name, size = 8, style }: { id: number; name: string; size?: number; style?: StyleProp<TextStyle> }) {
+  const big = useWindowDimensions().fontScale >= 1.35;
   return <View style={styles.accountName}>
     <AccountDot color={accountColor(id)} shape={shapeAt(id - 1)} size={size} />
-    <Text numberOfLines={1} style={[type.subhead, { flexShrink: 1 }, style]}>{name}</Text>
+    <Text numberOfLines={big ? 2 : 1} style={[type.subhead, { flexShrink: 1 }, style]}>{name}</Text>
   </View>;
 }
 

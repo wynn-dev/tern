@@ -11,7 +11,7 @@ import { protectedServer, type Access } from "./transport";
 export const PAIR_FIRST = "Pair with Tern from Settings › Phone over HTTPS or Tailscale.";
 
 /** Money while it can't open here: checking, not linked yet, revoked, or unavailable, and what to do about it. */
-export function Closed({ access, retry, server }: { access?: Access; retry: () => void; server: string }) {
+export function Closed({ access, retry, server, editing }: { access?: Access; retry: () => void; server: string; editing?: boolean }) {
   const { bottom } = useSafeAreaInsets();
   const linked = access?.state === "linked";
   const unavailable = !access || linked || access.state === "unavailable";
@@ -24,6 +24,7 @@ export function Closed({ access, retry, server }: { access?: Access; retry: () =
           title={adoption ? "Money Needs Attention" : moneyNotice(access) ?? (linked ? "Money is unavailable" : "Checking access…")}
           line={!protectedServer(server) || (access?.state === "unavailable" && access.reason === "transport") ? "Pair with Tern over HTTPS or Tailscale to use Money. Mail and Calendar still work here." :
             !access ? undefined : adoption ? "Tern couldn’t open your ledger, and nothing was changed. Mail and Calendar still work here." :
+            unavailable && editing ? "Your changes are kept here. Check that Tern is up to date and running." :
             unavailable ? "Check that Tern is up to date and running. Mail and Calendar still work without Money." :
             phone ? `In Tern’s browser settings, open Phone and allow Money for “${phone.name}”. Check the pairing date below. Money will open here automatically.` :
             "Make sure Tern is up to date on your computer. You can allow this iPhone in the Money owner’s Settings › Phone."} />

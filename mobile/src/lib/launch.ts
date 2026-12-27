@@ -76,7 +76,7 @@ function restorePlace(server: string, accounts: string[] | undefined) {
   if (!p) return;
   // its messages as they were, stale at once, so it shows while Tern's answer comes (or doesn't)
   if (p.selected && p.thread) queryClient.setQueryData(["thread", p.selected.account, p.selected.thread], p.thread, { updatedAt: p.savedAt });
-  // the mail screen pushes the open thread when folded, as it mounts (app/index.tsx)
+  // the mail screen pushes the open thread when folded, as it mounts (app/(places)/(mail)/index.tsx)
   useUi.setState({ view: p.view, account: p.account, unreadOnly: p.unreadOnly, selected: p.selected });
 }
 

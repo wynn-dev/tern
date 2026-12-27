@@ -559,6 +559,35 @@ export function budgetCarry(row: Pick<BudgetCategory, "available" | "budgeted" |
   return row.available - row.budgeted - row.activity;
 }
 
+/**
+ * How a month's two figures come about, from what the month already says. `carried` is what categories brought in from
+ * last month: carried + planned - spent = left in them. `before` is what wasn't planned yet when the month began (less
+ * than nothing when more was planned than had come in): before - last month's shortfall + income - planned = toBudget.
+ */
+export function budgetSums(month: Pick<BudgetMonth, "available" | "budgeted" | "activity" | "toBudget" | "income" | "lastMonthOverspent">) {
+  return {
+    carried: budgetCarry(month),
+    before: month.toBudget - month.income + month.budgeted + month.lastMonthOverspent,
+  };
+}
+
+/** What a category had this month and what went, in one line that adds up to what's left beside it. */
+export function budgetLine(row: Pick<BudgetCategory, "available" | "budgeted" | "activity">, currency: string): string {
+  const spent = formatMoney(-row.activity, currency);
+  const carry = budgetCarry(row);
+  const planned = formatMoney(row.budgeted, currency);
+  if (row.budgeted < 0) return `${spent} spent, ${planned} planned, ${formatMoney(carry, currency)} carried\u00a0in`;
+  if (carry !== 0) return `${spent} of ${row.budgeted ? `${planned} + ` : ""}${formatMoney(carry, currency)} carried\u00a0in`;
+  if (row.budgeted) return `${spent} of ${planned}`;
+  return row.activity ? `${spent} spent, nothing planned` : "Nothing planned";
+}
+
+/** The share of what a category had (its plan and what it carried in) that is spent. */
+export function budgetShare(row: Pick<BudgetCategory, "available" | "budgeted" | "activity">): number {
+  const had = row.available - row.activity;
+  return row.available < 0 ? 1 : had > 0 ? Math.max(0, -row.activity) / had : 0;
+}
+
 export function isPlanDraftDirty(
   draft: string | undefined,
   budgeted: number,
@@ -948,14 +977,19 @@ export function readableActivity(summary: string): string {
     .replace(/\b(\d{4}-\d{2})\b/g, (_, m: string) => formatMonth(m));
 }
 
+/** The server's own verb, spelled as the rest of the app spells it; nothing further in, which may be the person's words. */
+function spelled(summary: string): string {
+  return summary.replace(/^((?:un)?categori)s(?=ed\b)/i, "$1z");
+}
+
 const MONEY_VERB =
-  /^(Added|Edited|Categorised|Uncategorised|Deleted) (.+?) (at|in|from) (.+ on \d{4}-\d{2}-\d{2}(?:\b.*)?)$/s;
+  /^(Added|Edited|Categorized|Uncategorized|Deleted) (.+?) (at|in|from) (.+ on \d{4}-\d{2}-\d{2}(?:\b.*)?)$/s;
 
 export function activityHeadline(entry: Pick<ActivityEntry, "summary" | "kind" | "count">): {
   text: string;
   amount?: string;
 } {
-  const text = capitalise(entry.summary);
+  const text = capitalise(spelled(entry.summary));
   if (entry.kind !== "transactions" || entry.count !== 1) return { text };
   const match = MONEY_VERB.exec(text);
   if (!match || !/\d/.test(match[2]) || match[2].includes(" at ")) return { text };
@@ -1006,8 +1040,9 @@ const COUNTED = /^(\w+) (\d+) transactions?$/;
 export function runSummary(entries: ActivityEntry[]): string {
   const verbs = new Map<string, number>();
   for (const e of entries) {
-    const counted = COUNTED.exec(e.summary);
-    const single = e.kind === "transactions" && e.count === 1 ? /^(\w+) /.exec(e.summary) : null;
+    const summary = spelled(e.summary);
+    const counted = COUNTED.exec(summary);
+    const single = e.kind === "transactions" && e.count === 1 ? /^(\w+) /.exec(summary) : null;
     const verb = counted?.[1] ?? single?.[1];
     if (!verb) {
       const changes = entries.reduce((n, x) => n + x.count, 0);

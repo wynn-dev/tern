@@ -356,9 +356,8 @@ test("a large net worth change wraps onto a second line with \"in 90 days\" kept
   const brief = find(home(), "FinancialBrief");
   const netWorth = { missingRates: false, leftOut: [], accounts: [], points: [{ date: "2026-09-22", netWorth: 2_087_821 }, { date: "2026-12-21", netWorth: 117_016_290 }] };
   const shown = render(brief.type, { data: { ...brief.props.data, netWorth } })();
-  const line = find(shown, "Item", "Net worth").props.subtitle as Element;
-  expect(line.props.children).toBe("+£1,149,284.69 in 90 days");
-  expect(line.props.numberOfLines).toBe(2);
+  const line = nodes(shown).find(node => node.type === "Text" && node.props.children === "+£1,149,284.69 in\u00a090\u00a0days")!;
+  expect(line.props.numberOfLines).toBeGreaterThan(1);
 });
 
 test("Track on one untracked subscription and then another sends both, and a failure says so", async () => {

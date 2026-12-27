@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { createAccess } from "./access";
 import { homeReads } from "./data";
-import { createFind } from "./find";
-import { moneySession, refreshMoney } from "./session";
+import { moneySession, refreshMoney, saveEntry } from "./session";
 import { transport, type Access } from "./transport";
+import type { Transaction } from "../../../money/src/shared/types";
 
 const server = "https://phone.example.test:8543/tern";
 const linked = { state: "linked", role: "owner", context: "synthetic" } as const;
@@ -20,9 +21,9 @@ test("Home loads alongside settings only for the verified role and reuses only m
       if (path === "/settings") await settings.promise;
       return Response.json({ path });
     }, () => {}, "synthetic-phone");
-    const find = createFind(api, "money");
-    await find.resume();
-    const session = moneySession(find, linked.context, role, () => {});
+    const money = createAccess(api);
+    await money.resume();
+    const session = moneySession(money, linked.context, role, () => {});
     const close = session.watch();
     const client = new QueryClient({ defaultOptions: { queries: { staleTime: 15_000 } } });
     const now = new Date(2026, 11, 1, 0, 5);
@@ -41,7 +42,7 @@ test("Home loads alongside settings only for the verified role and reuses only m
       expect(client.getQueryData([path])).toBeUndefined();
     }
     client.clear();
-    find.suspend();
+    money.suspend();
     session.prefetchHome(client, now);
     expect(client.getQueryCache().getAll()).toHaveLength(0);
     close();
@@ -79,40 +80,38 @@ async function fixture() {
     await wait;
     if (init.signal?.aborted) throw new Error("Cancelled");
     return Response.json(url.endsWith("/status") ? access : { saved: true });
-  }, () => find.exit(), "synthetic-phone");
-  const find = createFind(api, "money");
-  await find.resume();
-  find.editor({ editorId: 9, dirty: true });
-  const session = moneySession(find, linked.context, linked.role, () => invalidations++);
+  }, () => money.exit(), "synthetic-phone");
+  const money = createAccess(api);
+  await money.resume();
+  const session = moneySession(money, linked.context, linked.role, () => invalidations++);
   const close = session.watch();
-  return { session, find, close, calls, invalidations: () => invalidations, set: (value: Access) => { access = value; },
+  return { session, money, close, calls, invalidations: () => invalidations, set: (value: Access) => { access = value; },
     pause: () => { const pending = Promise.withResolvers<void>(); gate = pending.promise; return pending; } };
 }
 
-test("a grant-scoped read uses the protected custom port directly, without loading a document", async () => {
-  const { session, find, close, pause, calls } = await fixture();
+test("a grant-scoped read uses the protected custom port directly, and an answer to a hidden Money waits", async () => {
+  const { session, money, close, pause, calls } = await fixture();
   const request = pause();
   let shown = false;
   const read = session.api("/accounts").then(() => { shown = true; });
-  find.suspend();
+  money.suspend();
   request.resolve();
   await new Promise(resolve => setImmediate(resolve));
   expect(shown).toBe(false);
   expect(calls).toEqual([`${server}/api/money/status`, `${server}/api/money/operation`]);
-  await find.resume();
+  await money.resume();
   await read;
   expect(shown).toBe(true);
-  expect(find.store.getState().editor).toEqual({ id: 9, dirty: true });
   close();
 });
 
 test("suspending during write preflight cancels the unsent edit even after a successful resume", async () => {
-  const { session, find, close, pause, calls } = await fixture();
+  const { session, money, close, pause, calls } = await fixture();
   const request = pause();
   const write = session.api("/transactions/9", edit);
-  find.suspend();
+  money.suspend();
   await expect(session.api("/transactions/9", edit)).rejects.toThrow("not active");
-  await find.resume();
+  await money.resume();
   request.resolve();
   await expect(write).rejects.toThrow("confirm");
   expect(calls.every(url => url.endsWith("/status"))).toBe(true);
@@ -120,12 +119,12 @@ test("suspending during write preflight cancels the unsent edit even after a suc
 });
 
 test("an earlier confirmation or a multi-step save cannot start its write after suspension", async () => {
-  const { session, find, close, pause, calls } = await fixture();
+  const { session, money, close, pause, calls } = await fixture();
   const api = session.forActivation();
   const gate = pause();
   const save = api("/transactions/9").then(() => api("/transactions/9", edit));
-  find.suspend();
-  await find.resume();
+  money.suspend();
+  await money.resume();
   gate.resolve();
   await expect(save).rejects.toThrow("interrupted");
   await expect(api("/transactions/9", edit)).rejects.toThrow("interrupted");
@@ -135,28 +134,76 @@ test("an earlier confirmation or a multi-step save cannot start its write after 
   close();
 });
 
-test("failed revalidation, role change, revoke and context rotation destroy drafts and refuse pending work", async () => {
-  for (const changed of [{ ...linked, role: "ledger" }, { ...linked, context: "new" }, { state: "unavailable" }, { state: "revoked" }] as const) {
-    const { session, find, close, set, calls } = await fixture();
+test("role change, revoke and context rotation end the session and refuse pending work; no answer refuses it and waits", async () => {
+  for (const changed of [{ ...linked, role: "ledger" }, { ...linked, context: "new" }, { state: "revoked" }, { state: "unavailable" }] as const) {
+    const { session, money, close, set, calls } = await fixture();
     set(changed);
     await expect(session.api("/transactions/9", edit)).rejects.toThrow();
-    expect(session.signal.aborted).toBe(true);
-    expect(find.store.getState().editor).toBeUndefined();
+    expect(session.active()).toBe(false);
+    expect(session.signal.aborted).toBe(changed.state !== "unavailable");
     expect(calls.every(url => url.endsWith("/status"))).toBe(true);
+    if (changed.state === "unavailable") {
+      // the same access again: it goes on, and the refused edit isn't sent for it
+      set(linked);
+      await money.refresh();
+      expect(session.active()).toBe(true);
+      expect(calls.every(url => url.endsWith("/status"))).toBe(true);
+    }
     close();
   }
 });
 
 test("one edit invalidates once; logout aborts later reads without replaying the edit", async () => {
-  const { session, find, invalidations, pause, calls, close } = await fixture();
+  const { session, money, invalidations, pause, calls, close } = await fixture();
   await session.api("/transactions/9", edit);
   expect(invalidations()).toBe(1);
   const request = pause();
   const read = session.api("/transactions/9");
-  find.exit();
+  money.exit();
   request.resolve();
   await expect(read).rejects.toThrow();
   expect(calls.filter(url => url.endsWith("/operation"))).toHaveLength(2);
   expect(session.signal.aborted).toBe(true);
   close();
+});
+
+const row = { id: 9, accountId: 1, accountName: "Current", date: "2026-12-01", amount: -1250, notes: "", status: "cleared", categoryId: 3, categoryName: "Travel",
+  payeeId: 4, payeeName: "Trainline", transferId: null, transferAccountId: null, transferAmount: null } as unknown as Transaction;
+
+test("a save says what it was made on, for a Tern that can check it, and is sent once", async () => {
+  const sent: unknown[] = [];
+  const api = (async (path: string, init: unknown) => { sent.push([path, init]); return row; }) as never;
+  await saveEntry(api, true, row, { notes: "Lunch" });
+  expect(sent).toEqual([["/transactions/9", { method: "PATCH", body: { notes: "Lunch", expected: {
+    accountId: 1, date: "2026-12-01", amount: -1250, notes: "", status: "cleared", categoryId: 3, payeeId: 4, transferId: null, transferAccountId: null, transferAmount: null,
+  } } }]]);
+});
+
+test("a refused save keeps what the entry is now, and isn't sent again without the check", async () => {
+  const now = { ...row, notes: "Shared with Priya" };
+  const sent: unknown[] = [];
+  const money = createAccess(transport(server, async (url, init) => {
+    if (url.endsWith("/status")) return Response.json({ ...linked, checkedSave: true });
+    sent.push(JSON.parse(String(init.body)));
+    return Response.json({ error: "This entry changed since you opened it.", current: now }, { status: 409 });
+  }, () => {}, "synthetic-phone"));
+  await money.resume();
+  const session = moneySession(money, linked.context, linked.role, () => { throw new Error("nothing changed"); });
+  expect(money.store.getState().access).toMatchObject({ checkedSave: true });
+  const refusal = await saveEntry(session.api, true, row, { notes: "Lunch" }).catch(reason => reason);
+  expect(refusal).toMatchObject({ message: "This entry changed since you opened it.", status: 409, current: now });
+  expect(sent).toHaveLength(1);
+});
+
+test("an older Tern is read just before the save, which isn't sent when the entry changed", async () => {
+  for (const now of [row, { ...row, notes: "Shared with Priya" }]) {
+    const sent: string[] = [];
+    const api = (async (path: string, init?: { method: string }) => { sent.push(`${init?.method ?? "GET"} ${path}`); return now; }) as never;
+    const answer = await saveEntry(api, false, row, { notes: "Lunch" }).catch(reason => reason);
+    if (now === row) expect(sent).toEqual(["GET /transactions/9", "PATCH /transactions/9"]);
+    else {
+      expect(sent).toEqual(["GET /transactions/9"]);
+      expect(answer).toMatchObject({ status: 409, current: now });
+    }
+  }
 });

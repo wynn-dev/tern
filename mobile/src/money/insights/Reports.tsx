@@ -336,7 +336,7 @@ function SpendingView({
       );
       return sorted.map((cat) => ({
         id: String(cat.categoryId ?? "uncat"),
-        label: cat.name,
+        label: cat.categoryId === null ? "Uncategorized" : cat.name,
         amount: cat.amount,
         prior: comparable ? cat.previous : null,
         subtitle: describe(change(cat.amount, cat.previous)),
@@ -370,7 +370,7 @@ function SpendingView({
 
     return sorted.map((group) => ({
       id: String(group.groupId ?? "uncat"),
-      label: group.name,
+      label: group.groupId === null ? "Uncategorized" : group.name,
       amount: group.amount,
       prior: comparable ? group.previous : null,
       subtitle: describe(

@@ -3,10 +3,10 @@ import { fetch } from "expo/fetch";
 import { router } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Alert, AppState } from "react-native";
+import { Alert, AppState, Keyboard } from "react-native";
 import { useStore } from "zustand";
 import { beforeSignOut, signOut, useToast } from "@/lib/client";
-import { dispatch, placeStates, rootState } from "@/lib/nav";
+import { backToEditor, backToFind, dispatch, placeStates, rootState } from "@/lib/nav";
 import { useSession } from "@/lib/session";
 import type { Settings, Transaction, TransactionPatch } from "../../../money/src/shared/types";
 import { externalPage, formatter, type Api } from "./data";
@@ -85,15 +85,13 @@ function useSharedMoney(host: Host) {
   const saveEntry = useCallback((row: Transaction, patch: TransactionPatch) => save(api, checked, row, patch), [api, checked]);
   const editEntry = useCallback((target: EditTarget) => {
     if (!session?.active()) return;
-    host.drafts.open(target);
-    router.push({ pathname: "/edit-entry", params: { id: "row" in target ? String(target.row.id) : "new" } });
+    const id = host.drafts.open(target);
+    showEditor(id);
   }, [host, session]);
   const find = useCallback((text?: unknown) => {
     if (typeof text === "string" && text.trim()) host.find.start(text.trim());
-    // from what Find opened, or an edit, Find is where it was: back to it, or in place of the edit
-    const root = rootState();
-    if (root?.routes.some(route => route.name === "find") || root?.routes.at(-1)?.name === "edit-entry") return router.dismissTo("/find");
-    router.push("/find");
+    Keyboard.dismiss();
+    if (!backToFind()) router.push("/find");
   }, [host]);
   const share = useCallback((kind: ExportKind) => {
     if (!grant || !owner || !grant.session.active()) return;
@@ -163,10 +161,16 @@ export function useParkedEdit() {
   const draft = hidden ? undefined : list.findLast(isParked);
   const resume = () => {
     if (!draft) return;
-    host.drafts.open(draft.row ? { row: draft.row, next: draft.next } : { accountId: draft.accountId });
-    router.push({ pathname: "/edit-entry", params: { id: draft.id == null ? "new" : String(draft.id) } });
+    showEditor(host.drafts.open(draft.row ? { row: draft.row, next: draft.next } : { accountId: draft.accountId }));
   };
   return draft && { draft, resume };
+}
+
+/** An entry's editor, once: reached again from Find opened over it, it's the same one. */
+function showEditor(id: number | null) {
+  const name = String(id ?? "new");
+  Keyboard.dismiss();
+  if (!backToEditor(name)) router.push({ pathname: "/edit-entry", params: { id: name } });
 }
 
 /** Which entries have an edit waiting, for the rows that mark them. */

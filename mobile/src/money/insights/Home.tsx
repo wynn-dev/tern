@@ -65,12 +65,13 @@ import { AccountName, EntryMark, Figure, Item, List, MARGIN, SectionTitle, suppo
 import {
   Column,
   InlineLoad,
-  Lede,
   Meter,
-  Overline,
   useThemeInk,
   useWideLayout,
 } from "./ui";
+
+/** The pace sentence's colour. */
+const SENTENCE = { good: "positive", warn: "warning", bad: "negative" } as const;
 
 type HomeData = {
   today: string;
@@ -146,13 +147,14 @@ function EmptyHome() {
 // Sections under the focal figure: plain titled lists, no boxes
 // ---------------------------------------------------------------------------
 
-function NeedsYouBlock({ data }: { data: HomeData }) {
+function NeedsYouBlock({ data, narrow }: { data: HomeData; narrow?: boolean }) {
   const { go, owner } = useMoney();
   const overspentTotal = useMemo(
     () => data.overspent.reduce((sum, c) => sum + Math.abs(c.available), 0),
     [data.overspent],
   );
   const [sorting, sort] = useState<Transaction>();
+  const big = useWindowDimensions().fontScale >= 1.35;
   const hasAnything =
     data.connIssues.length > 0 ||
     data.attentionGroups.length > 0 ||
@@ -163,7 +165,7 @@ function NeedsYouBlock({ data }: { data: HomeData }) {
 
   return (
     <View>
-      <SectionTitle title="Needs You" style={styles.firstTitle} />
+      <SectionTitle title="Needs You" />
       <List>
         {data.connIssues.map((issue) => (
           <Item
@@ -232,9 +234,10 @@ function NeedsYouBlock({ data }: { data: HomeData }) {
               title={transactionTitle(entry)}
               titleStyle={{ fontWeight: "500" }}
               subtitle={
-                <View style={styles.entryLine}>
+                <View style={[styles.entryLine, big && { flexWrap: "wrap" }]}>
                   <Text style={typeScale.subhead}>{formatDate(entry.date)}</Text>
-                  <AccountName id={entry.accountId} name={entry.accountName} size={7} style={styles.entryAccount} />
+                  {/* in half a page there is no room for its account: the date says enough */}
+                  {narrow ? null : <AccountName id={entry.accountId} name={entry.accountName} size={7} style={styles.entryAccount} />}
                 </View>
               }
               value={formatMoney(entry.amount, unit, { signed: true })}
@@ -385,7 +388,7 @@ function PlanSection({ data }: { data: HomeData }) {
         style={({ pressed }) => [styles.plan, pressed && styles.dim]}
       >
         <View style={styles.planTop}>
-          <Text numberOfLines={1} style={styles.planUsed}>
+          <Text numberOfLines={2} style={styles.planUsed}>
             <Text style={styles.planStrong}>{formatMoney(plan.used, data.currency)}</Text>
             {plan.target > 0
               ? ` of ${formatMoney(plan.target, data.currency)}`
@@ -409,7 +412,7 @@ function PlanSection({ data }: { data: HomeData }) {
           />
         ) : null}
         <View style={styles.planFoot}>
-          <Text numberOfLines={1} style={[styles.footNote, { flex: 1 }]}>
+          <Text numberOfLines={2} style={[styles.footNote, { flex: 1 }]}>
             {scope}
           </Text>
           {when ? (
@@ -461,8 +464,8 @@ function UpcomingBlock({ data }: { data: HomeData }) {
 }
 
 // ---------------------------------------------------------------------------
-// The focal point: what you've spent this month, with the month drawn under it.
-// Scrubbing the line rewrites the figure for that day; letting go returns to today.
+// What you've spent and what you're worth, side by side on one line; then what to do about it; then the month drawn.
+// Scrubbing the line reads out that day under it; letting go returns to today.
 // ---------------------------------------------------------------------------
 
 
@@ -486,13 +489,12 @@ function FinancialBrief({ data }: { data: HomeData }) {
       ? homePaceSummary(byDay, scrubDay, data.spending?.dataFrom)
       : pace;
   const scrubbing = scrubDay !== null && shown !== null;
-  const sentence = shown && byDay ? paceSentence(shown, byDay.previous.month, data.currency) : null;
+  const sentence = pace && byDay ? paceSentence(pace, byDay.previous.month, data.currency) : null;
 
-  const spentLabel = scrubbing && byDay
-    ? `Spent by ${formatDate(addDays(firstDay(byDay.current.month), shown.day - 1))}`
-    : pace?.isNetRefund
-      ? `Net spending in ${formatMonthName(data.month)}`
-      : `Spent in ${formatMonthName(data.month)}`;
+  const scrubbed = scrubbing && byDay ? paceSentence(shown, byDay.previous.month, data.currency) : null;
+  const spentLabel = pace?.isNetRefund
+    ? `Net spending in ${formatMonthName(data.month)}`
+    : `Spent in ${formatMonthName(data.month)}`;
 
   const nwLabel = nw?.leftOut.length ? "Partial net worth" : "Net worth";
   const nwSentence = nw?.leftOut.length
@@ -504,7 +506,12 @@ function FinancialBrief({ data }: { data: HomeData }) {
   // two columns need the room: at larger text sizes each would be too narrow for its figures
   const { fontScale } = useWindowDimensions();
   const wide = useWideLayout() && fontScale < 1.2;
+  const big = fontScale >= 1.35;
 
+  const openSpending = () => {
+    haptic.select();
+    go(reportUrl("spending", { range: "this-month" }));
+  };
   const chart = byDay ? (
     <View style={styles.chart}>
       <SpendingPaceChart
@@ -515,7 +522,14 @@ function FinancialBrief({ data }: { data: HomeData }) {
         onActiveDayChange={setScrubDay}
         height={150}
       />
-      {pace?.comparable ? (
+      {scrubbing ? (
+        <View style={styles.legend}>
+          <Text style={[styles.legendText, { color: C.label }]} maxFontSizeMultiplier={1.6}>
+            {`${formatMoney(shown.current, data.currency)} by ${formatDate(addDays(firstDay(byDay.current.month), shown.day - 1))}`}
+          </Text>
+          {scrubbed ? <Text style={styles.legendText} maxFontSizeMultiplier={1.6}>{scrubbed.text}</Text> : null}
+        </View>
+      ) : pace?.comparable ? (
         <View style={styles.legend} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
           <View style={[styles.legendSwatch, { backgroundColor: ink.accent }]} />
           <Text style={styles.legendText} maxFontSizeMultiplier={1.6}>{`${formatMonthName(byDay.current.month)} so far`}</Text>
@@ -526,63 +540,66 @@ function FinancialBrief({ data }: { data: HomeData }) {
     </View>
   ) : null;
 
-  const spending = (
-    <View style={styles.spending}>
+  const figures = (
+    <View style={[styles.figures, wide && styles.halves, big && styles.stacked]}>
       <Pressable
         accessibilityRole="button"
         accessibilityHint="Opens the spending report"
+        onPress={openSpending}
+        style={({ pressed }) => [styles.figure, wide && styles.inHalf, big && styles.whole, pressed && styles.dim]}
+      >
+        <Text numberOfLines={2} style={styles.figureLabel}>{spentLabel}</Text>
+        <Figure text={pace ? formatMoney(pace.current, data.currency) : "—"} currency={data.currency} size={24} />
+        {sentence ? <Text numberOfLines={3} style={[styles.figureNote, sentence.tone && { color: tone[SENTENCE[sentence.tone]] }]}>{sentence.text}</Text> : null}
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityHint="Opens the net worth report"
         onPress={() => {
           haptic.select();
-          go(reportUrl("spending", { range: "this-month" }));
+          go(reportUrl("net-worth"));
         }}
-        style={({ pressed }) => [styles.figureBlock, pressed && styles.dim]}
+        style={({ pressed }) => [styles.figure, wide && styles.inHalf, big && styles.whole, pressed && styles.dim]}
       >
-        <Overline>{spentLabel}</Overline>
-        <Figure text={shown ? formatMoney(shown.current, data.currency) : "—"} currency={data.currency} size={30} />
-        {sentence ? <Lede tone={sentence.tone}>{sentence.text}</Lede> : null}
+        <Text numberOfLines={2} style={styles.figureLabel}>{nwLabel}</Text>
+        <Figure text={nwLatest === null ? "—" : formatMoney(nwLatest, data.currency)} currency={data.currency} size={24} />
+        <Text numberOfLines={3} style={[styles.figureNote, !!nw?.leftOut.length && { color: tone.warning }]}>{nwSentence}</Text>
       </Pressable>
-      {chart}
     </View>
   );
 
-  const netWorth = (
-    <Item
-      title={nwLabel}
-      titleStyle={{ fontWeight: "600" }}
-      style={styles.netWorth}
-      subtitle={<Lede tone={nw?.leftOut.length ? "warn" : undefined} numberOfLines={2}>{nwSentence}</Lede>}
-      value={<Figure text={nwLatest === null ? "—" : formatMoney(nwLatest, data.currency)} currency={data.currency} size={22} />}
-      hint="Opens the net worth report"
-      onPress={() => {
-        haptic.select();
-        go(reportUrl("net-worth"));
-      }}
-    />
-  );
+  const spending = chart ? (
+    <View>
+      <SectionTitle title={formatMonthName(data.month)} onPress={openSpending} />
+      {chart}
+    </View>
+  ) : null;
 
   // Unfolded, what there is to do stands beside how the month is going, as a list does beside what it opens.
   if (wide) {
     return (
-      <View style={styles.wide}>
-        <View style={styles.half}>
-          <NeedsYouBlock data={data} />
-          <UpcomingBlock data={data} />
-          <DriversSection data={data} />
-        </View>
-        <View style={[styles.half, styles.beside]}>
-          {spending}
-          <PlanSection data={data} />
-          {netWorth}
+      <View>
+        {figures}
+        <View style={styles.wide}>
+          <View style={styles.half}>
+            <NeedsYouBlock data={data} narrow />
+            <UpcomingBlock data={data} />
+          </View>
+          <View style={[styles.half, styles.beside]}>
+            {spending}
+            <PlanSection data={data} />
+            <DriversSection data={data} />
+          </View>
         </View>
       </View>
     );
   }
   return (
     <Column gap={0}>
+      {figures}
       <NeedsYouBlock data={data} />
       {spending}
       <PlanSection data={data} />
-      {netWorth}
       <UpcomingBlock data={data} />
       <DriversSection data={data} />
     </Column>
@@ -723,7 +740,7 @@ export function HomeScreen({ through }: { through?: string }) {
   };
 
   useBar({
-    title: "Home",
+    title: "Money",
     items: [
       "space",
       {
@@ -758,23 +775,48 @@ export function HomeScreen({ through }: { through?: string }) {
 }
 
 const styles = StyleSheet.create({
-  spending: {
-    gap: 12,
+  figures: {
+    flexDirection: "row",
+    gap: 16,
     paddingHorizontal: MARGIN,
-    paddingTop: 22,
+    paddingTop: 4,
   },
-  figureBlock: {
-    gap: 2,
+  // over the two halves of the page, each figure starts where its half does
+  halves: {
+    gap: 0,
+    paddingHorizontal: 0,
+  },
+  inHalf: {
+    paddingHorizontal: MARGIN,
+  },
+  stacked: {
+    flexDirection: "column",
+  },
+  figure: {
+    flexGrow: 1,
+    flexBasis: 0,
+    minWidth: 0,
+    gap: 1,
+  },
+  // stacked, each is as tall as its text
+  whole: {
+    flexBasis: "auto",
+  },
+  figureLabel: {
+    fontSize: 15,
+    fontWeight: "500",
+    letterSpacing: -0.2,
+    color: support,
+  },
+  figureNote: {
+    fontSize: 13,
+    lineHeight: 17,
+    color: support,
+    fontVariant: ["tabular-nums"],
   },
   chart: {
     gap: 6,
-  },
-  firstTitle: {
-    paddingTop: 6,
-  },
-  netWorth: {
-    minHeight: 64,
-    marginTop: 18,
+    paddingHorizontal: MARGIN,
   },
   entryLine: {
     flexDirection: "row",
@@ -835,11 +877,13 @@ const styles = StyleSheet.create({
   },
   planTop: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "baseline",
-    gap: 12,
+    columnGap: 12,
   },
+  // where the two don't fit side by side, what's left goes under it
   planUsed: {
-    flex: 1,
+    flexGrow: 1,
     fontSize: 17,
     color: support,
     fontVariant: ["tabular-nums"],

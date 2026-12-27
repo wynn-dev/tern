@@ -1,7 +1,7 @@
 import { SymbolView } from "expo-symbols";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
+import { Alert, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { haptic } from "@/lib/haptics";
 import { C } from "@/components/theme";
 import type { HistoryLine } from "../../../money/src/shared/activity";
@@ -10,7 +10,7 @@ import { CategorySheet, useCategories, useCategorize, useLastCategory, useWaitin
 import { EntryConflict } from "./Conflict";
 import { ChoiceSheet, confirm, DateRow, Picker, SwitchRow, useAction, useDebounce } from "./Controls";
 import { decimal, minor, search, today } from "./data";
-import { transactionDay } from "./format";
+import { transactionDay, wordSize } from "./format";
 import { formatDayTime } from "./insights/format";
 import { sourceName } from "./insights/logic";
 import { changes, deletion, entryForm, mergeEntry, sameEntry, takesCategory, transactionTitle } from "./ledger";
@@ -59,7 +59,7 @@ export function useDeleteEntries(reload?: () => Promise<Transaction[]>) {
 
 export function EntryEditor({ id, accounts, close }: { id: number | null; accounts: Account[]; close(): void }) {
   const { settings, notify, api, saveEntry, find, editEntry, suspended } = useMoney();
-  const { row, next, initial, draft, change, dirty, saving, save: end, rebase, field, discard } = useEntryDraft(id, (row, accountId) => row ? entryForm(row, accounts) : {
+  const { row, next, initial, draft, change, dirty, saving, save: end, rebase, field, leave, discard } = useEntryDraft(id, (row, accountId) => row ? entryForm(row, accounts) : {
     date: today(settings), accountId: (accounts.find(item => item.id === accountId) ?? accounts.find(item => !item.closed))?.id, incoming: false,
     value: "", notes: "", categoryId: null, pending: false, transferId: null, received: "", payee: { id: null, name: "" },
   });
@@ -104,6 +104,8 @@ export function EntryEditor({ id, accounts, close }: { id: number | null; accoun
       if (Object.keys(patch).length) await saveEntry(row, patch);
     }
   };
+  const { fontScale } = useWindowDimensions();
+  const [nameWidth, setNameWidth] = useState<number>();
   // a second tap before the first shows as saving would close twice
   const busy = useRef(false);
   const save = async (after: () => void) => {
@@ -133,9 +135,9 @@ export function EntryEditor({ id, accounts, close }: { id: number | null; accoun
   ]) : close();
   const canCategorize = account && takesCategory(accounts, account.id, draft.transferId);
   const categoryName = (key: number) => categories.items.find(item => item.id === key)?.name ?? [now.data, row].find(item => item?.categoryId === key)?.categoryName ?? undefined;
-  return <Form title={row ? "Edit Transaction" : "New Transaction"} busy={saving} disabled={!!conflict || deleted}
+  return <Form title={row ? "Edit Transaction" : "New Transaction"} busy={saving} disabled={!!conflict || deleted} stopped={!!conflict}
     error={deleted ? "This entry was deleted elsewhere, so there’s nothing to save to." : conflict ? "" : error}
-    onClose={cancel} onSave={() => void save(close)} onNext={next?.length ? () => void save(() => editEntry({ row: next[0], next: next.slice(1) })) : undefined}>
+    onFind={() => { leave(); find(draft.payee.name || (row && transactionTitle(row))); }} onClose={cancel} onSave={() => void save(close)} onNext={next?.length ? () => void save(() => editEntry({ row: next[0], next: next.slice(1) })) : undefined}>
     {conflict && <EntryConflict parts={conflict.conflicts} current={conflict.form} draft={draft} accounts={accounts} category={categoryName}
       keep={() => { haptic.select(); rebase(conflict.row, conflict.draft); }}
       give={() => { haptic.select(); rebase(conflict.row, mergeEntry(initial, conflict.form, draft, accounts, true).draft); }} />}
@@ -144,7 +146,8 @@ export function EntryEditor({ id, accounts, close }: { id: number | null; accoun
       {other ? <View accessible style={styles.lead}><Text numberOfLines={2} style={styles.name}>{`${draft.incoming ? "From" : "To"} ${other.name}`}</Text></View> :
         <Pressable accessibilityRole="button" accessibilityLabel={`Payee, ${draft.payee.name || "none"}`} accessibilityHint="Chooses another payee" onPress={() => show(true)}
           style={({ pressed }) => [styles.lead, pressed && { backgroundColor: C.selected }]}>
-          <Text numberOfLines={2} style={[styles.name, !draft.payee.name && { color: C.tertiary }]}>{draft.payee.name || "Payee"}</Text>
+          <Text numberOfLines={fontScale >= 1.35 ? 3 : 2} onLayout={event => setNameWidth(event.nativeEvent.layout.width)}
+            style={[styles.name, { fontSize: wordSize(draft.payee.name, 20, nameWidth, fontScale, 11) }, !draft.payee.name && { color: C.tertiary }]}>{draft.payee.name || "Payee"}</Text>
           <SymbolView name="chevron.right" size={13} weight="semibold" tintColor={C.tertiary} accessibilityElementsHidden importantForAccessibility="no" />
         </Pressable>}
       <View style={styles.lead}><View style={{ flex: 1 }}>
@@ -178,7 +181,6 @@ export function EntryEditor({ id, accounts, close }: { id: number | null; accoun
     </Group>
     <Group>
       <Field label="" accessibilityLabel="Notes" placeholder="Notes" multiline scrollEnabled={false} {...field("notes", draft.notes, notes => change({ notes }))} />
-      {row && <Row icon="envelope" title="Find Receipt" onPress={() => find(draft.payee.name || transactionTitle(row))} />}
     </Group>
     {picking && <PayeePicker create onClose={() => show(false)} pick={payee => change({ payee: { id: payee.id, name: payee.name } })} />}
   </Form>;
@@ -188,14 +190,18 @@ export function EntryEditor({ id, accounts, close }: { id: number | null; accoun
  * One line of an entry that opens something: its mark where a message has its sender's, what it is, and a quieter line.
  * Category and a transfer's other side are both this.
  */
-function Lead({ mark, title, line, warn, value, icon, label, hint, onPress }: {
-  mark: ReactNode; title: string; line?: string; warn?: boolean; value?: string; icon: "chevron.right" | "chevron.up.chevron.down"; label: string; hint: string; onPress?(): void;
+function Lead({ mark, title, line, warn, value, icon, label, hint, tight, onPress }: {
+  mark: ReactNode; title: string; line?: string; warn?: boolean; value?: string; icon: "chevron.right" | "chevron.up.chevron.down"; label: string; hint: string;
+  /** Larger text in the pane beside the list: the words need the mark's room. */
+  tight?: boolean; onPress?(): void;
 }) {
+  const { fontScale } = useWindowDimensions();
+  const [width, setWidth] = useState<number>();
   const body = <>
-    {mark}
-    <View style={{ flex: 1, gap: 1 }}>
-      <Text numberOfLines={2} style={[type.headline, warn && { color: tone.warning }]}>{title}</Text>
-      {line ? <Text numberOfLines={2} style={type.subhead}>{line}</Text> : null}
+    {tight ? null : mark}
+    <View style={{ flex: 1, gap: 1 }} onLayout={event => setWidth(event.nativeEvent.layout.width)}>
+      <Text numberOfLines={2} style={[type.headline, { fontSize: wordSize(title, 17, width, fontScale, 11) }, warn && { color: tone.warning }]}>{title}</Text>
+      {line ? <Text numberOfLines={fontScale >= 1.35 ? 4 : 2} style={type.subhead}>{line}</Text> : null}
     </View>
     {value ? <Text numberOfLines={1} style={type.figure}>{value}</Text> : null}
     {onPress ? <SymbolView name={icon} size={13} weight="semibold" tintColor={C.tertiary} accessibilityElementsHidden importantForAccessibility="no" /> : null}
@@ -212,6 +218,8 @@ function Lead({ mark, title, line, warn, value, icon, label, hint, onPress }: {
 export function Entry({ id, close, split }: { id: number; close?: () => void; split?: boolean }) {
   const { go, back, find, format, editEntry } = useMoney();
   const [picking, pick] = useState(false);
+  const { fontScale } = useWindowDimensions();
+  const [width, setWidth] = useState<number>();
   const accounts = useRead<Account[]>("/accounts");
   const entry = useRead<Transaction>(`/transactions/${id}`);
   const history = useRead<HistoryLine[]>(`/activity/transactions/${id}`);
@@ -234,18 +242,24 @@ export function Entry({ id, close, split }: { id: number; close?: () => void; sp
   // the account went away (deleted here or on the computer) while this entry was still cached
   if (!unit) return <Load error={new Error("This transaction’s account no longer exists.")} retry={() => { void entry.refetch(); void accounts.refetch(); }} />;
   const name = transactionTitle(row);
+  const size = wordSize(name, 26, width, Math.min(fontScale, 1.8));
+  const big = fontScale >= 1.35, tight = split && big;
   const transfer = !!row.transferId;
   // with an edit of it waiting, a category picked here is part of that edit
   const picked = edit?.form && edit.form.categoryId !== row.categoryId;
   const category = categories.items.find(item => item.id === (picked ? edit.form!.categoryId : row.categoryId));
   const categoryName = picked ? category?.name : row.categoryName;
-  const bank = [["From bank", row.importedPayee], ["Booked", row.bookedDate && transactionDay(row.bookedDate)]].filter((line): line is [string, string] => !!line[1]);
+  const bank = [["From bank", row.importedPayee?.trim().toLowerCase() !== name.trim().toLowerCase() && row.importedPayee], ["Booked", row.bookedDate && transactionDay(row.bookedDate)]].filter((line): line is [string, string] => !!line[1]);
   return <Page bare>
-    <View style={styles.head}>
-      <View style={styles.title}>
-        <Text accessibilityRole="header" style={styles.payee} maxFontSizeMultiplier={1.8}>{name}</Text>
-        {split && <View style={styles.close}><IconButton title="Close" icon="xmark" onPress={close!} /></View>}
-      </View>
+    {/* on its own page these are in the bar; beside the register the bar is the register's, and the name keeps the pane's width */}
+    {split && <View style={styles.tools}>
+      <IconButton title="Edit" icon="pencil" onPress={() => editEntry({ row })} />
+      <IconButton title="Delete Transaction" icon="trash" onPress={() => remove([row], close ?? back)} />
+      <View style={{ flex: 1 }} />
+      <IconButton title="Close" icon="xmark" onPress={close!} />
+    </View>}
+    <View style={[styles.head, split && { paddingTop: 0 }]} onLayout={event => setWidth(event.nativeEvent.layout.width - 2 * MARGIN)}>
+      <Text accessibilityRole="header" style={[styles.payee, { fontSize: size, lineHeight: size * 1.2 }]} maxFontSizeMultiplier={1.8}>{name}</Text>
       <View style={styles.amount}>
         <Figure text={format(row.amount, unit, true)} currency={unit} size={28} color={row.amount > 0 && !transfer ? tone.positive : C.label} style={{ flexShrink: 1 }} />
         {row.status === "pending" && <View accessible style={styles.pending}>
@@ -270,10 +284,10 @@ export function Entry({ id, close, split }: { id: number; close?: () => void; sp
       </View>
       <SymbolView name="chevron.right" size={13} weight="semibold" tintColor={C.tertiary} accessibilityElementsHidden importantForAccessibility="no" />
     </Pressable>}
-    {transfer && <Lead mark={<EntryMark category="" transfer size={40} />} title={row.transferAccountName ?? "Transfer"} line="Other side of the transfer" icon="chevron.right"
+    {transfer && <Lead tight={tight} mark={<EntryMark category="" transfer size={40} />} title={row.transferAccountName ?? "Transfer"} line="Other side of the transfer" icon="chevron.right"
       value={row.transferAmount != null ? format(row.transferAmount, currency(row.transferAccountId!)) : undefined}
       label={`Transfer, ${row.transferAccountName ?? "other account"}`} hint="Opens the other side" onPress={() => go(`/transactions/${row.transferId}`)} />}
-    {(takes || row.categoryName) && <Lead mark={<EntryMark category={categoryName ?? ""} uncategorized={!categoryName} size={40} />}
+    {(takes || row.categoryName) && <Lead tight={tight} mark={<EntryMark category={categoryName ?? ""} uncategorized={!categoryName} size={40} />}
       title={categoryName ?? "Uncategorized"} warn={!categoryName} line={picked ? "Not saved yet" : categoryName ? category?.detail ?? "Category" : "Choose a category"} icon="chevron.up.chevron.down"
       label={`Category, ${categoryName ?? "none"}${picked ? ", not saved yet" : ""}`} hint="Changes the category" onPress={takes && !busy ? () => pick(true) : undefined} />}
     {last && <View style={styles.suggest}><Pressable accessibilityRole="button" accessibilityLabel={`Use ${last.name}, as last time`} disabled={busy} onPress={() => void assign(row, last)}
@@ -286,16 +300,13 @@ export function Entry({ id, close, split }: { id: number; close?: () => void; sp
       <Text style={[styles.noteText, !row.notes && { color: C.secondary }]}>{row.notes || "Add a note"}</Text>
     </Pressable>
     {bank.length > 0 && <View style={styles.bank}>
-      {bank.map(([label, value]) => <View key={label} style={styles.bankRow}>
-        <Text style={styles.bankLabel}>{label}</Text>
-        <Text selectable style={styles.bankValue}>{value}</Text>
+      {bank.map(([label, value]) => <View key={label} style={big ? undefined : styles.bankRow}>
+        <Text style={[styles.bankLabel, big && { width: "auto" }]}>{label}</Text>
+        <Text selectable style={big ? styles.bankText : [styles.bankText, styles.bankValue]}>{value}</Text>
       </View>)}
     </View>}
     <View style={styles.actions}>
-      <InlineAction title="Edit" icon="pencil" onPress={() => editEntry({ row })} />
       <InlineAction title="Find Receipt" icon="envelope" onPress={() => find(name)} />
-      <View style={{ flex: 1 }} />
-      {split && <View style={{ marginRight: -12 }}><IconButton title="Delete Transaction" icon="trash" onPress={() => remove([row], close ?? back)} /></View>}
     </View>
     {history.data?.length ? <>
       <Text accessibilityRole="header" style={styles.history}>History</Text>
@@ -308,10 +319,10 @@ export function Entry({ id, close, split }: { id: number; close?: () => void; sp
 
 const styles = StyleSheet.create({
   head: { paddingHorizontal: MARGIN, paddingTop: 8, paddingBottom: 10, gap: 4 },
-  title: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
-  close: { marginTop: -7, marginRight: -12 },
+  // the icons' own edges sit on the page's margin
+  tools: { flexDirection: "row", paddingHorizontal: MARGIN - 12 },
   // the reader's subject line
-  payee: { flex: 1, fontSize: 26, lineHeight: 31, fontWeight: "700", letterSpacing: -0.5, color: C.label },
+  payee: { fontWeight: "700", letterSpacing: -0.5, color: C.label },
   amount: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 10, rowGap: 4 },
   pending: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 9, paddingVertical: 3, borderRadius: 12, backgroundColor: C.fill },
   where: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 12, rowGap: 4, marginTop: 4 },
@@ -327,7 +338,7 @@ const styles = StyleSheet.create({
   bank: { marginHorizontal: MARGIN, marginTop: 2, marginBottom: 6, padding: 12, gap: 6, borderRadius: 12, borderCurve: "continuous", backgroundColor: C.fill },
   bankRow: { flexDirection: "row", flexWrap: "wrap", columnGap: 10 },
   bankLabel: { width: 78, fontSize: 14, lineHeight: 19, color: support },
-  bankValue: { flexGrow: 1, flexShrink: 1, flexBasis: 160, fontSize: 14, lineHeight: 19, color: C.label },
+  bankValue: { flexGrow: 1, flexShrink: 1, flexBasis: 160 }, bankText: { fontSize: 14, lineHeight: 19, color: C.label },
   actions: { flexDirection: "row", alignItems: "center", gap: 24, paddingHorizontal: MARGIN },
   history: { fontSize: 17, fontWeight: "600", letterSpacing: -0.4, color: C.label, paddingHorizontal: MARGIN, paddingTop: 20, paddingBottom: 2 },
   // the event editor's title

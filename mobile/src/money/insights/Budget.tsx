@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { SymbolView } from "expo-symbols";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -9,6 +9,8 @@ import {
   Switch,
   Text,
   TextInput,
+  type TextInputInstance,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { C } from "@/components/theme";
@@ -43,7 +45,10 @@ import {
   assignDelta,
   budgetCarry,
   budgetEntries,
+  budgetLine,
+  budgetShare,
   budgetShortfalls,
+  budgetSums,
   describeBudgetChange,
   isPlanDraftDirty,
   previewMove,
@@ -73,6 +78,7 @@ import {
   support,
   TextAction,
   tone,
+  type Tone,
 } from "../design";
 import {
   AmountLead,
@@ -93,6 +99,47 @@ type CoveredAnswer = {
   covered: { categoryId: number; name: string; amount: number }[];
 };
 
+/**
+ * A name and what it has left, and under both, the full width of the row, the sum that makes it: spent of what was
+ * planned and carried in. The bar is that same share.
+ */
+function BudgetRow({ title, left, leftTone = "neutral", line, share, quiet, selected, chevron, label, hint, onPress }: {
+  title: string;
+  left: string;
+  leftTone?: Tone;
+  line: string;
+  share?: number;
+  quiet?: boolean;
+  selected?: boolean;
+  chevron?: boolean;
+  label?: string;
+  hint?: string;
+  onPress: () => void;
+}) {
+  // at accessibility text sizes what no longer fits beside the name goes under it
+  const big = useWindowDimensions().fontScale >= 1.35;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityHint={hint}
+      accessibilityState={{ selected }}
+      onPress={onPress}
+      style={({ pressed }) => [styles.row, (pressed || selected) && { backgroundColor: C.selected }]}
+    >
+      <View style={{ flex: 1, gap: 2 }}>
+        <View style={[styles.rowTop, big && { flexWrap: "wrap" }]}>
+          <Text numberOfLines={big ? 2 : 1} style={[styles.rowTitle, !big && { flex: 1 }, quiet && { color: C.secondary }]}>{title}</Text>
+          <Text numberOfLines={1} style={[styles.rowLeft, { color: tone[leftTone] }]}>{left}</Text>
+        </View>
+        <Text numberOfLines={big ? 5 : 2} style={styles.catMeta}>{line}</Text>
+        {share !== undefined ? <Share ratio={share} color={leftTone === "negative" ? tone.negative : support} style={{ marginTop: 5 }} /> : null}
+      </View>
+      {chevron ? <SymbolView name="chevron.right" size={13} weight="semibold" tintColor={C.tertiary} /> : null}
+    </Pressable>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Sub-sheets
 // ---------------------------------------------------------------------------
@@ -106,8 +153,11 @@ function BreakdownSheet({
   currency: string;
   onClose: () => void;
 }) {
-  const nextMonth = formatMonthShort(addMonths(data.month, 1));
+  const nextMonth = formatMonthName(addMonths(data.month, 1));
+  const lastMonth = formatMonthName(addMonths(data.month, -1));
+  const thisMonth = formatMonthName(data.month);
   const short = data.toBudget < 0;
+  const { before, carried } = budgetSums(data);
   return (
     <Sheet title="How It Adds Up" onClose={onClose} list plain>
       <SheetBody>
@@ -123,33 +173,63 @@ function BreakdownSheet({
         </View>
         <List style={{ marginTop: 12 }}>
           <Item
-            title={`Income in ${formatMonth(data.month)}`}
-            value={formatMoney(data.income, currency)}
+            title={before < 0 ? `Overplanned before ${thisMonth}` : `Not planned before ${thisMonth}`}
+            lines={2}
+            value={formatMoney(before, currency)}
+          />
+          {data.lastMonthOverspent > 0 ? (
+            <Item
+              title={`Over plan in ${lastMonth}`}
+              lines={2}
+              value={formatMoney(-data.lastMonthOverspent, currency, { signed: true })}
+            />
+          ) : null}
+          <Item
+            title={`Income in ${thisMonth}`}
+            value={formatMoney(data.income, currency, { signed: true })}
           />
           <Item
-            title="Planned in categories"
+            title={`Planned in ${thisMonth}`}
             value={formatMoney(-data.budgeted, currency, { signed: true })}
           />
+        </List>
+
+        <SectionTitle title="Left in Categories" />
+        <List>
           <Item
-            title="Spent across categories"
-            value={formatMoney(-data.activity, currency)}
+            title={`Carried in from ${lastMonth}`}
+            lines={2}
+            value={formatMoney(carried, currency)}
           />
           <Item
-            title="Left in categories"
+            title={`Planned in ${thisMonth}`}
+            value={formatMoney(data.budgeted, currency, { signed: true })}
+          />
+          <Item
+            title={`Spent in ${thisMonth}`}
+            value={formatMoney(data.activity, currency, { signed: true })}
+          />
+          <Item
+            title="Left"
+            titleStyle={{ fontWeight: "600" }}
             value={formatMoney(data.available, currency)}
+            valueTone={data.available < 0 ? "negative" : "neutral"}
           />
-          {data.overspent > 0 ? (
+        </List>
+        <Note>
+          {`What a category has left stays in it for ${nextMonth}. Hidden categories count too.`}
+        </Note>
+        {data.overspent > 0 ? (
+          <List style={{ marginTop: 12 }}>
             <Item
               title="Over plan"
-              subtitle={`Comes out of ${nextMonth}`}
+              lines={2}
+              subtitle={`Already in what’s left, and comes out of money to plan in ${nextMonth}`}
               value={formatMoney(data.overspent, currency)}
               valueTone="negative"
             />
-          ) : null}
-        </List>
-        <Note>
-          {`Unplanned money and last month's carryover are already in this figure. Overspending in a category comes out of ${nextMonth}.`}
-        </Note>
+          </List>
+        ) : null}
       </SheetBody>
     </Sheet>
   );
@@ -708,6 +788,14 @@ function CategoryInspectorBody({
   const parsedPlan = readPlan(planInput, currency);
   const spent = -category.activity;
   const carry = budgetCarry(category);
+  // the plan is typed as a bare number: its currency stands where the figures around it have theirs
+  // the field starts over once a plan is saved, so it shows "5.00" and not the "5" that was typed
+  const [saves, setSaves] = useState(0);
+  const planField = useRef<TextInputInstance>(null);
+  const zero = formatMoney(0, currency);
+  const symbol = zero.replace(/[\d.,\s]/g, "");
+  const symbolFirst = zero.startsWith(symbol);
+  const planSymbol = <Text accessibilityElementsHidden importantForAccessibility="no" style={[styles.planSymbol, planDirty && { color: C.tint }]}>{symbol}</Text>;
 
   const commitPlan = async (next: number) => {
     setSavingPlan(true);
@@ -715,6 +803,7 @@ function CategoryInspectorBody({
       await onAssign(next);
     } finally {
       setSavingPlan(false);
+      setSaves((n) => n + 1);
     }
   };
 
@@ -742,18 +831,23 @@ function CategoryInspectorBody({
           currency={currency}
           color={over ? tone.negative : C.label}
         />
-        <Lede>
-          {`${formatMoney(spent, currency)} spent of ${formatMoney(category.budgeted, currency)} planned`}
-          {carry !== 0
-            ? `, ${formatMoney(carry, currency, { signed: true })} carried over`
-            : ""}
-        </Lede>
       </View>
 
+      {/* what the figure is made of, in the order it adds up */}
       <List style={{ marginTop: 8 }}>
-        <View style={styles.planRow}>
+        {carry !== 0 ? (
+          <Item
+            title={`Carried in from ${formatMonthName(addMonths(month, -1))}`}
+            lines={2}
+            value={formatMoney(carry, currency)}
+          />
+        ) : null}
+        <Pressable accessible={false} style={styles.planRow} onPress={() => planField.current?.focus()}>
           <Text style={styles.planLabel}>Planned</Text>
+          {symbolFirst ? planSymbol : null}
           <TextInput
+            key={saves}
+            ref={planField}
             accessibilityLabel={`Planned for ${category.name}, ${currency}`}
             value={planInput}
             onChangeText={onPlanInputChange}
@@ -767,7 +861,8 @@ function CategoryInspectorBody({
             }}
             style={[styles.planInput, planDirty && { color: C.tint }]}
           />
-        </View>
+          {!symbolFirst ? planSymbol : null}
+        </Pressable>
         {planDirty && parsedPlan !== null ? (
           <TextAction
             icon="checkmark.circle.fill"
@@ -780,6 +875,14 @@ function CategoryInspectorBody({
             onPress={() => void commitPlan(parsedPlan)}
           />
         ) : null}
+        <Item
+          title="Spent"
+          value={formatMoney(spent, currency)}
+          hint="Shows its transactions"
+          onPress={() =>
+            onNavigate(transactionsUrl(budgetEntries(month, category.id)))
+          }
+        />
       </List>
       <View style={styles.actions}>
         <InlineAction
@@ -838,14 +941,6 @@ function CategoryInspectorBody({
       )}
 
       <List style={{ marginTop: 12 }}>
-        <Item
-          icon="list.bullet"
-          title="Transactions"
-          subtitle={`${category.name} in ${formatMonthName(month)}`}
-          onPress={() =>
-            onNavigate(transactionsUrl(budgetEntries(month, category.id)))
-          }
-        />
         {lastChange ? (
           <Item
             icon="clock.arrow.circlepath"
@@ -1163,6 +1258,7 @@ export function BudgetScreen({
 
   const beforeStart = Boolean(data?.firstMonth && month < data.firstMonth);
 
+  const sums = data ? budgetSums(data) : { carried: 0, before: 0 };
   const summaryCard =
     data && !beforeStart ? (
       <View style={styles.lead}>
@@ -1183,17 +1279,27 @@ export function BudgetScreen({
             currency={currency}
             color={data.toBudget < 0 ? tone.negative : C.label}
           />
-          <Lede>
-            {`${formatMoney(data.budgeted, currency)} planned, ${formatMoney(-data.activity, currency)} spent, `}
-            <Text
-              style={data.available < 0 ? { color: tone.negative } : undefined}
-            >
-              {data.available < 0
-                ? `${formatMoney(-data.available, currency)}\u00a0over`
-                : `${formatMoney(data.available, currency)}\u00a0left`}
-            </Text>
-          </Lede>
+          <Lede>All income so far, less every plan and past shortfall</Lede>
         </Pressable>
+        {/* a different sum: what this month's categories hold, most of it often from the months before */}
+        <View style={styles.held}>
+          <BudgetRow
+            title="Left in categories"
+            left={formatMoney(data.available, currency)}
+            leftTone={data.available < 0 ? "negative" : "neutral"}
+            line={[
+              sums.carried !== 0 && `${formatMoney(sums.carried, currency)} carried\u00a0in`,
+              `${formatMoney(data.budgeted, currency)} planned`,
+              `${formatMoney(-data.activity, currency)} spent`,
+            ].filter(Boolean).join(", ")}
+            chevron
+            hint="Shows how it adds up"
+            onPress={() => {
+              haptic.select();
+              setShowBreakdown(true);
+            }}
+          />
+        </View>
 
         {data.goal ? (
           <Pressable
@@ -1365,53 +1471,33 @@ export function BudgetScreen({
               const spent = -cat.activity;
               const isSelected = wide && effectiveSelectedId === cat.id;
               const over = cat.available < 0;
-              const ratio =
-                cat.budgeted > 0
-                  ? Math.max(0, spent) / cat.budgeted
-                  : spent > 0
-                    ? 1
-                    : 0;
+              const carry = budgetCarry(cat);
               return (
-                <Item
+                <BudgetRow
                   key={cat.id}
                   title={cat.name}
-                  titleStyle={cat.hidden ? { color: C.secondary } : undefined}
+                  quiet={cat.hidden}
                   selected={isSelected}
                   chevron={!wide}
-                  label={`${cat.name}, ${formatLeft(cat.available, currency)}, ${formatMoney(spent, currency)} spent of ${formatMoney(cat.budgeted, currency)} planned`}
+                  label={`${cat.name}, ${formatLeft(cat.available, currency)}, ${formatMoney(spent, currency)} spent of ${formatMoney(cat.budgeted, currency)} planned${carry !== 0 ? ` and ${formatMoney(carry, currency)} carried in` : ""}`}
                   onPress={() => {
                     haptic.select();
                     selectCategory(cat.id);
                   }}
-                  value={
+                  left={
                     over
                       ? `${formatMoney(-cat.available, currency)} over`
                       : `${formatMoney(cat.available, currency)} left`
                   }
-                  valueTone={
+                  leftTone={
                     over
                       ? "negative"
                       : cat.available === 0
                         ? "quiet"
                         : "neutral"
                   }
-                  subtitle={
-                    <View style={styles.catSub}>
-                      <Text numberOfLines={1} style={styles.catMeta}>
-                        {cat.budgeted > 0
-                          ? `${formatMoney(spent, currency)} of ${formatMoney(cat.budgeted, currency)}`
-                          : spent !== 0
-                            ? `${formatMoney(spent, currency)} spent, nothing planned`
-                            : "Nothing planned"}
-                      </Text>
-                      {cat.budgeted > 0 || spent > 0 ? (
-                        <Share
-                          ratio={ratio}
-                          color={over ? tone.negative : support}
-                        />
-                      ) : null}
-                    </View>
-                  }
+                  line={budgetLine(cat, currency)}
+                  share={cat.available !== cat.activity || spent > 0 ? budgetShare(cat) : undefined}
                 />
               );
             })}
@@ -1878,10 +1964,35 @@ const styles = StyleSheet.create({
     color: support,
     fontVariant: ["tabular-nums"],
   },
-  catSub: {
-    gap: 7,
-    paddingTop: 1,
-    paddingBottom: 3,
+  row: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    minHeight: 56,
+    paddingHorizontal: MARGIN,
+    paddingVertical: 10,
+  },
+  rowTop: {
+    flexDirection: "row",
+    alignItems: "baseline",
+    justifyContent: "space-between",
+    columnGap: 12,
+  },
+  rowTitle: {
+    fontSize: 17,
+    letterSpacing: -0.4,
+    color: C.label,
+  },
+  rowLeft: {
+    fontSize: 17,
+    fontWeight: "500",
+    letterSpacing: -0.4,
+    fontVariant: ["tabular-nums"],
+  },
+  // the row sits on the page's own margin, which the summary already keeps
+  held: {
+    marginHorizontal: -MARGIN,
+    marginTop: 6,
   },
   catMeta: {
     fontSize: 15,
@@ -1891,16 +2002,21 @@ const styles = StyleSheet.create({
   planRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
     minHeight: 52,
     paddingHorizontal: MARGIN,
   },
   planLabel: {
+    flex: 1,
+    marginRight: 12,
     fontSize: 17,
     color: C.label,
   },
+  planSymbol: {
+    fontSize: 17,
+    fontWeight: "600",
+    color: C.label,
+  },
   planInput: {
-    flex: 1,
     fontSize: 17,
     fontWeight: "600",
     textAlign: "right",

@@ -51,6 +51,34 @@ export function openPlace(place: TernPlace, top = false) {
   router.navigate(place === "mail" ? "/" : `/${place}`);
 }
 
+const over = () => placeStates(rootState(), "mail").root;
+
+/** Closes Find and all that's open in it, and nothing under it. */
+export function closeFind() {
+  const root = over();
+  if (root?.key && root.routes.at(-1)?.name === "find") dispatch({ type: "POP", target: root.key, payload: { count: 1 } });
+}
+
+/** Whether Find is open, under something or not. */
+export const findOpen = () => !!over()?.routes.some((r) => r.name === "find");
+
+/** Goes back to Find's results from a page inside it; false when Find isn't what's in front. */
+export function backToFind() {
+  const top = over()?.routes.at(-1);
+  if (top?.name !== "find") return false;
+  if (top.state?.key && top.state.routes.length > 1) dispatch({ type: "POP_TO_TOP", target: top.state.key });
+  return true;
+}
+
+/** Goes back to the editor of entry `id` when it's open under what's in front; false when it isn't open. */
+export function backToEditor(id: string) {
+  const root = over();
+  const at = root?.routes.findIndex((r) => r.name === "edit-entry" && (r.params as { id?: string } | undefined)?.id === id) ?? -1;
+  if (!root?.key || at < 0) return false;
+  if (at < root.routes.length - 1) dispatch({ type: "POP", target: root.key, payload: { count: root.routes.length - 1 - at } });
+  return true;
+}
+
 /** The place an in-app link names, if it names one and nothing in it. */
 export function placeAt(path: string): TernPlace | null {
   const at = path.split(/[?#]/)[0].replace(/\/+$/, "");

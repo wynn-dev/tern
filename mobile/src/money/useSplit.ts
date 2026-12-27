@@ -1,5 +1,6 @@
 import { useNavigation, useRoute } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Keyboard } from "react-native";
 import { withoutRoute } from "@/lib/stack";
 
 type From = { path?: string; from?: string } | undefined;
@@ -17,6 +18,8 @@ export function useSplit(wide: boolean) {
   const page = useCallback((id: number, instant?: boolean) =>
     ({ name: route.name, params: { path: `/transactions/${id}`, from: route.key, ...(instant && { instant: "1" }) } }), [route.name, route.key]);
   const open = useCallback((id: number) => {
+    // a search left with the keyboard in it gets it back from iOS at the next fold, from under whatever is over it
+    Keyboard.dismiss();
     set(id);
     if (!now.current.wide) navigation.dispatch({ type: "PUSH", payload: page(id) });
   }, [navigation, page]);

@@ -6,9 +6,11 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useStore } from "zustand";
 import { Empty } from "@/components/EmptyState";
 import { placeButtons } from "@/components/PlaceButtons";
+import { closeFindButton } from "@/components/CloseFind";
 import { UndoPill } from "@/components/UndoPill";
 import { C } from "@/components/theme";
 import { useSession } from "@/lib/session";
+import { useSheetInsets } from "@/lib/useSheetInsets";
 import { useSizeClass } from "@/lib/useSizeClass";
 import { Accounts } from "./Accounts";
 import { Closed, PAIR_FIRST } from "./Closed";
@@ -21,7 +23,7 @@ import { Transactions } from "./Transactions";
 
 export const goSection = (to: Place) => showSection(to, path => path === to || (stays(to, location(path)) && !path.includes("#")));
 
-/** One page of Money on a screen of its own, in Money's stack (`params.path`), or over Find (`standalone`). */
+/** One page of Money on a screen of its own, in Money's stack (`params.path`), or in Find's (`standalone`). */
 export function MoneyPage({ standalone }: { standalone?: boolean }) {
   const route = useRoute();
   const path = (route.params as { path?: string } | undefined)?.path ?? "/";
@@ -30,7 +32,9 @@ export function MoneyPage({ standalone }: { standalone?: boolean }) {
   const { grant, access, suspended, trouble, common, front, linked, unlink, find, error, retry } = useShared();
   const server = useSession(s => s.pairing?.token && s.pairing.deviceId ? s.pairing.server : "");
   const focused = useIsFocused();
-  const { left, right } = useSafeAreaInsets();
+  const screen = useSafeAreaInsets();
+  const sheet = useSheetInsets();
+  const { left, right } = standalone ? sheet : screen;
   const { fontScale } = useWindowDimensions();
   const regular = useSizeClass().sizeClass === "regular";
   const [bar, setBar] = useState<Bar | null>(null);
@@ -75,30 +79,30 @@ export function MoneyPage({ standalone }: { standalone?: boolean }) {
     if (grant && path === "/" && !standalone) grant.session.prefetchHome(grant.client);
   }, [grant, path, standalone]);
 
-  const value = useMemo(() => common && { ...common, path, go, back, mark, bar: setBar }, [common, path, go, back, mark]);
+  const value = useMemo(() => common && { ...common, path, go, back, mark, bar: setBar, wide: regular && !standalone }, [common, path, go, back, mark, regular, standalone]);
   const where = location(path);
   const Screen = where.section === "/accounts" ? Accounts : where.section === "/transactions" ? Transactions : where.section === "/settings" ? Preferences : Insights;
   const pages = pagesOf(where.section, grant?.role === "owner");
   return (
     <>
-      <Stack.Screen options={{ title: (grant && bar?.title) ?? "Money", headerTitleStyle: { fontSize: Math.round(22 * Math.min(fontScale, 1.5)), fontWeight: "700" } }} />
+      <Stack.Screen options={{ title: (grant && bar?.title) ?? "Money", headerBackVisible: true, headerTitleStyle: { fontSize: Math.round(22 * Math.min(fontScale, 1.5)), fontWeight: "700" } }} />
       <Stack.Toolbar placement="left">
         {placeButtons("money", standalone)}
         {/* folded, Money's sections are a menu in the bar, as Mail's mailboxes; unfolded, the sidebar beside it */}
         <Stack.Toolbar.Menu hidden={!grant || regular || standalone} separateBackground icon="list.bullet" accessibilityLabel="Money Sections">
+          {/* the other reports come first: below the sections they'd be out of sight. Settings lists its own parts */}
+          {where.section === "/reports" ? (
+            <Stack.Toolbar.Menu inline title={sectionLabel(where.section)}>
+              {pages.map(p => (
+                <Stack.Toolbar.MenuAction key={p.to} isOn={(where.page ?? pages[0].to) === p.to} onPress={() => goSection(p.to)}>{p.label}</Stack.Toolbar.MenuAction>
+              ))}
+            </Stack.Toolbar.Menu>
+          ) : null}
           <Stack.Toolbar.Menu inline title="Money">
             {SECTIONS.map(s => (
               <Stack.Toolbar.MenuAction key={s.to} icon={s.icon} isOn={where.section === s.to} onPress={() => goSection(s.to)}>{s.label}</Stack.Toolbar.MenuAction>
             ))}
           </Stack.Toolbar.Menu>
-          {/* the open section's own pages (report types, Settings' parts), as the sidebar nests them */}
-          {pages.length > 0 ? (
-            <Stack.Toolbar.Menu inline title={sectionLabel(where.section)}>
-              {pages.map(p => (
-                <Stack.Toolbar.MenuAction key={p.to} isOn={where.page === p.to} onPress={() => goSection(p.to)}>{p.label}</Stack.Toolbar.MenuAction>
-              ))}
-            </Stack.Toolbar.Menu>
-          ) : null}
         </Stack.Toolbar.Menu>
       </Stack.Toolbar>
       <Stack.Toolbar placement="right">
@@ -106,7 +110,8 @@ export function MoneyPage({ standalone }: { standalone?: boolean }) {
         <Stack.Toolbar.Menu hidden={!linked || (!!grant && !trouble)} icon="ellipsis" accessibilityLabel="Money options">
           <Stack.Toolbar.MenuAction destructive icon="minus.circle" onPress={unlink}>Unlink Money</Stack.Toolbar.MenuAction>
         </Stack.Toolbar.Menu>
-        <Stack.Toolbar.Button icon="magnifyingglass" accessibilityLabel="Find" accessibilityHint="Searches Mail, Calendar and Money" onPress={() => find()} />
+        <Stack.Toolbar.Button hidden={standalone} icon="magnifyingglass" accessibilityLabel="Find" accessibilityHint="Searches Mail, Calendar and Money" onPress={() => find()} />
+        {closeFindButton(!standalone)}
       </Stack.Toolbar>
       <View style={{ flex: 1, backgroundColor: C.bg, paddingLeft: standalone || !regular ? left : 0, paddingRight: right }}>
         {!server ? <Empty icon="lock" title="Pair with Tern First" line={PAIR_FIRST} /> : grant ? (
@@ -124,7 +129,7 @@ export function MoneyPage({ standalone }: { standalone?: boolean }) {
       </View>
       {/* the page's own actions along the bottom, as Calendar keeps Today and New Event there */}
       <Stack.Toolbar>{(grant && !suspended && bar?.items ? bar.items : []).map((item, index) => barItem(item, index))}</Stack.Toolbar>
-      <UndoPill />
+      <UndoPill sheet={standalone} />
     </>
   );
 }

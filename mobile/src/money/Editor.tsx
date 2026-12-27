@@ -29,16 +29,16 @@ export function Editor({ id }: { id: number | null }) {
   }, [gone, focused, navigation]);
   const value = useMemo(() => {
     const back = () => navigation.goBack();
-    return common && { ...common, path: "/", go: back, back, mark: () => {}, bar: () => {},
+    return common && { ...common, path: "/", go: back, back, mark: () => {}, bar: () => {}, wide: false, suspended: suspended || !!trouble,
       // Save and Next: the next entry in this sheet, not one more over it
       editEntry: (target: EditTarget) => { const next = host.drafts.open(target); navigation.setParams({ id: String(next ?? "new") } as never); } };
-  }, [common, navigation, host]);
+  }, [common, navigation, host, suspended, trouble]);
   if (gone || !value) return <Stack.Screen options={{ title: "" }} />;
   return <QueryClientProvider client={grant.client}><MoneyContext value={value}>
     <View style={{ flex: 1, backgroundColor: C.bg, opacity: suspended ? 0 : 1 }} pointerEvents={suspended ? "none" : "auto"} accessibilityElementsHidden={suspended}>
       <Accounts id={id} close={value.back} />
     </View>
-    {trouble ? <View style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0 }}><Closed access={trouble} retry={host.access.refresh} server={server} /></View> : null}
+    {trouble ? <View style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0 }}><Closed editing access={trouble} retry={host.access.refresh} server={server} /></View> : null}
   </MoneyContext></QueryClientProvider>;
 }
 
