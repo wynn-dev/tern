@@ -154,6 +154,7 @@ function NeedsYouBlock({ data, narrow }: { data: HomeData; narrow?: boolean }) {
     [data.overspent],
   );
   const [sorting, sort] = useState<Transaction>();
+  const big = useWindowDimensions().fontScale >= 1.35;
   const hasAnything =
     data.connIssues.length > 0 ||
     data.attentionGroups.length > 0 ||
@@ -233,7 +234,7 @@ function NeedsYouBlock({ data, narrow }: { data: HomeData; narrow?: boolean }) {
               title={transactionTitle(entry)}
               titleStyle={{ fontWeight: "500" }}
               subtitle={
-                <View style={styles.entryLine}>
+                <View style={[styles.entryLine, big && { flexWrap: "wrap" }]}>
                   <Text style={typeScale.subhead}>{formatDate(entry.date)}</Text>
                   {/* in half a page there is no room for its account: the date says enough */}
                   {narrow ? null : <AccountName id={entry.accountId} name={entry.accountName} size={7} style={styles.entryAccount} />}
@@ -387,7 +388,7 @@ function PlanSection({ data }: { data: HomeData }) {
         style={({ pressed }) => [styles.plan, pressed && styles.dim]}
       >
         <View style={styles.planTop}>
-          <Text numberOfLines={1} style={styles.planUsed}>
+          <Text numberOfLines={2} style={styles.planUsed}>
             <Text style={styles.planStrong}>{formatMoney(plan.used, data.currency)}</Text>
             {plan.target > 0
               ? ` of ${formatMoney(plan.target, data.currency)}`

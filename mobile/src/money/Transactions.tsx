@@ -174,8 +174,9 @@ export function Register({ accounts, account, lead, options = [] }: { accounts: 
               <SymbolView name="line.3.horizontal.decrease" size={17} weight="semibold" tintColor={active ? "white" : C.label} />
             </Pressable>
           </View>}
+          {/* the joiner keeps a minus on its figure's line where the total wraps */}
           {summary && (<View style={styles.summary}>
-            <Text numberOfLines={2} style={[type.footnote, { flex: 1 }]}>{scope ? `${scope}, ` : ""}{count.format(summary.total)} {summary.total === 1 ? "entry" : "entries"}{totals?.length && !restated ? `, net ${totals.join(", ")}` : ""}</Text>
+            <Text numberOfLines={big ? 4 : 2} style={[type.footnote, { flex: 1 }]}>{scope ? `${scope}, ` : ""}{count.format(summary.total)} {summary.total === 1 ? "entry" : "entries"}{totals?.length && !restated ? `, net\u00a0${totals.join(", ").replace(/−/g, "−\u2060")}` : ""}</Text>
             {active && <Pressable hitSlop={10} accessibilityRole="button" accessibilityLabel="Clear Filters" onPress={() => apply({})}><Text style={[type.footnote, { color: C.tint }]}>Clear</Text></Pressable>}
           </View>)}
           {match.error && pinned ? <Load error={match.error} retry={match.refetch} /> :
