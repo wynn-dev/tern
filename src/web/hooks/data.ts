@@ -434,7 +434,19 @@ export function useLiveUpdates() {
       else mail = true;
       timer ??= setTimeout(flush, 250);
     };
+    // The browser keeps a page left for another address, its stream still open, and lets one site have six connections
+    // over http: a few such pages and Tern answers nothing. So the stream closes on leaving, and Back opens a new one.
+    const leave = () => es.close();
+    const back = (e: PageTransitionEvent) => {
+      if (!e.persisted) return;
+      void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "session" });
+      setAttempt((n) => n + 1);
+    };
+    window.addEventListener("pagehide", leave);
+    window.addEventListener("pageshow", back);
     return () => {
+      window.removeEventListener("pagehide", leave);
+      window.removeEventListener("pageshow", back);
       es.close();
       clearTimeout(timer);
       clearTimeout(retry);
