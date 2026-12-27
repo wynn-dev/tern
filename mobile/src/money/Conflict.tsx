@@ -1,0 +1,63 @@
+import { SymbolView } from "expo-symbols";
+import { StyleSheet, Text, View } from "react-native";
+import { C } from "@/components/theme";
+import type { Account } from "../../../money/src/shared/types";
+import { MARGIN, support, TextAction, tone, type } from "./design";
+import { transactionDay } from "./format";
+import type { EntryForm, EntryPart } from "./ledger";
+
+const names: Record<EntryPart, string> = { money: "Amount and account", payee: "Payee", category: "Category", date: "Date", status: "Status", notes: "Note" };
+
+function describe(part: EntryPart, form: EntryForm, accounts: Account[], category: (id: number) => string | undefined) {
+  if (part === "money") {
+    const account = accounts.find(item => item.id === form.accountId);
+    const other = accounts.find(item => item.id === form.transferId);
+    const amount = `${form.incoming ? "+" : "−"}${form.value || "0"} ${account?.currency ?? ""}`.trim();
+    const received = other && other.currency !== account?.currency && form.received ? ` (${form.received} ${other.currency})` : "";
+    return `${amount}, ${account?.name ?? "No account"}${other ? `, ${form.incoming ? "from" : "to"} ${other.name}${received}` : ""}`;
+  }
+  if (part === "payee") return form.payee.name || "None";
+  if (part === "category") return form.categoryId == null ? "None" : category(form.categoryId) ?? "Another category";
+  if (part === "date") return transactionDay(form.date);
+  if (part === "status") return form.pending ? "Pending" : "Cleared";
+  return form.notes || "Empty";
+}
+
+/**
+ * The entry was changed elsewhere while this edit was open, in the same places. What it says now stands beside what was
+ * typed; choosing one brings the edit up to date and saves nothing.
+ */
+export function EntryConflict({ parts, current, draft, accounts, category, keep, give }: {
+  parts: EntryPart[]; current: EntryForm; draft: EntryForm; accounts: Account[]; category(id: number): string | undefined; keep(): void; give(): void;
+}) {
+  return <View style={styles.box}>
+    <View accessible accessibilityRole="alert" style={styles.head}>
+      <SymbolView name="exclamationmark.circle.fill" size={17} tintColor={tone.warning} />
+      <Text style={[type.headline, { flex: 1 }]}>Changed since you started</Text>
+    </View>
+    {parts.map(part => {
+      const [now, mine] = [describe(part, current, accounts, category), describe(part, draft, accounts, category)];
+      return <View key={part} accessible accessibilityLabel={`${names[part]}. Now ${now}. Yours ${mine}.`} style={styles.part}>
+        <Text style={styles.name}>{names[part]}</Text>
+        <View style={styles.line}><Text style={styles.side}>Now</Text><Text style={styles.text}>{now}</Text></View>
+        <View style={styles.line}><Text style={styles.side}>Yours</Text><Text style={[styles.text, { fontWeight: "600" }]}>{mine}</Text></View>
+      </View>;
+    })}
+    <View style={styles.actions}>
+      <TextAction title="Keep Mine" onPress={keep} />
+      <TextAction title="Use Current" onPress={give} />
+    </View>
+  </View>;
+}
+
+const styles = StyleSheet.create({
+  // the reader's details panel
+  box: { marginHorizontal: MARGIN, marginTop: 4, marginBottom: 8, paddingTop: 12, borderRadius: 12, borderCurve: "continuous", backgroundColor: C.fill },
+  head: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12 },
+  part: { paddingHorizontal: 12, paddingTop: 10, gap: 2 },
+  name: { fontSize: 14, color: support },
+  line: { flexDirection: "row", flexWrap: "wrap", columnGap: 10 },
+  side: { width: 48, fontSize: 15, lineHeight: 20, color: support },
+  text: { flexGrow: 1, flexShrink: 1, flexBasis: 160, fontSize: 15, lineHeight: 20, color: C.label },
+  actions: { flexDirection: "row", flexWrap: "wrap", marginTop: 2 },
+});

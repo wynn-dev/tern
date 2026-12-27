@@ -28,9 +28,9 @@ import { unreadLabel } from "@/lib/format";
 import { accountChoiceSubtitle, MAILBOXES, mailboxCount, mailboxTitle } from "@/lib/mailboxes";
 import { dotImage } from "@/lib/dot";
 import { shapeAt } from "@/lib/accountMark";
-import { useWithoutColor } from "../../modules/tern-without-color";
+import { useWithoutColor } from "../../../../modules/tern-without-color";
 import { useSession } from "@/lib/session";
-import { covered, withRouteAbove } from "@/lib/stack";
+import { withRouteAbove } from "@/lib/stack";
 import { bulkOffer, pickTitle } from "@/lib/select";
 import { searchInput } from "@/lib/searchInput";
 import { threadKey, type Action, type Thread } from "@/lib/types";
@@ -38,7 +38,7 @@ import { useSizeClass } from "@/lib/useSizeClass";
 import { useThreadActions } from "@/lib/useThreadActions";
 import { useShallow } from "zustand/react/shallow";
 import { useUi } from "@/lib/ui";
-import { usePlaces } from "@/components/PlaceButtons";
+import { placeButtons } from "@/components/PlaceButtons";
 
 /**
  * The mail screen. Folded (compact width) it's the list, and a thread is pushed on top. Unfolded (regular width)
@@ -49,7 +49,6 @@ export default function Mail() {
   const { left, right, bottom } = useSafeAreaInsets();
   const { sizeClass, width } = useSizeClass();
   const navigation = useNavigation();
-  const places = usePlaces("mail");
   const regular = sizeClass === "regular";
   const header = useHeaderHeight();
   // what Mail shows from the store, and the open thread only beside the list: opening one folded, or a pick, doesn't
@@ -150,13 +149,10 @@ export default function Mail() {
     const s = useUi.getState();
     if (onSizeClassChange(sizeClass, { selected: !!s.selected, threadPushed: s.threadPushed }) === "push" && s.selected) {
       s.setThreadPushed(true);
-      const params = { account: s.selected.account, thread: s.selected.thread, instant: "1" };
+      // on Mail's own stack, wherever you are in Tern: a push would bring Mail to the front
+      const route = { key: `thread-${Date.now()}`, name: "thread/[account]/[thread]", params: { account: s.selected.account, thread: s.selected.thread, instant: "1" } };
       const state = navigation.getState();
-      if (state && covered(state, "index")) {
-        // a sheet is open (a reply being written): the thread goes under it, and the draft stays in front
-        const route = { key: `thread-${Date.now()}`, name: "thread/[account]/[thread]", params };
-        navigation.reset(withRouteAbove(state, "index", route) as Parameters<typeof navigation.reset>[0]);
-      } else router.push({ pathname: "/thread/[account]/[thread]", params });
+      if (state) navigation.reset(withRouteAbove(state, "index", route) as Parameters<typeof navigation.reset>[0]);
     }
   }, [sizeClass, navigation]);
 
@@ -238,7 +234,7 @@ export default function Mail() {
           {allPicked ? "Deselect All" : "Select All"}
         </Stack.Toolbar.Button>
         {/* Mail, Calendar and Money first, where they are on Calendar and Money; the mailboxes after, a glass of their own */}
-        {places.buttons(picking)}
+        {placeButtons("mail", picking)}
         <Stack.Toolbar.Menu hidden={picking} separateBackground icon="tray.2" accessibilityLabel="Mailboxes">
           <Stack.Toolbar.Menu inline title="Mailboxes">
             {MAILBOXES.map((m) => (

@@ -7,6 +7,7 @@ import { calendarKeys } from "./calendar-data";
 import { api, queryClient } from "./client";
 import { useConnection } from "./connection";
 import { leaveThen } from "./leave";
+import { openPlace } from "./nav";
 import { calendarWarmSpan, seedCalendarSlicesIfFresh, sliceEventsForRange } from "./liveSync";
 import { useSession, type Pairing } from "./session";
 import { today } from "./today";
@@ -139,7 +140,7 @@ export function useWidgets(ready: boolean) {
     if (!canOpenWidget(path)) return;
     leaveThen(() => {
       if (pairing !== useSession.getState().pairing || !canOpenWidget(path)) return;
-      openWidget(pending, path);
+      openWidget(pending);
       if (pending.kind === "event") setDetail({ pairing, key: pending.key });
     });
   }, [ready, pairing, pending, path]);
@@ -163,15 +164,15 @@ export function useWidgets(ready: boolean) {
   }, [detail, pairing, path]);
 }
 
-function openWidget(link: WidgetLink, path: string) {
+function openWidget(link: WidgetLink) {
   if (link.kind === "inbox") {
     useWidgetLink.setState((state) => ({ inbox: state.inbox + 1 }));
     useUi.getState().reset();
-    if (path !== "/") router.dismissTo("/");
+    openPlace("mail", true);
     return;
   }
   const calendar = useCal.getState();
   if (link.kind === "day" && link.date) calendar.setAnchor(fromIsoDay(link.date));
   else calendar.revealAt(Date.now());
-  if (path !== "/calendar") router.navigate("/calendar");
+  openPlace("calendar");
 }

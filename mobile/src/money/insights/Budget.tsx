@@ -36,7 +36,6 @@ import {
   formatMonth,
   formatMonthName,
   formatMonthShort,
-  parseAmount,
   planText,
   readPlan,
 } from "./format";
@@ -64,6 +63,7 @@ import type {
 } from "./types";
 import {
   Figure,
+  InlineAction,
   Item,
   List,
   MARGIN,
@@ -118,14 +118,12 @@ function BreakdownSheet({
           <Figure
             text={formatMoney(data.toBudget, currency)}
             currency={currency}
-            size={40}
             color={short ? tone.negative : C.label}
           />
         </View>
-        <SectionTitle title={formatMonth(data.month)} />
-        <List>
+        <List style={{ marginTop: 12 }}>
           <Item
-            title="Income this month"
+            title={`Income in ${formatMonth(data.month)}`}
             value={formatMoney(data.income, currency)}
           />
           <Item
@@ -733,8 +731,8 @@ function CategoryInspectorBody({
       <View style={styles.lead}>
         <Overline>
           {over
-            ? `Over plan in ${formatMonthName(month)}`
-            : `Left in ${formatMonthName(month)}`}
+            ? `${group.name}, over plan in ${formatMonthName(month)}`
+            : `${group.name}, left in ${formatMonthName(month)}`}
         </Overline>
         <Figure
           text={formatMoney(
@@ -742,7 +740,6 @@ function CategoryInspectorBody({
             currency,
           )}
           currency={currency}
-          size={40}
           color={over ? tone.negative : C.label}
         />
         <Lede>
@@ -753,8 +750,7 @@ function CategoryInspectorBody({
         </Lede>
       </View>
 
-      <SectionTitle title="Plan" />
-      <List>
+      <List style={{ marginTop: 8 }}>
         <View style={styles.planRow}>
           <Text style={styles.planLabel}>Planned</Text>
           <TextInput
@@ -784,33 +780,39 @@ function CategoryInspectorBody({
             onPress={() => void commitPlan(parsedPlan)}
           />
         ) : null}
-        <TextAction
-          icon="equal.circle"
-          title={`Match Spent (${formatMoney(Math.max(0, spent), currency)})`}
-          onPress={() => {
-            haptic.select();
-            void commitPlan(Math.max(0, spent));
-          }}
-        />
-        <TextAction
-          icon="arrow.left.arrow.right.circle"
+      </List>
+      <View style={styles.actions}>
+        <InlineAction
+          icon="arrow.left.arrow.right"
           title="Move Budget"
           onPress={() => {
             haptic.select();
             onMove();
           }}
         />
+        {spent > 0 && category.budgeted !== spent ? (
+          <InlineAction
+            icon="equal"
+            title={`Plan ${formatMoney(spent, currency)}, as Spent`}
+            disabled={savingPlan}
+            onPress={() => {
+              haptic.select();
+              void commitPlan(spent);
+            }}
+          />
+        ) : null}
         {category.budgeted !== 0 ? (
-          <TextAction
-            icon="0.circle"
-            title="Set to Zero"
+          <InlineAction
+            icon="xmark"
+            title="Clear Plan"
+            disabled={savingPlan}
             onPress={() => {
               haptic.select();
               void commitPlan(0);
             }}
           />
         ) : null}
-      </List>
+      </View>
 
       <SectionTitle title="Last 12 Months" />
       {pickedHist ? (
@@ -855,21 +857,15 @@ function CategoryInspectorBody({
         ) : null}
       </List>
 
-      <SectionTitle title={group.name} />
-      <List>
-        <TextAction icon="pencil" title="Edit Category" onPress={onEdit} />
-        <TextAction
+      <View style={[styles.actions, { paddingTop: 16 }]}>
+        <InlineAction icon="pencil" title="Edit" onPress={onEdit} />
+        <InlineAction
           icon={category.hidden ? "eye" : "eye.slash"}
-          title={category.hidden ? "Show Category" : "Hide Category"}
+          title={category.hidden ? "Show" : "Hide"}
           onPress={onToggleHidden}
         />
-        <TextAction
-          icon="trash"
-          title="Delete Category"
-          destructive
-          onPress={onDelete}
-        />
-      </List>
+        <InlineAction icon="trash" title="Delete" destructive onPress={onDelete} />
+      </View>
     </View>
   );
 }
@@ -1074,6 +1070,10 @@ export function BudgetScreen({
         body: { amount },
       });
       clearDraftPlan(`${month}:${categoryId}`);
+      const name = data?.groups.flatMap((group) => group.categories).find((category) => category.id === categoryId)?.name;
+      notify(`Planned ${formatMoney(amount, currency)}${name ? ` for ${name}` : ""}`, async () => {
+        await api(`/budget/${month}/${categoryId}`, { method: "PUT", body: { amount: previous } });
+      });
     } catch (err) {
       rollback();
       notify(err instanceof Error ? err.message : "Couldn’t update plan");
@@ -1181,7 +1181,6 @@ export function BudgetScreen({
           <Figure
             text={formatMoney(data.toBudget, currency)}
             currency={currency}
-            size={46}
             color={data.toBudget < 0 ? tone.negative : C.label}
           />
           <Lede>
@@ -1504,97 +1503,10 @@ export function BudgetScreen({
   });
 
   return (
+    <View style={styles.split}>
+    <View style={{ flex: 1.05, flexBasis: 0, minWidth: 0 }}>
     <Page>
-      {wide ? (
-        <View>
-          <View style={styles.wideSplit}>
-            <View style={{ flex: 1.05, flexBasis: 0, minWidth: 0 }}>
-              {mainColumn}
-            </View>
-            <View style={styles.paneDivider} />
-            <View style={{ flex: 0.95, flexBasis: 0, minWidth: 0 }}>
-              {selectedPair ? (
-                <View>
-                  <Text
-                    accessibilityRole="header"
-                    numberOfLines={1}
-                    style={styles.paneTitle}
-                  >
-                    {selectedPair.category.name}
-                  </Text>
-                  <CategoryInspectorBody
-                    month={month}
-                    group={selectedPair.group}
-                    category={selectedPair.category}
-                    currency={currency}
-                    planInput={activePlanInput}
-                    onPlanInputChange={(text) => {
-                      if (selectedId !== selectedPair.category.id) {
-                        setSelectedId(selectedPair.category.id);
-                      }
-                      if (activeDraftKey) setDraftPlan(activeDraftKey, text);
-                    }}
-                    planDirty={inspectorDirty}
-                    selectedHistoryMonth={activeHistoryMonth}
-                    onSelectHistoryMonth={(m) => {
-                      if (selectedId !== selectedPair.category.id) {
-                        setSelectedId(selectedPair.category.id);
-                      }
-                      if (activeDraftKey) {
-                        setHistorySelection((prev) => ({
-                          ...prev,
-                          [activeDraftKey]: m,
-                        }));
-                      }
-                    }}
-                    onAssign={(amt) =>
-                      assignCategory(
-                        selectedPair.category.id,
-                        amt,
-                        selectedPair.category.budgeted,
-                      )
-                    }
-                    onMove={() =>
-                      setMoveState({
-                        from: null,
-                        to: selectedPair.category.id,
-                        amount:
-                          selectedPair.category.available < 0
-                            ? -selectedPair.category.available
-                            : undefined,
-                      })
-                    }
-                    onEdit={() =>
-                      setCatEditor({
-                        groupId: selectedPair.group.id,
-                        existing: selectedPair.category,
-                      })
-                    }
-                    onToggleHidden={toggleHidden}
-                    onDelete={() =>
-                      setDeleteTarget({
-                        kind: "category",
-                        id: selectedPair.category.id,
-                        name: selectedPair.category.name,
-                        categoryIds: [selectedPair.category.id],
-                      })
-                    }
-                    onNavigate={(url) => leaveInspector(() => go(url))}
-                  />
-                </View>
-              ) : (
-                <EmptyState
-                  icon="slider.horizontal.3"
-                  title="Select a category"
-                  message="Tap any category to adjust its plan, view 12-month history or move budget."
-                />
-              )}
-            </View>
-          </View>
-        </View>
-      ) : (
-        mainColumn
-      )}
+      {mainColumn}
 
       {/* Folded Category Inspector Sheet */}
       {(!wide || afterInspector) &&
@@ -1785,6 +1697,93 @@ export function BudgetScreen({
         />
       ) : null}
     </Page>
+    </View>
+      {wide ? (
+        <>
+          <View style={styles.paneDivider} />
+          <View style={{ flex: 0.95, flexBasis: 0, minWidth: 0 }}>
+            <Page key={selectedPair?.category.id ?? "none"}>
+            {selectedPair ? (
+              <View>
+                <Text
+                  accessibilityRole="header"
+                  numberOfLines={2}
+                  style={styles.paneTitle}
+                >
+                  {selectedPair.category.name}
+                </Text>
+                <CategoryInspectorBody
+                  month={month}
+                  group={selectedPair.group}
+                  category={selectedPair.category}
+                  currency={currency}
+                  planInput={activePlanInput}
+                  onPlanInputChange={(text) => {
+                    if (selectedId !== selectedPair.category.id) {
+                      setSelectedId(selectedPair.category.id);
+                    }
+                    if (activeDraftKey) setDraftPlan(activeDraftKey, text);
+                  }}
+                  planDirty={inspectorDirty}
+                  selectedHistoryMonth={activeHistoryMonth}
+                  onSelectHistoryMonth={(m) => {
+                    if (selectedId !== selectedPair.category.id) {
+                      setSelectedId(selectedPair.category.id);
+                    }
+                    if (activeDraftKey) {
+                      setHistorySelection((prev) => ({
+                        ...prev,
+                        [activeDraftKey]: m,
+                      }));
+                    }
+                  }}
+                  onAssign={(amt) =>
+                    assignCategory(
+                      selectedPair.category.id,
+                      amt,
+                      selectedPair.category.budgeted,
+                    )
+                  }
+                  onMove={() =>
+                    setMoveState({
+                      from: null,
+                      to: selectedPair.category.id,
+                      amount:
+                        selectedPair.category.available < 0
+                          ? -selectedPair.category.available
+                          : undefined,
+                    })
+                  }
+                  onEdit={() =>
+                    setCatEditor({
+                      groupId: selectedPair.group.id,
+                      existing: selectedPair.category,
+                    })
+                  }
+                  onToggleHidden={toggleHidden}
+                  onDelete={() =>
+                    setDeleteTarget({
+                      kind: "category",
+                      id: selectedPair.category.id,
+                      name: selectedPair.category.name,
+                      categoryIds: [selectedPair.category.id],
+                    })
+                  }
+                  onNavigate={(url) => leaveInspector(() => go(url))}
+                />
+              </View>
+            ) : !data ? null : (
+              <EmptyState
+                icon="slider.horizontal.3"
+                title="Select a category"
+                message="Tap any category to adjust its plan, view 12-month history or move budget."
+              />
+            )}
+            </Page>
+          </View>
+        </>
+      ) : null}
+    </View>
   );
 }
 
@@ -1824,17 +1823,25 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     color: C.tint,
   },
-  wideSplit: {
+  actions: {
     flexDirection: "row",
-    alignItems: "flex-start",
+    flexWrap: "wrap",
+    columnGap: 24,
+    paddingHorizontal: MARGIN,
+  },
+  // list and detail scroll on their own, as Mail's list and message do
+  split: {
+    flex: 1,
+    flexDirection: "row",
   },
   paneDivider: {
     width: StyleSheet.hairlineWidth,
-    alignSelf: "stretch",
     backgroundColor: C.separator,
   },
+  // as Mail's subject line heads what's open beside the list
   paneTitle: {
-    fontSize: 22,
+    fontSize: 26,
+    lineHeight: 31,
     fontWeight: "700",
     letterSpacing: -0.5,
     color: C.label,
@@ -1849,14 +1856,14 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 4,
     paddingHorizontal: MARGIN,
-    paddingTop: 28,
-    paddingBottom: 6,
+    paddingTop: 20,
+    paddingBottom: 4,
     minHeight: 44,
   },
   groupTitle: {
-    fontSize: 22,
+    fontSize: 17,
     fontWeight: "700",
-    letterSpacing: -0.5,
+    letterSpacing: -0.3,
     color: C.label,
     flexShrink: 1,
   },
@@ -1894,7 +1901,7 @@ const styles = StyleSheet.create({
   },
   planInput: {
     flex: 1,
-    fontSize: 22,
+    fontSize: 17,
     fontWeight: "600",
     textAlign: "right",
     color: C.label,

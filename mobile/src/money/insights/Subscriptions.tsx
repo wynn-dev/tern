@@ -424,10 +424,6 @@ export function SubscriptionsScreen({
     return result;
   }, [data, active]);
 
-  const firstRenewalDay = useMemo(
-    () => stripDays.find((d) => d.items.length > 0)?.date ?? null,
-    [stripDays],
-  );
   const selectedDayObj = useMemo(
     () => stripDays.find((d) => d.date === selectedDay) ?? null,
     [stripDays, selectedDay],
@@ -597,7 +593,6 @@ export function SubscriptionsScreen({
     ) : null
   ) : active.length > 0 ? (
     <View>
-      <SectionTitle title="Coming Up" />
       {byRenewal(active).map(([date, subs]) => (
         <View key={date}>
           <DayHeader title={renewalDay(date, data.today)} detail={headerSum(data, date, subs)} />
@@ -759,8 +754,8 @@ const styles = StyleSheet.create({
     fontSize: 16,
     color: support,
   },
-  name: { alignSelf: "stretch", textAlign: "center", color: C.label, fontSize: 20, fontWeight: "600", paddingVertical: 4 },
-  cycle: { paddingHorizontal: 20, paddingTop: 2, paddingBottom: 18 },
+  name: { alignSelf: "stretch", color: C.label, fontSize: 20, fontWeight: "600", paddingVertical: 4 },
+  cycle: { paddingHorizontal: 20, paddingTop: 2, paddingBottom: 14 },
   actions: { paddingTop: 24 },
   pickerWrap: {
     paddingHorizontal: 8,

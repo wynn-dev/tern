@@ -2,14 +2,16 @@ import { SymbolView, type SymbolViewProps } from "expo-symbols";
 // UIKit's own context menu, the one Mail's rows use: the row lifts under a finger held on it and its actions open beside it
 import { NativeLinkPreview, NativeLinkPreviewAction } from "expo-router/build/link/preview/native";
 import { Children, Fragment, isValidElement, useState, type ReactNode, type Ref } from "react";
-import { DynamicColorIOS, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions, type TextInputInstance, type ColorValue, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
+import { DynamicColorIOS, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions, type TextInputInstance, type TextInputProps, type ColorValue, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
+import { AccountDot } from "@/components/AccountDot";
 import { C } from "@/components/theme";
+import { shapeAt } from "@/lib/accountMark";
 import { haptic } from "@/lib/haptics";
 import { digits } from "./data";
 
 /**
  * Money's look on iPhone, shared by every section: quiet ground (the system background, not grey with white boxes), one
- * large figure where a page has one, plain lists with hairlines inset to the text, section titles that are links, and
+ * figure a step above the text where a page has one (never larger than Mail's subject line by much), plain lists with hairlines inset to the text, section titles that are links, and
  * colour only where it means something (money in, overspent). Insights and the ledger screens both build from here.
  */
 
@@ -33,9 +35,9 @@ export const positiveFill = DynamicColorIOS({ light: "#E2F2E5", dark: "#16361F" 
 
 /** The type scale: SF throughout, figures tabular so columns of amounts line up. */
 export const type = StyleSheet.create({
-  display: { fontSize: 46, fontWeight: "600", letterSpacing: -1.4, color: C.label, fontVariant: ["tabular-nums"] },
-  largeTitle: { fontSize: 34, fontWeight: "700", letterSpacing: -0.8, color: C.label },
   title: { fontSize: 22, fontWeight: "700", letterSpacing: -0.5, color: C.label },
+  /** A section's name, as the calendar's agenda sets a day's. */
+  section: { fontSize: 17, fontWeight: "700", letterSpacing: -0.3, color: C.label },
   headline: { fontSize: 17, fontWeight: "600", letterSpacing: -0.4, color: C.label },
   body: { fontSize: 17, letterSpacing: -0.4, color: C.label },
   figure: { fontSize: 17, fontWeight: "500", letterSpacing: -0.4, color: C.label, fontVariant: ["tabular-nums"] },
@@ -64,7 +66,7 @@ type FigureProps = {
 };
 
 /** A figure set as one: the whole amount large, its cents smaller on the same baseline, tabular, never wrapped. */
-export function Figure({ text, currency, size = 46, weight = "600", color = C.label, cents = 0.6, style, label }: FigureProps) {
+export function Figure({ text, currency, size = 30, weight = "600", color = C.label, cents = 0.6, style, label }: FigureProps) {
   const { major, minor } = splitFigure(text, currency);
   return <Text accessibilityLabel={label ?? text} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}
     style={[{ fontSize: size, fontWeight: weight, color, letterSpacing: -size * 0.03, fontVariant: ["tabular-nums"] }, style]}>
@@ -87,13 +89,13 @@ export function Hero({ caption, children, line, lineTone = "quiet", align = "lef
 }
 
 /**
- * A section's title, the way Health and Fitness title theirs: a heading that is itself the way in, with a chevron when
+ * A section's title at the size Calendar sets a day's: a heading that is itself the way in, with a chevron when
  * it leads somewhere, and an optional quiet figure at its end.
  */
 export function SectionTitle({ title, detail, onPress, style }: { title: string; detail?: string; onPress?: () => void; style?: StyleProp<ViewStyle> }) {
   const body = <>
-    <Text accessibilityRole="header" numberOfLines={1} style={[type.title, { flexShrink: 1 }]}>{title}</Text>
-    {onPress ? <SymbolView name="chevron.right" size={15} weight="bold" tintColor={C.tertiary} style={{ marginTop: 3 }} /> : null}
+    <Text accessibilityRole="header" numberOfLines={1} style={[type.section, { flexShrink: 1 }]}>{title}</Text>
+    {onPress ? <SymbolView name="chevron.right" size={12} weight="bold" tintColor={C.tertiary} style={{ marginTop: 1 }} /> : null}
     <View style={{ flex: 1 }} />
     {detail ? <Text numberOfLines={1} style={[type.subhead, { fontVariant: ["tabular-nums"] }]}>{detail}</Text> : null}
   </>;
@@ -155,34 +157,36 @@ export function Note({ children, style }: { children: ReactNode; style?: StylePr
 }
 
 /**
- * The amount a sheet is about, typed straight into a large figure: a sign you tap to flip (money in turns green), the
+ * The amount a sheet is about, typed straight into a figure at the start of the line, as an event's title is: a sign you tap to flip (money in turns green), the
  * digits growing smaller as they lengthen so they never clip, the currency beside them. No form field around it.
  */
-export function AmountField({ value, set, currency, incoming, flip, autoFocus, label, balance, keyboardType = "decimal-pad", inputRef, onCurrencyPress }: {
+export function AmountField({ value, set, currency, incoming, flip, autoFocus, label, balance, keyboardType = "decimal-pad", inputRef, onCurrencyPress, input }: {
   value: string; set(value: string): void; currency?: string; incoming?: boolean; flip?: () => void; autoFocus?: boolean; label?: string;
   /** A balance, not a movement: the sign reads positive or negative and the figure keeps the label's ink. */
   balance?: boolean; keyboardType?: "decimal-pad" | "numbers-and-punctuation"; inputRef?: Ref<TextInputInstance>;
   /** The currency is a choice: its code becomes a button that opens the picker. */
   onCurrencyPress?: () => void;
+  /** What keeps an unsaved edit's place in this field. */
+  input?: TextInputProps & { ref?: Ref<TextInputInstance> };
 }) {
   const ink = incoming && !balance ? tone.positive : C.label;
   const signs = balance ? ["Positive balance", "Negative balance"] : ["Money in", "Money out"];
   return <View style={styles.amount}>
     {flip ? <Pressable accessibilityRole="button" accessibilityLabel={incoming ? signs[0] : signs[1]} accessibilityHint={`Switches to ${(incoming ? signs[1] : signs[0]).toLowerCase()}`}
-      onPress={() => { haptic.select(); flip(); }} hitSlop={14} style={({ pressed }) => [styles.sign, { backgroundColor: incoming && !balance ? positiveFill : C.fill }, pressed && { opacity: 0.5 }]}>
-      <SymbolView name={incoming ? "plus" : "minus"} size={20} weight="bold" tintColor={ink} />
+      onPress={() => { haptic.select(); flip(); }} hitSlop={{ top: 6, bottom: 6, left: 10, right: 6 }} style={({ pressed }) => [styles.sign, { backgroundColor: incoming && !balance ? positiveFill : C.fill }, pressed && { opacity: 0.5 }]}>
+      <SymbolView name={incoming ? "plus" : "minus"} size={15} weight="bold" tintColor={ink} />
     </Pressable> : null}
     <TextInput ref={inputRef} accessibilityLabel={label ?? `Amount in ${currency ?? ""}`}
       accessibilityValue={flip ? { text: `${value || "0"}, ${(incoming ? signs[0] : signs[1]).toLowerCase()}` } : undefined}
       accessibilityActions={flip ? [{ name: "flip", label: `Switch to ${(incoming ? signs[1] : signs[0]).toLowerCase()}` }] : undefined}
-      onAccessibilityAction={event => { if (flip && event.nativeEvent.actionName === "flip") { haptic.select(); flip(); } }} keyboardType={keyboardType} autoFocus={autoFocus}
+      onAccessibilityAction={event => { if (flip && event.nativeEvent.actionName === "flip") { haptic.select(); flip(); } }} keyboardType={keyboardType}
       value={value} placeholder="0" placeholderTextColor={C.tertiary} onChangeText={set} selectionColor={C.tint} maxFontSizeMultiplier={1.3}
-      style={[styles.figure, { color: ink, fontSize: Math.max(28, Math.min(52, Math.round(52 * 8 / Math.max(8, value.length + 1)))) }]} />
+      style={[styles.figure, { color: ink, fontSize: Math.max(22, Math.min(30, Math.round(30 * 12 / Math.max(12, value.length + 1)))) }]} {...input} autoFocus={autoFocus || input?.autoFocus} />
     {currency && onCurrencyPress ? <Pressable accessibilityRole="button" accessibilityLabel={`Currency, ${currency}`} accessibilityHint="Choose the currency" hitSlop={10}
       onPress={onCurrencyPress} style={({ pressed }) => [styles.currency, pressed && { opacity: 0.5 }]}>
-      <Text style={[type.title, { color: support, fontWeight: "500" }]} maxFontSizeMultiplier={1.3}>{currency}</Text>
+      <Text style={[type.body, { color: support }]} maxFontSizeMultiplier={1.3}>{currency}</Text>
       <SymbolView name="chevron.up.chevron.down" size={13} weight="semibold" tintColor={support} />
-    </Pressable> : currency ? <Text style={[type.title, { color: support, fontWeight: "500" }]} maxFontSizeMultiplier={1.3}>{currency}</Text> : null}
+    </Pressable> : currency ? <Text style={[type.body, { color: support }]} maxFontSizeMultiplier={1.3}>{currency}</Text> : null}
   </View>;
 }
 
@@ -262,6 +266,28 @@ export function EntryMark({ category, transfer, uncategorized, size }: { categor
   return <Mark text={category} hue={category} icon={symbolOf(category)} size={size} />;
 }
 
+/** Tern's own account colours, in Mail's order: an account keeps its dot wherever it is listed, on the web too. */
+const ACCOUNTS = ["#6366f1", "#10b981", "#f59e0b", "#ec4899", "#06b6d4", "#8b5cf6", "#ef4444", "#84cc16"];
+export const accountColor = (id: number) => ACCOUNTS[(Math.max(1, id) - 1) % ACCOUNTS.length];
+
+/** Whose an entry is, as a mail row says it: the account's dot, then its name. */
+export function AccountName({ id, name, size = 8, style }: { id: number; name: string; size?: number; style?: StyleProp<TextStyle> }) {
+  return <View style={styles.accountName}>
+    <AccountDot color={accountColor(id)} shape={shapeAt(id - 1)} size={size} />
+    <Text numberOfLines={1} style={[type.subhead, { flexShrink: 1 }, style]}>{name}</Text>
+  </View>;
+}
+
+/** An action within what you're reading, as Mail's Reply and Find Time are: its symbol, then a word. */
+export function InlineAction({ title, icon, onPress, disabled, destructive }: { title: string; icon: Symbol; onPress(): void; disabled?: boolean; destructive?: boolean }) {
+  const color = destructive ? tone.negative : C.label;
+  return <Pressable accessibilityRole="button" accessibilityLabel={title} disabled={disabled} onPress={onPress}
+    style={({ pressed }) => [styles.inline, (pressed || disabled) && { opacity: 0.5 }]}>
+    <SymbolView name={icon} size={17} tintColor={color} accessibilityElementsHidden importantForAccessibility="no" />
+    <Text numberOfLines={1} maxFontSizeMultiplier={1.6} style={[styles.inlineText, { color }]}>{title}</Text>
+  </Pressable>;
+}
+
 /** A list's day or group heading: its name, and a quiet figure at the far end (the day's net, a group's total). */
 export function DayHeader({ title, detail }: { title: string; detail?: string }) {
   return <View accessibilityRole="header" accessible style={styles.day}>
@@ -291,15 +317,18 @@ export function ContextMenu({ id, actions, children, enabled = true }: { id: str
 
 const styles = StyleSheet.create({
   amount: { flexDirection: "row", alignItems: "center", gap: 10, paddingTop: 2 },
-  sign: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
+  sign: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center" },
   currency: { flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 6 },
-  figure: { fontSize: 52, letterSpacing: -1.2, fontWeight: "600", fontVariant: ["tabular-nums"], minWidth: 40, flexShrink: 1, padding: 0 },
+  figure: { fontSize: 30, letterSpacing: -0.8, fontWeight: "600", fontVariant: ["tabular-nums"], minWidth: 40, flexShrink: 1, padding: 0 },
   contents: { display: "contents" },
   day: { flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between", gap: 12, paddingHorizontal: MARGIN, paddingTop: 22, paddingBottom: 6 },
-  sectionTitle: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: MARGIN, paddingTop: 28, paddingBottom: 6, minHeight: 44 },
+  sectionTitle: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: MARGIN, paddingTop: 24, paddingBottom: 6, minHeight: 44 },
   hairline: { height: StyleSheet.hairlineWidth, backgroundColor: C.separator },
   item: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 52, paddingVertical: 10, paddingHorizontal: MARGIN },
   icon: { width: 26, height: 22 },
   textAction: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 48, paddingHorizontal: MARGIN },
+  accountName: { flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 1 },
+  inline: { flexDirection: "row", alignItems: "center", minHeight: 44, gap: 7, flexShrink: 1 },
+  inlineText: { fontSize: 15, fontWeight: "600", flexShrink: 1 },
   track: { height: 3, borderRadius: 2, backgroundColor: C.fill, overflow: "hidden" },
 });

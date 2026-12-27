@@ -1,9 +1,8 @@
-import { SymbolView } from "expo-symbols";
-import { useCallback, useMemo, useState, type ReactNode } from "react";
-import { Pressable, StyleSheet, Text, View, type ColorValue } from "react-native";
+import { useCallback, useMemo, useState } from "react";
+import { StyleSheet, Text, View } from "react-native";
 import { C } from "@/components/theme";
 import { haptic } from "@/lib/haptics";
-import { Figure, Item, List, MARGIN, SectionTitle, support, tone, type as typeScale } from "../design";
+import { Item, List, MARGIN, SectionTitle, support, tone, type as typeScale } from "../design";
 import { Page, useBar, useMoney, useRead } from "../native";
 import {
   ComparisonBars,
@@ -35,7 +34,6 @@ import {
 } from "./logic";
 import {
   RANGES,
-  REPORTS,
   accountUrl,
   reportUrl,
   transactionsUrl,
@@ -102,41 +100,6 @@ const moneyTone = (amount: number): "positive" | "negative" =>
 // ---------------------------------------------------------------------------
 // Reports Index (/reports)
 // ---------------------------------------------------------------------------
-
-const REPORT_ICONS: Record<ReportId, "chart.line.uptrend.xyaxis" | "chart.bar.xaxis" | "arrow.up.arrow.down" | "water.waves"> = {
-  "net-worth": "chart.line.uptrend.xyaxis",
-  spending: "chart.bar.xaxis",
-  "income-expenses": "arrow.up.arrow.down",
-  "cash-flow": "water.waves",
-};
-
-const REPORT_SUBTITLES: Record<ReportId, string> = {
-  "net-worth": "What you own and owe over time",
-  spending: "Where the money went",
-  "income-expenses": "What came in, what went out",
-  "cash-flow": "Money through your cash accounts",
-};
-
-export function ReportsIndexScreen({ search }: { search: ReportSearch }) {
-  const { go } = useMoney();
-  useBar({ title: "Reports" });
-  return (
-    <Page>
-      <List>
-        {REPORTS.map((r) => (
-          <Item
-            key={r.id}
-            icon={REPORT_ICONS[r.id]}
-            title={r.label}
-            subtitle={REPORT_SUBTITLES[r.id]}
-            chevron
-            onPress={() => go(reportUrl(r.id, search))}
-          />
-        ))}
-      </List>
-    </Page>
-  );
-}
 
 // The point picked on a chart belongs to the report it was picked on. Switching
 // range can show a cached shorter report on the same screen, so a pick from the
@@ -327,32 +290,33 @@ function NetWorthView({
 // 2. Spending Report
 // ---------------------------------------------------------------------------
 
+/** The group a spending report is opened on: a page of its own, so Back returns to all groups. 0 is "no category". */
+function groupOf(report: SpendingReport, search: ReportSearch): SpendingGroup | undefined {
+  if (search.group === undefined) return undefined;
+  return report.groups.find((group) => (group.groupId ?? 0) === search.group) ??
+    { groupId: search.group || null, name: "Spending", amount: 0, previous: 0, categories: [] };
+}
+
 function SpendingView({
   report,
+  search,
   accountIds,
   currency,
   sortBy,
 }: {
   report: SpendingReport;
+  search: ReportSearch;
   accountIds?: number[];
   currency: string;
   sortBy: "amount" | "change";
 }) {
   const { go } = useMoney();
-  const [openGroupId, setOpenGroupId] = useState<number | "uncat" | null>(null);
 
   const comparable = canCompareSpending(report);
   const cmp = spendingComparison(report);
   const avgPerMonth = report.months > 0 ? Math.round(report.total / report.months) : report.total;
 
-  const activeGroup: SpendingGroup | null = useMemo(() => {
-    if (openGroupId === null) return null;
-    return (
-      report.groups.find((g) =>
-        openGroupId === "uncat" ? g.groupId === null : g.groupId === openGroupId,
-      ) ?? null
-    );
-  }, [report.groups, openGroupId]);
+  const activeGroup = groupOf(report, search);
 
   const rows: ComparisonBarRow[] = useMemo(() => {
     const change = (amount: number, previous: number) =>
@@ -425,11 +389,11 @@ function SpendingView({
             }),
           );
         } else {
-          setOpenGroupId(group.groupId === null ? "uncat" : group.groupId);
+          go(reportUrl("spending", { ...search, group: group.groupId ?? 0 }));
         }
       },
     }));
-  }, [activeGroup, report, comparable, sortBy, currency, accountIds, go]);
+  }, [activeGroup, report, search, comparable, sortBy, currency, accountIds, go]);
 
   const diff = report.total - report.previousTotal;
   const ratio = report.previousTotal > 0 ? diff / report.previousTotal : null;
@@ -441,28 +405,13 @@ function SpendingView({
 
   return (
     <View>
-      {activeGroup ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Back to all groups"
-          onPress={() => {
-            haptic.select();
-            setOpenGroupId(null);
-          }}
-          style={({ pressed }) => [styles.back, pressed && styles.dim]}
-        >
-          <SymbolView name="chevron.left" size={15} weight="semibold" tintColor={C.tint} />
-          <Text style={styles.backText}>All Groups</Text>
-        </Pressable>
-      ) : null}
-
       <Lead
-        overline={activeGroup ? activeGroup.name : formatPeriodDates(report)}
+        overline={formatPeriodDates(report)}
         figure={formatMoney(activeGroup ? activeGroup.amount : report.total, currency)}
         currency={currency}
         sentence={
           activeGroup
-            ? `${share(activeGroup.amount)} of spending, ${formatPeriodDates(report)}`
+            ? `${share(activeGroup.amount)} of all spending`
             : cmp
               ? diff === 0
                 ? `Same as ${priorLabel}`
@@ -808,7 +757,7 @@ export function ReportScreen({
     reportId === "spending" && spendQ.data ? canCompareSpending(spendQ.data) : false;
 
   useBar({
-    title: REPORT_TITLES[reportId],
+    title: (spendQ.data && groupOf(spendQ.data, search)?.name) || REPORT_TITLES[reportId],
     items: [
       "space",
       {
@@ -875,6 +824,7 @@ export function ReportScreen({
       ) : reportId === "spending" && spendQ.data ? (
         <SpendingView
           report={spendQ.data}
+          search={search}
           accountIds={search.accounts}
           currency={currency}
           sortBy={sortBy}
@@ -983,19 +933,6 @@ const styles = StyleSheet.create({
     width: 10,
     height: 10,
     borderRadius: 5,
-  },
-  back: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    alignSelf: "flex-start",
-    paddingHorizontal: MARGIN - 4,
-    paddingVertical: 6,
-    minHeight: 44,
-  },
-  backText: {
-    fontSize: 17,
-    color: C.tint,
   },
   dim: { opacity: 0.5 },
 });

@@ -3,21 +3,30 @@ import { SymbolView, type SymbolViewProps } from "expo-symbols";
 import { Children, createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Alert, Keyboard, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
   type ColorValue, type ScrollViewInstance, type StyleProp, type TextInputProps, type TextStyle } from "react-native";
+import { Stack } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BAR_TEXT_MAX, C, GROUP_RADIUS } from "@/components/theme";
 import { support } from "./design";
 import { haptic } from "@/lib/haptics";
+import { setLeaveGuard } from "@/lib/leave";
 import { useSheetInsets } from "@/lib/useSheetInsets";
-import type { Settings } from "../../../money/src/shared/types";
+import type { Settings, Transaction, TransactionPatch } from "../../../money/src/shared/types";
 import type { Api, formatter } from "./data";
+import type { EditTarget } from "./drafts";
 import type { ExportKind } from "./transport";
 
 type Money = {
   path: string;
   go(path: string, opts?: { replace?: boolean }): void;
   back(): void;
-  detailBack(action: (() => void) | null): void;
-  find(): void;
+  /** Opens Find across Mail, Calendar and Money, with `text` already searched. */
+  find(text?: unknown): void;
+  /** Opens an entry's editor, or a new entry's; an edit of it already begun goes on where it was. */
+  editEntry(target: EditTarget): void;
+  /** Saves a change to one entry only if it's still as `row` was read; else throws `Refused` with the entry as it is now. */
+  saveEntry(row: Transaction, patch: TransactionPatch): Promise<Transaction>;
+  /** Asks, then ends this iPhone's access to Money. */
+  unlink(): void;
   owner: boolean;
   settings: Settings;
   refresh(): Promise<void>;
@@ -232,6 +241,10 @@ export function Sheet({ title, onClose, onSave, onNext, saveLabel, dirty, disabl
 }) {
   const { suspended } = useMoney();
   const { left, right } = useSheetInsets();
+  // a link into Tern closes this sheet first, asking when it holds changes
+  const leave = useRef((go: () => void) => go());
+  leave.current = go => { const done = () => { onClose(); go(); }; if (saving.current) return; dirty ? discard(done) : done(); };
+  useEffect(() => visible ? setLeaveGuard(go => leave.current(go)) : undefined, [visible]);
   const form = useRef<ScrollViewInstance>(null);
   const saving = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -286,6 +299,31 @@ export function Sheet({ title, onClose, onSave, onNext, saveLabel, dirty, disabl
       </View>
     </View>
   </Modal>;
+}
+
+/**
+ * A sheet of its own on Tern's stack: the system's bar with Cancel and Save, as compose's, and the form under it. Swiped
+ * down it closes as it is, so what it holds is kept by whoever shows it.
+ */
+export function Form({ title, onClose, onSave, onNext, disabled, busy, error, children }: Content & {
+  title: string; onClose(): void; onSave(): void; onNext?(): void; disabled?: boolean; busy?: boolean; error?: string;
+}) {
+  const { left, right } = useSheetInsets();
+  return <>
+    <Stack.Screen options={{ title, headerLargeTitle: false }} />
+    <Stack.Toolbar placement="left">
+      <Stack.Toolbar.Button icon="xmark" accessibilityLabel="Cancel" disabled={busy} onPress={onClose} />
+    </Stack.Toolbar>
+    <Stack.Toolbar placement="right">
+      <Stack.Toolbar.Button icon="checkmark" variant="prominent" accessibilityLabel="Save" disabled={disabled || busy} onPress={onSave} />
+    </Stack.Toolbar>
+    <ScrollView style={styles.plain} contentInsetAdjustmentBehavior="automatic" automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive"
+      keyboardShouldPersistTaps="handled" onAccessibilityEscape={onClose} contentContainerStyle={{ paddingLeft: left, paddingRight: right, paddingBottom: 52 }}>
+      {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+      <Plain value>{children}</Plain>
+      {onNext && <Button title="Save and Next" disabled={disabled || busy} onPress={onNext} />}
+    </ScrollView>
+  </>;
 }
 
 const styles = StyleSheet.create({

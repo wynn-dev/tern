@@ -10,9 +10,6 @@ import { protectedServer, type Access } from "./transport";
 /** What Money says with no pairing to reach it through. */
 export const PAIR_FIRST = "Pair with Tern from Settings › Phone over HTTPS or Tailscale.";
 
-/** What Unlink Money asks before it unlinks this iPhone. */
-export const UNLINK_MESSAGE = "Unsaved Money changes will be lost. You can allow Money again in the owner’s Tern settings. Mail and Calendar stay paired.";
-
 /** Money while it can't open here: checking, not linked yet, revoked, or unavailable, and what to do about it. */
 export function Closed({ access, retry, server }: { access?: Access; retry: () => void; server: string }) {
   const { bottom } = useSafeAreaInsets();

@@ -1,49 +1,23 @@
 /**
- * Leaving the screen in front for another place (Mail, Calendar, a link from outside the app) without losing an
- * unsaved edit. The screen with one to keep (Money, while focused) sets a guard; anything that moves the app
- * elsewhere goes through `leaveThen`, which runs the move at once with no guard set, or hands it to the guard, which
- * asks first and runs it only once the edit may go.
+ * Leaving what is in front for another place from outside the app (a link, a widget). Moving between Tern's places keeps
+ * everything as it was, so nothing asks. A sheet over the app is different: it would stay over the place the link opens,
+ * so it closes first, and asks first when it holds changes. Each open sheet sets a guard: it runs the move it's given
+ * once it has gone, or never, if its changes are kept.
  */
 export type LeaveGuard = (go: () => void) => void;
 
-let guard: LeaveGuard | null = null;
+const guards: LeaveGuard[] = [];
 
-/** Set while a screen holds edits to ask about; returns what clears it again (only if it's still this guard). */
-export function setLeaveGuard(next: LeaveGuard) {
-  guard = next;
+/** Set while a sheet is open; returns what takes it away again. */
+export function setLeaveGuard(guard: LeaveGuard) {
+  guards.push(guard);
   return () => {
-    if (guard === next) guard = null;
+    const at = guards.indexOf(guard);
+    if (at >= 0) guards.splice(at, 1);
   };
 }
 
-/** Is a screen holding edits to ask about? */
-export const guarded = () => !!guard;
-
-/** Run `go` (a navigation away from the screen in front) now, or once its guard lets it. */
+/** Run `go` (a move away from what's in front) now, or once every open sheet, the top one first, lets it. */
 export function leaveThen(go: () => void) {
-  if (guard) guard(go);
-  else go();
-}
-
-/**
- * A guard that asks (`ask`) about leaving, except while the screen is `held` (Money just back in the app, hidden until
- * it has checked access again): then the newest move waits until it isn't, and asks then. `stop` drops a move still
- * waiting, as the screen goes.
- */
-export function heldGuard(opts: { held: () => boolean; onChange: (listener: () => void) => () => void; ask: LeaveGuard }) {
-  let waiting: (() => void) | undefined;
-  const stop = () => {
-    waiting?.();
-    waiting = undefined;
-  };
-  const guard: LeaveGuard = (go) => {
-    stop();
-    if (!opts.held()) return opts.ask(go);
-    waiting = opts.onChange(() => {
-      if (opts.held()) return;
-      stop();
-      opts.ask(go);
-    });
-  };
-  return { guard, stop };
+  guards.reduce<() => void>((next, guard) => () => guard(next), go)();
 }

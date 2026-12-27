@@ -1,6 +1,6 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { SymbolView } from "expo-symbols";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 import Swipeable from "react-native-gesture-handler/ReanimatedSwipeable";
 import Animated, { useAnimatedReaction, useSharedValue, type SharedValue } from "react-native-reanimated";
@@ -8,23 +8,30 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { C } from "@/components/theme";
 import { fromIsoDay, isoDay } from "@/lib/calendar";
 import { haptic } from "@/lib/haptics";
+import { useSizeClass } from "@/lib/useSizeClass";
 import type { Account, Transaction, TransactionFilter, TransactionPage } from "../../../money/src/shared/types";
+import { CategorySheet, useCategories, usePickCategory } from "./category";
 import { ChoiceSheet, DateRow, Picker, Search, SwitchRow, useAction, useDebounce } from "./Controls";
 import { search, today } from "./data";
-import { Entry, EntryEditor, PayeePicker, useCategories, useDeleteEntries } from "./Entry";
+import { Entry, PayeePicker, useDeleteEntries } from "./Entry";
 import { transactionDay } from "./format";
 import { Import } from "./Import";
 import { checkEntries, dayTotals, filterPeriod, filters, takesCategory, transactionTitle } from "./ledger";
-import { ContextMenu, DayHeader, EntryMark, Figure, Item, MARGIN, Note, TextAction, tone, type, type MenuAction } from "./design";
-import { Button, Group, Load, Row, Sheet, useBar, useMoney, useRead } from "./native";
+import { AccountName, ContextMenu, DayHeader, EntryMark, Figure, Item, MARGIN, Note, support, TextAction, tone, type, type MenuAction } from "./design";
+import { Button, Group, Load, Row, Sheet, useBar, useMoney, useRead, type BarItem } from "./native";
+import { useDraftIds } from "./MoneyHost";
+import { useSplit } from "./useSplit";
 
 const scopes = { cash: "Net cash flow", income: "Income", goal: "Goal spending", spending: "Spending", budget: "Budget activity" };
 
-function SwipeActions({ translation, inset, edit, erase }: {
-  translation: SharedValue<number>; inset: SharedValue<number>; edit(): void; erase(): void;
+function SwipeActions({ translation, inset, category, edit, erase }: {
+  translation: SharedValue<number>; inset: SharedValue<number>; category?(): void; edit(): void; erase(): void;
 }) {
   useAnimatedReaction(() => translation.value, offset => { inset.value = Math.max(0, -offset); });
   return <View accessibilityElementsHidden style={styles.swipe}>
+    {category && <Pressable style={[styles.edit, { backgroundColor: C.tint }]} accessibilityRole="button" accessibilityLabel="Category" onPress={category}>
+      <SymbolView name="tag" size={19} weight="medium" tintColor="white" />
+    </Pressable>}
     <Pressable style={styles.edit} accessibilityRole="button" accessibilityLabel="Edit" onPress={edit}>
       <SymbolView name="pencil" size={21} weight="medium" tintColor={C.bg} />
     </Pressable>
@@ -34,37 +41,39 @@ function SwipeActions({ translation, inset, edit, erase }: {
   </View>;
 }
 
-function SwipeRow({ children, edit, erase }: { children: ReactNode; edit(): void; erase(): void }) {
+function SwipeRow({ children, category, edit, erase }: { children: ReactNode; category?(): void; edit(): void; erase(): void }) {
   const inset = useSharedValue(0);
   return <Swipeable overshootRight={false} childrenContainerStyle={{ backgroundColor: C.bg }}
     renderRightActions={(_, translation, swipe) => <SwipeActions translation={translation} inset={inset}
-      edit={() => { swipe.close(); edit(); }} erase={() => { swipe.close(); erase(); }} />}>
+      category={category && (() => { swipe.close(); category(); })} edit={() => { swipe.close(); edit(); }} erase={() => { swipe.close(); erase(); }} />}>
     <Animated.View style={{ paddingLeft: inset }}>{children}</Animated.View>
   </Swipeable>;
 }
 
 export function Transactions() {
-  const { path, back } = useMoney();
+  const { path } = useMoney();
   const id = Number(path.split("?")[0].split("/")[2]);
   const accounts = useRead<Account[]>("/accounts");
   if (id) return <Entry id={id} />;
   if (!accounts.data) return <Load error={accounts.error} retry={accounts.refetch} />;
-  if (path.startsWith("/transactions/new")) return <EntryEditor accounts={accounts.data} accountId={filters(path).accountId} close={back} />;
   return <Register accounts={accounts.data} />;
 }
 
-export function Register({ accounts, account }: { accounts: Account[]; account?: Account }) {
-  const { path, api, go, detailBack, owner, format, settings, notify, suspended, active: isActive, refresh } = useMoney();
+/** With an account, its own entries: `lead` is what stands above them, `options` what its menu adds. */
+export function Register({ accounts, account, lead, options = [] }: { accounts: Account[]; account?: Account; lead?: ReactNode; options?: BarItem[] }) {
+  const { path, api, go, editEntry, owner, format, settings, notify, suspended, active: isActive, refresh } = useMoney();
   const count = useMemo(() => new Intl.NumberFormat(settings.locale || "en-GB"), [settings.locale]);
   const { bottom } = useSafeAreaInsets();
   const [filter, setFilter] = useState(() => filters(path));
   const [text, setText] = useState(filter.search ?? "");
   const term = useDebounce(text);
-  const [panel, show] = useState<"filter" | "add" | "csv" | "category" | "review" | Transaction>();
-  const [wide, setWide] = useState(false);
+  const [panel, show] = useState<"filter" | "csv" | "category" | "review">();
+  const [sorting, sort] = useState<Transaction>();
+  const wide = useSizeClass().sizeClass === "regular";
   const [selection, select] = useState<number[] | null>(null);
-  const [detail, open] = useState<number>();
+  const { selected: detail, open, close: shut } = useSplit(wide);
   const [pinned, pin] = useState(Number(new URLSearchParams(path.split("?")[1]).get("open")) || undefined);
+  const waiting = useDraftIds();
   const list = useRef<FlatList<Transaction>>(null);
   const action = useAction();
   const scoped = account?.id ?? filter.accountId;
@@ -88,19 +97,13 @@ export function Register({ accounts, account }: { accounts: Account[]; account?:
     if (linked) open(linked.id);
     else { pin(undefined); notify("This entry is no longer in these results."); }
   }, [pinned, linked, match.data, notify]);
-  useLayoutEffect(() => {
-    if (detail == null) return;
-    detailBack(() => open(undefined));
-    return () => detailBack(null);
-  }, [detail, detailBack]);
   const summary = page.data?.pages[0];
   const selected = rows.filter(row => selection?.includes(row.id));
-  const index = typeof panel === "object" ? rows.findIndex(row => row.id === panel.id) : -1;
-  const next = index >= 0 && rows[index + 1]?.id !== rows[index].transferId ? rows[index + 1] : undefined;
+  const edit = (row: Transaction) => editEntry({ row, next: rows.slice(rows.findIndex(item => item.id === row.id) + 1).filter(item => item.id !== row.transferId) });
   const currency = (id: number) => accounts.find(item => item.id === id)?.currency;
   const apply = (value: TransactionFilter) => {
     list.current?.scrollToOffset({ offset: 0, animated: false });
-    setFilter(value); show(undefined); select(null); open(undefined); pin(undefined);
+    setFilter(value); show(undefined); select(null); shut(); pin(undefined);
   };
   const toggle = (id: number) => select(previous => previous?.includes(id) ? previous.filter(key => key !== id) : [...previous ?? [], id]);
   const review = () => { setText(""); apply({ uncategorized: true, accountId: scoped }); show("review"); };
@@ -124,14 +127,13 @@ export function Register({ accounts, account }: { accounts: Account[]; account?:
   const view = (row: Transaction) => selection ? toggle(row.id) : open(row.id);
   const more = () => { if (!page.isFetching && page.hasNextPage) void page.fetchNextPage(); };
   const totals = summary?.sums.map(sum => format(filter.scope && filter.scope !== "income" && filter.scope !== "cash" ? -sum.amount : sum.amount, sum.currency, !filter.scope));
-  const add = () => accounts.some(item => !item.closed) ? show("add") : go("/accounts?add=choose");
+  const add = () => accounts.some(item => !item.closed) ? editEntry({ accountId: scoped }) : go("/accounts?add=choose");
   const days = useMemo(() => dayTotals(rows, accounts, !!page.hasNextPage), [rows, accounts, page.hasNextPage]);
   // a wide list (unfolded, nothing open beside it) sets each day's date in a column of its own, as a statement does;
   // folded, the day heads its rows with its net, so names and amounts keep the width
   const [listWidth, setListWidth] = useState(0);
   const statement = listWidth >= 520;
-  // the bar is the register's while it shows; folded, an open entry takes it over
-  useBar(detail != null && !wide ? null : selection ? {
+  useBar(selection ? {
     title: `${count.format(selected.length)} Selected`,
     items: [
       { key: "all", label: "Select All Loaded", icon: "checklist", onPress: () => select(rows.map(row => row.id)) },
@@ -148,19 +150,21 @@ export function Register({ accounts, account }: { accounts: Account[]; account?:
       { key: "more", label: "Ledger Options", icon: "ellipsis", items: [
         { key: "select", label: "Select Entries", icon: "checkmark.circle", onPress: () => select([]) },
         { key: "review", label: "Categorize Entries", icon: "tag", onPress: review },
-        { key: "csv", label: "Import CSV", icon: "square.and.arrow.down", hidden: !owner, onPress: () => show("csv") },
+        { key: "csv", label: "Import CSV", icon: "square.and.arrow.down", hidden: !owner || account?.type === "investment", onPress: () => show("csv") },
+        ...options,
       ] },
       "space",
       { key: "add", label: "Add Transaction", icon: "plus", onPress: add },
     ],
   });
   const scope = filter.scope ? scopes[filter.scope] : filter.uncategorized ? "Uncategorized" : active ? "Filtered" : null;
-  return <View style={styles.root} onLayout={event => setWide(event.nativeEvent.layout.width >= 580)}>
-    <View style={[styles.register, !!detail && (wide ? { flex: 1.35 } : { display: "none" })]} onLayout={event => setListWidth(event.nativeEvent.layout.width)}>
+  return <View style={styles.root}>
+    <View style={[styles.register, !!detail && wide && { flex: 1.35 }]} onLayout={event => setListWidth(event.nativeEvent.layout.width)}>
       <FlatList ref={list} data={rows} keyExtractor={row => String(row.id)} initialNumToRender={13} windowSize={7}
         contentContainerStyle={{ paddingBottom: bottom + 32 }} automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled"
         onEndReached={more} onEndReachedThreshold={0.75} refreshing={page.isRefetching} onRefresh={refresh}
         ListHeaderComponent={<>
+          {!selection && !text && lead}
           {!selection && <View style={styles.top}>
             <View style={{ flex: 1 }}><Search value={text} onChange={value => { setText(value); pin(undefined); list.current?.scrollToOffset({ offset: 0, animated: false }); }} hint={wide && detail ? "Search" : "Payee, category or amount"} /></View>
             {/* filters sit with the search they narrow, as Mail's do, and fill in while any is on */}
@@ -183,13 +187,14 @@ export function Register({ accounts, account }: { accounts: Account[]; account?:
         </View> : undefined}
         ListFooterComponent={page.error ? <Load error={page.error} retry={page.refetch} /> : page.isFetchingNextPage ? <ActivityIndicator style={{ margin: 16 }} /> : undefined}
         renderItem={({ item, index }) => {
-          const label = item.transferId ? item.categoryName ?? "Transfer" : item.categoryName ?? (takesCategory(accounts, item.accountId) ? "Uncategorized" : "");
+          const takes = takesCategory(accounts, item.accountId, item.transferAccountId);
+          const label = item.transferId ? item.categoryName ?? "Transfer" : item.categoryName ?? (takes ? "Uncategorized" : "");
+          const category = takes ? () => sort(item) : undefined;
           const selectedRow = selection ? selection.includes(item.id) : item.id === (detail ?? pinned);
           const pending = item.status === "pending";
           const name = transactionTitle(item);
           const unit = currency(item.accountId);
-          const erase = () => remove([item], () => open(undefined));
-          const subtitle = !label || filter.uncategorized || filter.categoryIds?.length === 1 ? item.accountName : label;
+          const erase = () => remove([item], () => shut());
           const income = item.amount > 0 && !item.transferId;
           const first = rows[index - 1]?.date !== item.date;
           const lastOfDay = rows[index + 1]?.date !== item.date;
@@ -197,11 +202,12 @@ export function Register({ accounts, account }: { accounts: Account[]; account?:
           const when = new Date(fromIsoDay(item.date));
           const monthChange = statement && rows[index - 1]?.date.slice(0, 7) !== item.date.slice(0, 7);
           const line = <Pressable accessibilityRole="button" accessibilityState={{ selected: selectedRow }} onLongPress={selection ? () => toggle(item.id) : undefined} onPress={() => view(item)}
-            accessibilityLabel={[name, format(item.amount, unit, true), pending && "Pending", label, item.accountName,
+            accessibilityLabel={[waiting.has(item.id) && "Unsaved edit", name, format(item.amount, unit, true), pending && "Pending", label, item.accountName,
               item.balance != null && `Balance ${format(item.balance, unit)}`].filter(Boolean).join(", ")}
-            accessibilityActions={selection ? [] : [{ name: "edit", label: "Edit" }, { name: "select", label: "Select" }, { name: "delete", label: "Delete" }]}
+            accessibilityActions={selection ? [] : [...(category ? [{ name: "category", label: "Change Category" }] : []), { name: "edit", label: "Edit" }, { name: "select", label: "Select" }, { name: "delete", label: "Delete" }]}
             onAccessibilityAction={({ nativeEvent: { actionName } }) => {
-              if (actionName === "edit") show(item);
+              if (actionName === "category") category?.();
+              if (actionName === "edit") edit(item);
               if (actionName === "select") toggle(item.id);
               if (actionName === "delete") erase();
             }}
@@ -218,8 +224,10 @@ export function Register({ accounts, account }: { accounts: Account[]; account?:
               <View style={{ flex: 1, gap: 2 }}>
                 <Text style={styles.payee} numberOfLines={1}>{name}</Text>
                 <View style={styles.subtitle}>
-                  {pending && <SymbolView name="clock" tintColor={C.secondary} size={13} accessibilityElementsHidden importantForAccessibility="no" />}
-                  <Text style={[type.subhead, { flexShrink: 1 }]} numberOfLines={1}>{subtitle}</Text>
+                  {waiting.has(item.id) && <Text style={[type.subhead, styles.draft]}>Draft</Text>}
+                  {pending && <SymbolView name="clock" tintColor={support} size={13} accessibilityElementsHidden importantForAccessibility="no" />}
+                  {!!label && <Text style={[type.subhead, styles.kind, label === "Uncategorized" && { color: tone.warning }]} numberOfLines={1}>{label}</Text>}
+                  {!account && <AccountName id={item.accountId} name={item.accountName} size={7} style={styles.whose} />}
                 </View>
               </View>
               <View style={styles.numbers}>
@@ -230,23 +238,22 @@ export function Register({ accounts, account }: { accounts: Account[]; account?:
             </View>
           </Pressable>;
           const menu = (): MenuAction[][] => [
-            [{ id: "edit", title: "Edit", icon: "pencil", onSelected: () => show(item) },
+            [...(category ? [{ id: "category", title: "Change Category", icon: "tag" as const, onSelected: category }] : []), { id: "edit", title: "Edit", icon: "pencil", onSelected: () => edit(item) },
               { id: "select", title: "Select", icon: "checkmark.circle", onSelected: () => select([item.id]) }],
             [{ id: "delete", title: "Delete", icon: "trash", destructive: true, onSelected: erase }],
           ];
           return <>
             {monthChange && <Text accessibilityRole="header" style={styles.month}>{when.toLocaleDateString(settings.locale || undefined, { month: "long", year: "numeric" })}</Text>}
             {!statement && first && <DayHeader title={transactionDay(item.date)} detail={day && day.amount ? format(day.amount, day.currency, true) : undefined} />}
-            {selection ? line : <SwipeRow edit={() => show(item)} erase={erase}>
+            {selection ? line : <SwipeRow category={category} edit={() => edit(item)} erase={erase}>
               <ContextMenu id={`entry-${item.id}`} actions={menu}>{line}</ContextMenu>
             </SwipeRow>}
           </>;
         }} />
     </View>
-    {detail != null && <View style={styles.detail}><Entry key={detail} id={detail} close={() => open(undefined)} split={wide} /></View>}
+    {detail != null && wide && <View style={styles.detail}><Entry key={detail} id={detail} close={() => shut()} split /></View>}
+    {sorting && <CategorySheet row={sorting} close={() => sort(undefined)} />}
     {panel === "filter" && <Filters accounts={accounts} value={filter} fixed={!!account} apply={apply} close={() => show(undefined)} />}
-    {(panel === "add" || typeof panel === "object") && <EntryEditor key={typeof panel === "object" ? panel.id : panel} accounts={accounts} row={typeof panel === "object" ? panel : undefined} accountId={scoped}
-      close={() => show(undefined)} next={next ? () => show(next) : undefined} />}
     {panel === "csv" && owner && <Import accounts={accounts} accountId={scoped} close={() => show(undefined)} />}
     {panel === "review" && <Review rows={rows} accounts={accounts} busy={page.isFetching} error={page.error} retry={page.refetch} more={more} close={() => show(undefined)} />}
     {panel === "category" && <BatchCategory rows={selected} reload={reload} accounts={accounts} close={() => show(undefined)} done={() => { show(undefined); select(null); }} />}
@@ -324,11 +331,12 @@ function BatchCategory({ rows: selection, accounts, reload, close, done }: { row
 function Review({ rows, accounts, busy, error, retry, more, close }: {
   rows: Transaction[]; accounts: Account[]; busy: boolean; error: Error | null; retry(): void; more(): void; close(): void;
 }) {
-  const { api, format } = useMoney();
+  const { format } = useMoney();
+  const pick = usePickCategory();
   const [skip, setSkip] = useState<number[]>([]);
   const categories = useCategories();
   const action = useAction();
-  const [last, remember] = useState<Transaction>();
+  const [last, remember] = useState<{ id: number; undo(): Promise<void> }>();
   const row = rows.find(item => !item.categoryId && !skip.includes(item.id) && takesCategory(accounts, item.accountId, item.transferAccountId));
   useEffect(() => { if (!row && !error && !busy) more(); }, [row, error, busy, more]);
   const currency = row && accounts.find(item => item.id === row.accountId)?.currency;
@@ -351,8 +359,7 @@ function Review({ rows, accounts, busy, error, retry, more, close }: {
       {categories.error && <Load error={categories.error} retry={categories.refetch} />}
       <View style={styles.reviewActions}>
         {last && <TextAction title="Undo" icon="arrow.uturn.backward" disabled={action.busy} onPress={() => action.run(async () => {
-          checkEntries([last], [await api<Transaction>(`/transactions/${last.id}`)]);
-          await api(`/transactions/${last.id}`, { method: "PATCH", body: { categoryId: null } });
+          await last.undo();
           setSkip(skip.filter(id => id !== last.id)); remember(undefined);
         })} />}
         {row && <TextAction title="Skip" icon="forward" disabled={action.busy} onPress={() => setSkip([...skip, row.id])} />}
@@ -361,9 +368,8 @@ function Review({ rows, accounts, busy, error, retry, more, close }: {
     </View>}
     pick={categoryId => action.run(async () => {
       if (!row) return;
-      checkEntries([row], [await api<Transaction>(`/transactions/${row.id}`)]);
-      const saved = await api<Transaction>(`/transactions/${row.id}`, { method: "PATCH", body: { categoryId } });
-      haptic.select(); setSkip([...skip, row.id]); remember(saved);
+      const { undo } = await pick(row, categoryId);
+      haptic.select(); setSkip([...skip, row.id]); remember({ id: row.id, undo });
     })} />;
 }
 
@@ -387,7 +393,10 @@ const styles = StyleSheet.create({
   reviewLead: { alignItems: "center", gap: 4, paddingHorizontal: MARGIN },
   reviewName: { color: C.label, fontWeight: "600", fontSize: 20, textAlign: "center", marginTop: 6 },
   reviewActions: { flexDirection: "row", justifyContent: "center", marginTop: 4, marginBottom: 4 },
-  subtitle: { flexDirection: "row", alignItems: "center", gap: 5 },
+  subtitle: { flexDirection: "row", alignItems: "center", gap: 6 },
+  // as Mail marks a conversation with a draft in it
+  draft: { color: C.red, fontWeight: "600" },
+  kind: { flexShrink: 1 }, whose: { fontSize: 14, color: C.secondary },
   numbers: { maxWidth: "48%", alignItems: "flex-end", gap: 2 },
   swipe: { flexDirection: "row", alignItems: "center", gap: 9, paddingHorizontal: 12 },
   edit: { justifyContent: "center", alignItems: "center", width: 48, height: 48, borderRadius: 24, backgroundColor: C.label },

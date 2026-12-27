@@ -1,9 +1,11 @@
 import { SymbolView } from "expo-symbols";
 import { useMemo, useState } from "react";
-import { PixelRatio, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { C } from "@/components/theme";
 import { haptic } from "@/lib/haptics";
+import { CategorySheet } from "../category";
 import { homeReads } from "../data";
+import { transactionTitle } from "../ledger";
 import { Page, useBar, useMoney, useRead } from "../native";
 import { SpendingPaceChart } from "./charts";
 import {
@@ -11,7 +13,6 @@ import {
   firstDay,
   formatDate,
   formatMoney,
-  formatMonth,
   formatMonthName,
   formatMonthShort,
   inDaysLabel,
@@ -57,8 +58,10 @@ import type {
   SpendingByDay,
   SpendingReport,
   Subscriptions,
+  Transaction,
+  TransactionPage,
 } from "./types";
-import { Figure, Item, List, MARGIN, SectionTitle, support, tone, type as typeScale } from "../design";
+import { AccountName, EntryMark, Figure, Item, List, MARGIN, SectionTitle, support, tone, type as typeScale } from "../design";
 import {
   Column,
   InlineLoad,
@@ -66,6 +69,7 @@ import {
   Meter,
   Overline,
   useThemeInk,
+  useWideLayout,
 } from "./ui";
 
 type HomeData = {
@@ -83,6 +87,9 @@ type HomeData = {
   bankLinks: EnableBankingStatus["links"];
   connIssues: ConnectionIssue[];
   uncategorizedCount: number;
+  /** The newest few of them, to sort from here. */
+  uncategorized: Transaction[];
+  accounts: Account[];
   overspent: { id: number; name: string; available: number }[];
   onConnectionAction: (issue: ConnectionIssue) => void;
   onAttentionAction: (action: AttentionAction, key: string) => void;
@@ -145,6 +152,7 @@ function NeedsYouBlock({ data }: { data: HomeData }) {
     () => data.overspent.reduce((sum, c) => sum + Math.abs(c.available), 0),
     [data.overspent],
   );
+  const [sorting, sort] = useState<Transaction>();
   const hasAnything =
     data.connIssues.length > 0 ||
     data.attentionGroups.length > 0 ||
@@ -154,8 +162,8 @@ function NeedsYouBlock({ data }: { data: HomeData }) {
   if (!hasAnything) return null;
 
   return (
-    <View style={styles.section}>
-      <SectionTitle title="Needs You" />
+    <View>
+      <SectionTitle title="Needs You" style={styles.firstTitle} />
       <List>
         {data.connIssues.map((issue) => (
           <Item
@@ -214,11 +222,36 @@ function NeedsYouBlock({ data }: { data: HomeData }) {
           );
         })}
 
-        {data.uncategorizedCount > 0 ? (
+        {/* the entries themselves: a tap puts one in its category, without leaving Home */}
+        {data.uncategorized.map((entry) => {
+          const unit = data.accounts.find((account) => account.id === entry.accountId)?.currency ?? data.currency;
+          return (
+            <Item
+              key={`sort-${entry.id}`}
+              leading={<EntryMark category="" uncategorized />}
+              title={transactionTitle(entry)}
+              titleStyle={{ fontWeight: "500" }}
+              subtitle={
+                <View style={styles.entryLine}>
+                  <Text style={typeScale.subhead}>{formatDate(entry.date)}</Text>
+                  <AccountName id={entry.accountId} name={entry.accountName} size={7} style={styles.entryAccount} />
+                </View>
+              }
+              value={formatMoney(entry.amount, unit, { signed: true })}
+              valueTone={entry.amount > 0 ? "positive" : "neutral"}
+              detail={<Text style={styles.sort}>Categorize</Text>}
+              chevron={false}
+              label={`${transactionTitle(entry)}, ${formatMoney(entry.amount, unit, { signed: true })}, ${formatDate(entry.date)}, ${entry.accountName}, uncategorized`}
+              hint="Chooses its category"
+              onPress={() => sort(entry)}
+            />
+          );
+        })}
+        {data.uncategorizedCount > data.uncategorized.length ? (
           <Item
             key="uncategorized"
             lines={2}
-            title={data.uncategorizedCount === 1 ? "1 transaction to categorize" : `${data.uncategorizedCount} transactions to categorize`}
+            title={`All ${data.uncategorizedCount} transactions to categorize`}
             onPress={() => go(transactionsUrl({ uncategorized: true }))}
           />
         ) : null}
@@ -250,6 +283,7 @@ function NeedsYouBlock({ data }: { data: HomeData }) {
           />
         ) : null}
       </List>
+      {sorting ? <CategorySheet row={sorting} close={() => sort(undefined)} /> : null}
     </View>
   );
 }
@@ -467,64 +501,9 @@ function FinancialBrief({ data }: { data: HomeData }) {
       // a large change wraps before "in 90 days", which stays whole
       ? `${formatMoney(nwChange, data.currency, { signed: true })} in\u00a090\u00a0days`
       : "Last 90 days";
-  const nwTone = nw?.leftOut.length
-    ? "warn"
-    : nwChange === null || nwChange === 0
-      ? undefined
-      : nwChange > 0
-        ? "good"
-        : "bad";
-
-  // At accessibility text sizes two figures can't share a line: stack them, each with its sentence, nothing cut off.
-  const stacked = useWindowDimensions().fontScale >= 1.35;
-  const openSpending = () => go(reportUrl("spending", { range: "this-month" }));
-  const openNetWorth = () => go(reportUrl("net-worth"));
-
-  const spending = (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityHint="Opens the spending report"
-      onPress={() => {
-        haptic.select();
-        openSpending();
-      }}
-      style={({ pressed }) => [styles.figureBlock, pressed && styles.dim]}
-    >
-      <Overline>{spentLabel}</Overline>
-      <Figure
-        text={shown ? formatMoney(shown.current, data.currency) : "—"}
-        currency={data.currency}
-        size={40}
-      />
-    </Pressable>
-  );
-
-  const netWorth = (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityHint="Opens the net worth report"
-      onPress={() => {
-        haptic.select();
-        openNetWorth();
-      }}
-      style={({ pressed }) => [
-        styles.netWorthPair,
-        pressed && styles.dim,
-      ]}
-    >
-      <View style={styles.figureBlockEnd}>
-        <Overline>{nwLabel}</Overline>
-        {/* Sits on the spending figure's baseline: same line box, bottom-aligned, less the larger figure's deeper descent. */}
-        <View style={{ minHeight: Math.round(48 * PixelRatio.getFontScale()), justifyContent: "flex-end", paddingBottom: 3 }}>
-          <Figure
-            text={nwLatest === null ? "—" : formatMoney(nwLatest, data.currency)}
-            currency={data.currency}
-            size={24}
-          />
-        </View>
-      </View>
-    </Pressable>
-  );
+  // two columns need the room: at larger text sizes each would be too narrow for its figures
+  const { fontScale } = useWindowDimensions();
+  const wide = useWideLayout() && fontScale < 1.2;
 
   const chart = byDay ? (
     <View style={styles.chart}>
@@ -547,61 +526,65 @@ function FinancialBrief({ data }: { data: HomeData }) {
     </View>
   ) : null;
 
+  const spending = (
+    <View style={styles.spending}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityHint="Opens the spending report"
+        onPress={() => {
+          haptic.select();
+          go(reportUrl("spending", { range: "this-month" }));
+        }}
+        style={({ pressed }) => [styles.figureBlock, pressed && styles.dim]}
+      >
+        <Overline>{spentLabel}</Overline>
+        <Figure text={shown ? formatMoney(shown.current, data.currency) : "—"} currency={data.currency} size={30} />
+        {sentence ? <Lede tone={sentence.tone}>{sentence.text}</Lede> : null}
+      </Pressable>
+      {chart}
+    </View>
+  );
+
+  const netWorth = (
+    <Item
+      title={nwLabel}
+      titleStyle={{ fontWeight: "600" }}
+      style={styles.netWorth}
+      subtitle={<Lede tone={nw?.leftOut.length ? "warn" : undefined} numberOfLines={2}>{nwSentence}</Lede>}
+      value={<Figure text={nwLatest === null ? "—" : formatMoney(nwLatest, data.currency)} currency={data.currency} size={22} />}
+      hint="Opens the net worth report"
+      onPress={() => {
+        haptic.select();
+        go(reportUrl("net-worth"));
+      }}
+    />
+  );
+
+  // Unfolded, what there is to do stands beside how the month is going, as a list does beside what it opens.
+  if (wide) {
+    return (
+      <View style={styles.wide}>
+        <View style={styles.half}>
+          <NeedsYouBlock data={data} />
+          <UpcomingBlock data={data} />
+          <DriversSection data={data} />
+        </View>
+        <View style={[styles.half, styles.beside]}>
+          {spending}
+          <PlanSection data={data} />
+          {netWorth}
+        </View>
+      </View>
+    );
+  }
   return (
     <Column gap={0}>
-      <View style={styles.lead}>
-        {stacked ? (
-          <View style={styles.stack}>
-            <View>
-              {spending}
-              {sentence ? <Lede tone={sentence.tone}>{sentence.text}</Lede> : null}
-            </View>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityHint="Opens the net worth report"
-              onPress={() => {
-                haptic.select();
-                openNetWorth();
-              }}
-              style={({ pressed }) => [styles.figureBlock, pressed && styles.dim]}
-            >
-              <Overline>{nwLabel}</Overline>
-              <Figure
-                text={nwLatest === null ? "—" : formatMoney(nwLatest, data.currency)}
-                currency={data.currency}
-                size={32}
-              />
-              <Lede tone={nwTone}>{nwSentence}</Lede>
-            </Pressable>
-          </View>
-        ) : (
-        <View>
-          <View style={styles.pair}>
-            {spending}
-            {netWorth}
-          </View>
-          <View style={styles.sentences}>
-            <View style={{ flex: 1, minWidth: 0 }}>
-              {sentence ? (
-                <Lede tone={sentence.tone} numberOfLines={2}>
-                  {sentence.text}
-                </Lede>
-              ) : null}
-            </View>
-            <View style={styles.nwSentence}>
-              <Lede tone={nwTone} numberOfLines={2}>
-                {nwSentence}
-              </Lede>
-            </View>
-          </View>
-        </View>
-        )}
-        {chart}
-      </View>
       <NeedsYouBlock data={data} />
+      {spending}
       <PlanSection data={data} />
-      <DriversSection data={data} />
+      {netWorth}
       <UpcomingBlock data={data} />
+      <DriversSection data={data} />
     </Column>
   );
 }
@@ -611,7 +594,7 @@ function FinancialBrief({ data }: { data: HomeData }) {
 // ---------------------------------------------------------------------------
 
 export function HomeScreen({ through }: { through?: string }) {
-  const { go, owner, settings, api, followBank, notify, suspended } =
+  const { go, editEntry, owner, settings, api, followBank, notify, suspended } =
     useMoney();
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
@@ -640,7 +623,7 @@ export function HomeScreen({ through }: { through?: string }) {
   const netWorthQ = useRead<NetWorthReport>(reads.netWorth);
   const subsQ = useRead<Subscriptions>(reads.subscriptions);
   const attentionQ = useRead<Attention>(reads.attention);
-  const uncatQ = useRead<{ total: number }>(reads.uncategorized);
+  const uncatQ = useRead<TransactionPage>(reads.uncategorized);
 
   // Owner-only connections (404s are harmless when unconfigured).
   const ebQ = useRead<EnableBankingStatus>(reads.enableBanking);
@@ -731,6 +714,8 @@ export function HomeScreen({ through }: { through?: string }) {
     bankLinks: ebQ.data?.links ?? [],
     connIssues,
     uncategorizedCount: uncatQ.data?.total ?? 0,
+    uncategorized: uncatQ.data?.items ?? [],
+    accounts: accountsQ.data ?? [],
     overspent,
     onConnectionAction,
     onAttentionAction,
@@ -748,7 +733,7 @@ export function HomeScreen({ through }: { through?: string }) {
         disabled: !accountsQ.data,
         onPress: () => {
           haptic.select();
-          go(canAddTransaction ? "/transactions/new" : "/accounts?add=choose");
+          canAddTransaction ? editEntry({}) : go("/accounts?add=choose");
         },
       },
     ],
@@ -773,44 +758,50 @@ export function HomeScreen({ through }: { through?: string }) {
 }
 
 const styles = StyleSheet.create({
-  lead: {
-    gap: 14,
+  spending: {
+    gap: 12,
     paddingHorizontal: MARGIN,
-    paddingTop: 2,
-  },
-  pair: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 16,
+    paddingTop: 22,
   },
   figureBlock: {
-    flex: 1,
-    minWidth: 0,
     gap: 2,
-  },
-  figureBlockEnd: {
-    minWidth: 0,
-    gap: 2,
-    alignItems: "flex-end",
-  },
-  sentences: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 16,
-  },
-  nwSentence: {
-    maxWidth: "46%",
-    alignItems: "flex-end",
-  },
-  netWorthPair: {
-    flexShrink: 1,
-    maxWidth: "46%",
   },
   chart: {
     gap: 6,
   },
-  stack: {
-    gap: 18,
+  firstTitle: {
+    paddingTop: 6,
+  },
+  netWorth: {
+    minHeight: 64,
+    marginTop: 18,
+  },
+  entryLine: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
+  entryAccount: {
+    fontSize: 14,
+    color: C.secondary,
+  },
+  sort: {
+    fontSize: 15,
+    fontWeight: "500",
+    color: C.tint,
+  },
+  wide: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+  },
+  half: {
+    flex: 1,
+    minWidth: 0,
+  },
+  beside: {
+    borderLeftWidth: StyleSheet.hairlineWidth,
+    borderLeftColor: C.separator,
+    paddingBottom: 24,
   },
   legend: {
     flexDirection: "row",

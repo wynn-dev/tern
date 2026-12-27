@@ -20,7 +20,8 @@ import { api, useAccounts } from "@/lib/client";
 import type { CalEvent } from "@/lib/types";
 import { changeEvent, useCalendarMap, useNow, usePrefetchAdjacentWeeks, useWeeks } from "@/lib/useCalendar";
 import { useSizeClass } from "@/lib/useSizeClass";
-import { usePlaces } from "@/components/PlaceButtons";
+import { placeButtons } from "@/components/PlaceButtons";
+import { openEvents } from "@/lib/openEvents";
 
 // its class typings predate React 19's: the component is the same
 const SegmentedControl = SegmentedControlClass as unknown as ComponentType<SegmentedControlProps>;
@@ -36,12 +37,6 @@ function initialGridWindow(anchor: number, columns: number) {
   const to = addDays(startOfWeek(addDays(anchor, columns + buf - 1)), 7);
   return { from, to };
 }
-
-/** An event, or a busy hour's list, in the sheet over the calendar. */
-export const openEvents = (events: CalEvent[]) => {
-  useCal.getState().setSheet(events);
-  router.push("/event");
-};
 
 /** The calendar's title, a button: the month picker (app/go-to.tsx). */
 function MonthButton({ title }: { title: string }) {
@@ -97,7 +92,6 @@ const CalendarChrome = memo(function CalendarChrome({
   setMode: (m: "days" | "agenda") => void;
   quickAdd: () => void;
 }) {
-  const places = usePlaces("calendar");
   const screenOptions = useMemo(
     () => ({
       title: headerTitle,
@@ -105,19 +99,15 @@ const CalendarChrome = memo(function CalendarChrome({
       // calendar there is no day to go to, so it's a plain title.
       headerTitle: none ? undefined : renderMonthTitle,
       headerLargeTitle: false,
-      headerTransparent: false,
-      headerBackTitle: "Inbox",
-      // opened as a place, straight on Mail, Mail beside it is the way back; over a thread, Back leads there
-      headerBackVisible: !places.onMail,
     }),
-    [headerTitle, none, places.onMail],
+    [headerTitle, none],
   );
   const segmentedValues = useMemo(() => ["Agenda", daysWord(columns)], [columns]);
   return (
     <>
       <Stack.Screen options={screenOptions} />
       {/* Mail, Calendar and Money first, where they are on Mail and Money; Calendar's own buttons after them */}
-      <Stack.Toolbar placement="left">{places.buttons()}</Stack.Toolbar>
+      <Stack.Toolbar placement="left">{placeButtons("calendar")}</Stack.Toolbar>
       <Stack.Toolbar placement="right">
         {/* how many days side by side: right on the calendar, as Fantastical has it; a pinch on the grid does the same */}
         <Stack.Toolbar.Menu hidden={none} icon="rectangle.split.3x1" accessibilityLabel="Days Shown">

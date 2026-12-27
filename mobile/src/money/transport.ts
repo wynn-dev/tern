@@ -3,7 +3,7 @@ import { serverUrl } from "@/lib/pairing";
 import type { CalEvent, Thread } from "@/lib/types";
 
 export type Access =
-  | { state: "linked"; context: string; role: Role; code?: string }
+  | { state: "linked"; context: string; role: Role; code?: string; checkedSave?: true }
   | { state: "unlinked" | "revoked"; phone?: { name: string; pairedAt: number } }
   | { state: "unavailable"; unlinkContext?: string; reason?: "transport" | "adoption" };
 export type ExportKind = "transactions" | "database";
@@ -22,10 +22,12 @@ export function protectedServer(server: string) {
 export function access(value: unknown): Access {
   const a = value as Partial<Access> | null;
   if (a?.state === "linked" && typeof a.context === "string" && a.context.trim()) {
-    if (a.role === "owner") return { state: "linked", context: a.context, role: "owner" };
+    // This Tern can refuse a save made on an entry that has changed since (session.ts); an older one refuses the check itself.
+    const checked = a.checkedSave === true ? { checkedSave: true as const } : {};
+    if (a.role === "owner") return { state: "linked", context: a.context, role: "owner", ...checked };
     // A ledger client's code in `tern money list`, so Money can name the exact `tern money owner` command.
     const code = typeof a.code === "string" && /^[a-f0-9]{12}$/.test(a.code) ? a.code : undefined;
-    return { state: "linked", context: a.context, role: "ledger", ...(code && { code }) };
+    return { state: "linked", context: a.context, role: "ledger", ...(code && { code }), ...checked };
   }
   if (a?.state === "revoked" || a?.state === "unlinked") {
     const phone = a.phone;

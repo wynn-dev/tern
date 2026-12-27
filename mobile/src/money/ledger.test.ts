@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Account, Transaction } from "../../../money/src/shared/types";
 import { decimal, minor, type Api, type RequestOptions } from "./data";
-import { accountGroups, changes, checkEntries, dayTotals, filterPeriod, deletion, filters, grouping, holdingSummary, subtotal, timeAxis, undoImport } from "./ledger";
+import { accountGroups, changes, checkEntries, dayTotals, deletion, entryForm, filterPeriod, filters, grouping, holdingSummary, mergeEntry, subtotal, timeAxis, undoImport } from "./ledger";
 
 test("the account chart spaces irregular valuations by date, not by sample count", () => {
   const history = ["2026-03-01", "2026-03-03", "2026-03-31"].map(date => ({ date, value: 100 }));
@@ -173,4 +173,36 @@ test("Custom Dates stays chosen on a range that matches a preset, so From and Th
   expect(filterPeriod(drilled, spans, true)).toBe("custom");
   expect(filterPeriod({}, spans, false)).toBe("any");
   expect(filterPeriod({ from: "2026-11-03" }, spans, false)).toBe("custom");
+});
+
+test("an edit resumed over a changed entry keeps what was typed, follows the rest, and names only real conflicts", () => {
+  const accounts = [{ id: 1, currency: "GBP", onBudget: true }, { id: 2, currency: "EUR", onBudget: true }] as Account[];
+  const entry = { ...row, accountId: 1, transferAccountId: null, transferAmount: null, transferId: null, amount: -1250, notes: "", categoryId: 3 };
+  const base = entryForm(entry, accounts);
+  expect(base).toMatchObject({ incoming: false, value: "12.50", received: "" });
+  const typed = { ...base, notes: "Train to Lee" };
+  // someone else's category survives, and isn't put back by this save
+  const other = mergeEntry(base, entryForm({ ...entry, categoryId: 8 }, accounts), typed, accounts);
+  expect(other).toEqual({ draft: { ...typed, categoryId: 8 }, conflicts: [] });
+  // the same field, changed to two things
+  const now = entryForm({ ...entry, notes: "Refunded", date: "2026-01-02" }, accounts);
+  expect(mergeEntry(base, now, typed, accounts)).toEqual({ draft: { ...now, notes: "Train to Lee" }, conflicts: ["notes"] });
+  expect(mergeEntry(base, now, typed, accounts, true).draft).toEqual(now);
+  // the same thing typed in both places is no conflict
+  expect(mergeEntry(base, entryForm({ ...entry, notes: "Train to Lee" }, accounts), typed, accounts).conflicts).toEqual([]);
+});
+
+test("a typed amount never lands on another account's currency, nor a picked category on a transfer", () => {
+  const accounts = [{ id: 1, currency: "GBP", onBudget: true }, { id: 2, currency: "EUR", onBudget: true }] as Account[];
+  const entry = { ...row, accountId: 1, transferAccountId: null, transferAmount: null, transferId: null, amount: -1250, categoryId: null };
+  const base = entryForm(entry, accounts);
+  const moved = entryForm({ ...entry, accountId: 2 }, accounts);
+  const amount = mergeEntry(base, moved, { ...base, value: "13" }, accounts);
+  expect(amount.conflicts).toEqual(["money"]);
+  expect(amount.draft).toMatchObject({ accountId: 1, value: "13" });
+  expect(mergeEntry(base, moved, { ...base, value: "13" }, accounts, true).draft).toMatchObject({ accountId: 2, value: "12.50" });
+  const transfer = entryForm({ ...entry, transferAccountId: 2, transferAmount: 1400, transferId: 77 }, accounts);
+  const picked = mergeEntry(base, transfer, { ...base, categoryId: 5 }, accounts);
+  expect(picked.conflicts).toEqual(["category"]);
+  expect(picked.draft).toEqual(transfer);
 });

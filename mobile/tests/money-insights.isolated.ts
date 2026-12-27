@@ -39,9 +39,10 @@ mock.module(`${insights}/charts.tsx`, () => ({
 }));
 const go = mock(() => {});
 const discard = mock(() => {});
+const editEntry = mock(() => {});
 const api = mock(async (path: string) => ({ total: path.includes("categoryId=2") ? 1 : 0 }));
-let bar: { items?: (string | { key: string; onPress?: () => void })[] } = {};
-const money = { settings: { currency: "GBP" }, owner: true, go, api, notify() {}, active: () => true };
+let bar: { title?: string; items?: (string | { key: string; onPress?: () => void })[] } = {};
+const money = { settings: { currency: "GBP" }, owner: true, go, editEntry, api, notify() {}, active: () => true };
 const data = new Map<string, unknown>();
 mock.module(`${root}/money/native.tsx`, () => ({
   useMoney: () => money, useRead: (path: string) => ({ data: data.get(path) }), useDirty() {}, discard,
@@ -49,9 +50,11 @@ mock.module(`${root}/money/native.tsx`, () => ({
   Page: "Page", Group: "Group", Row: "Row", Sheet: "Sheet", Field: "Field", IconButton: "IconButton", Button: "Button",
 }));
 mock.module(`${root}/money/design.tsx`, () => ({
-  AmountField: "AmountField", Figure: "Figure", Item: "Item", List: "List", SectionTitle: "SectionTitle", Share: "Share", TextAction: "TextAction",
+  AmountField: "AmountField", Figure: "Figure", InlineAction: "InlineAction", Item: "Item", List: "List", SectionTitle: "SectionTitle", Share: "Share", TextAction: "TextAction",
   Note: "Note", tone: {}, type: {}, MARGIN: 20, support: "#5B5B62", ContextMenu: "ContextMenu", DayHeader: "DayHeader",
+  EntryMark: "EntryMark", AccountName: "AccountName",
 }));
+mock.module(`${root}/money/category.tsx`, () => ({ CategorySheet: "CategorySheet" }));
 function barAction(key: string) {
   const item = bar.items?.find(entry => typeof entry !== "string" && entry.key === key);
   if (!item || typeof item === "string") throw new Error(`Missing bar item ${key}`);
@@ -107,7 +110,7 @@ test("Home add requires an open account and restricted attention has no live ret
   data.set("/accounts", [{ closed: false }]);
   home();
   barAction("add").onPress!();
-  expect(go).toHaveBeenLastCalledWith("/transactions/new");
+  expect(editEntry).toHaveBeenLastCalledWith({});
   money.owner = false;
   data.set("/attention", { items: [{ id: "ibkr", text: "Failed", who: "person", action: { label: "Retry", post: "/api/connections/ibkr/pull" } }] });
   const brief = child(find(home(), "FinancialBrief"));
@@ -115,6 +118,18 @@ test("Home add requires an open account and restricted attention has no live ret
   const row = find(needs(), "Item", "Failed");
   expect(row.props.onPress).toBeUndefined();
   expect(row.props.subtitle).toContain("computer");
+});
+
+test("Home lists the newest entries without a category and a tap sorts one there", () => {
+  const entry = (id: number) => ({ id, accountId: 1, accountName: "Current", date: "2026-12-20", amount: -8600, payeeName: "Ticketmaster", categoryId: null });
+  data.set("/accounts", [{ id: 1, currency: "GBP", closed: false }]);
+  data.set("/transactions?uncategorized=true&limit=3", { total: 12, items: [entry(1), entry(2), entry(3)] });
+  const needs = child(find(child(find(render(HomeScreen, {})(), "FinancialBrief"))(), "NeedsYouBlock"));
+  const rows = nodes(needs()).filter(node => node.type === "Item");
+  expect(rows.map(node => node.props.title)).toEqual(["Ticketmaster", "Ticketmaster", "Ticketmaster", "All 12 transactions to categorize"]);
+  rows[1].props.onPress();
+  expect(go).not.toHaveBeenCalled();
+  expect(find(needs(), "CategorySheet").props.row.id).toBe(2);
 });
 
 test("identical bank failures each have a named Retry for the right link", async () => {
@@ -293,6 +308,25 @@ test("a point picked on a longer report is dropped when a cached shorter one sho
   expect(find(cashFlow(), "Diverging").props.activeIndex).toBeNull();
 });
 
+test("a spending group opens as a page of its own, keeping the range, and is named in the bar", () => {
+  const search = { range: "this-year" as const };
+  const groups = [
+    { groupId: 4, name: "Everyday", amount: 7500, previous: 0, categories: [{ categoryId: 9, name: "Groceries", amount: 7500, previous: 0 }] },
+    { groupId: null, name: "Uncategorized", amount: 2500, previous: 0, categories: [{ categoryId: null, name: "Uncategorized", amount: 2500, previous: 0 }] },
+  ];
+  const report = { from: "2026-01-01", to: "2026-12-31", previousFrom: "2025-01-01", previousTo: "2025-12-31", months: 12, total: 10000, previousTotal: 0, groups };
+  const props = { report, search, accountIds: undefined, currency: "GBP", sortBy: "amount" };
+  data.set(`/reports/spending${reportApiQuery(reportQuery(search))}`, report);
+  const View = find(render(ReportScreen, { reportId: "spending", search })(), "SpendingView").type;
+  find(render(View, props)(), "Bars").props.rows[0].onPress();
+  expect(go).toHaveBeenLastCalledWith("/reports/spending?range=this-year&group=4");
+  const opened = render(View, { ...props, search: { ...search, group: 4 } })();
+  expect(find(opened, "Bars").props.rows.map((row: { label: string }) => row.label)).toEqual(["Groceries"]);
+  expect(find(opened, "Lead").props).toMatchObject({ figure: "£75.00", sentence: "75% of all spending" });
+  render(ReportScreen, { reportId: "spending", search: { ...search, group: 4 } })();
+  expect(bar?.title).toBe("Everyday");
+});
+
 test("a new empty group stays on Budget with a way to add its first category", () => {
   const empty = { name: "Travel", budgeted: 0, activity: 0, available: 0 };
   const month = data.get("/budget/2026-03") as { groups: unknown[] };
@@ -322,7 +356,7 @@ test("a large net worth change wraps onto a second line with \"in 90 days\" kept
   const brief = find(home(), "FinancialBrief");
   const netWorth = { missingRates: false, leftOut: [], accounts: [], points: [{ date: "2026-09-22", netWorth: 2_087_821 }, { date: "2026-12-21", netWorth: 117_016_290 }] };
   const shown = render(brief.type, { data: { ...brief.props.data, netWorth } })();
-  const line = nodes(shown).find(node => typeof node.type === "function" && node.type.name === "Lede" && String(node.props.children).includes("days"))!;
+  const line = find(shown, "Item", "Net worth").props.subtitle as Element;
   expect(line.props.children).toBe("+£1,149,284.69 in 90 days");
   expect(line.props.numberOfLines).toBe(2);
 });

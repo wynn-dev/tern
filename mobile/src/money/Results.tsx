@@ -1,16 +1,17 @@
 import Segments, { type SegmentedControlProps } from "@react-native-segmented-control/segmented-control";
 import { SymbolView } from "expo-symbols";
-import { useRef, type ComponentType, type ReactNode } from "react";
-import { ActivityIndicator, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type ScrollViewInstance } from "react-native";
+import { type ComponentType, type ReactNode } from "react";
+import { ActivityIndicator, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useStore } from "zustand";
-import { openEvents } from "@/app/calendar";
+import { router } from "expo-router";
+import { openEvents } from "@/lib/openEvents";
 import { C, GROUP_RADIUS } from "@/components/theme";
 import { eventKey, title, whenText } from "@/lib/calendar";
 import { listDate, participantsLine, subjectOf } from "@/lib/format";
 import { threadKey } from "@/lib/types";
-import type { createFind } from "./find";
 import { amountText, transactionDay } from "./format";
+import { useMoneyHost } from "./MoneyHost";
 import type { Access } from "./transport";
 
 const SegmentedControl = Segments as unknown as ComponentType<SegmentedControlProps>;
@@ -59,10 +60,11 @@ function Hit({ name, line, end, onPress }: { name: string; line: string; end?: s
   );
 }
 
-export function Results({ find }: { find: ReturnType<typeof createFind> }) {
-  const { text, results, access, scope } = useStore(find.store);
-  const list = useRef<ScrollViewInstance>(null);
-  const restore = useRef({ offset: find.position(), scope, text });
+export function Results() {
+  const { find, access: held } = useMoneyHost();
+  const { text, results, scope } = useStore(find.store);
+  const { access: last, suspended, trouble } = useStore(held.store);
+  const access = trouble ?? last;
   const q = text.trim();
   const index = scopes.indexOf(scope);
   const { bottom } = useSafeAreaInsets();
@@ -77,27 +79,18 @@ export function Results({ find }: { find: ReturnType<typeof createFind> }) {
         </View>
         <SegmentedControl values={labels} selectedIndex={index} onChange={e => find.scope(scopes[e.nativeEvent.selectedSegmentIndex])} />
       </View>
-      <ScrollView ref={list} automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled"
-        onScroll={event => find.remember(event.nativeEvent.contentOffset.y)} scrollEventThrottle={64}
-        onContentSizeChange={() => {
-          const saved = restore.current;
-          if (!saved.offset || scope !== saved.scope || text !== saved.text ||
-            ((scope === "all" || scope === "mail") && results.mail === undefined) ||
-            ((scope === "all" || scope === "calendar") && results.calendar === undefined) ||
-            ((scope === "all" || scope === "money") && access?.state === "linked" && results.money === undefined)) return;
-          list.current?.scrollTo({ y: saved.offset, animated: false });
-          saved.offset = 0;
-        }} contentContainerStyle={[styles.list, { paddingBottom: bottom + 18 }]}>
+      <ScrollView automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled"
+        contentContainerStyle={[styles.list, { paddingBottom: bottom + 18 }]}>
         {!q ? <Text style={styles.hint}>{scope === "all" ? "Search all mail and calendars, plus Money when linked." : `Only ${labels[index]} will be searched.`} Find doesn’t save searches.</Text> : null}
         {q && (scope === "all" || scope === "mail") ? <Section name="Mail" icon="envelope.fill" rows={results.mail === null ? null : results.mail?.map(t => (
-          <Hit key={threadKey(t)} name={subjectOf(t.subject)} line={participantsLine(t)} end={listDate(t.last_date)} onPress={() => find.read(t.account_id, t.thread_id)} />
+          <Hit key={threadKey(t)} name={subjectOf(t.subject)} line={participantsLine(t)} end={listDate(t.last_date)} onPress={() => router.push({ pathname: "/found", params: { account: t.account_id, thread: t.thread_id } })} />
         ))} /> : null}
         {q && (scope === "all" || scope === "calendar") ? <Section name="Calendar" icon="calendar" rows={results.calendar === null ? null : results.calendar?.map(e => (
           <Hit key={eventKey(e)} name={title(e)} line={whenText(e, true)} onPress={() => openEvents([e])} />
         ))} /> : null}
         {(q || (scope === "money" && moneyNotice(access))) && (scope === "all" || scope === "money") ? <Section name="Money" icon="creditcard.fill"
-          empty={moneyNotice(access)} retry={access?.state === "unavailable" ? find.refresh : undefined} rows={results.money?.map(t => (
-            <Hit key={t.id} name={t.title} line={transactionDay(t.date)} end={amountText(t)} onPress={() => void find.open(t.id)} />
+          empty={moneyNotice(access)} retry={access?.state === "unavailable" ? held.refresh : undefined} rows={suspended ? undefined : results.money?.map(t => (
+            <Hit key={t.id} name={t.title} line={transactionDay(t.date)} end={amountText(t)} onPress={async () => { if (await find.open(t.id)) router.push({ pathname: "/money-page", params: { path: `/transactions/${t.id}` } }); }} />
           ))} /> : null}
         {q && (scope === "all" || scope === "calendar") ? <Text style={styles.hint}>Nearest 10 events, from 30 days ago to a year ahead</Text> : null}
         {q && (scope === "all" || scope === "mail") ? <Text style={styles.hint}>Latest 10 emails, excluding Spam and Trash</Text> : null}
