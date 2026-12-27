@@ -1,5 +1,6 @@
 import type { Account, AccountValue, Holding, NewTransaction, Transaction, TransactionFilter, TransactionPage, TransactionPatch } from "../../../money/src/shared/types";
 import { decimal, type Api } from "./data";
+import { deletionCheck } from "./deletion";
 import { operation, type Role } from "./operation";
 
 export const grouping = ["Type", "Budget", "Currency"] as const;
@@ -144,7 +145,11 @@ function manual(row: Transaction) {
   return !row.startingBalance && !row.transferKept && row.importedId == null && row.importedPayee == null && row.bookedDate == null;
 }
 
-export async function deletion(api: Api, rows: Transaction[], role: Role) {
+/**
+ * What deleting `rows` takes with it, whether it can be undone, and the delete itself, sent once. Tern compares what was
+ * confirmed as it deletes when it can (`checked`); for an older one it's read again just before.
+ */
+export async function deletion(api: Api, rows: Transaction[], role: Role, checked: boolean) {
   const selected = new Map(rows.map(row => [row.id, row]));
   if (!rows.length || selected.size !== rows.length) throw new Error("The selection changed. Refresh and try again.");
   const outside = rows.filter(row => row.transferId && !selected.has(row.transferId));
@@ -182,11 +187,14 @@ export async function deletion(api: Api, rows: Transaction[], role: Role) {
     outside.length > extra ? "Separately recorded entries stay, unlinked." : "",
     rows.some(row => /^(er|h|pend):/.test(row.importedId ?? "")) ? "Deleted bank entries won’t return on sync." : "",
     !undo ? "This can’t be undone." : ""].filter(Boolean).join("\n");
+  const ids = [...selected.keys()];
+  const expected = checked ? deletionCheck([...rows, ...mirrors.values()]) : undefined;
   const commit = async (reload?: () => Promise<Transaction[]>) => {
+    if (expected) return void await api("/transactions", { method: "DELETE", body: { ids, expected } });
     const current = rows.length > 1 && reload ? await reload() : await Promise.all(rows.map(row => read(row.id)));
     checkEntries(rows, current);
     for (const other of mirrors.values()) checkEntries([other], [await read(other.id)]);
-    await api("/transactions", { method: "DELETE", body: { ids: [...selected.keys()] } });
+    await api("/transactions", { method: "DELETE", body: { ids } });
   };
   return { commit, count, undo, message };
 }

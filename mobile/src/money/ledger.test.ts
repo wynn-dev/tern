@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Account, Transaction } from "../../../money/src/shared/types";
+import { deletionCheck } from "../../../money/src/shared/deletion";
 import { wordSize } from "./format";
 import { decimal, minor, type Api, type RequestOptions } from "./data";
 import { accountGroups, changes, checkEntries, dayTotals, deletion, entryForm, filterPeriod, filters, grouping, holdingSummary, mergeEntry, subtotal, timeAxis, undoImport } from "./ledger";
@@ -54,7 +55,7 @@ function fixture(...responses: unknown[]) {
 
 test("Undo sends only editable fields and keeps pending amounts and explicit null categories", async () => {
   const { calls, api } = fixture();
-  const plan = await deletion(api, [row], "ledger");
+  const plan = await deletion(api, [row], "ledger", false);
   await plan.undo?.();
   expect(calls).toEqual([["/transactions", { method: "POST", body: [{ accountId: 1, amount: -300, categoryId: null,
     payeeId: 3, date: row.date, notes: row.notes, status: "pending" }] }]]);
@@ -64,7 +65,7 @@ test("one imported, linked or opening row makes the entire selection irreversibl
   const { calls, api } = fixture();
   for (const data of [{ importedId: "er:20" }, { importedId: "h:1" }, { importedId: "pend:3" }, { importedId: "csv:3" },
     { importedPayee: "Market" }, { bookedDate: row.date }, { startingBalance: true }, { ...first, transferKept: true }]) {
-    const plan = await deletion(api, [row, { ...row, ...data, id: 4 }], "owner");
+    const plan = await deletion(api, [row, { ...row, ...data, id: 4 }], "owner", false);
     expect(plan.undo).toBeUndefined();
     expect(plan.message).toContain("can’t be undone");
     if (data.importedId && !data.importedId.startsWith("csv")) expect(plan.message).toContain("won’t return on sync");
@@ -85,7 +86,7 @@ test("confirmation requires the exact rows again, not a match by payee or amount
 test("generated transfer Undo restores the categorized leg and FX amount only once, even from its opposite side", async () => {
   for (const rows of [[first], [first, second], [second, first]]) {
     const { api, calls } = fixture(second);
-    const plan = await deletion(api, rows, "owner");
+    const plan = await deletion(api, rows, "owner", false);
     expect(plan.count).toBe(2);
     expect(plan.message.includes("Also deletes")).toBe(rows.length === 1);
     if (rows.length === 1) expect(calls[0][0]).toBe("/transactions/9");
@@ -97,7 +98,7 @@ test("generated transfer Undo restores the categorized leg and FX amount only on
 
 test("an edit to the unselected transfer leg during confirmation stops the entire deletion", async () => {
   const { api, calls } = fixture(second, first, { ...second, categoryId: 6 });
-  const plan = await deletion(api, [first], "ledger");
+  const plan = await deletion(api, [first], "ledger", false);
   await expect(plan.commit()).rejects.toThrow("entry changed");
   expect(calls.every(([, options]) => !options)).toBe(true);
 });
@@ -105,14 +106,37 @@ test("an edit to the unselected transfer leg during confirmation stops the entir
 test("linked entries stay unlinked unless selected, and a changed leg cannot be guessed from fields", async () => {
   const { api } = fixture({ ...second, id: 90 });
   const linked = { ...first, transferKept: true };
-  const plan = await deletion(api, [linked], "owner");
+  const plan = await deletion(api, [linked], "owner", false);
   expect(plan.count).toBe(1);
   expect(plan.message).toContain("stay, unlinked");
   expect(plan.undo).toBeUndefined();
-  const both = await deletion(api, [linked, { ...second, transferKept: true }], "owner");
+  const both = await deletion(api, [linked, { ...second, transferKept: true }], "owner", false);
   expect(both.message).not.toContain("stay, unlinked");
   expect(both.undo).toBeUndefined();
-  await expect(deletion(api, [first], "ledger")).rejects.toThrow("transfer changed");
+  await expect(deletion(api, [first], "ledger", false)).rejects.toThrow("transfer changed");
+});
+
+test("a Tern that checks a delete gets what was confirmed, once, with nothing read again", async () => {
+  const other = { ...row, id: 21 };
+  for (const [rows, ids, taken] of [
+    [[row], [8], [row]], [[row, other], [8, 21], [row, other]],
+    [[first], [8], [first, second]], [[first, second], [8, 9], [first, second]],
+    // the other side was recorded on its own, so it stays
+    [[{ ...first, transferKept: true }], [8], [{ ...first, transferKept: true }]],
+  ] as [Transaction[], number[], Transaction[]][]) {
+    const { api, calls } = fixture(...(taken.length > rows.length ? [second] : []));
+    const plan = await deletion(api, rows, "ledger", true);
+    const before = calls.length;
+    await plan.commit(async () => { throw new Error("read again"); });
+    expect(calls.slice(before)).toEqual([["/transactions", { method: "DELETE", body: { ids, expected: deletionCheck(taken) } }]]);
+  }
+});
+
+test("a Tern that can't check a delete is never sent the check, which it would ignore", async () => {
+  const { api, calls } = fixture(second, first, second);
+  await (await deletion(api, [first], "ledger", false)).commit();
+  expect(calls.map(([path, init]) => [path, init?.body])).toEqual([["/transactions/9", undefined], ["/transactions/8", undefined],
+    ["/transactions/9", undefined], ["/transactions", { ids: [8] }]]);
 });
 
 test("whole-import Undo reads all pages before deleting only exact created ids in one operation", async () => {
