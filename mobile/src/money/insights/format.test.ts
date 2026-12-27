@@ -31,6 +31,7 @@ describe("insights format", () => {
     expect(currencyDigits("JPY")).toBe(0);
     expect(formatMoney(12345, "GBP")).toBe("£123.45");
     expect(formatMoney(-12345, "GBP")).toBe("−£123.45");
+    expect(formatMoney(-0, "GBP")).toBe("£0.00");
     expect(formatMoney(12345, "GBP", { signed: true })).toBe("+£123.45");
     expect(formatMoney(-12345, "GBP", { signed: true })).toBe("−£123.45");
     expect(formatMoney(0, "GBP", { signed: true })).toBe("£0.00");

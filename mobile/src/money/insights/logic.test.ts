@@ -8,6 +8,9 @@ import {
   attentionPostPath,
   assignDelta,
   budgetCarry,
+  budgetLine,
+  budgetShare,
+  budgetSums,
   budgetMonthsFromLines,
   budgetShortfalls,
   collectConnectionIssues,
@@ -545,4 +548,27 @@ describe("insights domain logic", () => {
       expect(source.toLowerCase()).not.toContain("florin");
     }
   });
+});
+
+it("a category's line adds up to what it has left, carryover included", () => {
+  // Utilities, €107.13 spent of a €110.00 plan with €191.34 left: €188.47 came in from the months before
+  const utilities = { budgeted: 11000, activity: -10713, available: 19134 };
+  expect(budgetCarry(utilities)).toBe(18847);
+  expect(budgetLine(utilities, "EUR")).toBe("€107.13 of €110.00 + €188.47 carried\u00a0in");
+  expect(budgetShare(utilities)).toBeCloseTo(10713 / 29847);
+  expect(budgetLine({ budgeted: 125000, activity: -125000, available: 0 }, "EUR")).toBe("€1,250.00 of €1,250.00");
+  expect(budgetLine({ budgeted: 0, activity: -500, available: 1500 }, "EUR")).toBe("€5.00 of €20.00 carried\u00a0in");
+  expect(budgetLine({ budgeted: 0, activity: -500, available: -500 }, "EUR")).toBe("€5.00 spent, nothing planned");
+  expect(budgetLine({ budgeted: 0, activity: 0, available: 0 }, "EUR")).toBe("Nothing planned");
+  // carryover moved out to another category leaves a plan below zero
+  expect(budgetLine({ budgeted: -3000, activity: 0, available: 1000 }, "EUR")).toBe("€0.00 spent, −€30.00 planned, €40.00 carried\u00a0in");
+  expect(budgetShare({ budgeted: 1000, activity: -1500, available: -500 })).toBe(1);
+});
+
+it("the month's two figures each come out of their own sums", () => {
+  const month = { income: 420000, budgeted: 371800, activity: -519417, available: 1903484, toBudget: -2456331, lastMonthOverspent: 5000 };
+  const { before, carried } = budgetSums(month);
+  expect(before - month.lastMonthOverspent + month.income - month.budgeted).toBe(month.toBudget);
+  expect(carried).toBe(2051101);
+  expect(carried + month.budgeted + month.activity).toBe(month.available);
 });

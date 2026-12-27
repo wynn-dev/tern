@@ -559,6 +559,35 @@ export function budgetCarry(row: Pick<BudgetCategory, "available" | "budgeted" |
   return row.available - row.budgeted - row.activity;
 }
 
+/**
+ * How a month's two figures come about, from what the month already says. `carried` is what categories brought in from
+ * last month: carried + planned - spent = left in them. `before` is what wasn't planned yet when the month began (less
+ * than nothing when more was planned than had come in): before - last month's shortfall + income - planned = toBudget.
+ */
+export function budgetSums(month: Pick<BudgetMonth, "available" | "budgeted" | "activity" | "toBudget" | "income" | "lastMonthOverspent">) {
+  return {
+    carried: budgetCarry(month),
+    before: month.toBudget - month.income + month.budgeted + month.lastMonthOverspent,
+  };
+}
+
+/** What a category had this month and what went, in one line that adds up to what's left beside it. */
+export function budgetLine(row: Pick<BudgetCategory, "available" | "budgeted" | "activity">, currency: string): string {
+  const spent = formatMoney(-row.activity, currency);
+  const carry = budgetCarry(row);
+  const planned = formatMoney(row.budgeted, currency);
+  if (row.budgeted < 0) return `${spent} spent, ${planned} planned, ${formatMoney(carry, currency)} carried\u00a0in`;
+  if (carry !== 0) return `${spent} of ${row.budgeted ? `${planned} + ` : ""}${formatMoney(carry, currency)} carried\u00a0in`;
+  if (row.budgeted) return `${spent} of ${planned}`;
+  return row.activity ? `${spent} spent, nothing planned` : "Nothing planned";
+}
+
+/** The share of what a category had (its plan and what it carried in) that is spent. */
+export function budgetShare(row: Pick<BudgetCategory, "available" | "budgeted" | "activity">): number {
+  const had = row.available - row.activity;
+  return row.available < 0 ? 1 : had > 0 ? Math.max(0, -row.activity) / had : 0;
+}
+
 export function isPlanDraftDirty(
   draft: string | undefined,
   budgeted: number,
