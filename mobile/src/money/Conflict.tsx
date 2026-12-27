@@ -42,7 +42,10 @@ export function EntryConflict({ parts, current, draft, accounts, category, keep,
       <Text style={[type.headline, { flex: 1 }]}>Changed since you started</Text>
     </View>
     {parts.map(part => {
-      const [now, mine] = [describe(part, current, accounts, category), describe(part, draft, accounts, category)];
+      const now = describe(part, current, accounts, category);
+      const own = describe(part, draft, accounts, category);
+      // the same category both here and there, on a transfer moved to where it may be cleared
+      const mine = part === "category" && own === now && now !== "None" ? `${own}, if this transfer takes one` : own;
       return <View key={part} accessible accessibilityLabel={`${names[part]}. Now ${now}. Yours ${mine}.`} style={styles.part}>
         <Text style={styles.name}>{names[part]}</Text>
         {side("Now", now)}

@@ -345,6 +345,32 @@ test("an edit on the iPhone that makes a transfer never saves over a payee or ca
   }
 });
 
+test("a transfer moved on the iPhone asks about a category corrected elsewhere, even to an account it still reads as off the budget", async () => {
+  const add = async (name: string, onBudget: boolean): Promise<number> => (await owner("POST", "/accounts", { name, type: "checking", onBudget })).id;
+  const [current, loan] = [await add("Current", true), await add("Loan", false)];
+  const { id: groupId } = await owner("POST", "/category-groups", { name: "Everyday" });
+  const [first, corrected] = [await owner("POST", "/categories", { name: "Food", groupId }), await owner("POST", "/categories", { name: "Home", groupId })];
+  const api = (path: string, options?: { method?: string; body?: unknown }) => owner(options?.method ?? "GET", path, options?.body);
+  for (const [was, picked] of [[null, null], [first.id, null], [first.id, first.id], [first.id, corrected.id]] as const) for (const give of [false, true]) {
+    const fund = await add("Fund", false);
+    const row: Transaction = await owner("POST", "/transactions", { accountId: current, transferAccountId: loan, date: "2026-04-04", amount: -600, categoryId: was });
+    // read before the account joined the budget
+    const accounts: Account[] = await owner("GET", "/accounts");
+    await owner("PATCH", `/accounts/${fund}`, { onBudget: true });
+    const now: Transaction = await owner("PATCH", `/transactions/${row.id}`, { categoryId: corrected.id });
+    const [before, after] = [entryForm(row, accounts), entryForm(now, accounts)];
+    const draft = { ...before, transferId: fund, received: "", categoryId: picked, notes: "Rent" };
+    const asked = mergeEntry(before, after, draft, accounts);
+    expect(asked.conflicts).toEqual(["category"]);
+    const chosen = give ? mergeEntry(before, after, draft, accounts, true).draft : asked.draft;
+    expect(mergeEntry(after, after, chosen, accounts).conflicts).toEqual([]);
+    await saveEntry(api as never, true, now, changes(now, { accountId: chosen.accountId!, date: chosen.date, amount: -600, notes: chosen.notes,
+      categoryId: chosen.categoryId, status: now.status, transferAccountId: chosen.transferId! }));
+    expect(await owner("GET", `/transactions/${row.id}`)).toMatchObject(give ?
+      { categoryId: corrected.id, transferAccountId: loan, notes: "Rent" } : { categoryId: null, transferAccountId: fund, notes: "Rent" });
+  }
+});
+
 test("a delete confirmed on what an edit replaces at the same moment never takes the edit with it", async () => {
   const account = await owner("POST", "/accounts", { name: "Current", type: "checking" });
   const savings = await owner("POST", "/accounts", { name: "Savings", type: "savings" });
