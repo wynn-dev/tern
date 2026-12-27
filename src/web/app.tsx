@@ -163,7 +163,7 @@ function ShortcutsDialog() {
   const { helpOpen, set } = useStore();
   return (
     <Dialog open={helpOpen} onOpenChange={(o) => set({ helpOpen: o })}>
-      <DialogContent className="sm:max-w-[440px]">
+      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-[440px]">
         <DialogTitle>Keyboard shortcuts</DialogTitle>
         <div className="-mt-1 divide-y">
           {SHORTCUTS.map(([k, label]) => (

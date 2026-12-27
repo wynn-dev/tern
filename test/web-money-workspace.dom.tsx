@@ -727,6 +727,24 @@ test("Money's settings open from Tern's Settings, and Money's sidebar lists them
   expect(row("Payees")!.getAttribute("aria-current")).toBe("page");
 });
 
+test("closing the shortcuts list or Settings gives Money the keyboard back, and Mail keeps it", async () => {
+  await setup();
+  await click("Money");
+  const money = document.querySelector('section[aria-label="Money"]');
+  for (const dialog of ["helpOpen", "settingsOpen"] as const) {
+    await act(async () => useStore.getState().set({ [dialog]: true }));
+    (document.activeElement as HTMLElement | null)?.blur();
+    await act(async () => useStore.getState().set({ [dialog]: false }));
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    expect(document.activeElement).toBe(money);
+  }
+  await act(async () => row("Calendar")!.click());
+  await act(async () => useStore.getState().set({ helpOpen: true }));
+  await act(async () => useStore.getState().set({ helpOpen: false }));
+  expect(document.activeElement).not.toBe(money);
+  useStore.setState({ view: "inbox", selected: null });
+});
+
 test("a narrow window folds Tern's sidebar into a drawer with the same places", async () => {
   const media = g.matchMedia;
   g.matchMedia = (query: string) => ({ matches: query.includes("768"), addEventListener() {}, removeEventListener() {} });
