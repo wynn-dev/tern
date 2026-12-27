@@ -11,7 +11,17 @@ import { undoLastSend } from "@/lib/outbox";
 
 export const GOTO: Record<string, string> = { i: "inbox", r: "needs-reply", s: "starred", t: "sent", d: "drafts", a: "all", "!": "spam", "#": "trash", c: "calendar" };
 
-export const SHORTCUTS: [string, string][] = [
+type Shortcuts = [string, string][];
+const GOING: Shortcuts = [
+  ["G then I · R · S · T · D · A · ! · #", "Go to Inbox, Needs reply, Starred, Sent, Drafts, All, Spam, Trash"],
+  ["G then C", "Go to Calendar"],
+  ["G then M", "Go to Money, or its Home"],
+  ["G then L · B · O · P · U · Y", "Money: Transactions, Budget, Accounts, Reports, Subscriptions, Activity"],
+];
+const HELP: Shortcuts = [[",", "Settings"], ["?", "This list"]];
+const FIND = typeof navigator !== "undefined" && navigator.platform?.includes("Mac") ? "⌘ ⇧ F" : "Ctrl ⇧ F";
+
+export const SHORTCUTS: Shortcuts = [
   ["J / K", "Next / previous conversation"],
   ["Enter / O", "Open"],
   ["Esc", "Close"],
@@ -29,18 +39,33 @@ export const SHORTCUTS: [string, string][] = [
   ["F", "Forward"],
   ["C", "New message"],
   ["/", "Search mail"],
-  [typeof navigator !== "undefined" && navigator.platform?.includes("Mac") ? "⌘ ⇧ F" : "Ctrl ⇧ F", "Find in Mail, Calendar and Money"],
+  [FIND, "Find in Mail, Calendar and Money"],
   ["⌘ K", "Command menu"],
-  ["G then I · R · S · T · D · A · ! · #", "Go to Inbox, Needs reply, Starred, Sent, Drafts, All, Spam, Trash"],
-  ["G then C", "Go to Calendar"],
-  ["G then M", "Go to Money, or its Home"],
-  ["G then L · B · O · P · U · Y", "Money: Transactions, Budget, Accounts, Reports, Subscriptions, Activity"],
+  ...GOING,
   ["← / →", "Calendar: a day back / on (⇧: the days shown; in the agenda, a week)"],
   ["1–5 · 7", "Calendar: days side by side"],
   ["T · W · A", "Calendar: today, days, agenda"],
   ["Y · M · N", "Answer an invite: yes, maybe, no"],
-  [",", "Settings"],
-  ["?", "This list"],
+  ...HELP,
+];
+
+/** The same list in Money: the keys of its entries, then the ones that work everywhere. */
+export const MONEY_SHORTCUTS: Shortcuts = [
+  ["J / K", "Next / previous entry"],
+  ["Enter", "Open"],
+  ["E", "Edit the open entry’s memo"],
+  ["L", "Category of the open or selected entries"],
+  ["⌘ Enter / Ctrl Enter", "Save"],
+  ["Esc", "Close. An unsaved edit is kept"],
+  ["N", "New entry"],
+  ["X", "Select"],
+  ["#", "Delete"],
+  ["Z", "Undo"],
+  ["/", "Search this page"],
+  [`${FIND} / ⌘ K`, "Find in Mail, Calendar and Money"],
+  ["C", "New message"],
+  ...GOING,
+  ...HELP,
 ];
 
 /** A focused control that Enter (or Space) activates by itself: the browser's click must not be cancelled. */
