@@ -16,6 +16,13 @@ export function valuedDay(date: string, now = Date.now()) {
   return dayLabel(day, { day: "numeric", month: "short", year });
 }
 
+/** The largest size, up to `size`, at which no single word of a heading is wider than `width`: a name wraps, never breaks. */
+export function wordSize(text: string, size: number, width: number | undefined, scale: number) {
+  const longest = Math.max(1, ...text.split(/[\s-]+/).map(word => word.length));
+  // bold letters average a little over half their size across
+  return width ? Math.max(14, Math.min(size, Math.floor(width / (longest * 0.58 * scale)))) : size;
+}
+
 export function amountText({ amount, currency }: Transaction) {
   const format = new Intl.NumberFormat("en-US", { style: "currency", currency, signDisplay: "exceptZero" });
   const units = amount / 10 ** (format.resolvedOptions().maximumFractionDigits ?? 2);

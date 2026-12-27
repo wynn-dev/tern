@@ -1,7 +1,7 @@
 import { SymbolView } from "expo-symbols";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
+import { Alert, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { haptic } from "@/lib/haptics";
 import { C } from "@/components/theme";
 import type { HistoryLine } from "../../../money/src/shared/activity";
@@ -10,7 +10,7 @@ import { CategorySheet, useCategories, useCategorize, useLastCategory, useWaitin
 import { EntryConflict } from "./Conflict";
 import { ChoiceSheet, confirm, DateRow, Picker, SwitchRow, useAction, useDebounce } from "./Controls";
 import { decimal, minor, search, today } from "./data";
-import { transactionDay } from "./format";
+import { transactionDay, wordSize } from "./format";
 import { formatDayTime } from "./insights/format";
 import { sourceName } from "./insights/logic";
 import { changes, deletion, entryForm, mergeEntry, sameEntry, takesCategory, transactionTitle } from "./ledger";
@@ -211,6 +211,8 @@ function Lead({ mark, title, line, warn, value, icon, label, hint, onPress }: {
 export function Entry({ id, close, split }: { id: number; close?: () => void; split?: boolean }) {
   const { go, back, find, format, editEntry } = useMoney();
   const [picking, pick] = useState(false);
+  const { fontScale } = useWindowDimensions();
+  const [width, setWidth] = useState<number>();
   const accounts = useRead<Account[]>("/accounts");
   const entry = useRead<Transaction>(`/transactions/${id}`);
   const history = useRead<HistoryLine[]>(`/activity/transactions/${id}`);
@@ -233,6 +235,7 @@ export function Entry({ id, close, split }: { id: number; close?: () => void; sp
   // the account went away (deleted here or on the computer) while this entry was still cached
   if (!unit) return <Load error={new Error("This transaction’s account no longer exists.")} retry={() => { void entry.refetch(); void accounts.refetch(); }} />;
   const name = transactionTitle(row);
+  const size = wordSize(name, 26, width, Math.min(fontScale, 1.8));
   const transfer = !!row.transferId;
   // with an edit of it waiting, a category picked here is part of that edit
   const picked = edit?.form && edit.form.categoryId !== row.categoryId;
@@ -240,11 +243,15 @@ export function Entry({ id, close, split }: { id: number; close?: () => void; sp
   const categoryName = picked ? category?.name : row.categoryName;
   const bank = [["From bank", row.importedPayee?.trim().toLowerCase() !== name.trim().toLowerCase() && row.importedPayee], ["Booked", row.bookedDate && transactionDay(row.bookedDate)]].filter((line): line is [string, string] => !!line[1]);
   return <Page bare>
-    <View style={styles.head}>
-      <View style={styles.title}>
-        <Text accessibilityRole="header" style={[styles.payee, split && name.split(/\s/).some(word => word.length > 12) && styles.long]} maxFontSizeMultiplier={1.8}>{name}</Text>
-        {split && <View style={styles.close}><IconButton title="Close" icon="xmark" onPress={close!} /></View>}
-      </View>
+    {/* on its own page these are in the bar; beside the register the bar is the register's, and the name keeps the pane's width */}
+    {split && <View style={styles.tools}>
+      <IconButton title="Edit" icon="pencil" onPress={() => editEntry({ row })} />
+      <IconButton title="Delete Transaction" icon="trash" onPress={() => remove([row], close ?? back)} />
+      <View style={{ flex: 1 }} />
+      <IconButton title="Close" icon="xmark" onPress={close!} />
+    </View>}
+    <View style={[styles.head, split && { paddingTop: 0 }]} onLayout={event => setWidth(event.nativeEvent.layout.width - 2 * MARGIN)}>
+      <Text accessibilityRole="header" style={[styles.payee, { fontSize: size, lineHeight: size * 1.2 }]} maxFontSizeMultiplier={1.8}>{name}</Text>
       <View style={styles.amount}>
         <Figure text={format(row.amount, unit, true)} currency={unit} size={28} color={row.amount > 0 && !transfer ? tone.positive : C.label} style={{ flexShrink: 1 }} />
         {row.status === "pending" && <View accessible style={styles.pending}>
@@ -292,12 +299,6 @@ export function Entry({ id, close, split }: { id: number; close?: () => void; sp
     </View>}
     <View style={styles.actions}>
       <InlineAction title="Find Receipt" icon="envelope" onPress={() => find(name)} />
-      <View style={{ flex: 1 }} />
-      {/* on its own page these are in the bar; beside the register the bar is the register's */}
-      {split && <View style={{ flexDirection: "row", marginRight: -12 }}>
-        <IconButton title="Edit" icon="pencil" onPress={() => editEntry({ row })} />
-        <IconButton title="Delete Transaction" icon="trash" onPress={() => remove([row], close ?? back)} />
-      </View>}
     </View>
     {history.data?.length ? <>
       <Text accessibilityRole="header" style={styles.history}>History</Text>
@@ -310,12 +311,10 @@ export function Entry({ id, close, split }: { id: number; close?: () => void; sp
 
 const styles = StyleSheet.create({
   head: { paddingHorizontal: MARGIN, paddingTop: 8, paddingBottom: 10, gap: 4 },
-  title: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
-  close: { marginTop: -7, marginRight: -12 },
+  // the icons' own edges sit on the page's margin
+  tools: { flexDirection: "row", paddingHorizontal: MARGIN - 12 },
   // the reader's subject line
-  payee: { flex: 1, fontSize: 26, lineHeight: 31, fontWeight: "700", letterSpacing: -0.5, color: C.label },
-  // a word the pane would otherwise break in two
-  long: { fontSize: 21, lineHeight: 27 },
+  payee: { fontWeight: "700", letterSpacing: -0.5, color: C.label },
   amount: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 10, rowGap: 4 },
   pending: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 9, paddingVertical: 3, borderRadius: 12, backgroundColor: C.fill },
   where: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 12, rowGap: 4, marginTop: 4 },

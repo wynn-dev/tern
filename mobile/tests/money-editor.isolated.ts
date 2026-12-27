@@ -19,6 +19,7 @@ const hooks = {
 mock.module("react", () => ({ ...react, ...hooks, default: { ...react, ...hooks } }));
 mock.module("react-native", () => ({
   StyleSheet: { create: (styles: unknown) => styles }, Pressable: "Pressable", View: "View", Text: "Text", Alert: { alert() {} },
+  useWindowDimensions: () => ({ fontScale: 1 }),
 }));
 mock.module("expo-symbols", () => ({ SymbolView: "SymbolView" }));
 let live: { data?: unknown; error?: unknown } = {};

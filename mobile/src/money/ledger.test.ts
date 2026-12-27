@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Account, Transaction } from "../../../money/src/shared/types";
+import { wordSize } from "./format";
 import { decimal, minor, type Api, type RequestOptions } from "./data";
 import { accountGroups, changes, checkEntries, dayTotals, deletion, entryForm, filterPeriod, filters, grouping, holdingSummary, mergeEntry, subtotal, timeAxis, undoImport } from "./ledger";
 
@@ -205,4 +206,18 @@ test("a typed amount never lands on another account's currency, nor a picked cat
   const picked = mergeEntry(base, transfer, { ...base, categoryId: 5 }, accounts);
   expect(picked.conflicts).toEqual(["category"]);
   expect(picked.draft).toEqual(transfer);
+});
+
+test("an entry's name shrinks only as far as its longest word needs, at larger text too", () => {
+  expect(wordSize("Ticketmaster", 26, undefined, 1)).toBe(26);
+  expect(wordSize("Ticketmaster", 26, 240, 1)).toBe(26);
+  // many short words wrap at full size
+  expect(wordSize("Bakers and Roasters by the Sarphatipark", 26, 240, 1)).toBe(26);
+  for (const [name, scale] of [["Bezorgrestaurant Amsterdam", 1], ["Ticketmaster", 1.8], ["Arbeitsunfähigkeitsversicherung", 1]] as const) {
+    const size = wordSize(name, 26, 240, scale);
+    expect(size).toBeLessThan(26);
+    expect(size).toBeGreaterThanOrEqual(14);
+  }
+  // a word no size would fit still stays readable
+  expect(wordSize("x".repeat(80), 26, 240, 1.8)).toBe(14);
 });
