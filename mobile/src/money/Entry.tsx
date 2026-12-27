@@ -6,7 +6,7 @@ import { haptic } from "@/lib/haptics";
 import { C } from "@/components/theme";
 import type { HistoryLine } from "../../../money/src/shared/activity";
 import type { Account, NewTransaction, Page as Result, Payee, Transaction, TransactionPage } from "../../../money/src/shared/types";
-import { CategorySheet, useCategories, useCategorize } from "./category";
+import { CategorySheet, useCategories, useCategorize, useLastCategory } from "./category";
 import { ChoiceSheet, confirm, DateRow, Picker, SwitchRow, useAction, useDebounce } from "./Controls";
 import { decimal, minor, search, today } from "./data";
 import { transactionDay } from "./format";
@@ -166,13 +166,6 @@ function Lead({ mark, title, line, warn, value, icon, label, hint, onPress }: {
     <View accessible accessibilityLabel={label} style={styles.leadRow}>{body}</View>;
 }
 
-/** What this payee was put under last time, offered while the entry has no category. */
-function useLastCategory(row: Transaction | undefined, wanted: boolean) {
-  const { data } = useRead<TransactionPage>(wanted && row?.payeeId ? `/transactions?payeeId=${row.payeeId}&limit=5` : null);
-  const last = data?.items.find(item => item.id !== row?.id && item.categoryId != null && item.categoryName);
-  return last ? { id: last.categoryId, name: last.categoryName! } : undefined;
-}
-
 /**
  * An entry, read as a message is: who, how much, whose account and when, then its category (changed right here), your
  * note, what the bank sent, and its history.
@@ -189,7 +182,7 @@ export function Entry({ id, close, split }: { id: number; close?: () => void; sp
   const { assign, busy } = useCategorize();
   const row = entry.data;
   const takes = !!row && !!accounts.data && takesCategory(accounts.data, row.accountId, row.transferAccountId);
-  const last = useLastCategory(row, takes && row?.categoryId == null && !row?.transferId);
+  const last = useLastCategory(takes ? row : undefined);
   // its own bar, folded or on its own; beside the register unfolded the bar stays the register's
   useBar(split || !row || !accounts.data?.some(item => item.id === row.accountId) ? null : { title: "", items: [
     { key: "delete", label: "Delete Transaction", icon: "trash", onPress: () => remove([row], close ?? back) },

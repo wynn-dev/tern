@@ -51,7 +51,9 @@ mock.module(`${root}/money/native.tsx`, () => ({
 mock.module(`${root}/money/design.tsx`, () => ({
   AmountField: "AmountField", Figure: "Figure", Item: "Item", List: "List", SectionTitle: "SectionTitle", Share: "Share", TextAction: "TextAction",
   Note: "Note", tone: {}, type: {}, MARGIN: 20, support: "#5B5B62", ContextMenu: "ContextMenu", DayHeader: "DayHeader",
+  EntryMark: "EntryMark", AccountName: "AccountName",
 }));
+mock.module(`${root}/money/category.tsx`, () => ({ CategorySheet: "CategorySheet" }));
 function barAction(key: string) {
   const item = bar.items?.find(entry => typeof entry !== "string" && entry.key === key);
   if (!item || typeof item === "string") throw new Error(`Missing bar item ${key}`);
@@ -115,6 +117,18 @@ test("Home add requires an open account and restricted attention has no live ret
   const row = find(needs(), "Item", "Failed");
   expect(row.props.onPress).toBeUndefined();
   expect(row.props.subtitle).toContain("computer");
+});
+
+test("Home lists the newest entries without a category and a tap sorts one there", () => {
+  const entry = (id: number) => ({ id, accountId: 1, accountName: "Current", date: "2026-12-20", amount: -8600, payeeName: "Ticketmaster", categoryId: null });
+  data.set("/accounts", [{ id: 1, currency: "GBP", closed: false }]);
+  data.set("/transactions?uncategorized=true&limit=3", { total: 12, items: [entry(1), entry(2), entry(3)] });
+  const needs = child(find(child(find(render(HomeScreen, {})(), "FinancialBrief"))(), "NeedsYouBlock"));
+  const rows = nodes(needs()).filter(node => node.type === "Item");
+  expect(rows.map(node => node.props.title)).toEqual(["Ticketmaster", "Ticketmaster", "Ticketmaster", "All 12 transactions to categorize"]);
+  rows[1].props.onPress();
+  expect(go).not.toHaveBeenCalled();
+  expect(find(needs(), "CategorySheet").props.row.id).toBe(2);
 });
 
 test("identical bank failures each have a named Retry for the right link", async () => {
@@ -322,7 +336,7 @@ test("a large net worth change wraps onto a second line with \"in 90 days\" kept
   const brief = find(home(), "FinancialBrief");
   const netWorth = { missingRates: false, leftOut: [], accounts: [], points: [{ date: "2026-09-22", netWorth: 2_087_821 }, { date: "2026-12-21", netWorth: 117_016_290 }] };
   const shown = render(brief.type, { data: { ...brief.props.data, netWorth } })();
-  const line = nodes(shown).find(node => typeof node.type === "function" && node.type.name === "Lede" && String(node.props.children).includes("days"))!;
+  const line = find(shown, "Item", "Net worth").props.subtitle as Element;
   expect(line.props.children).toBe("+£1,149,284.69 in 90 days");
   expect(line.props.numberOfLines).toBe(2);
 });
