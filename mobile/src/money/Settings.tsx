@@ -203,7 +203,7 @@ function PayeeEditor({ item, close }: { item?: Payee; close(): void }) {
     close();
   }}>
     <View style={styles.payeeLead}>
-      <EntryMark category={categories.items.find(entry => entry.id === category)?.name ?? ""} size={56} />
+      <EntryMark category={categories.items.find(entry => entry.id === category)?.name ?? ""} size={40} />
       <TextInput accessibilityLabel="Payee name" autoFocus={!item} placeholder="Payee Name" placeholderTextColor={C.tertiary} value={name} onChangeText={rename}
         returnKeyType="done" selectionColor={C.tint} maxFontSizeMultiplier={1.3} style={styles.naming} />
     </View>
@@ -285,11 +285,11 @@ function RuleEditor({ item, count, close }: { item?: Rule; count: number; close(
 }
 
 const styles = StyleSheet.create({
-  payeeLead: { alignItems: "center", gap: 8, paddingHorizontal: 20, paddingTop: 16, paddingBottom: 14 },
-  naming: { color: C.label, fontWeight: "600", fontSize: 22, textAlign: "center", alignSelf: "stretch", padding: 0 },
+  payeeLead: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 20, paddingTop: 14, paddingBottom: 12 },
+  naming: { color: C.label, fontWeight: "600", fontSize: 20, flex: 1, padding: 0 },
   list: { flex: 1, paddingHorizontal: 20, gap: 8, backgroundColor: C.bg },
   pattern: { fontFamily: "Menlo", fontSize: 16, minHeight: 44 },
-  count: { fontSize: 40, fontWeight: "600", letterSpacing: -1, color: C.label, fontVariant: ["tabular-nums"] },
+  count: { fontSize: 30, fontWeight: "600", letterSpacing: -0.8, color: C.label, fontVariant: ["tabular-nums"] },
   actions: { flexDirection: "row", alignItems: "center" },
   payee: { flexDirection: "row", gap: 12, alignItems: "center", minHeight: 52, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: C.separator },
   text: { fontSize: 17, color: C.label, flex: 1 }, secondary: { color: C.secondary, fontSize: 15 },

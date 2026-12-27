@@ -13,7 +13,6 @@ import {
   firstDay,
   formatDate,
   formatMoney,
-  formatMonth,
   formatMonthName,
   formatMonthShort,
   inDaysLabel,
@@ -539,7 +538,7 @@ function FinancialBrief({ data }: { data: HomeData }) {
         style={({ pressed }) => [styles.figureBlock, pressed && styles.dim]}
       >
         <Overline>{spentLabel}</Overline>
-        <Figure text={shown ? formatMoney(shown.current, data.currency) : "—"} currency={data.currency} size={34} />
+        <Figure text={shown ? formatMoney(shown.current, data.currency) : "—"} currency={data.currency} size={30} />
         {sentence ? <Lede tone={sentence.tone}>{sentence.text}</Lede> : null}
       </Pressable>
       {chart}

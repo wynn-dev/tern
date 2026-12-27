@@ -40,7 +40,7 @@ mock.module(`${insights}/charts.tsx`, () => ({
 const go = mock(() => {});
 const discard = mock(() => {});
 const api = mock(async (path: string) => ({ total: path.includes("categoryId=2") ? 1 : 0 }));
-let bar: { items?: (string | { key: string; onPress?: () => void })[] } = {};
+let bar: { title?: string; items?: (string | { key: string; onPress?: () => void })[] } = {};
 const money = { settings: { currency: "GBP" }, owner: true, go, api, notify() {}, active: () => true };
 const data = new Map<string, unknown>();
 mock.module(`${root}/money/native.tsx`, () => ({
@@ -49,7 +49,7 @@ mock.module(`${root}/money/native.tsx`, () => ({
   Page: "Page", Group: "Group", Row: "Row", Sheet: "Sheet", Field: "Field", IconButton: "IconButton", Button: "Button",
 }));
 mock.module(`${root}/money/design.tsx`, () => ({
-  AmountField: "AmountField", Figure: "Figure", Item: "Item", List: "List", SectionTitle: "SectionTitle", Share: "Share", TextAction: "TextAction",
+  AmountField: "AmountField", Figure: "Figure", InlineAction: "InlineAction", Item: "Item", List: "List", SectionTitle: "SectionTitle", Share: "Share", TextAction: "TextAction",
   Note: "Note", tone: {}, type: {}, MARGIN: 20, support: "#5B5B62", ContextMenu: "ContextMenu", DayHeader: "DayHeader",
   EntryMark: "EntryMark", AccountName: "AccountName",
 }));
@@ -305,6 +305,25 @@ test("a point picked on a longer report is dropped when a cached shorter one sho
   expect(find(cashFlow(), "Diverging").props.activeIndex).toBe(10);
   props.report = { from: "2026-10-01", to: "2026-12-31", months: Array.from({ length: 3 }, (_, i) => month(i + 9)) };
   expect(find(cashFlow(), "Diverging").props.activeIndex).toBeNull();
+});
+
+test("a spending group opens as a page of its own, keeping the range, and is named in the bar", () => {
+  const search = { range: "this-year" as const };
+  const groups = [
+    { groupId: 4, name: "Everyday", amount: 7500, previous: 0, categories: [{ categoryId: 9, name: "Groceries", amount: 7500, previous: 0 }] },
+    { groupId: null, name: "Uncategorized", amount: 2500, previous: 0, categories: [{ categoryId: null, name: "Uncategorized", amount: 2500, previous: 0 }] },
+  ];
+  const report = { from: "2026-01-01", to: "2026-12-31", previousFrom: "2025-01-01", previousTo: "2025-12-31", months: 12, total: 10000, previousTotal: 0, groups };
+  const props = { report, search, accountIds: undefined, currency: "GBP", sortBy: "amount" };
+  data.set(`/reports/spending${reportApiQuery(reportQuery(search))}`, report);
+  const View = find(render(ReportScreen, { reportId: "spending", search })(), "SpendingView").type;
+  find(render(View, props)(), "Bars").props.rows[0].onPress();
+  expect(go).toHaveBeenLastCalledWith("/reports/spending?range=this-year&group=4");
+  const opened = render(View, { ...props, search: { ...search, group: 4 } })();
+  expect(find(opened, "Bars").props.rows.map((row: { label: string }) => row.label)).toEqual(["Groceries"]);
+  expect(find(opened, "Lead").props).toMatchObject({ figure: "£75.00", sentence: "75% of all spending" });
+  render(ReportScreen, { reportId: "spending", search: { ...search, group: 4 } })();
+  expect(bar?.title).toBe("Everyday");
 });
 
 test("a new empty group stays on Budget with a way to add its first category", () => {

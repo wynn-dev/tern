@@ -722,7 +722,7 @@ export function DateRangeSheet<P extends string>({
 }
 
 // ---------------------------------------------------------------------------
-// Money's iPhone type: one large figure per page, a plain sentence under it,
+// Money's iPhone type: one figure per page, a plain sentence under it,
 // title-case section titles and full-bleed rows (no boxed panels, no caps labels).
 // ---------------------------------------------------------------------------
 
@@ -812,7 +812,7 @@ export function Lead({
 }
 
 /**
- * A form sheet's lead, amount first: an optional caption or name above, the amount as a big figure you type into,
+ * A form sheet's lead, amount first: an optional caption or name above, the amount as a figure you type into,
  * its currency (a picker when `onCurrencyPress` is given) and one live line under it.
  */
 export function AmountLead({
@@ -878,8 +878,8 @@ export function Column({
 }
 
 const styles = StyleSheet.create({
-  amountLead: { alignItems: "center", gap: 4, paddingHorizontal: MARGIN, paddingTop: 12, paddingBottom: 16 },
-  amountLine: { fontSize: 15, color: support, fontVariant: ["tabular-nums"], textAlign: "center" },
+  amountLead: { gap: 4, paddingHorizontal: MARGIN, paddingTop: 12, paddingBottom: 16 },
+  amountLine: { fontSize: 15, color: support, fontVariant: ["tabular-nums"] },
   sheetBody: { flex: 1, backgroundColor: C.bg },
   sheetBodyContent: { paddingTop: 12, paddingBottom: 52 },
   lede: {

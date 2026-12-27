@@ -397,9 +397,9 @@ function Holdings({ account }: { account: Account }) {
 }
 
 const styles = StyleSheet.create({
-  naming: { color: C.label, fontWeight: "600", fontSize: 20, textAlign: "center", alignSelf: "stretch", padding: 0 },
-  form: { alignItems: "center", gap: 6, paddingHorizontal: MARGIN, paddingTop: 12, paddingBottom: 10 },
-  hint: { fontSize: 15, color: support, textAlign: "center" },
+  naming: { color: C.label, fontWeight: "600", fontSize: 20, alignSelf: "stretch", padding: 0 },
+  form: { gap: 6, paddingHorizontal: MARGIN, paddingTop: 12, paddingBottom: 10 },
+  hint: { fontSize: 15, color: support },
   row: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 62, paddingHorizontal: MARGIN, paddingVertical: 10 },
   lead: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: MARGIN, paddingTop: 4, paddingBottom: 10 },
 });

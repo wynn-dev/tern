@@ -278,6 +278,6 @@ const styles = StyleSheet.create({
   bankValue: { flexGrow: 1, flexShrink: 1, flexBasis: 160, fontSize: 14, lineHeight: 19, color: C.label },
   actions: { flexDirection: "row", alignItems: "center", gap: 24, paddingHorizontal: MARGIN },
   history: { fontSize: 17, fontWeight: "600", letterSpacing: -0.4, color: C.label, paddingHorizontal: MARGIN, paddingTop: 20, paddingBottom: 2 },
-  name: { color: C.label, fontWeight: "600", fontSize: 20, textAlign: "center" },
-  lead: { alignItems: "center", gap: 6, paddingHorizontal: 20, paddingTop: 8, paddingBottom: 10 },
+  name: { color: C.label, fontWeight: "600", fontSize: 20 },
+  lead: { gap: 6, paddingHorizontal: 20, paddingTop: 8, paddingBottom: 10 },
 });
