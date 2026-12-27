@@ -12,7 +12,7 @@ import {
 import { Spinner } from "@/components/ui/spinner"
 import { formatDate } from "@/lib/format"
 import { payeeText } from "./parts"
-import { useUpdateTransactions } from "./queries"
+import { entryNow, useUpdateTransactions } from "./queries"
 import type { Account, Transaction } from "@/shared/types"
 
 /** A bounded pass through the loaded matches. Keep the queue stable while
@@ -27,9 +27,11 @@ export function Review({
   onClose: () => void
 }) {
   const [index, setIndex] = useState(0)
-  const [done, setDone] = useState<{ index: number; name: string }[]>([])
+  const [done, setDone] = useState<{ index: number; saved: Transaction }[]>([])
+  // Entries found changed on the way, as they are now.
+  const [now, setNow] = useState<Record<number, Transaction>>({})
   const last = done.at(-1)
-  const t = queue[index]
+  const t = now[index] ?? queue[index]
   const account = t && accounts.get(t.accountId)
   const update = useUpdateTransactions()
   const locked = useRef(false)
@@ -37,11 +39,15 @@ export function Review({
     update.reset()
     setIndex(to)
   }
-  const assign = (at: number, categoryId: number | null) => {
+  const assign = (
+    at: number,
+    categoryId: number | null,
+    from = now[at] ?? queue[at]
+  ) => {
     if (locked.current) return
     locked.current = true
     update.mutate(
-      { ids: [queue[at].id], patch: { categoryId }, keep: true },
+      { ids: [from.id], patch: { categoryId }, keep: true, from },
       {
         onSuccess: ([saved]) => {
           if (categoryId === null) {
@@ -50,10 +56,14 @@ export function Review({
           } else {
             setDone([
               ...done,
-              { index: at, name: saved.categoryName ?? "Category" },
+              { index: at, saved },
             ])
             move(at + 1)
           }
+        },
+        onError: (error) => {
+          const current = entryNow(error)
+          if (current) setNow({ ...now, [at]: current })
         },
         onSettled: () => {
           locked.current = false
@@ -134,7 +144,9 @@ export function Review({
         )}
         {update.error && (
           <p role="alert" className="px-5 py-2 text-negative">
-            Couldn’t save. {update.error.message}
+            {entryNow(update.error)
+              ? "This entry changed elsewhere. This is how it is now."
+              : `Couldn’t save. ${update.error.message}`}
           </p>
         )}
         <div className="flex shrink-0 items-center gap-2 border-t border-rule px-3 py-2 max-md:[&>button]:h-10">
@@ -143,10 +155,10 @@ export function Review({
               variant="ghost"
               disabled={update.isPending}
               className="min-w-0 shrink"
-              onClick={() => assign(last.index, null)}
+              onClick={() => assign(last.index, null, last.saved)}
             >
               <Undo2Icon />
-              <span className="truncate">Undo {last.name}</span>
+              <span className="truncate">Undo {last.saved.categoryName ?? "category"}</span>
             </Button>
           )}
           {update.isPending && <Spinner />}

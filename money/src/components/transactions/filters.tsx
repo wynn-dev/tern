@@ -17,25 +17,20 @@ import {
   CommandList,
   CommandSeparator,
 } from "@/components/ui/command"
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
-} from "@/components/ui/input-group"
+import { Kbd } from "@/components/ui/kbd"
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
-import { dateLabel, datePresets, hasFilters } from "./search"
+import { dateLabel, datePresets, scopes } from "./search"
 import { transactionQueries } from "./queries"
 import type { ReactNode } from "react"
 import type { DateRange } from "react-day-picker"
 import type { ActivityEntry } from "@/shared/activity"
 import type { TransactionSearch } from "./search"
 
-/** Always show the whole active scope, including on narrow screens. */
+/** What the list is narrowed to: each filter in use says what it holds and can be taken off. */
 export function TransactionFilters({
   search,
   onChange,
@@ -47,66 +42,43 @@ export function TransactionFilters({
 }) {
   const set = (patch: Partial<TransactionSearch>) =>
     onChange({ ...search, ...patch })
-  const count = useQuery(
-    transactionQueries.uncategorized(accountId ?? search.accountId)
-  ).data
-  const { search: term, uncategorized, ...other } = search
-  const showCount = !term && !hasFilters(other, true)
-  const clearAccount = () =>
-    set({ accountId: undefined, accountIds: undefined })
   return (
-    <div className="flex flex-wrap items-center gap-x-1 gap-y-2">
-      <SearchField
-        value={term ?? ""}
-        onChange={(value) => set({ search: value || undefined })}
-      />
-      {(uncategorized ||
-        (!!count &&
-          search.scope !== "budget" &&
-          search.scope !== "income")) && (
-        <Button
-          variant="ghost"
-          aria-pressed={!!uncategorized}
-          className="order-1 gap-1.5 px-2 font-normal aria-pressed:text-ink md:order-4 md:ml-auto"
-          onClick={() =>
-            set({
-              uncategorized: uncategorized ? undefined : true,
-              categoryIds: undefined,
-            })
-          }
-        >
-          Uncategorised
-          {showCount && count !== undefined && (
-            <span className="text-muted-foreground tabular-nums">{count}</span>
-          )}
-          {uncategorized && <XIcon className="size-3" />}
-        </Button>
+    <div className="flex min-w-0 flex-wrap items-center gap-1">
+      {search.scope && (
+        <Chip onRemove={() => set({ scope: undefined })}>
+          {scopes[search.scope]}
+        </Chip>
       )}
-      <div className="order-2 flex w-full flex-wrap items-center gap-x-1 gap-y-1 md:contents">
-        {accountId === undefined && (
-          <WithClear
-            active={!!search.accountId || !!search.accountIds}
-            label="Account"
-            onClear={clearAccount}
-          >
-            <AccountFilter
-              value={search.accountId}
-              multiple={search.accountIds}
-              onChange={(id) => set({ accountId: id, accountIds: undefined })}
-            />
-          </WithClear>
-        )}
+      {search.uncategorized && (
+        <Chip onRemove={() => set({ uncategorized: undefined })}>
+          Uncategorised
+        </Chip>
+      )}
+      {accountId === undefined && (
         <WithClear
-          active={!!(search.from || search.to)}
-          label="Date"
-          onClear={() => set({ from: undefined, to: undefined })}
+          active={!!search.accountId || !!search.accountIds}
+          label="Account"
+          onClear={() => set({ accountId: undefined, accountIds: undefined })}
         >
-          <DateFilter
-            from={search.from}
-            to={search.to}
-            onChange={(from, to) => set({ from, to })}
+          <AccountFilter
+            value={search.accountId}
+            multiple={search.accountIds}
+            onChange={(id) => set({ accountId: id, accountIds: undefined })}
           />
         </WithClear>
+      )}
+      <WithClear
+        active={!!(search.from || search.to)}
+        label="Date"
+        onClear={() => set({ from: undefined, to: undefined })}
+      >
+        <DateFilter
+          from={search.from}
+          to={search.to}
+          onChange={(from, to) => set({ from, to })}
+        />
+      </WithClear>
+      {!search.uncategorized && (
         <WithClear
           active={!!search.categoryIds}
           label="Category"
@@ -115,38 +87,29 @@ export function TransactionFilters({
           <CategoryFilter
             value={search.categoryIds ?? []}
             onChange={(ids) =>
-              set({
-                categoryIds: ids.length ? ids : undefined,
-                uncategorized: undefined,
-              })
+              set({ categoryIds: ids.length ? ids : undefined })
             }
           />
         </WithClear>
-        {search.payeeId && (
-          <PayeeChip
-            id={search.payeeId}
-            onRemove={() => set({ payeeId: undefined })}
-          />
-        )}
-        {search.change && (
-          <ChangeChip
-            id={search.change}
-            onRemove={() => set({ change: undefined })}
-          />
-        )}
-        {!search.scope && hasFilters(search, accountId !== undefined) && (
-          <Button
-            variant="ghost"
-            className="px-2 font-normal text-muted-foreground"
-            onClick={() => onChange({})}
-          >
-            Clear
-          </Button>
-        )}
-      </div>
+      )}
+      {search.payeeId && (
+        <PayeeChip
+          id={search.payeeId}
+          onRemove={() => set({ payeeId: undefined })}
+        />
+      )}
+      {search.change && (
+        <ChangeChip
+          id={search.change}
+          onRemove={() => set({ change: undefined })}
+        />
+      )}
     </div>
   )
 }
+
+const CHIP =
+  "inline-flex h-7 max-w-full min-w-0 items-center rounded-md bg-accent text-[12px] font-medium"
 
 function WithClear({
   active,
@@ -159,42 +122,54 @@ function WithClear({
   onClear: () => void
   children: ReactNode
 }) {
+  if (!active) return children
   return (
-    <div
+    <span
       className={cn(
-        "inline-flex max-w-full items-center",
-        active &&
-          "pl-2 text-sm [&>button:first-of-type]:px-1 [&>button:first-of-type>svg]:hidden"
+        CHIP,
+        "[&>button:first-of-type]:pr-0.5 [&>button:first-of-type]:text-foreground [&>button:first-of-type>svg]:hidden"
       )}
     >
-      {active && <span className="text-muted-foreground">{label}:</span>}
       {children}
-      {active && (
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          aria-label={`Clear ${label.toLowerCase()}`}
-          onClick={onClear}
-        >
-          <XIcon />
-        </Button>
-      )}
-    </div>
+      <Remove label={`Clear ${label.toLowerCase()}`} onClick={onClear} />
+    </span>
   )
 }
 
-/** Types freely; the filter follows 250 ms after the last key. */
-function SearchField({
+function Remove({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      className="relative flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-brand pointer-coarse:after:absolute pointer-coarse:after:-inset-2"
+      onClick={onClick}
+    >
+      <XIcon className="size-3" />
+    </button>
+  )
+}
+
+/** Mail's search row: types freely, the list follows 120 ms after the last key. */
+export function SearchField({
   value,
   onChange,
+  onEnter,
+  beforeFocus,
 }: {
   value: string
   onChange: (value: string) => void
+  /** Enter or Down: on to the first result. */
+  onEnter: () => void
+  /** "/" was pressed: whatever covers the list steps aside. */
+  beforeFocus?: () => void
 }) {
   const input = useRef<HTMLInputElement>(null)
   useCommand("focus-search", () => {
-    input.current?.focus()
-    input.current?.select()
+    beforeFocus?.()
+    requestAnimationFrame(() => {
+      input.current?.focus()
+      input.current?.select()
+    })
   })
   const [text, setText] = useState(value)
   const [sent, setSent] = useState(value)
@@ -208,49 +183,39 @@ function SearchField({
     const timer = setTimeout(() => {
       setSent(text)
       onChange(text)
-    }, 250)
+    }, 120)
     return () => clearTimeout(timer)
   }, [text, sent, onChange])
 
   return (
-    <InputGroup className="h-9 w-auto min-w-28 flex-1 md:mr-2 md:max-w-72 md:min-w-48">
-      <InputGroupAddon>
-        <SearchIcon />
-      </InputGroupAddon>
-      <InputGroupInput
+    <div className="flex h-10 shrink-0 items-center gap-2 px-5">
+      <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
+      <input
         ref={input}
         type="search"
-        placeholder="Search entries"
+        placeholder="Search payees, memos and amounts"
         aria-label="Search transactions"
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === "Escape" && text) {
+          if (e.key === "Escape") {
             e.preventDefault()
             setText("")
+            e.currentTarget.blur()
+          } else if (e.key === "Enter" || e.key === "ArrowDown") {
+            e.preventDefault()
+            e.currentTarget.blur()
+            onEnter()
           }
         }}
-        className="[&::-webkit-search-cancel-button]:hidden"
+        className="h-full min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-muted-foreground max-md:text-[16px] [&::-webkit-search-cancel-button]:hidden"
       />
-      {!text && (
-        <InputGroupAddon align="inline-end" className="hidden md:flex">
-          <kbd aria-hidden className="font-sans text-xs">
-            /
-          </kbd>
-        </InputGroupAddon>
+      {text ? (
+        <Remove label="Clear search" onClick={() => setText("")} />
+      ) : (
+        <Kbd className="max-md:hidden">/</Kbd>
       )}
-      {text && (
-        <InputGroupAddon align="inline-end">
-          <InputGroupButton
-            size="icon-xs"
-            aria-label="Clear search"
-            onClick={() => setText("")}
-          >
-            <XIcon />
-          </InputGroupButton>
-        </InputGroupAddon>
-      )}
-    </InputGroup>
+    </div>
   )
 }
 
@@ -268,15 +233,13 @@ export function FilterButton({
   return (
     <Button
       variant="ghost"
+      size="sm"
       aria-expanded={open}
-      className={cn(
-        "max-w-56 min-w-0 shrink gap-1 px-2 font-normal",
-        shown === null && "text-muted-foreground"
-      )}
+      className="max-w-56 min-w-0 shrink gap-1 px-2"
       {...props}
     >
       <span className="truncate">{shown ?? label}</span>
-      <ChevronDownIcon className="text-muted-foreground" />
+      <ChevronDownIcon className="size-3! text-muted-foreground" />
     </Button>
   )
 }
@@ -556,17 +519,9 @@ function Chip({
   onRemove: () => void
 }) {
   return (
-    <span className="inline-flex h-8 max-w-full items-center gap-1 pr-1 pl-2 text-sm">
+    <span className={cn(CHIP, "pl-2")}>
       <span className="truncate">{children}</span>
-      <Button
-        variant="ghost"
-        size="icon-xs"
-        aria-label="Remove filter"
-        onClick={onRemove}
-        className="text-muted-foreground hover:bg-background"
-      >
-        <XIcon />
-      </Button>
+      <Remove label="Remove filter" onClick={onRemove} />
     </span>
   )
 }

@@ -18,8 +18,8 @@ export const scopes = {
 } as const satisfies Record<TransactionScope, string>
 
 export type TransactionSearch = {
-  /** Open the matching row without restricting the ledger or bulk-selecting it. */
-  open?: number
+  /** The entry beside the list, whether or not the filters list it; "new" for one being added. */
+  open?: number | "new"
   scope?: TransactionScope
   accountIds?: number[]
   search?: string
@@ -51,6 +51,13 @@ function positiveIds(value: unknown) {
   ]
   return valid.length ? valid : undefined
 }
+
+export const openEntry = (raw: unknown) =>
+  raw === "new"
+    ? raw
+    : typeof raw === "number" || typeof raw === "string"
+      ? positiveInt(raw)
+      : undefined
 
 /** Reads /transactions' search params, dropping anything malformed. */
 export function validateTransactionSearch(
@@ -84,10 +91,7 @@ export function validateTransactionSearch(
         ? true
         : undefined,
     change: positiveInt(raw.change),
-    open:
-      typeof raw.open === "number" || typeof raw.open === "string"
-        ? positiveInt(raw.open)
-        : undefined,
+    open: openEntry(raw.open),
   }
 }
 

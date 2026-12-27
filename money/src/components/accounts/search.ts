@@ -3,7 +3,10 @@ import { RANGES } from "./presentation"
 import type { Range } from "./presentation"
 import type { AssetClass } from "@/shared/types"
 import type { TransactionSearch } from "@/components/transactions/search"
-import { validateTransactionSearch } from "@/components/transactions/search"
+import {
+  openEntry,
+  validateTransactionSearch,
+} from "@/components/transactions/search"
 
 export type AccountSearch = {
   historyRange?: Range
@@ -12,6 +15,8 @@ export type AccountSearch = {
   accountView?: "holdings" | "activity"
   asset?: AssetClass
   register?: TransactionSearch
+  /** The entry beside the register. */
+  open?: TransactionSearch["open"]
 }
 
 const classes: AssetClass[] = ["stock", "bond", "etf", "cash", "other"]
@@ -38,6 +43,7 @@ export function validateAccountSearch(
         : undefined,
     asset: classes.find((c) => c === raw.asset),
     register,
+    open: openEntry(raw.open),
   }
 }
 
@@ -45,10 +51,10 @@ const route = getRouteApi("/_app/accounts/$id")
 export function useAccountSearch() {
   const search = route.useSearch()
   const navigate = route.useNavigate()
-  const update = (patch: AccountSearch) =>
+  const update = (patch: AccountSearch, push = false) =>
     navigate({
       search: (prev) => ({ ...prev, ...patch }),
-      replace: true,
+      replace: !push,
       resetScroll: false,
     })
   return { search, update }
