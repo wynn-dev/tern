@@ -105,7 +105,7 @@ function AccountRow({ item, onPress }: { item: Account; onPress(): void }) {
   const big = fontScale >= 1.35;
   const foreign = item.currency !== settings.currency;
   const kind = error ? "History unavailable" : valued ?? (item.provider ? providers[item.provider] : !item.onBudget ? "Tracking only" : types[item.type] !== item.name ? types[item.type] : undefined);
-  const rate = foreign ? item.budgetBalance == null ? "no exchange rate" : `${format(item.budgetBalance)} in ${settings.currency}` : undefined;
+  const rate = foreign ? item.budgetBalance == null ? "no exchange rate" : format(item.budgetBalance) : undefined;
   const line = [kind, rate].filter(Boolean).join(", ");
   const name = <Text numberOfLines={big ? 2 : 1} style={[type.body, { fontWeight: "500" }, !big && { flex: 1 }]}>{item.name}</Text>;
   const kindly = line ? <Text numberOfLines={big ? 3 : 2} style={[type.subhead, !big && { flex: 1 }]}>{line}</Text> : null;

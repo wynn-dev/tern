@@ -7,6 +7,7 @@ import {
   activityEntries,
   attentionPostPath,
   assignDelta,
+  activityHeadline,
   budgetCarry,
   budgetLine,
   budgetShare,
@@ -328,7 +329,7 @@ describe("insights domain logic", () => {
       { items: list.slice(2), next: null }])).toEqual(list);
     const folded = foldRuns(list, { keep: 3 });
     expect(folded.some((i) => i.type === "entry" && i.entry.id === 3)).toBe(true);
-    expect(runSummary([mk(4, 15), mk(2, 10)])).toBe("categorised 4 transactions");
+    expect(runSummary([mk(4, 15), mk(2, 10)])).toBe("categorized 4 transactions");
 
     const history: HistoryLine[] = [
       { id: 1, batch: 10, at: "2026-05-09T09:00:00Z", actor: "bank-sync", text: "Added" },
@@ -571,4 +572,11 @@ it("the month's two figures each come out of their own sums", () => {
   expect(before - month.lastMonthOverspent + month.income - month.budgeted).toBe(month.toBudget);
   expect(carried).toBe(2051101);
   expect(carried + month.budgeted + month.activity).toBe(month.available);
+});
+
+it("spells the server's own verb as the app does, and leaves a quoted note alone", () => {
+  const entry = { kind: "transactions", count: 1, summary: "Categorised \u20ac5.00 at Jumbo in Current account on 2026-12-25 as Groceries: memo \"categorised\"" } as const;
+  const { text } = activityHeadline(entry);
+  expect(text.startsWith("Categorized Jumbo")).toBe(true);
+  expect(text).toContain('memo "categorised"');
 });

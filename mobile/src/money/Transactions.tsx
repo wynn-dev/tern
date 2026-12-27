@@ -160,7 +160,7 @@ export function Register({ accounts, account, lead, options = [] }: { accounts: 
   });
   const scope = filter.scope ? scopes[filter.scope] : filter.uncategorized ? "Uncategorized" : active ? "Filtered" : null;
   return <View style={styles.root}>
-    <View style={[styles.register, !!detail && wide && { flex: 1.35 }]} onLayout={event => setListWidth(event.nativeEvent.layout.width)}>
+    <View style={[styles.register, !!detail && wide && { flex: 1.25 }]} onLayout={event => setListWidth(event.nativeEvent.layout.width)}>
       <FlatList ref={list} data={rows} keyExtractor={row => String(row.id)} initialNumToRender={13} windowSize={7}
         contentContainerStyle={{ paddingBottom: bottom + 32 }} automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled"
         onEndReached={more} onEndReachedThreshold={0.75} refreshing={page.isRefetching} onRefresh={refresh}

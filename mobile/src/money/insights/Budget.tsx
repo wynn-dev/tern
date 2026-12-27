@@ -789,6 +789,8 @@ function CategoryInspectorBody({
   const spent = -category.activity;
   const carry = budgetCarry(category);
   // the plan is typed as a bare number: its currency stands where the figures around it have theirs
+  // the field starts over once a plan is saved, so it shows "5.00" and not the "5" that was typed
+  const [saves, setSaves] = useState(0);
   const planField = useRef<TextInputInstance>(null);
   const zero = formatMoney(0, currency);
   const symbol = zero.replace(/[\d.,\s]/g, "");
@@ -801,6 +803,7 @@ function CategoryInspectorBody({
       await onAssign(next);
     } finally {
       setSavingPlan(false);
+      setSaves((n) => n + 1);
     }
   };
 
@@ -843,6 +846,7 @@ function CategoryInspectorBody({
           <Text style={styles.planLabel}>Planned</Text>
           {symbolFirst ? planSymbol : null}
           <TextInput
+            key={saves}
             ref={planField}
             accessibilityLabel={`Planned for ${category.name}, ${currency}`}
             value={planInput}
