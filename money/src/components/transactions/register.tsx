@@ -839,6 +839,7 @@ function Entries({
     {openEntry && openEntry.id === open && offset > 0 && !inView && (
       <OpenElsewhere
         t={openEntry}
+        draft={row.drafts.has(openEntry.id)}
         currency={row.accounts.get(openEntry.accountId)?.currency}
         onShow={
           at >= 0
@@ -857,10 +858,12 @@ function Entries({
  */
 function OpenElsewhere({
   t,
+  draft,
   currency,
   onShow,
 }: {
   t: Transaction
+  draft: boolean
   currency?: string
   /** Scrolls to its row, when the list has it. */
   onShow?: () => void
@@ -887,7 +890,9 @@ function OpenElsewhere({
           )}
         </span>
         <span className="flex gap-2.5 text-[12px] leading-[18px] text-muted-foreground">
-          <span className="flex-1">Open entry</span>
+          <span className="flex-1">
+            {draft ? <DraftMark /> : "Open entry"}
+          </span>
           {formatDayHeading(t.date)}
         </span>
       </Box>
@@ -1049,7 +1054,7 @@ function Row({
             {amount}
           </span>
           <span className="flex items-center gap-2.5 text-[12px] leading-[18px] text-muted-foreground">
-            <span className="flex min-w-0 flex-1 items-center gap-2 [&>button]:text-foreground/80 [&>span:first-child]:text-foreground/80">
+            <span className="flex min-w-0 flex-1 items-center gap-2">
               {draft}
               {what}
               {t.notes && (
@@ -1093,7 +1098,7 @@ function CategoryText({
 }) {
   const look = cn(
     "max-w-full min-w-0 shrink truncate",
-    missing && "font-medium text-warning"
+    missing ? "font-medium text-warning" : "text-foreground/80"
   )
   if (!onPick) return <span className={look}>{name}</span>
   return (
