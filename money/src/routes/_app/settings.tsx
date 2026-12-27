@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router"
-import { Page } from "@/components/page"
+import { Single } from "@/components/split"
 import { ConnectionsSettings } from "@/components/settings/connections"
 import { GeneralSettings } from "@/components/settings/general"
 import { PayeesSettings } from "@/components/settings/payees"
@@ -38,17 +38,20 @@ function SettingsPage() {
   // just the chosen one, titled by it. On its own Money switches them here.
   const inTern = hostShell()
   return (
-    <Page
+    <Single
       title={
         inTern ? SECTIONS.find((s) => s.value === section)!.label : "Settings"
       }
-      width="narrow"
-      actions={
+      name={`settings-${section}`}
+      beside={
         !inTern && (
           <Tabs
             value={section}
             onValueChange={(v) =>
-              void navigate({ search: { section: v as Section }, replace: true })
+              void navigate({
+                search: { section: v as Section },
+                replace: true,
+              })
             }
           >
             <TabsList aria-label="Settings section" className={switchList}>
@@ -66,7 +69,7 @@ function SettingsPage() {
         )
       }
     >
-      <div className="min-w-0">
+      <div className="max-w-3xl min-w-0 pt-1">
         {canManage() ? (
           <>
             {section === "general" && <GeneralSettings />}
@@ -83,6 +86,6 @@ function SettingsPage() {
           </>
         )}
       </div>
-    </Page>
+    </Single>
   )
 }

@@ -165,6 +165,31 @@ export function ListHeader({
   )
 }
 
+/** A page of one column with all the room: a report, or settings. */
+export function Single({
+  title,
+  beside,
+  name = "page",
+  children,
+}: {
+  title: ReactNode
+  beside?: ReactNode
+  /** What its scroll is remembered as. */
+  name?: string
+  children: ReactNode
+}) {
+  return (
+    <div className="relative min-h-0 flex-1">
+      <div className="absolute inset-0 flex flex-col">
+        <ListHeader title={title} beside={beside} />
+        <Scroller key={name} name={name}>
+          <div className="@container px-5">{children}</div>
+        </Scroller>
+      </div>
+    </div>
+  )
+}
+
 /** A column with its own scroll, found again where it was left. */
 export function Scroller({
   name,

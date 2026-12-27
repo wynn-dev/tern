@@ -20,9 +20,10 @@ import { formatMoney, formatMonth, formatPercent } from "@/lib/format"
 import { Button } from "@/components/ui/button"
 
 // One table at every width: a narrow one keeps what was planned, which can
-// be changed there, and what is left; the rest is a tap away beside it.
+// be changed there, and what is left; what else makes up what is left goes
+// under the name, so each row still adds up. The narrowest puts the name above.
 const COLUMNS =
-  "grid grid-cols-[minmax(0,1fr)_5.5rem_5.5rem] items-center gap-x-2 @md:grid-cols-[minmax(0,1fr)_18%_18%_18%] @2xl:grid-cols-[minmax(0,1fr)_14%_14%_14%_15%] @2xl:gap-x-4 @3xl:grid-cols-[minmax(0,1fr)_11.5%_11%_11%_12%_12%]"
+  "grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-center gap-x-2 @2xs:grid-cols-[minmax(0,1fr)_4.5rem_4.5rem] @md:grid-cols-[minmax(0,1fr)_18%_18%_18%] @2xl:grid-cols-[minmax(0,1fr)_14%_14%_14%_15%] @2xl:gap-x-4 @3xl:grid-cols-[minmax(0,1fr)_11.5%_11%_11%_12%_12%]"
 /** Mail's row: inset, with a gutter for what opens and closes. */
 const ROW = "group/row relative mx-2 rounded-md pr-3 pl-6"
 
@@ -66,7 +67,10 @@ export function BudgetTable({
         className="sticky top-0 z-10 border-b bg-background px-2 text-right text-kicker"
       >
         <div className={cn(COLUMNS, "h-8 pr-3 pl-6")}>
-          <span role="columnheader" className="text-left">
+          <span
+            role="columnheader"
+            className={cn("text-left", !over && "@max-2xs:sr-only")}
+          >
             {over ? (
               <>
                 Only what’s short{" "}
@@ -127,7 +131,7 @@ export function BudgetTable({
                 role="rowheader"
                 className={cn(
                   "flex min-w-0 items-center font-medium",
-                  over ? "col-span-full" : "@max-md:col-span-2"
+                  over ? "col-span-full" : "@2xs:@max-md:col-span-2"
                 )}
               >
                 <button
@@ -280,7 +284,7 @@ export function BudgetTable({
                   >
                     <span
                       role="rowheader"
-                      className="flex min-w-0 items-center"
+                      className="flex min-w-0 items-center @max-2xs:col-span-full"
                     >
                       {rename ? (
                         rename
@@ -300,6 +304,7 @@ export function BudgetTable({
                               Hidden
                             </span>
                           )}
+                          <Rest category={category} currency={currency} />
                           {month.goal && category.outsideGoal && (
                             <span className="text-[12px] font-normal text-muted-foreground">
                               Outside goal
@@ -365,6 +370,38 @@ export function BudgetTable({
 
       {del.dialog}
     </div>
+  )
+}
+
+/** What the narrower table has no column for, where it isn't nothing. */
+function Rest({
+  category,
+  currency,
+}: {
+  category: BudgetCategory
+  currency: string
+}) {
+  const carried = carry(category)
+  const used = 0 - category.activity
+  if (!carried && !used) return null
+  const money = (cents: number) => (
+    <Money cents={cents} currency={currency} symbol={false} />
+  )
+  return (
+    <span
+      className={cn(
+        "w-full text-[12px] leading-[18px] font-normal text-muted-foreground @2xl:hidden",
+        !carried && "@md:hidden"
+      )}
+    >
+      {carried !== 0 && <>{money(carried)} carried in</>}
+      {used !== 0 && (
+        <span className="@md:hidden">
+          {carried !== 0 && ", "}
+          {money(used)} used
+        </span>
+      )}
+    </span>
   )
 }
 
