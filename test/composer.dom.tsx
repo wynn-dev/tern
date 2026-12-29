@@ -405,6 +405,70 @@ test("a Gmail draft keeps Gmail's body when only its subject or recipients chang
   expect((mine()[1].draft as { original?: unknown }).original).toBeUndefined();
 });
 
+for (const esc of [true, false]) {
+  test(`Undo during autosave keeps the original text ${esc ? "on Esc" : "through reload"}`, async () => {
+    const id = esc ? "undo-esc" : "undo-open";
+    const path = `/api/drafts/${id}`;
+    const original = globalThis.fetch;
+    const pending = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const writes: string[] = [];
+    let persisted: { text: string } | undefined;
+    g.fetch = async (url: string, init?: RequestInit) => {
+      if (url !== path && url !== path + "?now=1") return original(url, init);
+      if (init?.method !== "PUT") return json({ draft: persisted });
+      const { text, draft } = JSON.parse(String(init.body));
+      writes.push(text);
+      if (text === "B") {
+        started.resolve();
+        await pending.promise;
+      }
+      persisted = draft;
+      return json({ ok: true });
+    };
+    try {
+      useStore.getState().openCompose({ id, accountId: "a" });
+      await render();
+      const editor = document.querySelector<HTMLElement>("[contenteditable]")!;
+      const type = (text: string) => act(async () => {
+        editor.innerHTML = text;
+        editor.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      const save = () => drafts.saveNow(useStore.getState().compose!);
+      await type("A");
+      await act(async () => { await save(); });
+      await type("B");
+      let saving!: Promise<boolean>;
+      await act(async () => {
+        saving = save();
+        await started.promise;
+      });
+      await type("A");
+      if (esc) await key(editor, "Escape");
+      await act(async () => {
+        pending.resolve();
+        await saving;
+      });
+      if (esc) {
+        expect(useStore.getState().compose).toBeNull();
+      } else {
+        expect(document.body.innerText).toContain("Saving…");
+        await wait(drafts.SAVE_MS + 100);
+        expect(document.body.innerText).toContain("Saved");
+        expect(drafts.unsavedEdits()).toBe(false);
+        await act(async () => useStore.getState().closeCompose());
+        await act(async () => drafts.restoreOpenDraft());
+        expect(useStore.getState().compose?.text).toBe("A");
+      }
+      expect(writes).toEqual(["A", "B", "A"]);
+      expect(persisted?.text).toBe("A");
+    } finally {
+      pending.resolve();
+      g.fetch = original;
+    }
+  });
+}
+
 test("Esc keeps an address still being typed in To, with the rest of the draft", async () => {
   await render();
   await act(async () => useStore.getState().openCompose({ id: "esc1", accountId: "a" }));

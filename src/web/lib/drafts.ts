@@ -28,15 +28,20 @@ const setStatus = (id: string, p: Partial<SaveState> & Pick<SaveState, "state">)
 };
 const subscribe = (l: () => void) => (listeners.add(l), () => void listeners.delete(l));
 /** How the draft's saving is going; undefined until it's first saved. */
-export const useSaveState = (id: string) => useSyncExternalStore(subscribe, () => status.get(id));
+export function useSaveState(id: string): SaveState | undefined {
+  const s = useSyncExternalStore(subscribe, () => status.get(id));
+  // An earlier save can finish while the next edit is still waiting for its timer.
+  return s?.state === "saved" && timers.has(id) ? { ...s, state: "saving" } : s;
+}
 
 /** Drafts Tern has: closing one keeps it there, and the bin deletes it there. */
 const kept = new Set<string>();
 /** What Tern has of each, as it would send it: a draft is saved again only once it holds something else. */
 const savedAs = new Map<string, string>();
 const print = (d: ComposeDraft) => JSON.stringify(draftInput(d, d.accountId ?? ""));
-/** Holds something Tern doesn't have yet: changed since it was saved (or opened), or edited, for one never saved. */
-const unsaved = (d: ComposeDraft, edited: boolean) => (savedAs.has(d.id) ? print(d) !== savedAs.get(d.id) : edited);
+/** A pending save can overwrite the last saved value, even if Undo just brought it back. */
+const unsaved = (d: ComposeDraft, edited: boolean) =>
+  queue.has(d.id) || (savedAs.has(d.id) ? print(d) !== savedAs.get(d.id) : edited);
 /**
  * Saved here since the composer opened it, and whether its Gmail copy may still be waiting: the server holds one with
  * files back from Gmail for up to a minute unless it's saved with `now`.
