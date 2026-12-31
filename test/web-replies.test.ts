@@ -48,6 +48,12 @@ test("group, earlier and sent-only replies match the source across To/Cc, quote 
   check(priya, true, ["priya"], ["tomas", "dana"]);
   check(dana, true, ["dana"], ["tomas", "priya"], true);
   check(sam, false, ["tomas", "dana", "priya"], [], true);
+  // Only Gmail's SENT label identifies this newer send-as address as mine.
+  const alias = { ...msg(7, "group", "alias", ["lee"], ["sam", "jo"]), labels: ["SENT"] };
+  upsertMessages([alias]);
+  check(priya, false, ["priya"], []);
+  check(priya, true, ["priya"], ["tomas", "dana"]);
+  check(alias, true, ["lee"], ["jo"], true);
   check(last, false, ["tomas"], []);
   check(last, true, ["tomas"], ["priya"]);
   check(first, true, ["dana"], [], true);
